@@ -171,8 +171,8 @@ def _refine_flux_grid(
         # Rounding error scales with the sum of squares, not with the
         # (signed, normalized) log likelihood.
         values = ordered_values(flux, coord_vals, params, coord_keys, flux_key)
-        resid = whitened_residuals(build_model(model, params, values), data)
         instance = build_model(model, params, values)
+        resid = whitened_residuals(instance, data)
         observed, errors = data.flatten_data()
         scale = np.sqrt(
             np.mean(
