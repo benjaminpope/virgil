@@ -191,6 +191,12 @@ def choose(
                 # Unsharded, its 3 cores took over 3 hours for the whole
                 # suite: the nightly's 90-minute limit fits the fast tier.
                 "fast_only": True,
+                # Three workers compiling the orbit modules exhausted the
+                # 7 GB runner (memory pressure 4, workers lost): two workers,
+                # and those two modules wait for the nightly's 90-minute run
+                # (they still run on every Linux job).
+                "macos": True,
+                "skip_orbit": not nightly,
             }
         )
         # Two shards each: unsharded, py3.13 and the floors outgrew the
