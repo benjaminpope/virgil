@@ -114,6 +114,10 @@ def record_keys(obj: object) -> set[str]:
 
 
 def structure_violations(data: dict) -> list[str]:
+    # The release stamp's ``sources`` lists data-source names, not records.
+    stamp = data.get("release")
+    if isinstance(stamp, dict) and "sources" in stamp:
+        data = {**data, "release": {k: v for k, v in stamp.items() if k != "sources"}}
     found = [f"raw record key {k!r}" for k in sorted(record_keys(data))]
     # Science items are shown only as anonymised "<source>|excluded" rows.
     found += [
