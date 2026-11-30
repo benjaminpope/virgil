@@ -104,12 +104,16 @@ Other rows (all in the CHANGELOG's "Changes to default behaviour"):
 
 ## Radio
 
-**Radio imaging is experimental in 0.4.2:** `radio_clean`, `ComplexVisData` / `read_ms`, and the radio path that
-chooses the regularization weight by the degrees-of-freedom discrepancy (`DofDiscrepancy`). They are marked in
-[`docs/stability.md`](https://benjaminpope.github.io/virgil/stability/). Use them, but check results against an
-independent imager.
+**Four pieces of the provisional radio imaging are experimental in 0.4.2**, as listed in
+[`docs/stability.md`](https://benjaminpope.github.io/virgil/stability/):
 
-Radio imaging (`virgil.imaging` MaxEnt on ALMA data) ships as experimental in 0.4.2. Its pre-registered
+- `radio_clean` (`clean`, `RadioCleanResult`, `fit_beam`, `restore`);
+- `ComplexVisData` and `ComplexVisData.read_ms`;
+- `fit_staged_nuisances` (a staged fit can report success with an unconverged stage 3; fix planned for 0.4.3);
+- the radio path that sets the regularization weight λ by the degrees-of-freedom discrepancy (`DofDiscrepancy`,
+  `LCurve.dof_discrepancy`).
+
+Check their results against an independent imager. The pre-registered
 regularizer-weight rule (virgil-validation, criteria commit `432aa3a`) failed its convergence criterion on the IM Lup
 visibilities: the fast-loop fits at w/s² ≤ 316 stopped at `kkt_w` of 1.8e-4 to 7.8e-4 against the required 1e-4, so no
 weight was chosen and the criteria were not changed. The gate carries to 0.4.3
@@ -141,15 +145,23 @@ Trust status of each piece, from the radio register:
   10 mas pixels), [#580](https://github.com/benjaminpope/virgil/issues/580), and two for `nufftax` 0.6.1 under nested
   `vmap`. [#745](https://github.com/benjaminpope/virgil/issues/745) is not an xfail: the orbit-cell
   `ln Z` check is restricted to the cells that matter, because `ln Z` of negligible-mass cells disagrees across error
-  scales.
+  scales. One further xfail is non-strict: the jitter case in `tests/test_orbit_jitter.py`, signed off by Ben
+  ([#778](https://github.com/benjaminpope/virgil/issues/778)).
 - **`position_cells` can return NaN `p_pos` (with `failed` set)** for a system whose alias cell next to the true period
   has an importance-sampling ESS below 10 and a likelihood-peak bound too loose to prove it negligible. Seen on the
   two-season, 5-sigma-jitter test, seed 0, where that cell is 42 nats below the true one. The result is flagged, not
   silently wrong. Tracked for 0.4.3 (orbit audit, census-gated) in
   [#778](https://github.com/benjaminpope/virgil/issues/778).
-- **Nightly [#574](https://github.com/benjaminpope/virgil/issues/574) is red** on two lowest-dependency-pin tests,
+- **Nightly [#574](https://github.com/benjaminpope/virgil/issues/574)** was red on two lowest-dependency-pin tests,
   `test_the_shape_gate_decides_on_both_sides_of_the_threshold[data2-4.0-True]` and
-  `test_optimized_flux_grid_converges_everywhere_in_float32`; the fix is on `main`, not yet in this candidate.
+  `test_optimized_flux_grid_converges_everywhere_in_float32`. Fixed in this release (923b114); #574 stays open until
+  two consecutive green nightlies.
+- **The `StarPipeline` limb-darkening tutorial posterior is unreliable.** Its `divergences` check fails (about half
+  the steps diverge) and `r_hat` and `ess` warn, because closure phases flip at a visibility null and give the
+  posterior hard walls ([#578](https://github.com/benjaminpope/virgil/issues/578),
+  [#580](https://github.com/benjaminpope/virgil/issues/580)). The tutorial says so.
+- **macOS CI** runs two workers and skips the orbit modules outside the nightly, because of runner memory
+  ([#783](https://github.com/benjaminpope/virgil/pull/783)). This is not a user-facing bug.
 - **A staged fit can report success with an unconverged stage 3.** `fit_staged_nuisances`'s `failed` ignores
   stage-3 convergence; the fix is [#771](https://github.com/benjaminpope/virgil/pull/771), planned for 0.4.3.
 - **Antenna-gain phase prior (D4).** The prior on antenna-gain phase and its test tolerances are a known limitation;

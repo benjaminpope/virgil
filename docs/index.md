@@ -79,7 +79,7 @@ Documentation is published at [benjaminpope.github.io/virgil](https://benjaminpo
 | Set a contrast limit or a detection limit | [Contrast limits: Ruffio and Absil](contrast_limits.md), then [Detection ROC curves](detection_roc.md) |
 | Fit a binary's orbit | [Which orbit tool?](which_orbit_tool.md), then [Orbits from interferometric data](orbit_fitting.md) |
 | Make an image | [Simulating AMI data](imaging_ami.md), then [Regularized maximum likelihood](imaging_rml.md) |
-| Image radio visibilities | [Radio imaging tutorial](radio_tutorial.md), then [Radio interferometry](radio_interferometry.md) |
+| Image radio visibilities (experimental in 0.4.2) | [Radio imaging tutorial](radio_tutorial.md), then [Radio interferometry](radio_interferometry.md) |
 | Image with a Gaussian-process prior | [Imaging, part 3](imaging_gp.md) |
 | Use AMIGO DISCO products | [AMIGO DISCO data](amigo_disco.md) |
 | Work with spectro-interferometric data | [Spectro-interferometric observables](spectro_observables.md) |

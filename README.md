@@ -78,7 +78,7 @@ Documentation is published at [benjaminpope.github.io/virgil](https://benjaminpo
 | Set a contrast limit or a detection limit | [Contrast limits: Ruffio and Absil](https://benjaminpope.github.io/virgil/contrast_limits/), then [Detection ROC curves](https://benjaminpope.github.io/virgil/detection_roc/) |
 | Fit a binary's orbit | [Which orbit tool?](https://benjaminpope.github.io/virgil/which_orbit_tool/), then [Orbits from interferometric data](https://benjaminpope.github.io/virgil/orbit_fitting/) |
 | Make an image | [Simulating AMI data](https://benjaminpope.github.io/virgil/imaging_ami/), then [Regularized maximum likelihood](https://benjaminpope.github.io/virgil/imaging_rml/) |
-| Image radio visibilities | [Radio imaging tutorial](https://benjaminpope.github.io/virgil/radio_tutorial/), then [Radio interferometry](https://benjaminpope.github.io/virgil/radio_interferometry/) |
+| Image radio visibilities (experimental in 0.4.2) | [Radio imaging tutorial](https://benjaminpope.github.io/virgil/radio_tutorial/), then [Radio interferometry](https://benjaminpope.github.io/virgil/radio_interferometry/) |
 | Image with a Gaussian-process prior | [Imaging, part 3](https://benjaminpope.github.io/virgil/imaging_gp/) |
 | Use AMIGO DISCO products | [AMIGO DISCO data](https://benjaminpope.github.io/virgil/amigo_disco/) |
 | Work with spectro-interferometric data | [Spectro-interferometric observables](https://benjaminpope.github.io/virgil/spectro_observables/) |

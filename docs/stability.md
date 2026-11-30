@@ -1,6 +1,6 @@
 # Stability
 
-virgil has two tiers.
+virgil has two tiers, plus experimental pieces within provisional.
 
 - **Stable**: a change needs a deprecation cycle. A release keeps accepting the old form and warns before the new one replaces it.
 - **Provisional**: new features still settling. The name, signature, defaults and output may change in any 0.4.x release without a deprecation.
@@ -48,7 +48,7 @@ The module `__provisional__` tuples (`("*",)` means the whole module) are author
 
 ## Experimental in 0.4.2
 
-Within the provisional radio imaging, three pieces are **experimental**: the pre-registered regularizer-weight rule failed its convergence criterion on the IM Lup visibilities (fits at w/s² ≤ 316 stopped at `kkt_w` of 1.8e-4 to 7.8e-4 against the required 1e-4, so no weight was chosen), and the gate carries to 0.4.3 with its criteria unchanged. Check their results against an independent imager.
+Within the provisional radio imaging, four pieces are **experimental**: the pre-registered regularizer-weight rule failed its convergence criterion on the IM Lup visibilities (fits at w/s² ≤ 316 stopped at `kkt_w` of 1.8e-4 to 7.8e-4 against the required 1e-4, so no weight was chosen), and the gate carries to 0.4.3 with its criteria unchanged. Check their results against an independent imager.
 
 - `radio_clean` (`clean`, `RadioCleanResult`, `fit_beam`, `restore`);
 - `ComplexVisData` and `ComplexVisData.read_ms`;
