@@ -16,6 +16,10 @@ from scipy.stats import qmc
 pytest.importorskip("jaxoplanet")
 pytest.importorskip("blackjax")
 
+# One xdist worker (--dist loadgroup) compiles this module's JAX functions once; three
+# workers each compiling them exhausted the macOS runner's memory.
+pytestmark = pytest.mark.xdist_group("orbit_cells")
+
 from virgil import _orbit_coordinates as oc  # noqa: E402
 from virgil import orbit_cells as oc_cells  # noqa: E402
 from virgil.aliases import alias_bands, period_cut  # noqa: E402
