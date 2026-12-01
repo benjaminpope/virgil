@@ -188,7 +188,7 @@ jobs:
       - name: upload macOS memory log
         if: always() && runner.os == 'macOS'
         uses: actions/upload-artifact@v4
-        with: {name: "mem-${{ matrix.id }}", path: "mem-macos.log\n*.ips\ntest-trace-*.log", retention-days: 14, if-no-files-found: ignore}
+        with: {name: "mem-${{ matrix.id }}", path: "mem-macos.log\n*.ips\ntest-trace-*.log\ntest-hang-*.log", retention-days: 14, if-no-files-found: ignore}
 
       # For the nightly report, the x64 evidence and scripts/update_test_durations.py.
       - name: upload JUnit report

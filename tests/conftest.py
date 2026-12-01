@@ -11,6 +11,7 @@ CI uploads that file from main and virgil-validation reads it as evidence.
 Tests without the marker are unaffected.
 """
 
+import faulthandler
 import gc
 import json
 import os
@@ -37,6 +38,13 @@ KINDS = ("check", "control", "finding", "upstream", "reference", "guard")
 TIERS = ("A", "B", "C")
 
 
+_HANG_DUMP = (
+    open(f"test-hang-{os.getpid()}.log", "a")
+    if os.environ.get("VIRGIL_TEST_TRACE")
+    and os.environ.get("PYTEST_XDIST_WORKER")
+    else None
+)
+
 if os.environ.get("VIRGIL_TEST_TRACE"):
     # CI only (tests.yml, macOS): log when each test starts, to name what ran
     # when a worker is lost to memory.
@@ -44,6 +52,21 @@ if os.environ.get("VIRGIL_TEST_TRACE"):
     def pytest_runtest_logstart(nodeid, location):
         with open(f"test-trace-{os.getpid()}.log", "a") as f:
             f.write(f"{time.time():.1f} {os.getpid()} {nodeid}\n")
+        if _HANG_DUMP is not None:
+            # A test stuck past the delay dumps every thread's stack here,
+            # before the 300 s timeout ends the worker (xdist hides a
+            # worker's stderr).
+            _HANG_DUMP.write(f"--- {os.getpid()} {nodeid}\n")
+            _HANG_DUMP.flush()
+            faulthandler.dump_traceback_later(
+                float(os.environ.get("VIRGIL_HANG_DUMP_S", "240")),
+                file=_HANG_DUMP,
+            )
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logfinish(nodeid, location):
+        if _HANG_DUMP is not None:
+            faulthandler.cancel_dump_traceback_later()
 
 
 def pytest_configure(config):
