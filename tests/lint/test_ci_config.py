@@ -146,9 +146,9 @@ def test_dispatch_with_main_tier_is_the_main_tier():
 def test_macos_job_is_float32_and_fast_only():
     macs = [j for j in _jobs("workflow_dispatch") if j["os"] == "macos-latest"]
     assert len(macs) == ci.MACOS_SHARDS
-    # Two workers per shard: three coincident memory spikes lost workers.
+    # One worker per shard: two workers still lost one to a memory kill.
     assert all(
-        j["x64"] == "0" and j["fast_only"] and j["workers"] == "2"
+        j["x64"] == "0" and j["fast_only"] and j["workers"] == "1"
         for j in macs
     )
 

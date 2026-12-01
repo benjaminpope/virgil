@@ -24,12 +24,12 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 |         | dispatch with `tier=main`    | the same (the daily lock-upgrade PR)    |
 | full    | `full-ci` label, dispatch    | main + the `full_only` tests in 9       |
 |         |                              | float32 and 6 float64 shards, macOS     |
-|         |                              | py3.11 (fast tier, 3 shards of 2        |
-|         |                              | workers), py3.13 and the floors (the    |
+|         |                              | py3.11 (fast tier, 4 shards of 1        |
+|         |                              | worker), py3.13 and the floors (the     |
 |         |                              | last two fast tier, 2 shards each)      |
 | nightly | daily schedule               | full, all with slow tests except macOS  |
 |         |                              | (fast tier); py3.13 and the floors in 6 |
-|         |                              | shards each (30 jobs in all)            |
+|         |                              | shards each (31 jobs in all)            |
 
 The float64 gate jobs skip the dtype-independent test files, so they add
 about 0.57x the float32 suite, not 2x. The lock-upgrade PR tests the newest
@@ -73,7 +73,7 @@ SHARED_TEST_HELPERS = ("tests/_orbit_pipeline.py", "tests/_orbit_toy.py")
 FULL_F32_SHARDS = 9
 FULL_X64_SHARDS = 6
 NIGHTLY_FLOOR_SHARDS = 6
-MACOS_SHARDS = 3
+MACOS_SHARDS = 4
 
 LINUX = {"os": "ubuntu-latest", "python-version": "3.12", "x64": "0"}
 
@@ -197,7 +197,7 @@ def choose(
                 # suite: the nightly's 90-minute limit fits the fast tier.
                 "fast_only": True,
                 "shard": f"{k}/{MACOS_SHARDS}",
-                "workers": "2",
+                "workers": "1",
                 # Packed by the fast-tier timings: it runs no slow tests.
                 "full_durations": False,
             }
