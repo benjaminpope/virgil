@@ -24,12 +24,12 @@ native_stacks() {
   } > "ps-$pid.txt" 2>&1
   sample "$pid" 5 -file "sample-$pid.txt" > "sample-$pid.err" 2>&1
   if [ ! -s "sample-$pid.txt" ]; then
-    echo "[native] sample failed: $(cat sample-$pid.err)"
+    echo "[native] sample failed: $(cat "sample-${pid}.err")"
     sudo -n sample "$pid" 5 -file "sample-$pid.txt" > "sample-$pid.err2" 2>&1
   fi
   if [ ! -s "sample-$pid.txt" ]; then
-    echo "[native] sudo sample failed: $(cat sample-$pid.err2)"
-    lldb -p "$pid" --batch -o "thread backtrace all" > "sample-$pid.txt" 2>&1 &
+    echo "[native] sudo sample failed: $(cat "sample-${pid}.err2")"
+    sudo -n lldb -p "$pid" --batch -o "thread backtrace all" > "sample-${pid}.txt" 2>&1 &
     lp=$!
     sleep 25
     kill "$lp" 2>/dev/null

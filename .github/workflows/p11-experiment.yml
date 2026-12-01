@@ -17,18 +17,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [A, B, D, C, F]
+        arm: [A, B, D, C]
         rep: [1, 2, 3, 4, 5]
         include:
-          # A: control, identical to run 46558973093 (cache included).
+          # A: control. Same job, env and test command as run 46558973093, but
+          # that run's cache is scoped to #783's branch and not visible here:
+          # A restores main's fallback cache instead.
           - {arm: A, py: "3.11"}
           - {arm: B, py: "3.11", pjrt: "1"}
           # D: the lock's py3.11 environment, then jax and jaxlib 0.9.2 over it.
           - {arm: D, py: "3.11", jaxpin: "0.9.2"}
           # C: py3.12 lock (jax 0.12.0.1).
           - {arm: C, py: "3.12"}
-          # F (exploratory): as A, concurrency-optimized scheduler off.
-          - {arm: F, py: "3.11", xla: "--xla_cpu_enable_concurrency_optimized_scheduler=false"}
     env:
       JAX_ENABLE_X64: "0"
       UV_PYTHON: ${{ matrix.py }}
@@ -41,11 +41,13 @@ jobs:
           uv sync --locked --extra test --extra integrations --group harmonix
           if [ -n "${{ matrix.jaxpin }}" ]; then
             uv pip install --python .venv/bin/python "jax==${{ matrix.jaxpin }}" "jaxlib==${{ matrix.jaxpin }}"
+            uv pip check --python .venv/bin/python || true
           fi
           uv pip list --python .venv/bin/python
 
-      # As tests.yml: the id is #783's macOS shard 3/4, so arm A restores the
-      # same cache as run 46558973093 (shard 2's, by the fallback key).
+      # As tests.yml: the id is #783's macOS shard 3/4. This branch sees only
+      # its own caches and main's (run 46558973093's is scoped to #783), so
+      # the restore falls back to whatever main holds.
       - name: JAX version, week and packing
         id: key
         shell: bash
@@ -104,6 +106,7 @@ jobs:
           {
             echo "### arm ${{ matrix.arm }} rep ${{ matrix.rep }} (py${{ matrix.py }}, jax ${{ steps.key.outputs.jax }})"
             echo "- pytest exit $rc, ${start}-${end}: $((end - start)) s"
+            echo "- cache: ${{ steps.cache.outputs.cache-matched-key || 'cold' }}"
             if grep -l 'Timeout (' test-hang-*.log >/dev/null 2>&1; then
               echo "- HUNG: $(grep -h -A1 '^---' test-hang-*.log | tail -2 | tr '\n' ' ')"
             else
@@ -213,8 +216,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # T: the twin test, 20 times (4 jobs of 5 fresh processes: two float32,
-  # two float64, since the full tiers run it in both), each printing its
+  # T: the twin test, 20 times (4 jobs of 5 fresh processes, all float32: the
+  # file is in DTYPE_INDEPENDENT, so CI never runs it in float64), each printing its
   # best-versus-mirror ln Z gap (.github/scripts/p11_gap_plugin.py).
   twin:
     name: twin T${{ matrix.job }} x64=${{ matrix.x64 }}
@@ -226,8 +229,8 @@ jobs:
         include:
           - {job: 1, x64: "0"}
           - {job: 2, x64: "0"}
-          - {job: 3, x64: "1"}
-          - {job: 4, x64: "1"}
+          - {job: 3, x64: "0"}
+          - {job: 4, x64: "0"}
     env:
       JAX_ENABLE_X64: ${{ matrix.x64 }}
       UV_PYTHON: "3.12"
