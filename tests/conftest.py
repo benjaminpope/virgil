@@ -15,6 +15,7 @@ import gc
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import jax
@@ -34,6 +35,15 @@ ROOTS = (
 )
 KINDS = ("check", "control", "finding", "upstream", "reference", "guard")
 TIERS = ("A", "B", "C")
+
+
+if os.environ.get("VIRGIL_TEST_TRACE"):
+    # CI only (tests.yml, macOS): log when each test starts, to name what ran
+    # when a worker is lost to memory.
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logstart(nodeid, location):
+        with open(f"test-trace-{os.getpid()}.log", "a") as f:
+            f.write(f"{time.time():.1f} {os.getpid()} {nodeid}\n")
 
 
 def pytest_configure(config):

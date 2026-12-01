@@ -27,6 +27,10 @@ def _ids(jobs):
 
 
 FLOORS = {f"ubuntu-latest-py3.11-x640-lowest-shard{k}of2" for k in "12"}
+MACOS = {
+    f"macos-latest-py3.11-x640-shard{k}of{ci.MACOS_SHARDS}"
+    for k in range(1, ci.MACOS_SHARDS + 1)
+}
 PY313 = {f"ubuntu-latest-py3.13-x640-shard{k}of2" for k in "12"}
 GATE = {
     f"ubuntu-latest-py3.12-x64{x}-shard{k}of3" for x in "01" for k in "123"
@@ -98,9 +102,7 @@ def test_main_push_is_the_gate_with_slow_tests():
 
 def test_full_ci_label_adds_macos_py313_and_the_floors():
     jobs = _jobs("pull_request", full_label=True)
-    assert _ids(jobs) == FULL_GATE | PY313 | FLOORS | {
-        "macos-latest-py3.11-x640"
-    }
+    assert _ids(jobs) == FULL_GATE | PY313 | FLOORS | MACOS
     assert all(j["slow"] for j in jobs if j["id"] in FULL_GATE)
     assert not any(j.get("skip_full_only") for j in jobs)
     # The extra jobs run slow tests nightly only.
@@ -114,15 +116,17 @@ def test_dispatch_is_full_and_nightly_is_full_with_slow_everywhere():
     nightly = _jobs("schedule")
     # The nightly shards py3.13 and the floors more finely: they run the
     # slow and `full_only` tests there.
-    assert _ids(nightly) == FULL_GATE | NIGHTLY_EXTRA | {
-        "macos-latest-py3.11-x640"
-    }
+    assert _ids(nightly) == FULL_GATE | NIGHTLY_EXTRA | MACOS
     assert _ids(_jobs("workflow_dispatch")) == _ids(
         _jobs("pull_request", full_label=True)
     )
     assert not any("canary" in i for i in _ids(nightly))
     assert all(j["slow"] for j in nightly if j["os"] != "macos-latest")
-    assert all(j["full_durations"] for j in nightly if "shard" in j)
+    assert all(
+        j["full_durations"]
+        for j in nightly
+        if "shard" in j and j["os"] != "macos-latest"
+    )
 
 
 def test_dispatch_with_main_tier_is_the_main_tier():
@@ -140,10 +144,13 @@ def test_dispatch_with_main_tier_is_the_main_tier():
 
 
 def test_macos_job_is_float32_and_fast_only():
-    (mac,) = [
-        j for j in _jobs("workflow_dispatch") if j["os"] == "macos-latest"
-    ]
-    assert mac["x64"] == "0" and mac["fast_only"]
+    macs = [j for j in _jobs("workflow_dispatch") if j["os"] == "macos-latest"]
+    assert len(macs) == ci.MACOS_SHARDS
+    # Two workers per shard: three coincident memory spikes lost workers.
+    assert all(
+        j["x64"] == "0" and j["fast_only"] and j["workers"] == "2"
+        for j in macs
+    )
 
 
 def test_lock_upgrade_dispatches_the_main_tier():
@@ -571,7 +578,12 @@ def test_full_durations_reach_the_packer_only_in_the_full_tiers():
     assert 'export VIRGIL_FULL_DURATIONS="${{ matrix.full_durations' in tests
     for event in ("pull_request", "push"):
         assert not any(j.get("full_durations") for j in _jobs(event)), event
-    assert all(j["full_durations"] for j in _jobs("schedule") if "shard" in j)
+    # The fast-tier macOS shards pack by the fast timings in every tier.
+    assert all(
+        j["full_durations"]
+        for j in _jobs("schedule")
+        if "shard" in j and j["os"] != "macos-latest"
+    )
     # Pull-request and main variants, and the main-tier dispatch, keep the
     # fast-tier packing; a full dispatch packs the full-tier jobs by the
     # full timings but not the fast-tier py3.13 and floors.

@@ -24,8 +24,9 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 |         | dispatch with `tier=main`    | the same (the daily lock-upgrade PR)    |
 | full    | `full-ci` label, dispatch    | main + the `full_only` tests in 9       |
 |         |                              | float32 and 6 float64 shards, macOS     |
-|         |                              | py3.11, py3.13 and the floors (the last |
-|         |                              | two fast tier, 2 shards each)           |
+|         |                              | py3.11 (fast tier, 3 shards of 2        |
+|         |                              | workers), py3.13 and the floors (the    |
+|         |                              | last two fast tier, 2 shards each)      |
 | nightly | daily schedule               | full, all with slow tests except macOS  |
 |         |                              | (fast tier); py3.13 and the floors in 6 |
 |         |                              | shards each (28 jobs in all)            |
@@ -72,6 +73,7 @@ SHARED_TEST_HELPERS = ("tests/_orbit_pipeline.py", "tests/_orbit_toy.py")
 FULL_F32_SHARDS = 9
 FULL_X64_SHARDS = 6
 NIGHTLY_FLOOR_SHARDS = 6
+MACOS_SHARDS = 3
 
 LINUX = {"os": "ubuntu-latest", "python-version": "3.12", "x64": "0"}
 
@@ -182,7 +184,10 @@ def choose(
     if full:
         # A float32 platform check: macOS py3.11, fast tier. It does not
         # test x64 (the Linux gate jobs do).
-        include.append(
+        # Three shards of two workers each: unsharded, the 7 GB runner
+        # lost workers when per-test memory spikes coincided on three, and
+        # ran within minutes of the 45-minute limit.
+        include += [
             {
                 "os": "macos-latest",
                 "python-version": "3.11",
@@ -191,14 +196,13 @@ def choose(
                 # Unsharded, its 3 cores took over 3 hours for the whole
                 # suite: the nightly's 90-minute limit fits the fast tier.
                 "fast_only": True,
-                # The orbit modules' compiles on three workers exhausted the
-                # 7 GB runner (memory pressure 4, workers lost): outside the
-                # nightly they are skipped (they still run on every Linux
-                # job); the nightly runs them on two workers.
-                "workers": "2" if nightly else "3",
-                "skip_orbit": not nightly,
+                "shard": f"{k}/{MACOS_SHARDS}",
+                "workers": "2",
+                # Packed by the fast-tier timings: it runs no slow tests.
+                "full_durations": False,
             }
-        )
+            for k in range(1, MACOS_SHARDS + 1)
+        ]
         # Two shards each: unsharded, py3.13 and the floors outgrew the
         # 30-minute pull-request limit (tests.yml), which stays as the hang
         # detector.

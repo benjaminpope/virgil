@@ -119,6 +119,8 @@ jobs:
           restore-keys: |
             ${{ steps.key.outputs.prefix }}
             jax-${{ matrix.id }}-jax${{ steps.key.outputs.jax }}-
+            ${{ runner.os == 'macOS' && format('jax-macos-latest-py3.11-x640-jax{0}-', steps.key.outputs.jax) || '' }}
+            ${{ runner.os == 'macOS' && 'jax-macos-latest-py3.11-x640-shard' || '' }}
 
       # loadgroup keeps each xdist_group module on one worker. The JUnit
       # report carries the validates markers (tests/conftest.py) as evidence
@@ -147,6 +149,7 @@ jobs:
             .github/scripts/mem_sampler.sh &
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
+            export VIRGIL_TEST_TRACE=1  # tests/conftest.py: test-trace-<pid>.log
             sysctl -n hw.ncpu hw.memsize
             sh .github/scripts/mem_sampler_macos.sh > mem-macos.log 2>&1 &
           fi
@@ -157,9 +160,8 @@ jobs:
           # the job cap). The thread method dumps every thread's stack, which
           # names the hung test, and ends that worker.
           .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -rs --durations=30 \
-            --timeout-method=thread \
+            --timeout-method=thread --max-worker-restart 0 \
             --ignore=tests/lint \
-            ${{ matrix.skip_orbit && '--ignore=tests/test_orbit_cells.py --ignore=tests/test_orbit_jitter.py' || '' }} \
             ${{ (matrix.fast_only || !matrix.slow && !matrix.orbit_slow) && '-m "not slow"' || '' }} \
             ${{ matrix.skip_full_only && '-m "not full_only"' || '' }} \
             ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }} \
@@ -186,7 +188,7 @@ jobs:
       - name: upload macOS memory log
         if: always() && runner.os == 'macOS'
         uses: actions/upload-artifact@v4
-        with: {name: "mem-${{ matrix.id }}", path: "mem-macos.log\n*.ips", retention-days: 14, if-no-files-found: ignore}
+        with: {name: "mem-${{ matrix.id }}", path: "mem-macos.log\n*.ips\ntest-trace-*.log", retention-days: 14, if-no-files-found: ignore}
 
       # For the nightly report, the x64 evidence and scripts/update_test_durations.py.
       - name: upload JUnit report
@@ -195,7 +197,9 @@ jobs:
         with: {name: "junit-${{ matrix.id }}", path: junit-evidence.xml, retention-days: 14, if-no-files-found: ignore}
 
       - name: save JAX compilation cache
-        if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && steps.lookup.outputs.cache-hit != 'true'
+        # macOS saves only from a green scheduled or dispatched run: a crashed
+        # run's partial cache left every later macOS run cold.
+        if: always() && ((runner.os != 'macOS' && (github.event_name == 'push' || github.event_name == 'schedule')) || (runner.os == 'macOS' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && job.status == 'success')) && steps.lookup.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: {path: .jax-cache, key: "${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}"}
 
