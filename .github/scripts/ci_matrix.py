@@ -29,7 +29,7 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 |         |                              | last two fast tier, 2 shards each)      |
 | nightly | daily schedule               | full, all with slow tests except macOS  |
 |         |                              | (fast tier); py3.13 and the floors in 6 |
-|         |                              | shards each (28 jobs in all)            |
+|         |                              | shards each (30 jobs in all)            |
 
 The float64 gate jobs skip the dtype-independent test files, so they add
 about 0.57x the float32 suite, not 2x. The lock-upgrade PR tests the newest
