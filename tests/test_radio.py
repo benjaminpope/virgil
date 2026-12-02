@@ -997,9 +997,7 @@ def _captured_bytes(lowered):
     import re
 
     text = lowered.as_text()
-    inlined = sum(
-        len(m) // 2 for m in re.findall(r"dense<[^>]{200,}>", text)
-    )
+    inlined = sum(len(m) // 2 for m in re.findall(r"dense<[^>]{200,}>", text))
     size = {"i32": 4, "f32": 4, "i64": 8, "f64": 8, "complex<f32>": 8}
     size["complex<f64>"] = 16
     hoisted = 0
