@@ -205,9 +205,12 @@ def limit_significances(template, data, grid, limits, kind):
             target = jax.tree_util.tree_map(inject, data, dc, dn)
             extras = tuple(
                 jax.tree_util.tree_map(
-                    lambda x, y, z, f=(
-                        k / mu if isinstance(d, FluxSpectrum) else 1.0
-                    ): inject(x, y, z, f),
+                    lambda x,
+                    y,
+                    z,
+                    f=(k / mu if isinstance(d, FluxSpectrum) else 1.0): inject(
+                        x, y, z, f
+                    ),
                     d,
                     c,
                     n,

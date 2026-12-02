@@ -239,6 +239,8 @@ def _detection_statistics(
         coords,
         batch_size=batch_size,
     ).reshape(shape)
+    # A failed null evaluation carries no evidence and cannot be the best null.
+    loglike0 = np.where(np.isnan(loglike0), -np.inf, loglike0)
 
     profile, profile_flux = _constrained_profile(
         grid_flux, grid_loglike, opt_flux, opt_loglike, loglike0
@@ -246,7 +248,7 @@ def _detection_statistics(
     best = np.argmax(profile.reshape(-1))
     # Nested null: flux = 0 with the host coordinates free like the
     # alternative's, so its likelihood is the best over the grid's positions.
-    delta_chi2 = 2.0 * (profile.reshape(-1)[best] - np.nanmax(loglike0))
+    delta_chi2 = 2.0 * (profile.reshape(-1)[best] - np.max(loglike0))
     best_flux = profile_flux.reshape(-1)[best]
 
     # Grid-marginalized evidence ratio over the trapezoid-weighted prior;
@@ -256,15 +258,12 @@ def _detection_statistics(
         np.where(
             np.isnan(loglike_im),
             -np.inf,
-            loglike_im + _log_prior_weights(loglike_im.shape, loglike_im.dtype),
+            loglike_im
+            + _log_prior_weights(loglike_im.shape, loglike_im.dtype),
         )
     )
     log_null = jax.nn.logsumexp(
-        np.where(
-            np.isnan(loglike0),
-            -np.inf,
-            loglike0 + _log_prior_weights(loglike0.shape, loglike0.dtype),
-        )
+        loglike0 + _log_prior_weights(loglike0.shape, loglike0.dtype)
     )
     log_bayes_factor = log_alt - log_null
 

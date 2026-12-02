@@ -1196,9 +1196,7 @@ def test_detection_null_is_nested_over_host_axes():
     flux = onp.geomspace(1e-4, 0.1, 12)
     base = {"comp.dra": xy, "comp.ddec": xy, "comp.flux": flux}
     stats_ = {
-        name: detection_statistics(
-            truth, data, {**axes, **base}
-        )
+        name: detection_statistics(truth, data, {**axes, **base})
         for name, axes in {
             "up": {"star.diam": onp.array([2.0, 3.0])},
             "down": {"star.diam": onp.array([3.0, 2.0])},
@@ -1211,3 +1209,34 @@ def test_detection_null_is_nested_over_host_axes():
         )
     assert float(stats_["down"]["delta_chi2"]) < 25.0
     assert float(stats_["fixed"]["delta_chi2"]) < 25.0
+
+
+def test_detection_ignores_a_host_value_whose_null_fails():
+    """764#7 review: one failed host evaluation must not make the result NaN.
+
+    Oracle: the grid's failed host value (a NaN diameter) carries no
+    evidence, so the statistics equal those of the grid without it.
+    """
+    from virgil.models import UniformDisk
+
+    truth = System(star=UniformDisk(2.0), comp=PointSource(10.0, 10.0, 0.0))
+    data = nrm_oidata().with_model(truth, key=jax.random.PRNGKey(0))
+    xy = onp.linspace(-20, 20, 5)
+    base = {
+        "comp.dra": xy,
+        "comp.ddec": xy,
+        "comp.flux": onp.geomspace(1e-4, 0.1, 12),
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        good = detection_statistics(
+            truth, data, {"star.diam": onp.array([2.0, 3.0]), **base}
+        )
+        bad = detection_statistics(
+            truth, data, {"star.diam": onp.array([2.0, onp.nan, 3.0]), **base}
+        )
+    assert onp.isfinite(float(bad["delta_chi2"]))
+    assert onp.isfinite(float(bad["log_bayes_factor"]))
+    onp.testing.assert_allclose(
+        float(bad["delta_chi2"]), float(good["delta_chi2"]), rtol=1e-4
+    )
