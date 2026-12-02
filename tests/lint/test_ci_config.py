@@ -460,7 +460,9 @@ def test_comment_triggered_review_never_runs_on_fork_prs():
     assert "pulls/${PR}" in job[check:]
     step = job.index("      - name: review\n")
     assert check < step
-    assert "if: steps.head.outputs.same == 'true'" in job[step:].split("uses:")[0]
+    assert (
+        "if: steps.head.outputs.same == 'true'" in job[step:].split("uses:")[0]
+    )
 
 
 def test_test_budget_stays_active_when_shard_packing_changes():
