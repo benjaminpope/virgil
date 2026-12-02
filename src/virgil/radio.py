@@ -2180,6 +2180,9 @@ def fit_staged_nuisances(
     priors3 = {**image_priors, **nuis_priors}
     start3 = {**image, **s2.values}
     s3 = run(scene, priors3, start3, term3)
+    # the KKT gradients are normalized against the nominal calibration (g = 1),
+    # not Stage 2's minimised nuisances
+    nominal_start = {**image, **full.defaults()}
     finite = all(
         bool(onp.all(onp.isfinite(onp.asarray(v)))) for v in s3.values.values()
     )
@@ -2192,7 +2195,7 @@ def fit_staged_nuisances(
             (),
             regularizers,
             likelihoods=[term3],
-            start=start3,
+            start=nominal_start,
             weight=weight,
         )
         if finite

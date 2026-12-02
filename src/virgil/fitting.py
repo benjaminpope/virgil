@@ -2464,10 +2464,14 @@ def _box(problem, z, strict=True):
     raise ``TypeError``, as do angle vectors and error terms; a function model
     gets no image bounds, with a warning if a flat prior could hold pixels.
     With ``strict=False`` (``kkt_report``) a coordinate without a box is
-    unbounded instead, so the others keep theirs.
+    unbounded instead, so the others keep theirs. An unboxed problem (any
+    method but ``lbfgsb``) fits in unconstrained coordinates: no box at all.
     """
     import numpyro.distributions as dist
 
+    if not problem.boxed:
+        size = sum(onp.size(z[k]) for k in problem.coordinate_keys)
+        return onp.full(size, -onp.inf), onp.full(size, onp.inf)
     if problem.noise and strict:
         raise _NoBox("method='lbfgsb' does not fit error terms.")
     lower, upper = [], []

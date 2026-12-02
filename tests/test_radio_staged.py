@@ -90,8 +90,7 @@ def _run(data, nuisance=None, key="pixels", **kw):
         nuisance=nuisance
         or dict(offsets=False, sigmas=False, alpha=False, fit_flux=False),
         weight=1e-6,
-        max_steps=500,
-        **kw,
+        **{"max_steps": 500, **kw},
     )
 
 
@@ -124,7 +123,11 @@ def test_edge_flag_when_truth_is_outside_the_box():
 
 
 def test_stage_three_reports_kkt():
-    result = _run(_data([1.0, 1.05, 0.95]), ref_obs=0)
+    # sigma and steps chosen so the fit is near enough to stationary that
+    # kkt_rel, normalized by the nominal-calibration start (F29), is < 0.1
+    result = _run(
+        _data([1.0, 1.05, 0.95], sigma=0.3), ref_obs=0, max_steps=2000
+    )
     assert len(result.stages) == 3
     image = result.kkt["images"]["."]
     assert onp.isfinite(image["kkt_w"]) and image["kkt_w"] > 0
@@ -185,3 +188,73 @@ def test_nan_staged_fit_is_reported_as_failed(monkeypatch):
     result = _run(_data([1.0, 1.05, 0.95]), ref_obs=0)
     assert result.failed
     assert bool(onp.all(result.edge["cal.gain"]))
+
+
+def test_stage_three_kkt_is_normalized_against_the_nominal_calibration():
+    # F29: Stage 3's kkt_report took Stage 2's minimised nuisances as `start`,
+    # dividing the gain gradient by a post-optimisation gradient (grad_rel 1.10
+    # at a stationary joint solution). At the optimum it is ~7.6e-4 of the
+    # nominal (g = 1) gradient, so the certificate must read converged.
+    from virgil import CalibrationNuisance
+    from virgil.fitting import NUISANCE_TOL
+    from virgil.imaging import TSV
+
+    rng = onp.random.default_rng(121)
+    n, scale, npts = 6, 35.0, 180
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    shape = onp.exp(
+        -0.5 * (((xx - 0.3) ** 2 + (yy + 0.2) ** 2) * scale**2) / 45.0**2
+    )
+    shape = shape / shape.sum()
+    max_q = 0.3 / (2.0 * mas2rad * scale)
+    q = max_q * onp.sqrt(rng.uniform(0.04, 1.0, npts))
+    ang = rng.uniform(0.0, 2.0 * onp.pi, npts)
+    u, v = q * onp.cos(ang), q * onp.sin(ang)
+    obs = onp.repeat(onp.arange(3), 60)
+    weight = onp.repeat([300.0, 4000.0, 1200.0], 60)
+    nominal = ComplexVisData.from_arrays(
+        u, v, onp.ones(npts, complex), weight, onp.full(npts, 230e9), obs=obs
+    )
+    fixed = CalibrationNuisance(
+        nominal,
+        gains=False,
+        offsets=False,
+        alpha=False,
+        sigmas=False,
+        fit_flux=False,
+    )
+
+    def scene(values):
+        return LinearImage(
+            values["pixels"],
+            scale,
+            ft="dft",
+            parametrization="linear",
+            reference_flux=1.0,
+        )
+
+    vals = {"pixels": np.asarray(shape)}
+    model_vis = onp.asarray(nominal.model(scene(vals), vals, fixed))
+    vis = onp.array([1.18, 1.0, 0.84])[obs] * model_vis + (
+        rng.normal(size=npts) + 1j * rng.normal(size=npts)
+    ) / onp.sqrt(weight)
+    radio = ComplexVisData.from_arrays(
+        u, v, vis, weight, onp.full(npts, 230e9), obs=obs
+    )
+    staged = fit_staged_nuisances(
+        radio,
+        scene,
+        {"pixels": dist.Uniform(np.zeros((n, n)), np.full((n, n), 2.0))},
+        [TSV(50.0, beam_mas=scale)],
+        init={"pixels": np.full((n, n), 1.0 / n**2)},
+        nuisance=dict(
+            offsets=False, sigmas=False, alpha=False, fit_flux=False
+        ),
+        bounds={"gain": (0.7, 1.3)},
+        weight=50.0,
+        max_steps=1500,
+        gtol=8e-7,
+    )
+    rel = float(staged.kkt["nuisances"]["cal.gain"]["grad_rel"])
+    assert rel < NUISANCE_TOL, rel
+    assert staged.kkt["converged"] is True
