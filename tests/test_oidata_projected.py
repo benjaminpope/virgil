@@ -33,3 +33,24 @@ def test_projected_data_build_when_finite():
 def test_projected_data_must_be_finite_with_positive_errors(vis, d_vis):
     with pytest.raises(ValueError, match="already projected"):
         OIData(_record(vis, d_vis))
+
+
+def test_select_observables_alone_works_on_projected_data():
+    """The ImagingPipeline combine stage selects V² and closure phases apart."""
+    vis = onp.linspace(0.5, 0.9, 5)
+    data = OIData(_record(vis, onp.full(5, 0.01)))
+    kept = data.select(observables="vis")
+    onp.testing.assert_array_equal(onp.asarray(kept.vis), onp.asarray(data.vis))
+    assert onp.size(kept.phi) == 0
+    # A wavelength window would split projected samples: still refused.
+    with pytest.raises(ValueError, match="Only unprojected"):
+        data.select(1e-6, 3e-6, observables="vis")
+
+
+def test_select_observables_alone_works_on_ami_lattice_data():
+    from virgil.coverage import ami_grid_record
+
+    data = OIData(ami_grid_record(pitch_m=1.0))
+    assert data.uv_grid is not None
+    kept = data.select(observables="vis")
+    onp.testing.assert_array_equal(onp.asarray(kept.vis), onp.asarray(data.vis))

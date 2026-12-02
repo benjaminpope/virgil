@@ -622,8 +622,9 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         Returns
         -------
         OIData
-            The samples in range (closure triangles are kept whole). Not available
-            for projected (kernel, DISCO) observables.
+            The samples in range (closure triangles are kept whole). Windows are
+            not available for projected (kernel, DISCO) observables; selecting
+            ``observables`` alone is.
 
         Examples
         --------
@@ -636,6 +637,12 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             raise ValueError(
                 "Give ranges, or wavel_min and wavel_max, not both."
             )
+        windowless = (
+            ranges is None
+            and wavel_min is None
+            and wavel_max is None
+            and not exclude
+        )
         if ranges is None:
             lo = -onp.inf if wavel_min is None else float(wavel_min)
             hi = onp.inf if wavel_max is None else float(wavel_max)
@@ -652,6 +659,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         data = self
         if observables is not None:
             data = data._keep_observables(observables)
+            if windowless:  # nothing to split: projected data pass through
+                return data
         wavel = onp.broadcast_to(onp.asarray(data.wavel), onp.shape(data.u))
         keep = inside(wavel)
         if not keep.any():
