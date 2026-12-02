@@ -14,6 +14,7 @@ dependency (``pip install "virgil-astro[orbits]"``).
 
 import functools
 import math
+import operator
 import warnings
 
 import jax
@@ -37,6 +38,7 @@ from ._deprecate import external_stacklevel
 
 __all__ = [
     "AxialVonMises",
+    "GaiaEpochAstrometry",
     "KeplerOrbit",
     "PositionData",
     "RVData",
@@ -51,6 +53,8 @@ __all__ = [
     "starting_orbits",
     "total_mass",
 ]
+
+__provisional__ = ("GaiaEpochAstrometry",)
 
 
 def _jaxoplanet():
@@ -1320,6 +1324,321 @@ class RVData(zdx.Base):
         else:
             marginalize_offsets = None
         return _Term(self, params, jitter, marginalize_offsets)
+
+
+class GaiaEpochAstrometry(zdx.Base):
+    """Gaia along-scan epoch astrometry of a binary's photocentre.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+
+    Each measurement is the photocentre's position projected on the scan
+    direction: the barycentre's linear motion and parallax, plus the
+    relative orbit scaled by ``-phot_scale``. Read a Gaia
+    ``epoch_astrometry`` VOTable with
+    [`from_votable`][virgil.orbits.GaiaEpochAstrometry.from_votable].
+
+    Parameters
+    ----------
+    mjd : array-like
+        Barycentric times (MJD).
+    cp, d_cp : array-like
+        Along-scan centroid positions and their errors (mas).
+    scan_angle : array-like
+        Position angle of the scan direction, North through East (deg).
+    plxf : array-like
+        Along-scan parallax factors.
+    t_ref : float, optional
+        Reference time (MJD, static float64) of the barycentre's position
+        and proper motion; by default the first epoch.
+    ra_ref, dec_ref : float, optional
+        Tangent point of the sky plane (deg). Metadata only: the model does
+        not use it.
+
+    Raises
+    ------
+    ValueError
+        If ``mjd`` is empty, ``cp``, ``scan_angle`` or ``plxf`` does not
+        have its shape, or ``d_cp`` is not positive and finite.
+    """
+
+    dt: jax.Array
+    cp: jax.Array
+    d_cp: jax.Array
+    scan_angle: jax.Array
+    plxf: jax.Array
+    t_ref: float = eqx.field(static=True)
+    ra_ref: float | None = eqx.field(static=True)
+    dec_ref: float | None = eqx.field(static=True)
+
+    def __init__(
+        self,
+        mjd,
+        cp,
+        d_cp,
+        scan_angle,
+        plxf,
+        t_ref=None,
+        ra_ref=None,
+        dec_ref=None,
+    ):
+        mjd = onp.atleast_1d(onp.asarray(mjd, dtype=onp.float64))
+        if mjd.size == 0:
+            raise ValueError("no measurements: mjd is empty.")
+        cp, scan_angle, plxf = (
+            onp.atleast_1d(onp.asarray(x, dtype=float))
+            for x in (cp, scan_angle, plxf)
+        )
+        d_cp = onp.broadcast_to(onp.asarray(d_cp, dtype=float), mjd.shape)
+        for name, x in (
+            ("cp", cp),
+            ("scan_angle", scan_angle),
+            ("plxf", plxf),
+        ):
+            if x.shape != mjd.shape:
+                raise ValueError(
+                    f"{name} has shape {x.shape} but there are {mjd.size} "
+                    "epochs."
+                )
+        if not onp.all(onp.isfinite(d_cp) & (d_cp > 0)):
+            raise ValueError("d_cp must be positive and finite.")
+        self.t_ref = float(mjd.min() if t_ref is None else t_ref)
+        self.dt = np.asarray(mjd - self.t_ref)
+        self.cp, self.d_cp, self.scan_angle, self.plxf = (
+            np.asarray(x) for x in (cp, d_cp, scan_angle, plxf)
+        )
+        # Plain floats: equinox treats numpy scalars in static fields as
+        # arrays.
+        self.ra_ref = None if ra_ref is None else float(ra_ref)
+        self.dec_ref = None if dec_ref is None else float(dec_ref)
+
+    def model(self, orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx):
+        """Predicted along-scan centroid positions (mas).
+
+        Parameters
+        ----------
+        orbit : KeplerOrbit
+            The relative orbit (secondary about primary).
+        phot_scale : float
+            ``f - β``, with ``f`` the secondary's mass fraction and ``β`` its
+            G-band flux fraction, ``flux / (1 + flux)`` for a companion/primary
+            ratio ``flux``: the photocentre moves as ``-phot_scale`` times the
+            relative position.
+        ra0, dec0 : float
+            Offset of the barycentre from the tangent point at ``t_ref``
+            (mas, East and North; ``ra0`` is ``ΔRA cos δ``).
+        pm_ra, pm_dec : float
+            Proper motion (mas/yr; ``pm_ra`` includes ``cos δ``).
+        plx : float
+            Parallax (mas).
+        """
+        tau = self.dt / 365.25  # Julian years, the proper motion's unit
+        psi = np.deg2rad(self.scan_angle)
+        dra, ddec, _ = orbit._relative(self.dt + (self.t_ref - orbit.t_ref))
+        ra = ra0 + pm_ra * tau - phot_scale * dra
+        dec = dec0 + pm_dec * tau - phot_scale * ddec
+        return ra * np.sin(psi) + dec * np.cos(psi) + plx * self.plxf
+
+    def errors(self, jitter=0.0):
+        """Effective errors ``sqrt(d_cp² + jitter²)`` (mas)."""
+        return np.sqrt(self.d_cp**2 + jitter**2)
+
+    def whitened_residuals(
+        self, orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx, jitter=0.0
+    ):
+        """``(cp - model) / sqrt(d_cp² + jitter²)`` for every measurement."""
+        model = self.model(orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx)
+        return (self.cp - model) / self.errors(jitter)
+
+    def loglike(
+        self, orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx, jitter=0.0
+    ):
+        """Gaussian log-likelihood of the along-scan centroid positions.
+
+        ``jitter`` (mas) adds an extra scatter in quadrature to every error;
+        the normalization then depends on it.
+        """
+        resid = self.whitened_residuals(
+            orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx, jitter
+        )
+        return (
+            -0.5 * resid @ resid
+            - np.sum(np.log(self.errors(jitter)))
+            - resid.size / 2 * np.log(2 * np.pi)
+        )
+
+    def term(self, params, jitter=None):
+        """A likelihood term for [`fit`][virgil.fitting.fit]'s ``likelihoods``.
+
+        Parameters
+        ----------
+        params : callable
+            Maps the fitted values to ``(orbit, phot_scale, ra0, dec0, pm_ra,
+            pm_dec, plx)``.
+        jitter : str, optional
+            Path of a fitted value holding a jitter ``s`` (mas), which
+            inflates the errors to ``sqrt(d_cp² + s²)``. The term then
+            reports ``log_norm``, so ``fit`` defaults to L-BFGS. Give it a
+            positive prior, by default ``dist.LogUniform(lo, hi)``.
+        """
+        return _Term(self, params, jitter, None)
+
+    @classmethod
+    def from_votable(
+        cls, file, source_id=None, merge_transits=False, drop_agis_flagged=True
+    ):
+        """Read a Gaia ``epoch_astrometry`` VOTable.
+
+        The Sky Mapper CCD (not astrometric) is dropped, as is every CCD with
+        a masked time, barycentric correction, centroid, error, scan angle or
+        parallax factor. Times are made barycentric by adding each transit's
+        correction to all its CCDs. ``t_ref`` is the release's reference epoch
+        (J2017.5 TCB for DR4) and ``(ra_ref, dec_ref)`` the file's tangent
+        point.
+
+        Parameters
+        ----------
+        file : str or os.PathLike
+            The VOTable.
+        source_id : int, optional
+            The source to read; needed if the file holds several.
+        merge_transits : bool, optional
+            Replace the CCDs of each transit by their inverse-variance
+            weighted mean (time, centroid, scan angle and parallax factor),
+            with error ``1 / sqrt(Σ 1 / d_cp²)``. A ``jitter`` then acts per
+            transit.
+        drop_agis_flagged : bool, optional
+            Drop the CCDs Gaia's astrometric solution (AGIS) did not use.
+
+        Returns
+        -------
+        GaiaEpochAstrometry
+
+        Raises
+        ------
+        ValueError
+            If the release is unknown, the source is missing or ambiguous, no
+            measurement is left, or the tangent point varies.
+        TypeError
+            If ``source_id`` is not an integer.
+        NotImplementedError
+            For Gaia DR5.
+
+        Warns
+        -----
+        UserWarning
+            If a kept transit is flagged ``multipeak`` or ``blended``.
+        """
+        # Lazy: keeps astropy.io.votable out of ``import virgil``.
+        from astropy.io.votable import parse
+
+        votable = parse(file).get_first_table()
+        release = [p.value for p in votable.params if p.name == "release"]
+        if not release:
+            raise ValueError(f"no Gaia data release found in {file}.")
+        if "DR4" in release[0]:
+            t_ref = 57936.375  # J2017.5 (TCB), the DR4 reference epoch
+        elif "DR5" in release[0]:
+            raise NotImplementedError(f"{release[0]} is not supported yet.")
+        else:
+            raise ValueError(f"no reference epoch known for {release[0]}.")
+        table = votable.to_table()
+        nsources = len(onp.unique(table["source_id"]))
+        if nsources == 0:
+            raise ValueError(f"{file} contains no sources.")
+        if source_id is None and nsources > 1:
+            raise ValueError(
+                f"{file} contains {nsources} sources: pass source_id."
+            )
+        if source_id is not None:
+            # An exact int: as a float, a ~4e18 Gaia ID matches neighbours.
+            table = table[table["source_id"] == operator.index(source_id)]
+            if len(table) == 0:
+                raise ValueError(f"{file} has no source_id {source_id}.")
+        for name in ("ra0", "dec0"):
+            if not onp.all(table[name] == table[name][0]):
+                raise ValueError(f"inconsistent tangent point {name}.")
+
+        # Per-CCD columns hold one array per transit (SM, AF1-9): stack them
+        # into masked (n_transit, n_ccd) arrays without the SM column, and
+        # broadcast per-transit scalars to that shape, keeping their masks.
+        def per_ccd(name):
+            ccds = onp.ma.vstack([onp.ma.asarray(x) for x in table[name]])
+            return ccds[:, 1:]
+
+        cp = per_ccd("centroid_pos_al")
+        shape = cp.shape
+
+        def per_transit(name):
+            x = onp.ma.asarray(table[name])
+            data = onp.broadcast_to(onp.ma.getdata(x)[:, None], shape)
+            mask = onp.broadcast_to(onp.ma.getmaskarray(x)[:, None], shape)
+            return onp.ma.array(data, mask=mask)
+
+        # Times are ns since JD 2455197.5 (TCB at Gaia); the per-transit
+        # barycentric correction (ns) applies to every CCD of the transit.
+        t_ns = per_ccd("obs_time_tcb") + per_transit("obs_time_bary_corr")
+        arrays = [
+            t_ns / 86400e9 + 55197.0,
+            cp,
+            per_ccd("centroid_pos_error_al"),
+            per_ccd("scan_pos_angle"),
+            per_transit("parallax_factor_al"),
+        ]
+        valid = ~onp.any([onp.ma.getmaskarray(x) for x in arrays], axis=0)
+        if drop_agis_flagged:
+            used = onp.ma.filled(per_ccd("used_by_agis_al"), False)
+            valid &= used.astype(bool)
+        if not valid.any():
+            raise ValueError(f"no valid along-scan measurements in {file}.")
+        # Kept, not dropped: whether to trust these is a per-target decision.
+        for flag in ("multipeak", "blended"):
+            flagged = onp.ma.filled(per_transit(flag), False).astype(bool)
+            if flagged[valid].any():
+                warnings.warn(
+                    f"some kept transits in {file} are {flag}.",
+                    UserWarning,
+                    stacklevel=external_stacklevel(),
+                )
+        t, cp, d_cp, scan_angle, plxf = [
+            onp.ma.getdata(x)[valid] for x in arrays
+        ]
+
+        if merge_transits:
+            # Times and angles take the centroids' weights, so the (locally
+            # linear) model at the merged values is the mean of the CCD models.
+            # Angles are averaged as wrapped offsets from each transit's first
+            # CCD, so a transit straddling ±180 deg does not average to 0.
+            transit_id = onp.ma.getdata(per_transit("transit_id"))[valid]
+            _, first, inv = onp.unique(
+                transit_id, return_index=True, return_inverse=True
+            )
+            w = 1.0 / d_cp**2
+            wsum = onp.bincount(inv, weights=w)
+
+            def wmean(x):
+                return onp.bincount(inv, weights=w * x) / wsum
+
+            def wrap(angle):
+                return (angle + 180.0) % 360.0 - 180.0
+
+            psi_first = scan_angle[first]
+            scan_angle = wrap(
+                psi_first + wmean(wrap(scan_angle - psi_first[inv]))
+            )
+            t, cp, plxf = (wmean(x) for x in (t, cp, plxf))
+            d_cp = 1.0 / onp.sqrt(wsum)
+
+        return cls(
+            t,
+            cp,
+            d_cp,
+            scan_angle,
+            plxf,
+            t_ref=t_ref,
+            ra_ref=table["ra0"][0],
+            dec_ref=table["dec0"][0],
+        )
 
 
 class _Term(eqx.Module):

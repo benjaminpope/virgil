@@ -21,6 +21,7 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Pinwheel spiral, crescent and blur ([`virgil.models`](api/models/classes/composition.md)) | `ArchimedeanSpiral`, `Crescent`, `Blurred` |
 | Linear pixel images ([`virgil.models`](api/models/classes/image.md)) | `LinearImage` |
 | Polar fields ([`virgil.fields`](api/fields.md)) | `MultipoleField`, `multipole_field_priors` |
+| Gaia epoch astrometry ([`virgil.orbits`](api/orbits.md)) | `GaiaEpochAstrometry` |
 | Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid` |
 | Tempered SMC | the module [`virgil.smc`](api/smc.md) (`tempered_smc`, `bridge_smc`, `SMCResult`) |
 | Variational inference | the module [`virgil.svi`](api/svi.md) (`variational`, `VariationalResult`) |
