@@ -262,3 +262,57 @@ def test_finite_jittered_starts_are_the_seeded_draws_of_each_chain(
     )
     eps = onp.random.default_rng(SETTINGS["seed"]).standard_normal((3, 1))
     assert onp.allclose(seen["x"], [0.0, 0.6 * eps[1, 0], 0.6 * eps[2, 0]])
+
+
+def test_a_budget_gone_during_start_up_gives_a_flagged_token_run(monkeypatch):
+    """The deadline passes after the band is entered: the start-up fallback
+    runs disarmed and reports ``budget_exhausted``, instead of failing again."""
+    import types
+
+    import virgil.aliases as aliases
+
+    ticks = []
+
+    class Clock:  # 0 for the entry checks, then past the deadline (5.0)
+        @staticmethod
+        def monotonic():
+            ticks.append(0)
+            return 0.0 if len(ticks) < 3 else 10.0
+
+    monkeypatch.setattr("time.monotonic", Clock.monotonic)
+    monkeypatch.setattr("virgil.pipeline._common.time", Clock)
+    x0 = onp.zeros(6)
+    problem = types.SimpleNamespace(
+        hessian=lambda x: -onp.eye(6),
+        surfaces=None,
+        data=None,
+        cfg=None,
+        dof=None,
+        log_broad=None,
+    )
+    bounds = types.SimpleNamespace(
+        lower=-onp.ones(6) * 9, upper=onp.ones(6) * 9
+    )
+    monkeypatch.setattr(
+        aliases, "_band_target", lambda *a: (problem, bounds, x0, None)
+    )
+    monkeypatch.setattr(
+        aliases, "_loglike", lambda s, x, *a: -0.5 * np.sum(x**2)
+    )
+    monkeypatch.setattr(aliases, "_physical", lambda flat: {"a": flat[:, 0]})
+    monkeypatch.setattr(
+        orbit_module, "_laplace_mass", lambda *a: (None, None, "clipped")
+    )
+    monkeypatch.setattr(
+        orbit_module,
+        "_band_summary",
+        lambda *a: {"r_hat_max": 1.0, "ess_bulk_min": 1e9},
+    )
+    monkeypatch.setattr(orbit_module, "_optimum_gap", lambda *a: 0.0)
+    p = types.SimpleNamespace(
+        settings={**SETTINGS, "posterior_max_tree_depth": 4}
+    )
+    _, _, summary = orbit_module._sample_band(p, None, [], 1, deadline=5.0)
+    assert summary["sampler"]["budget_exhausted"] is True
+    assert summary["sampler"]["token_run"] is True
+    assert summary["converged"] is False
