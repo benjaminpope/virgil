@@ -970,3 +970,53 @@ def test_classic_maxent_skips_a_non_finite_sweep_point(
         assert weights.min() < weight < weights.max()
     else:
         assert weight == pytest.approx(expected, rel=1e-6)
+
+
+def test_angle_vector_prior_enters_the_evidence_as_a_density_on_the_angle():
+    # 764#3: log_evidence crashed on an AngleVector prior. A uniform angle has
+    # density 1/360 per degree and no curvature, so it must equal Uniform(0, 360).
+    import numpyro.distributions as dist
+
+    from virgil.angles import AngleVector
+    from virgil.models import EllipticalGaussian
+
+    def scene(latent, pa=40.0):
+        return System(
+            star=PointSource(),
+            env=Image(GaussianField(latent, 1.0, 2.0), H, flux=0.4),
+            blob=EllipticalGaussian(3.0, ratio=0.5, pa=pa, flux=0.3),
+        )
+
+    truth = scene(onp.zeros((1, 2)) + 0.5)
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(1))
+    model = scene(onp.zeros((1, 2)))
+    result = FitResult(model, {"blob.pa": np.asarray(40.0)}, {})
+    base = image_priors(model)
+    angle = log_evidence(
+        result, data, priors={**base, "blob.pa": AngleVector()}
+    )
+    flat = log_evidence(
+        result, data, priors={**base, "blob.pa": dist.Uniform(0.0, 360.0)}
+    )
+    assert onp.isfinite(angle)
+    onp.testing.assert_allclose(angle, flat, rtol=0, atol=1e-8)
+
+
+@pytest.mark.parametrize("axial", [False, True])
+def test_angle_log_prob_is_a_normalized_von_mises_density_per_degree(axial):
+    from scipy.stats import vonmises
+
+    from virgil.angles import AngleVector
+
+    mean, kappa = 70.0, 3.0
+    prior = AngleVector(mean, kappa, axial=axial)
+    grid = onp.linspace(0.0, 360.0, 3601)[:-1]
+    with jax.enable_x64(True):
+        got = onp.asarray(prior.angle_log_prob(grid))
+    k = 2.0 if axial else 1.0
+    # von Mises of k*(theta - mean) (rad), density per degree of theta
+    want = vonmises.logpdf(onp.deg2rad(k * (grid - mean)), kappa) + onp.log(
+        onp.pi / 180.0
+    )
+    onp.testing.assert_allclose(got, want, atol=1e-6)
+    onp.testing.assert_allclose(onp.sum(onp.exp(got)) * 0.1, 1.0, atol=1e-6)

@@ -5259,7 +5259,10 @@ class MultipoleDisk(Component):
         return flux * light
 
     def model(self, u, v, wavel):
-        uu, vv = u / wavel, v / wavel
+        # Concrete u, v, wavel stay concrete under jit, so the cache choice in
+        # ``_centred_cvis`` is made at trace time rather than by ``lax.cond``.
+        with jax.ensure_compile_time_eval():
+            uu, vv = u / wavel, v / wavel
         return self._centred_cvis(uu, vv, wavel) * offset_phase(
             uu, vv, self.dra, self.ddec
         )

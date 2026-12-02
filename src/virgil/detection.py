@@ -29,6 +29,7 @@ from ._deprecate import old_order
 from ._grid import (
     batch_size_or_default,
     coordinate_points,
+    map_points,
     ordered_values,
     resolve_grid_keys,
     warn_unconverged,
@@ -227,22 +228,44 @@ def _detection_statistics(
         grid_loglike,
     )
     coords, shape = coordinate_points(grid, coord_keys)
-    null_values = ordered_values(0.0, coords[0], params, coord_keys, flux_key)
-    loglike0 = loglike(null_values, params, model, data)
+    # The null at each position, with that position's host coordinates.
+    loglike0 = map_points(
+        lambda c: loglike(
+            ordered_values(0.0, c, params, coord_keys, flux_key),
+            params,
+            model,
+            data,
+        ),
+        coords,
+        batch_size=batch_size,
+    ).reshape(shape)
+    # A failed null evaluation carries no evidence and cannot be the best null.
+    loglike0 = np.where(np.isnan(loglike0), -np.inf, loglike0)
 
     profile, profile_flux = _constrained_profile(
         grid_flux, grid_loglike, opt_flux, opt_loglike, loglike0
     )
     best = np.argmax(profile.reshape(-1))
-    delta_chi2 = 2.0 * (profile.reshape(-1)[best] - loglike0)
+    # Nested null: flux = 0 with the host coordinates free like the
+    # alternative's, so its likelihood is the best over the grid's positions.
+    delta_chi2 = 2.0 * (profile.reshape(-1)[best] - np.max(loglike0))
     best_flux = profile_flux.reshape(-1)[best]
 
-    # Grid-marginalized evidence ratio over the trapezoid-weighted prior.
-    # A grid point whose evaluation failed (NaN) carries no evidence.
-    log_ratio = np.where(np.isnan(loglike_im), -np.inf, loglike_im - loglike0)
-    log_bayes_factor = jax.nn.logsumexp(
-        log_ratio + _log_prior_weights(loglike_im.shape, log_ratio.dtype)
+    # Grid-marginalized evidence ratio over the trapezoid-weighted prior;
+    # the null is marginalized over the same coordinate weights. A grid
+    # point whose evaluation failed (NaN) carries no evidence.
+    log_alt = jax.nn.logsumexp(
+        np.where(
+            np.isnan(loglike_im),
+            -np.inf,
+            loglike_im
+            + _log_prior_weights(loglike_im.shape, loglike_im.dtype),
+        )
     )
+    log_null = jax.nn.logsumexp(
+        loglike0 + _log_prior_weights(loglike0.shape, loglike0.dtype)
+    )
+    log_bayes_factor = log_alt - log_null
 
     if uncertainty:
         sigma = _laplace_flux_uncertainty_grid(

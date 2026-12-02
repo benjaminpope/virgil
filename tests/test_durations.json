@@ -104,6 +104,7 @@
  "tests/test_pipeline_disk.py": 647.3,
  "tests/test_pipeline_image.py": 130.8,
  "tests/test_pipeline_io.py": 13.2,
+ "tests/test_pipeline_labels.py": 1.0,
  "tests/test_pipeline_orbit.py": 24.8,
  "tests/test_pipeline_orbit_cases.py": 174.7,
  "tests/test_pipeline_orbit_gap.py": 0,

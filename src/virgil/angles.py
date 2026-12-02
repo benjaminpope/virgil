@@ -163,6 +163,29 @@ class AngleVector(dist.Distribution):
         chord2 = np.sum((unit - mean) ** 2, axis=-1)
         return log_p - 0.5 * kappa * chord2 - np.log(i0e(kappa))
 
+    def angle_log_prob(self, degrees):
+        """Log density of the prior on the angle itself, per degree.
+
+        Uniform on [0°, 360°), or von Mises (of 2θ when ``axial``); the ring
+        radius is marginalized out. Differentiable in ``degrees``.
+        """
+        theta = np.deg2rad(
+            np.asarray(degrees, dtype=np.result_type(degrees, float))
+        )
+        per_deg = -np.log(180.0 / np.pi)
+        if self.uniform:
+            return per_deg - np.log(2.0 * np.pi) + 0.0 * theta
+        k = 2.0 if self.axial else 1.0
+        kappa = np.asarray(self.kappa, theta.dtype)
+        mean = np.deg2rad(np.asarray(self.mean_deg, theta.dtype))
+        # log (2π I0(κ)) = log 2π + log i0e(κ) + κ
+        log_vm = (
+            kappa * (np.cos(k * (theta - mean)) - 1.0)
+            - np.log(2.0 * np.pi)
+            - np.log(i0e(kappa))
+        )
+        return per_deg + log_vm
+
     def _sample_radius(
         self, key, shape
     ):  # deliberate: 32-line sampler with nested loop fns; inlined it would bury sample

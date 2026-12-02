@@ -335,17 +335,26 @@ def _null_flux_data(unit, mu):
 
 
 @pytest.mark.parametrize("mu", [ADU, ADU / 2, 2 * ADU, ADU / 3])
-def test_oiflux_injection_limit_ignores_the_stated_scale_prior(mu):
+def test_oiflux_injection_limit_is_invariant_to_the_data_units(mu):
     """Audit finding 724#12.3b: injected at the data's grey scale, not at mu.
 
     `FluxSpectrum.predict` returns ``mu t``, so adding its change of ``t`` at
     ``mu`` scaled the injection by ``mu / k`` (limits ~3x too loose at
-    ``mu = k / 3``, clipped to the search bound below). The limit must not
-    depend on the stated prior mean, nor on the data's units.
+    ``mu = k / 3``). The stated prior now counts (782#1: both models are
+    scored under it), so the limit may move with ``mu/k`` at the per cent
+    level; the exact invariant is the data's units: the same data and prior
+    in ADU and in unit scale give the same limit.
     """
-    reference = _flux_limit(_null_flux_data(1.0, 1.0))
-    assert _flux_limit(_null_flux_data(ADU, mu)) == pytest.approx(
-        reference, rel=1e-3
+    limit = _flux_limit(_null_flux_data(ADU, mu))
+    assert limit == pytest.approx(
+        _flux_limit(_null_flux_data(1.0, mu / ADU)), rel=1e-3
+    )
+    # Guard 724#12.3b: injecting at mu instead of k moves the limit by about
+    # 200% (mu/k ~ 3x at mu = k/3). Measured shifts from the prior alone, at
+    # mu = k/2 and k/3: x64 2.6% and 8.3%; float32 0.4% and 1.9%. 15% holds
+    # both and rejects the bug.
+    assert limit == pytest.approx(
+        _flux_limit(_null_flux_data(ADU, ADU)), rel=0.15
     )
 
 

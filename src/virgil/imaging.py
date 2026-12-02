@@ -55,6 +55,7 @@ from ._utils import FWHM_PER_SIGMA, _reference, mas2rad
 from ._deprecate import external_stacklevel, keyword_only, renamed
 from ._precision import cast_tree, run_in
 from ._flat import _flat_coordinate
+from .angles import is_angle_vector
 from .fitting import FitResult, fit
 from .spectra import flux_at
 from .likelihood import _whitened_errors_and_log_norm, whitened_residuals
@@ -2685,6 +2686,13 @@ def _evidence_latents(model, path, caller):
     return tuple(latents)
 
 
+def _log_prior(prior, value):
+    """Log density of ``prior`` at a fitted value; an angle vector's is on the angle."""
+    if is_angle_vector(prior):
+        return prior.angle_log_prob(value)
+    return prior.log_prob(value)
+
+
 def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
     """Laplace-approximated log evidence of a Gaussian-process fit.
 
@@ -2768,7 +2776,7 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
                 continue
 
             def neg_log_prior(v, p=p, shape=x.shape):
-                return -np.sum(priors[p].log_prob(v.reshape(shape)))
+                return -np.sum(_log_prior(priors[p], v.reshape(shape)))
 
             blocks.append(onp.asarray(jax.hessian(neg_log_prior)(x.ravel())))
     precision = scipy.linalg.block_diag(*blocks)
@@ -2782,7 +2790,7 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
         log_prior = sum(
             float(
                 np.sum(
-                    priors[p].log_prob(np.asarray(model.get(p), np.float64))
+                    _log_prior(priors[p], np.asarray(model.get(p), np.float64))
                 )
             )
             for p in extra_paths
