@@ -119,6 +119,8 @@ jobs:
           restore-keys: |
             ${{ steps.key.outputs.prefix }}
             jax-${{ matrix.id }}-jax${{ steps.key.outputs.jax }}-
+            ${{ runner.os == 'macOS' && format('jax-macos-latest-py3.11-x640-jax{0}-', steps.key.outputs.jax) || '' }}
+            ${{ runner.os == 'macOS' && 'jax-macos-latest-py3.11-x640-shard' || '' }}
 
       # loadgroup keeps each xdist_group module on one worker. The JUnit
       # report carries the validates markers (tests/conftest.py) as evidence
@@ -147,17 +149,24 @@ jobs:
             .github/scripts/mem_sampler.sh &
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
+            export VIRGIL_TEST_TRACE=1  # tests/conftest.py: test-trace-<pid>.log
             sysctl -n hw.ncpu hw.memsize
             sh .github/scripts/mem_sampler_macos.sh > mem-macos.log 2>&1 &
           fi
+          # py3.11 (newest JAX 0.10.2): jaxlib 0.10.x deadlocks in the LAPACK
+          # FFI thread pool (ParallelBatchMap), hanging a test until the 300 s
+          # timeout; one pool thread avoids it (0 of 5 hangs against 4 of 5).
+          # Issue #786. Remove when py3.11 is dropped or jaxlib fixes it.
+          # Set here, not in env: an empty PJRT_NPROC is not unset.
+          if [ "${{ matrix.python-version }}" = "3.11" ]; then export PJRT_NPROC=1; fi
           echo "per-test budget: ${VIRGIL_TEST_BUDGET:-off} s"
           # --timeout-method=thread: the 300 s per-test timeout (pyproject.toml,
           # unchanged) cannot interrupt a test stuck in native code with the
           # default signal method (the macOS job sat 35 minutes at 99% until
           # the job cap). The thread method dumps every thread's stack, which
           # names the hung test, and ends that worker.
-          .venv/bin/python -m pytest -n ${{ matrix.lowest && '2' || 'auto' }} --dist loadgroup -rs --durations=30 \
-            --timeout-method=thread \
+          .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -rs --durations=30 \
+            --timeout-method=thread --max-worker-restart 0 \
             --ignore=tests/lint \
             ${{ (matrix.fast_only || !matrix.slow && !matrix.orbit_slow) && '-m "not slow"' || '' }} \
             ${{ matrix.skip_full_only && '-m "not full_only"' || '' }} \
@@ -185,7 +194,7 @@ jobs:
       - name: upload macOS memory log
         if: always() && runner.os == 'macOS'
         uses: actions/upload-artifact@v4
-        with: {name: "mem-${{ matrix.id }}", path: "mem-macos.log\n*.ips", retention-days: 14, if-no-files-found: ignore}
+        with: {name: "mem-${{ matrix.id }}", path: "mem-macos.log\n*.ips\ntest-trace-*.log\ntest-hang-*.log\nnative-watch.log\nsample-*.txt\nps-*.txt", retention-days: 14, if-no-files-found: ignore}
 
       # For the nightly report, the x64 evidence and scripts/update_test_durations.py.
       - name: upload JUnit report
@@ -194,7 +203,9 @@ jobs:
         with: {name: "junit-${{ matrix.id }}", path: junit-evidence.xml, retention-days: 14, if-no-files-found: ignore}
 
       - name: save JAX compilation cache
-        if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && steps.lookup.outputs.cache-hit != 'true'
+        # macOS saves only from a green scheduled or dispatched run: a crashed
+        # run's partial cache left every later macOS run cold.
+        if: always() && ((runner.os != 'macOS' && (github.event_name == 'push' || github.event_name == 'schedule')) || (runner.os == 'macOS' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && job.status == 'success')) && steps.lookup.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: {path: .jax-cache, key: "${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}"}
 
@@ -255,7 +266,8 @@ jobs:
 
   # A red push to main opens (or adds to) one issue labelled `red-main`
   # naming the failing tests; the next green push closes it. A failure in
-  # any job counts; a cancelled run (a newer push) reports nothing.
+  # any job counts, a timed-out (cancelled) shard included; a cancelled run
+  # (a newer push) skips this job by its `if`, so reports nothing.
   main-report:
     name: report the main run
     needs: [matrix, build, package, x64-evidence]
@@ -272,7 +284,7 @@ jobs:
           REPORT: main
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ contains(needs.*.result, 'failure') && 'failure' || needs.build.result == 'success' && needs.package.result == 'success' && 'success' || 'skipped' }}
+          RESULT: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failure' || needs.build.result == 'success' && needs.package.result == 'success' && 'success' || 'skipped' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ "$RESULT" = skipped ]; then echo "nothing to report"; exit 0; fi
