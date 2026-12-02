@@ -957,3 +957,25 @@ def test_scaled_penalty_uses_observable_offsets_only_on_three_telescopes():
             model_loglike(model, unscaled)
         )
         assert diff == pytest.approx(want, abs=1e-10)
+
+
+@pytest.mark.validates(
+    "virgil.gains.ClosureOffsets", roots=["mathematics"], kind="check"
+)
+@pytest.mark.parametrize("n_tel", [4, 5])
+def test_triangle_offsets_sigma_off_closed_form(n_tel):
+    """With equal errors, a unit offset on every triangle of one frame has an
+    observable part of rank(T)/n_triangle per triangle: the mean over triangles
+    of σ_off² is τ² · rank(T) / n_triangle = τ² (n-1)(n-2)/2 / C(n,3)
+    = τ² · 3 / n, i.e. σ_off = τ √(3/n) on every triangle by symmetry."""
+    tau = 0.17
+    angle = onp.linspace(0.0, 2 * onp.pi, n_tel, endpoint=False)
+    stations = 40.0 * onp.stack([onp.cos(angle), 1.3 * onp.sin(angle)], 1)
+    data = _data(stations=stations, hours=(0.0,)).with_closure_offsets(
+        triangle=tau
+    )
+    sigma = np.full(data.phi.size, 0.01)
+    got = onp.asarray(
+        data.phase_offsets.marginal_std(None, data.cp_noise, sigma)
+    )
+    assert onp.allclose(got, tau * onp.sqrt(3.0 / n_tel), rtol=1e-5)
