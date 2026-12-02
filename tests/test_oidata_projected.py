@@ -81,3 +81,9 @@ def test_select_observables_splits_kernel_data_with_both_channels():
     phases = only_phi.standardize_model(cvis)
     assert phases.shape == (k,)
     onp.testing.assert_array_equal(onp.asarray(phases), onp.zeros(k))
+
+
+def test_select_observables_alone_still_refuses_to_leave_nothing():
+    data = OIData(_record(onp.full(5, 0.9), onp.full(5, 0.01)))  # no phases
+    with pytest.raises(ValueError, match="No observables"):
+        data.select(observables="phi")

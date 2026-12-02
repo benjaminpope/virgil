@@ -660,6 +660,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         if observables is not None:
             data = data._keep_observables(observables)
             if windowless:  # nothing to split: projected data pass through
+                if data.n_independent == 0:
+                    raise ValueError("No observables are left.")
                 return data
         wavel = onp.broadcast_to(onp.asarray(data.wavel), onp.shape(data.u))
         keep = inside(wavel)

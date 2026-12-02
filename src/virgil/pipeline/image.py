@@ -222,7 +222,10 @@ class ImagingPipeline(_Pipeline):
             _io.write_json(
                 record,
                 sorted(
-                    {(w.category.__name__, str(w.message)) for w in caught}
+                    {
+                        (_builtin_name(w.category), str(w.message))
+                        for w in caught
+                    }
                 ),
             )
         if record.exists():
