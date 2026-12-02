@@ -22,7 +22,10 @@ covers most of virgil's, so the helper sets
 `jax_persistent_cache_min_compile_time_secs` and
 `jax_persistent_cache_min_entry_size_bytes` to zero. The directory is
 `$VIRGIL_COMPILATION_CACHE` if set. The cache is keyed on the program, JAX
-version and hardware, so it is safe to share and to delete. It is off by default.
+version and hardware, so it is safe to delete. It is off by default. Do not
+share it between users: JAX loads compiled programs from it, so a directory
+others can write lets them run code as you. Use one per user, owned by and
+writable only by that user.
 
 On a cluster, put it on node-local or per-user scratch storage rather than a
 shared path that many jobs write at once.
