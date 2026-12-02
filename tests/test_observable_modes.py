@@ -1125,3 +1125,61 @@ def test_uncoupled_rows_keep_their_own_channels():
             onp.concatenate([onp.asarray(read(b)) for b in singles])
         )
         onp.testing.assert_allclose(got, want, atol=1e-6)
+
+
+def _diffphase_inputs(drop_baseline=None, drop_chan=()):
+    pairs = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
+    wl = onp.linspace(2.15e-6, 2.18e-6, 9)
+    cols = [[], [], [], [], []]
+    for b, p in enumerate(pairs):
+        for c, w in enumerate(wl):
+            if b == drop_baseline and c in drop_chan:
+                continue
+            n = len(cols[2])
+            for col, x in zip(cols, (0.01 * b, 0.01, n, w, 0)):
+                col.append(x)
+    stations = onp.array([pairs[b] for b in range(6) for _ in range(9)])
+    if drop_baseline is not None:
+        stations = onp.array(
+            [
+                pairs[b]
+                for b in range(6)
+                for c in range(9)
+                if not (b == drop_baseline and c in drop_chan)
+            ]
+        )
+    return [onp.array(c) for c in cols], stations, wl
+
+
+def test_diffphase_warns_when_line_channels_lost():
+    """782#10: a baseline lacking line channels drops the frame; say so."""
+    cols, stations, wl = _diffphase_inputs(5, (3, 4, 5))
+    line = [(wl[3] - 1e-10, wl[5] + 1e-10)]
+    with pytest.warns(UserWarning, match="line channel"):
+        DifferentialPhase.build(
+            *cols, stations, lines=line, closure_free=True
+        )
+
+
+def test_diffphase_simulated_guard_channels_on_continuum():
+    """773#10: the continuum draw reaches guard channels (no 2π jumps)."""
+    cols, stations, wl = _diffphase_inputs()
+    cont = [(wl[0] - 1e-10, wl[1] + 1e-10), (wl[7] - 1e-10, wl[8] + 1e-10)]
+    line = [(wl[4] - 1e-10, wl[4] + 1e-10)]  # guard channels 2, 3, 5, 6
+    blk = DifferentialPhase.build(
+        *cols,
+        stations,
+        continuum=cont,
+        lines=line,
+        prior_width=(2.5, 2.5),
+        closure_free=False,
+    )
+    cvis = np.ones(cols[0].size, complex)
+    sig = 1 / wl
+    idx = [0, 1, 7, 8]
+    for k in range(50):
+        sim = blk.simulated(None, cvis, None, key=jax.random.PRNGKey(k))
+        ph = onp.asarray(sim._unwrap(*sim._data_steps()))[0]
+        for b in range(6):
+            fit = onp.polyfit(sig[idx], ph[b, idx], 1)
+            assert abs(ph[b, 4] - onp.polyval(fit, sig[4])) < 1e-6

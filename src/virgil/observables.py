@@ -28,6 +28,7 @@ model phase. See [spectro-interferometric observables](../spectro_observables.md
 """
 
 import functools
+import warnings
 
 import equinox as eqx
 import jax
@@ -835,14 +836,39 @@ class DifferentialPhase(_Block):
                 "wavelength; give each spectrum its own row."
             )
         frames, units = [], []  # units: rows coupled through shared channels
+        n_trimmed = n_dropped = 0
+
+        def line_mask(c):
+            if continuum is None and lines is None:
+                return onp.ones(c.size, dtype=bool)
+            if lines is None:
+                return ~in_ranges(c, continuum)
+            return in_ranges(c, lines)
+
         for in_frame in group_indices(frame):
             rows = onp.unique(row[in_frame])
             chans = [onp.sort(wavel[by_row[r]]) for r in rows]
             shared = functools.reduce(onp.intersect1d, chans)
             if closure_free or all(c.size == shared.size for c in chans):
+                kept = line_mask(shared).sum()
+                if any(line_mask(c).sum() > kept for c in chans):
+                    if kept:
+                        n_trimmed += 1
+                    else:
+                        n_dropped += 1
+            if closure_free or all(c.size == shared.size for c in chans):
                 units.append((rows, shared))
             else:
                 units += [(rows[[k]], c) for k, c in enumerate(chans)]
+        if n_trimmed or n_dropped:
+            warnings.warn(
+                "DifferentialPhase.build: rows of a frame do not share all "
+                f"line channels; {n_dropped} frame(s) lose every line "
+                f"channel and are dropped, {n_trimmed} frame(s) keep only "
+                "the shared line channels.",
+                UserWarning,
+                stacklevel=2,
+            )
         for rows, channels in units:
             if channels.size == 0:
                 continue
@@ -1251,14 +1277,27 @@ class DifferentialPhase(_Block):
                 np.asarray(self.basis, values.dtype) * widths,
             )
             channels = onp.argmax(onp.asarray(self.w), axis=-1)
+            wavel = onp.asarray(self.wavel, float)
+            lat = onp.asarray(latent)
+            w_np = onp.asarray(widths)
             for f in range(n_f):
-                baseline = onp.flatnonzero(
-                    onp.asarray(self.chan[f]).any(axis=-1)
-                )
-                for b in baseline:
-                    channel = channels[f, : self.basis.shape[1]]
-                    samples = self.grid[f, b, channel]
-                    values = values.at[samples].add(modes[f, b])
+                used = channels[f, : self.basis.shape[1]]
+                for b in onp.flatnonzero(onp.asarray(self.chan[f]).any(-1)):
+                    # The same polynomial at every real channel (guard
+                    # channels too), scaled by the used channels' sigma.
+                    real = onp.flatnonzero(onp.asarray(self.chan[f, b]))
+                    sig = 1.0 / wavel[onp.asarray(self.grid[f, b])]
+                    span = sig[used].max() - sig[used].min()
+                    x = (sig[real] - sig[used].mean()) / (
+                        span if span > 0 else 1.0
+                    )
+                    poly = sum(
+                        lat[f, b, j] * w_np[j] * x**j
+                        for j in range(len(w_np))
+                    )
+                    values = values.at[self.grid[f, b, real]].add(
+                        np.asarray(poly, values.dtype)
+                    )
         if mode_key is not None and self.modes is not None:
             raw_modes = np.asarray(self.modes, values.dtype)
             z = jax.random.normal(mode_key, (raw_modes.shape[0],))
