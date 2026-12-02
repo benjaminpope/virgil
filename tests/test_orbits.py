@@ -1625,8 +1625,12 @@ def test_from_jaxoplanet_negative_inclination_matches_jaxoplanet():
             body = K.OrbitalBody(
                 K.Central(mass=1.0, radius=1.0),
                 K.Body(
-                    period=100.0, time_peri=5.0, eccentricity=0.3,
-                    inclination=inc, omega_peri=0.7, asc_node=1.1,
+                    period=100.0,
+                    time_peri=5.0,
+                    eccentricity=0.3,
+                    inclination=inc,
+                    omega_peri=0.7,
+                    asc_node=1.1,
                 ),
             )
             x, y, z = body.relative_position(t)
