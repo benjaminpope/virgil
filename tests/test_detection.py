@@ -1175,3 +1175,39 @@ def test_unresolved_flux_peak_reaches_its_check_with_the_steps():
     (found,) = stage_warning_checks(_record_warnings("overview", caught))
     assert found.name == "flux_axis_resolution"
     assert found.value == pytest.approx(float(result["flux_peak_steps"]))
+
+
+def test_detection_null_is_nested_over_host_axes():
+    """764#7: the null was evaluated at the first grid point's host values.
+
+    Oracle (by construction, no code output): the data are a single 2 mas
+    disk with no companion. The statistic of a grid with host axis
+    ``star.diam`` must not depend on the axis order, and for data with no companion it
+    stays at the noise level of the fixed-host grid (a chance maximum over
+    about 10^2 positions, well below 25). Before the fix, ordering
+    ``[3, 2]`` gave a delta_chi2 of about 2e4.
+    """
+    from virgil.models import UniformDisk
+
+    tmpl = nrm_oidata()
+    truth = System(star=UniformDisk(2.0), comp=PointSource(10.0, 10.0, 0.0))
+    data = tmpl.with_model(truth, key=jax.random.PRNGKey(0))
+    xy = onp.linspace(-20, 20, 5)
+    flux = onp.geomspace(1e-4, 0.1, 12)
+    base = {"comp.dra": xy, "comp.ddec": xy, "comp.flux": flux}
+    stats_ = {
+        name: detection_statistics(
+            truth, data, {**axes, **base}
+        )
+        for name, axes in {
+            "up": {"star.diam": onp.array([2.0, 3.0])},
+            "down": {"star.diam": onp.array([3.0, 2.0])},
+            "fixed": {},
+        }.items()
+    }
+    for key in ("delta_chi2", "log_bayes_factor"):
+        onp.testing.assert_allclose(
+            float(stats_["up"][key]), float(stats_["down"][key]), rtol=1e-4
+        )
+    assert float(stats_["down"]["delta_chi2"]) < 25.0
+    assert float(stats_["fixed"]["delta_chi2"]) < 25.0

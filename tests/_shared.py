@@ -153,8 +153,11 @@ def limit_significances(template, data, grid, limits, kind):
     Both return ``nsigma`` of the chi-squared ratio, one value per
     ``(coordinate point)`` of the leading axes of ``limits``.
     """
+    import equinox as eqx
+    import jax
     import jax.numpy as np
 
+    from virgil.observables import FluxSpectrum
     from virgil.likelihood import (
         build_model,
         flux_scale_posterior,
@@ -179,33 +182,38 @@ def limit_significances(template, data, grid, limits, kind):
         companion = build_model(template, keys, values)
         target = data
         if kind == "injection":
-            # The data are k t, the model mu t: restate the grey-scale prior
-            # at the null model's fitted k (public posterior) so the model's
-            # change of t is in the data's units.
+            # The data are k t for the grey scale k fitted under the null
+            # (public posterior); a model predicts mu t. Injected block =
+            # data + (companion - null) * k / mu (noise-free data of each
+            # model differ by the signal only), and both models are then
+            # scored under the user's stated prior (mu, sd), never a prior
+            # restated at k.
             spectra = flux_scale_posterior(null, data, kinds="flux")
-            if "flux" in spectra:
-                k = float(spectra["flux"]["mean"][0, 0])
-                mu, sd = (float(x) for x in data.extras[0].scale)
-                data = data.with_flux_scale(
-                    scale=(k, sd * k / mu), kinds="flux"
-                )
-                target = data
+            k = float(spectra["flux"]["mean"][0, 0]) if spectra else 1.0
+            mu = float(data.extras[0].scale[0]) if spectra else 1.0
 
-            # data + (companion data - null data), every observable block:
-            # the noise-free data of each model differ by the signal only.
-            def inject(d, c, n):
+            def inject(d, c, n, f=1.0):
                 if hasattr(d, "dtype") and onp.issubdtype(
                     d.dtype, onp.inexact
                 ):
-                    return d + (c - n)
+                    return d + f * (c - n)
                 return d
 
-            target = jax.tree_util.tree_map(
-                inject,
-                data,
-                data.with_model(companion, noise_scale=0.0),
-                data.with_model(null, noise_scale=0.0),
+            dc = data.with_model(companion, noise_scale=0.0)
+            dn = data.with_model(null, noise_scale=0.0)
+            target = jax.tree_util.tree_map(inject, data, dc, dn)
+            extras = tuple(
+                jax.tree_util.tree_map(
+                    lambda x, y, z, f=(
+                        k / mu if isinstance(d, FluxSpectrum) else 1.0
+                    ): inject(x, y, z, f),
+                    d,
+                    c,
+                    n,
+                )
+                for d, c, n in zip(data.extras, dc.extras, dn.extras)
             )
+            target = eqx.tree_at(lambda t: t.extras, target, extras)
         chi2 = [
             float(np.sum(whitened_residuals(m, target) ** 2)) / ndof
             for m in (null, companion)
