@@ -1416,6 +1416,14 @@ class GaiaEpochAstrometry(zdx.Base):
                 )
         if not onp.all(onp.isfinite(d_cp) & (d_cp > 0)):
             raise ValueError("d_cp must be positive and finite.")
+        for name, x in (
+            ("mjd", mjd),
+            ("cp", cp),
+            ("scan_angle", scan_angle),
+            ("plxf", plxf),
+        ):
+            if not onp.all(onp.isfinite(x)):
+                raise ValueError(f"{name} must be finite.")
         self.t_ref = float(mjd.min() if t_ref is None else t_ref)
         self.dt = np.asarray(mjd - self.t_ref)
         self.cp, self.d_cp, self.scan_angle, self.plxf = (
@@ -1505,6 +1513,9 @@ class GaiaEpochAstrometry(zdx.Base):
     ):
         """Read a Gaia ``epoch_astrometry`` VOTable.
 
+        The file is a multi-source table or a single-source DataLink file,
+        which holds the source and tangent point as PARAMs.
+
         The Sky Mapper CCD (not astrometric) is dropped, as is every CCD with
         a masked time, barycentric correction, centroid, error, scan angle or
         parallax factor. Times are made barycentric by adding each transit's
@@ -1559,6 +1570,16 @@ class GaiaEpochAstrometry(zdx.Base):
         else:
             raise ValueError(f"no reference epoch known for {release[0]}.")
         table = votable.to_table()
+        # A single-source file (DataLink) holds the source and its tangent
+        # point as PARAMs, not columns.
+        params = {p.name: p.value for p in votable.params}
+        for name in ("source_id", "ra0", "dec0"):
+            if name not in table.colnames:
+                if name not in params:
+                    raise ValueError(f"{file} has no {name}.")
+                value = params[name]
+                value = int(value) if name == "source_id" else float(value)
+                table[name] = onp.full(len(table), value)
         nsources = len(onp.unique(table["source_id"]))
         if nsources == 0:
             raise ValueError(f"{file} contains no sources.")
