@@ -201,7 +201,8 @@ def _whiten_phases(data, resid, errors, offset_terms=None):
         if offsets.scale_penalty:
             # Nominal widths keep penalty_scale fixed when fitting phi_offset_*.
             penalty_scale = np.hypot(
-                errors, offsets.marginal_std(offsets.widths)
+                errors,
+                offsets.marginal_std(offsets.widths, data.cp_noise, errors),
             )
     penalty = 2.0 * np.sin(0.5 * resid) ** 2 / penalty_scale
     penalty_errors = np.full(penalty.shape, 1.0 / np.sqrt(2.0 * np.pi))

@@ -1,0 +1,1 @@
+`ClosureOffsets(scale_penalty=True)` took the penalty scale σ_off from offset modes before projecting them onto the observable closure-phase space, so on four or more telescopes the unobservable null mode shifted `model_loglike`. σ_off is now computed from the projected modes (F26). The orbit-search scorer keeps the unprojected form.
