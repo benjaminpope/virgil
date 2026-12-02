@@ -212,10 +212,13 @@ def solve_ELR(omega, theta):  # eq.26, 27, 28; solve the ELR11 equations
     )
 
     # equation 31 and similar for Fw
-    term1 = rtw ** (-4)
-    term2 = omega**4 * (rtw * np.sin(theta)) ** 2
-    term3 = -2 * (omega * np.sin(theta)) ** 2 / rtw
-    gterm = np.sqrt(term1 + term2 + term3)
+    # |g_eff| as a hypot of the radial and polar components: the expanded
+    # sum r^-4 + w^4 r^2 sin^2 - 2 w^2 sin^2 / r cancels catastrophically in
+    # float32 near omega -> 1 at the equator.
+    sin_t, cos_t = np.sin(theta), np.cos(theta)
+    g_r = rtw ** (-2) - omega**2 * rtw * sin_t**2
+    g_t = omega**2 * rtw * sin_t * cos_t
+    gterm = np.hypot(g_r, g_t)
     Flux_ratio = Fw * gterm
     Teff_ratio = Flux_ratio**0.25
     return rtw, Teff_ratio, Flux_ratio
