@@ -451,6 +451,20 @@ def test_label_job_can_label_pull_requests():
     assert "issues: write" in perms
 
 
+def test_comment_triggered_review_never_runs_on_fork_prs():
+    """Comment events run with secrets, so the token step needs a head-repo check."""
+    review = (ROOT / ".github/workflows/claude-review.yml").read_text()
+    job = review[review.index("\n  review:\n") : review.index("\n  label:\n")]
+    assert "Pull requests\n# from forks get no secrets" not in review
+    check = job.index("name: same-repository pull request")
+    assert "pulls/${PR}" in job[check:]
+    step = job.index("      - name: review\n")
+    assert check < step
+    assert (
+        "if: steps.head.outputs.same == 'true'" in job[step:].split("uses:")[0]
+    )
+
+
 def test_test_budget_stays_active_when_shard_packing_changes():
     """Adding or renaming a test file must not disable VIRGIL_TEST_BUDGET."""
     tests = (ROOT / ".github/workflows/tests.yml").read_text()
