@@ -123,11 +123,7 @@ def test_edge_flag_when_truth_is_outside_the_box():
 
 
 def test_stage_three_reports_kkt():
-    # sigma and steps chosen so the fit is near enough to stationary that
-    # kkt_rel, normalized by the nominal-calibration start (F29), is < 0.1
-    result = _run(
-        _data([1.0, 1.05, 0.95], sigma=0.3), ref_obs=0, max_steps=2000
-    )
+    result = _run(_data([1.0, 1.05, 0.95]), ref_obs=0)
     assert len(result.stages) == 3
     image = result.kkt["images"]["."]
     assert onp.isfinite(image["kkt_w"]) and image["kkt_w"] > 0

@@ -2465,7 +2465,9 @@ def _box(problem, z, strict=True):
     gets no image bounds, with a warning if a flat prior could hold pixels.
     With ``strict=False`` (``kkt_report``) a coordinate without a box is
     unbounded instead, so the others keep theirs. An unboxed problem (any
-    method but ``lbfgsb``) fits in unconstrained coordinates: no box at all.
+    method but ``lbfgsb``) fits in unconstrained coordinates: no box at all;
+    only ``lbfgsb`` builds a boxed problem, so its ``strict=True`` caller never
+    sees this branch.
     """
     import numpyro.distributions as dist
 
@@ -3181,8 +3183,12 @@ def kkt_report(
       unit-sum ``b`` and ``μ = Σ b g``, over ``|μ|`` plus the rms gradient
       scale; ``want_grow``, the fraction of pixels below 1e-6 of the peak whose
       objective would raise them.
-    - ``LinearImage`` ``"sqrt"``: the same with ``g = ∂J/∂flux`` and ``μ = 0``.
-      A pixel exactly zero has zero gradient and is not seen to want growth.
+    - ``LinearImage`` ``"sqrt"``: the same with ``g = ∂J/∂flux`` and ``μ = 0``,
+      except that the ``want_grow`` threshold is scaled by ``sqrt(f_peak / f_i)``
+      (the rule is read in x = sqrt(f), so 1/x noise is not a want to grow). It
+      grows without bound as x → 0: a pixel stuck near zero with a large flux
+      gradient is not flagged (a known blind spot). A pixel exactly zero has
+      zero gradient and is not seen to want growth.
     - ``LinearImage`` ``"linear"``: ``kkt_w``, the rms projected gradient over
       pixels above 1e-3 of the peak or at a bound with ``g < 0``, in units of
       ``w / F0`` with ``F0`` the pixel sum; ``pg_rel``, the ∞-norm of the
