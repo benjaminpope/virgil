@@ -74,6 +74,18 @@ def _ranges(ranges):
     return out
 
 
+def _line_mask(wavel, continuum, lines):
+    """Channels in ``lines``; else those outside ``continuum``; else all.
+
+    Swapping the two arguments gives the continuum mask.
+    """
+    if lines is not None:
+        return in_ranges(wavel, lines)
+    if continuum is None:
+        return onp.ones(onp.size(wavel), dtype=bool)
+    return ~in_ranges(wavel, continuum)
+
+
 def _continuum_basis(wavel, order):
     """Columns 1, x, ..., x^order, with x the scaled wavenumber 1/λ."""
     sigma = 1.0 / onp.asarray(wavel, float)
@@ -836,55 +848,27 @@ class DifferentialPhase(_Block):
                 "wavelength; give each spectrum its own row."
             )
         frames, units = [], []  # units: rows coupled through shared channels
-        n_trimmed = n_dropped = 0
-
-        def line_mask(c):
-            if continuum is None and lines is None:
-                return onp.ones(c.size, dtype=bool)
-            if lines is None:
-                return ~in_ranges(c, continuum)
-            return in_ranges(c, lines)
-
+        lost = []  # line channels kept, per frame that loses some
+        n_line = lambda c: _line_mask(c, continuum, lines).sum()  # noqa: E731
         for in_frame in group_indices(frame):
             rows = onp.unique(row[in_frame])
             chans = [onp.sort(wavel[by_row[r]]) for r in rows]
             shared = functools.reduce(onp.intersect1d, chans)
             if closure_free or all(c.size == shared.size for c in chans):
-                kept = line_mask(shared).sum()
-                if any(line_mask(c).sum() > kept for c in chans):
-                    if kept:
-                        n_trimmed += 1
-                    else:
-                        n_dropped += 1
-            if closure_free or all(c.size == shared.size for c in chans):
                 units.append((rows, shared))
+                if (n := n_line(shared)) < max(map(n_line, chans)):
+                    lost.append(n)
             else:
                 units += [(rows[[k]], c) for k, c in enumerate(chans)]
-        if n_trimmed or n_dropped:
-            warnings.warn(
-                "DifferentialPhase.build: rows of a frame do not share all "
-                f"line channels; {n_dropped} frame(s) lose every line "
-                f"channel and are dropped, {n_trimmed} frame(s) keep only "
-                "the shared line channels.",
-                UserWarning,
-                stacklevel=2,
-            )
+        if lost:
+            msg = f"{len(lost)} frame(s) lose line channels in the shared set"
+            warnings.warn(f"{msg} ({lost.count(0)} dropped).", UserWarning, 2)
         for rows, channels in units:
             if channels.size == 0:
                 continue
             # continuum and line masks of the frame's channels
-            if continuum is None and lines is None:
-                cont = line = onp.ones(channels.size, dtype=bool)
-            elif lines is None:
-                cont = in_ranges(channels, continuum)
-                line = ~cont
-            else:
-                line = in_ranges(channels, lines)
-                cont = (
-                    ~line
-                    if continuum is None
-                    else in_ranges(channels, continuum)
-                )
+            line = _line_mask(channels, continuum, lines)
+            cont = _line_mask(channels, lines, continuum)  # the complement
             if not line.any():
                 continue
             if prior_width is None:
@@ -1271,11 +1255,6 @@ class DifferentialPhase(_Block):
             n_mode = len(self.prior_width)
             latent = jax.random.normal(prior_key, (n_f, n_b, n_mode))
             widths = np.asarray(self.prior_width, values.dtype)
-            modes = np.einsum(
-                "fbp,frp->fbr",
-                latent,
-                np.asarray(self.basis, values.dtype) * widths,
-            )
             channels = onp.argmax(onp.asarray(self.w), axis=-1)
             wavel = onp.asarray(self.wavel, float)
             lat = onp.asarray(latent)
@@ -1292,8 +1271,7 @@ class DifferentialPhase(_Block):
                         span if span > 0 else 1.0
                     )
                     poly = sum(
-                        lat[f, b, j] * w_np[j] * x**j
-                        for j in range(len(w_np))
+                        lat[f, b, j] * w_np[j] * x**j for j in range(len(w_np))
                     )
                     values = values.at[self.grid[f, b, real]].add(
                         np.asarray(poly, values.dtype)

@@ -1156,9 +1156,7 @@ def test_diffphase_warns_when_line_channels_lost():
     cols, stations, wl = _diffphase_inputs(5, (3, 4, 5))
     line = [(wl[3] - 1e-10, wl[5] + 1e-10)]
     with pytest.warns(UserWarning, match="line channel"):
-        DifferentialPhase.build(
-            *cols, stations, lines=line, closure_free=True
-        )
+        DifferentialPhase.build(*cols, stations, lines=line, closure_free=True)
 
 
 def test_diffphase_simulated_guard_channels_on_continuum():
