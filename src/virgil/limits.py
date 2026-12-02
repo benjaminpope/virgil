@@ -701,12 +701,10 @@ def _injection_limits(
         # gains and OI_FLUX blocks whiten with the model's own prediction.
         source = build_model(model, params, values)
         prediction = data.model(source)
-        # Predictions at the fitted grey scale k rather than the stated
-        # prior mean mu: the data are k t, so the companion's change of t
-        # and the models it is compared with must be in k's units.
+        # The data are k t, the model mu t: only the injected signal is
+        # rescaled to k's units. Both models keep the user's stated prior.
         grey = grey_of(null_prediction)
-        prediction, null_prediction = prediction * grey, null_prediction * grey
-        injected = data_vector + (prediction - null_prediction)
+        injected = data_vector + (prediction - null_prediction) * grey
         return nsigma(
             reduced_chi2(null_prediction, injected, errors),
             reduced_chi2(prediction, injected, errors),
