@@ -64,9 +64,7 @@ def test_offsets_match_the_dense_whitened_covariance():
     cov = onp.eye(w.size) + wu @ wu.T
     chi2 = w @ onp.linalg.solve(cov, w)
     logdet = onp.linalg.slogdet(cov)[1]
-    std = onp.sqrt(
-        onp.sum(_observable(modes, cp_noise, sigma) ** 2, axis=1)
-    )
+    std = onp.sqrt(onp.sum(_observable(modes, cp_noise, sigma) ** 2, axis=1))
     pen_num = 2.0 * onp.sin(0.5 * onp.asarray(resid, float)) ** 2
     sigma_f = onp.asarray(sigma, float)
     pen_diff = -0.5 * onp.sum(
@@ -906,12 +904,20 @@ def test_scaled_penalty_ignores_the_closure_null_mode(n_tel, amplitude):
         null = amplitude * unit * _frame_modes(data, rng, True)
         live = 0.1 * unit * _frame_modes(data, rng, False)
         only_null = data.with_closure_offsets(modes=null)
-        assert onp.abs(only_null.phase_offsets.marginal_std(
-            None, only_null.cp_noise, data.d_phi)).max() < 1e-12
+        assert (
+            onp.abs(
+                only_null.phase_offsets.marginal_std(
+                    None, only_null.cp_noise, data.d_phi
+                )
+            ).max()
+            < 1e-12
+        )
         assert float(model_loglike(model, only_null)) == pytest.approx(
             plain, abs=1e-9
         )
-        base = float(model_loglike(model, data.with_closure_offsets(modes=live)))
+        base = float(
+            model_loglike(model, data.with_closure_offsets(modes=live))
+        )
         both = data.with_closure_offsets(modes=live + null)
         assert float(model_loglike(model, both)) == pytest.approx(
             base, abs=1e-9
@@ -932,12 +938,16 @@ def test_scaled_penalty_uses_observable_offsets_only_on_three_telescopes():
         mode = onp.random.default_rng(3).normal(0.0, 0.2, (2, data.phi.size))
         scaled = data.with_closure_offsets(modes=mode)
         std = onp.sqrt(onp.sum(mode**2, axis=0))
-        got = onp.asarray(scaled.phase_offsets.marginal_std(
+        got = onp.asarray(
+            scaled.phase_offsets.marginal_std(
                 None, scaled.cp_noise, data.d_phi
-            ))
+            )
+        )
         assert onp.allclose(got, std, atol=1e-12)
         unscaled = data.with_closure_offsets(modes=mode, scale_penalty=False)
-        resid = onp.asarray(data.model(model)[data.vis.size :] - data.phi, float)
+        resid = onp.asarray(
+            data.model(model)[data.vis.size :] - data.phi, float
+        )
         sigma = onp.asarray(data.d_phi, float)
         pen = 2.0 * onp.sin(0.5 * resid) ** 2
         want = -0.5 * float(
