@@ -1748,6 +1748,16 @@ def test_a_fitted_primary_diameter_after_a_real_fit(tmp_path):
 @pytest.mark.slow
 def test_a_real_fit_saves_and_loads_back(tmp_path):
     data, result = _real_fit(DIAM)
+    # Diagnostic for a band that fits no mode (seen on the jax 0.12.1 CI only):
+    # say which bands, how they ended and on what platform.
+    summary = "\n".join(
+        f"n={b.n} p=[{b.p_lo:.4g},{b.p_hi:.4g}] modes={len(b.modes)} "
+        f"log_z={b.log_z} ess={b.ess} flags={b.flags} error={b.error!r} "
+        f"failed={b.n_starts_failed} epochs={len(b.epochs)}"
+        for b in result.bands
+    )
+    where = f"jax {jax.__version__} on {jax.default_backend()}"
+    assert result.best.modes, f"best band fitted no mode ({where}):\n{summary}"
     result.save(tmp_path / "fit.json")
     loaded = AliasResult.load(tmp_path / "fit.json")
     assert loaded.best.n == result.best.n
@@ -2284,6 +2294,48 @@ def test_a_twin_fit_is_labels_free_with_default_arguments():
     )
     assert result.labels_free
     assert result.best.chi2_red < 3.0
+    # The pipeline's own stages report it: ``search.labels_free`` feeds the
+    # check, ``modes.labels_free`` the summary.
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest import mock
+
+    import virgil.pipeline.orbit as po
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        (out / "stages" / "search").mkdir(parents=True)
+        (out / "plots").mkdir()
+        p = SimpleNamespace(
+            output=out,
+            data=SimpleNamespace(
+                data=data, dataset_names=[f"n{k}" for k in range(4)],
+                times=times,
+            ),
+            settings=dict(max_modes=0, posterior_p_min=0.5),
+        )  # fmt: skip
+        with (
+            mock.patch.object(po, "_alias_search", return_value=result),
+            mock.patch.object(po, "_read_positions"),
+            mock.patch.object(po, "_band_checkpoints"),
+            mock.patch.object(po, "_save"),
+            mock.patch.object(po, "_load_result", return_value=result),
+            mock.patch.object(po, "_plot_sky"),
+            mock.patch.object(
+                po, "_null_verdict",
+                return_value=dict(delta_log_z=50.0, verdict="orbit"),
+            ),
+        ):  # fmt: skip
+            search = po._search(p)
+            modes = po._modes(p)
+    _, checks = po._summarize(
+        dict(alias_nats=3.0, no_orbit_nats=10.0),
+        {"search": search, "modes": modes},
+    )
+    assert search["labels_free"] is True
+    assert modes["labels_free"] is True
+    assert {c.name: c.status for c in checks}["labels_free"] == "warn"
 
 
 @pytest.mark.slow

@@ -2146,3 +2146,32 @@ def test_unit_orbit_and_gradients_are_finite_at_parabolic_boundary():
         lambda t: np.sum(np.stack(_unit_orbit(t, 400.0, 0.0, 1.0)) ** 2)
     )(dt)
     assert np.isfinite(grad_ecc) and np.all(np.isfinite(grad_dt))
+
+
+def test_from_jaxoplanet_negative_inclination_matches_jaxoplanet():
+    """764#9: a body with i < 0 keeps jaxoplanet's sky and line-of-sight track."""
+    from jaxoplanet.orbits import keplerian as K
+
+    t = onp.linspace(0.0, 100.0, 7)
+    with jax.enable_x64(True):
+        for inc in (0.6, -0.6):
+            body = K.OrbitalBody(
+                K.Central(mass=1.0, radius=1.0),
+                K.Body(
+                    period=100.0,
+                    time_peri=5.0,
+                    eccentricity=0.3,
+                    inclination=inc,
+                    omega_peri=0.7,
+                    asc_node=1.1,
+                ),
+            )
+            x, y, z = body.relative_position(t)
+            scale = 20.0 / body.semimajor
+            dra, ddec, dz = KeplerOrbit.from_jaxoplanet(
+                body, a_mas=20.0
+            ).relative(t)
+            expected = onp.array([y, x, -z]) * scale
+            assert onp.allclose(
+                onp.array([dra, ddec, dz]), expected, atol=1e-8
+            )

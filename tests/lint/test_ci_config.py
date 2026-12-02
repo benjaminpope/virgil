@@ -27,6 +27,10 @@ def _ids(jobs):
 
 
 FLOORS = {f"ubuntu-latest-py3.11-x640-lowest-shard{k}of2" for k in "12"}
+MACOS = {
+    f"macos-latest-py3.11-x640-shard{k}of{ci.MACOS_SHARDS}"
+    for k in range(1, ci.MACOS_SHARDS + 1)
+}
 PY313 = {f"ubuntu-latest-py3.13-x640-shard{k}of2" for k in "12"}
 GATE = {
     f"ubuntu-latest-py3.12-x64{x}-shard{k}of3" for x in "01" for k in "123"
@@ -98,9 +102,7 @@ def test_main_push_is_the_gate_with_slow_tests():
 
 def test_full_ci_label_adds_macos_py313_and_the_floors():
     jobs = _jobs("pull_request", full_label=True)
-    assert _ids(jobs) == FULL_GATE | PY313 | FLOORS | {
-        "macos-latest-py3.11-x640"
-    }
+    assert _ids(jobs) == FULL_GATE | PY313 | FLOORS | MACOS
     assert all(j["slow"] for j in jobs if j["id"] in FULL_GATE)
     assert not any(j.get("skip_full_only") for j in jobs)
     # The extra jobs run slow tests nightly only.
@@ -114,15 +116,17 @@ def test_dispatch_is_full_and_nightly_is_full_with_slow_everywhere():
     nightly = _jobs("schedule")
     # The nightly shards py3.13 and the floors more finely: they run the
     # slow and `full_only` tests there.
-    assert _ids(nightly) == FULL_GATE | NIGHTLY_EXTRA | {
-        "macos-latest-py3.11-x640"
-    }
+    assert _ids(nightly) == FULL_GATE | NIGHTLY_EXTRA | MACOS
     assert _ids(_jobs("workflow_dispatch")) == _ids(
         _jobs("pull_request", full_label=True)
     )
     assert not any("canary" in i for i in _ids(nightly))
     assert all(j["slow"] for j in nightly if j["os"] != "macos-latest")
-    assert all(j["full_durations"] for j in nightly if "shard" in j)
+    assert all(
+        j["full_durations"]
+        for j in nightly
+        if "shard" in j and j["os"] != "macos-latest"
+    )
 
 
 def test_dispatch_with_main_tier_is_the_main_tier():
@@ -140,10 +144,13 @@ def test_dispatch_with_main_tier_is_the_main_tier():
 
 
 def test_macos_job_is_float32_and_fast_only():
-    (mac,) = [
-        j for j in _jobs("workflow_dispatch") if j["os"] == "macos-latest"
-    ]
-    assert mac["x64"] == "0" and mac["fast_only"]
+    macs = [j for j in _jobs("workflow_dispatch") if j["os"] == "macos-latest"]
+    assert len(macs) == ci.MACOS_SHARDS
+    # One worker per shard: two workers still lost one to a memory kill.
+    assert all(
+        j["x64"] == "0" and j["fast_only"] and j["workers"] == "1"
+        for j in macs
+    )
 
 
 def test_lock_upgrade_dispatches_the_main_tier():
@@ -585,7 +592,12 @@ def test_full_durations_reach_the_packer_only_in_the_full_tiers():
     assert 'export VIRGIL_FULL_DURATIONS="${{ matrix.full_durations' in tests
     for event in ("pull_request", "push"):
         assert not any(j.get("full_durations") for j in _jobs(event)), event
-    assert all(j["full_durations"] for j in _jobs("schedule") if "shard" in j)
+    # The fast-tier macOS shards pack by the fast timings in every tier.
+    assert all(
+        j["full_durations"]
+        for j in _jobs("schedule")
+        if "shard" in j and j["os"] != "macos-latest"
+    )
     # Pull-request and main variants, and the main-tier dispatch, keep the
     # fast-tier packing; a full dispatch packs the full-tier jobs by the
     # full timings but not the fast-tier py3.13 and floors.
@@ -625,3 +637,45 @@ def test_readme_integration_badge_is_scoped_to_main_push():
             "actions/workflows/tests.yml/badge.svg?branch=main&event=push"
             in text
         ), rel
+
+
+def _code(text):
+    """The workflow text without comment lines."""
+    return "\n".join(
+        ln for ln in text.splitlines() if not ln.lstrip().startswith("#")
+    )
+
+
+def test_py311_jobs_run_with_one_pjrt_thread():
+    """jaxlib 0.10.x deadlocks in the LAPACK FFI thread pool on py3.11 (#786).
+
+    Every py3.11 job (macOS, Linux, the floors) and any job resolving jaxlib
+    0.10.x sets PJRT_NPROC=1 in the test step; the script, not ``env``, sets
+    it, since an empty value is not unset.
+    """
+    raw = (ROOT / ".github/workflows/tests.yml").read_text()
+    tests = _code(raw)
+    assert (
+        'if [ "${{ matrix.python-version }}" = "3.11" ]; then '
+        "export PJRT_NPROC=1; fi"
+    ) in tests
+    assert "0.10.*) export PJRT_NPROC=1;; esac" in tests
+    assert "#786" in raw
+    py311 = [
+        j
+        for e in ("pull_request", "push", "schedule", "workflow_dispatch")
+        for j in _jobs(e)
+        if j["python-version"] == "3.11"
+    ]
+    assert any(j["os"] == "macos-latest" for j in py311)
+    assert any(j.get("lowest") for j in py311)
+
+
+def test_main_report_counts_a_timed_out_shard_as_failure():
+    """A shard that hits its time limit is `cancelled` in ``needs``; the
+    main-report job must open the red-main issue for it, not skip (773#8.3)."""
+    tests = _code((ROOT / ".github/workflows/tests.yml").read_text())
+    assert (
+        "RESULT: ${{ (contains(needs.*.result, 'failure') || "
+        "contains(needs.*.result, 'cancelled')) && 'failure'"
+    ) in tests

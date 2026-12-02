@@ -488,8 +488,8 @@ class ComplexVisData(eqx.Module):
         Notes
         -----
         In your own jitted code pass the term as an argument with
-        ``eqx.filter_jit``; a ``jax.jit`` closure bakes the data in as
-        constants (see the radio interferometry page).
+        ``eqx.filter_jit``; a ``jax.jit`` closure makes the data
+        compile-time constants, so each new term recompiles (see the radio interferometry page).
 
         Source: [Zawadzki et al. (2023)](../references.md#zawadzki2023);
         [Pawitan (2001)](../references.md#pawitan2001) for the profiled ``ŝ``.
@@ -2180,6 +2180,9 @@ def fit_staged_nuisances(
     priors3 = {**image_priors, **nuis_priors}
     start3 = {**image, **s2.values}
     s3 = run(scene, priors3, start3, term3)
+    # the KKT gradients are normalized against the staged fit's own start (the
+    # initial image, nominal calibration g = 1), not Stage 2's minimised nuisances
+    nominal_start = {**init, **full.defaults()}
     finite = all(
         bool(onp.all(onp.isfinite(onp.asarray(v)))) for v in s3.values.values()
     )
@@ -2192,7 +2195,7 @@ def fit_staged_nuisances(
             (),
             regularizers,
             likelihoods=[term3],
-            start=start3,
+            start=nominal_start,
             weight=weight,
         )
         if finite

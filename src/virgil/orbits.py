@@ -427,6 +427,10 @@ class KeplerOrbit(zdx.Base):
             np.arctan2(body.sin_omega_peri, body.cos_omega_peri)
         )
         Omega = np.rad2deg(np.arctan2(body.sin_asc_node, body.cos_asc_node))
+        # i < 0 is the same sky orbit as |i| with omega and Omega + 180°
+        # (A, B, F, G are unchanged; the line-of-sight sign flips).
+        flip = np.where(body.sin_inclination < 0.0, 180.0, 0.0)
+        omega, Omega = omega + flip, Omega + flip
         return cls(
             period=body.period,
             dt_peri=body.time_peri,
