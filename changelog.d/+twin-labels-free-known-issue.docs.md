@@ -1,0 +1,1 @@
+Known issue: on some Linux CPUs the best band's pool of an equal-flux binary may lack the label-swapped partner, so `labels_free` can be `False` where it should be `True` (the 3-nat comparison itself is not near its threshold); the end-to-end twin test is replaced by a unit-level assertion until the orbit census batch of 0.4.3 (#788)

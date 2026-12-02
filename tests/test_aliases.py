@@ -2284,6 +2284,11 @@ def test_a_twin_fit_is_labels_free_with_default_arguments():
     )
     assert result.labels_free
     assert result.best.chi2_red < 3.0
+    # What OrbitPipeline reports from it (summary ``modes.labels_free`` is
+    # ``bool(result.labels_free)``): the check warns.
+    from virgil.pipeline import _checks
+
+    assert _checks.labels_free(result.labels_free).status == "warn"
 
 
 @pytest.mark.slow
