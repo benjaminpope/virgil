@@ -61,6 +61,9 @@ def _data_cell(has_data):
     )
 
 
+_LIMIT_METHODS = {"ruffio": "Ruffio method", "absil": "Absil method"}
+
+
 def _corner_code(sites):
     """Code of the corner plot of the sampled ``sites`` (a summary key)."""
     return (
@@ -101,7 +104,8 @@ def _binary_cells(run, summary, path):  # deliberate: dispatch-table callable
                 f"comparison with {search['n_null']} simulated companion-free "
                 f"searches).{capped} "
                 f"The right panel is the {limits['sigma']:g}σ contrast curve "
-                "(Absil method), the median limit in annuli about the star.",
+                f"({_LIMIT_METHODS.get(limits['method'], limits['method'])}), "
+                "the median limit in annuli about the star.",
                 "grid = res.grid()\n"
                 "fig, (left, right) = plt.subplots(1, 2, figsize=(13, 5))\n"
                 'plotting.plot_grid_map(grid["delta_chi2"], grid["axes"], '
