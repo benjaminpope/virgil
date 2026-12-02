@@ -92,12 +92,14 @@ as well. Estimate them with a parametric model first.
 
 Further Gaussian likelihood terms beyond the visibilities: callables of the
 parameter values (a dict keyed like `priors`) that return whitened residuals.
-The built-in ones, [`PositionData.term`][virgil.orbits.PositionData.term]
-and [`RVData.term`][virgil.orbits.RVData.term], cover an orbit's positions and
-radial velocities and add their full normalized Gaussian log density, like
-the `OIData` terms; a plain callable adds only $-\tfrac12\sum r^2$. In
-`numpyro_model`, term `i` is added with `numpyro.factor` as site
-`"likelihood_<i>"`; in `fit` their χ² follow the datasets' in `info`.
+The built-in ones, [`PositionData.term`][virgil.orbits.PositionData.term],
+[`RVData.term`][virgil.orbits.RVData.term] and
+[`GaiaEpochAstrometry.term`][virgil.orbits.GaiaEpochAstrometry.term], cover an
+orbit's positions, radial velocities and Gaia along-scan positions and add
+their full normalized Gaussian log density, like the `OIData` terms; a plain
+callable adds only $-\tfrac12\sum r^2$. In `numpyro_model`, term `i` is added
+with `numpyro.factor` as site `"likelihood_<i>"`; in `fit` their χ² follow the
+datasets' in `info`.
 
 ## `regularizers` {#regularizers}
 

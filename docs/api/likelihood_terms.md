@@ -8,6 +8,7 @@ A likelihood term is any object passed in the `likelihoods` argument of
 say. The built-in terms are
 [`PositionData.term`][virgil.orbits.PositionData.term],
 [`RVData.term`][virgil.orbits.RVData.term],
+[`GaiaEpochAstrometry.term`][virgil.orbits.GaiaEpochAstrometry.term],
 [`ComplexVisData.term`][virgil.radio.ComplexVisData.term] and
 [`ToeplitzVisData`][virgil.radio_toeplitz.ToeplitzVisData].
 

@@ -1,0 +1,1 @@
+`GaiaEpochAstrometry` (provisional): Gaia along-scan epoch astrometry of a binary's photocentre, fitted with `fit` through `term` jointly with positions, RVs and scenes; `from_votable` reads Gaia DR4 `epoch_astrometry` VOTables.
