@@ -219,16 +219,28 @@ class ImagingPipeline(_Pipeline):
                             "field: it is fitted with the isotropic prior."
                         )
             _save_fit(folder, best.result, list(best.result.values))
-            _io.write_json(record, sorted({str(w.message) for w in caught}))
+            _io.write_json(
+                record,
+                sorted({(w.category.__name__, str(w.message)) for w in caught}),
+            )
         if record.exists():
-            for message in _io.read_json(record):
-                warnings.warn(message, stacklevel=2)
+            for name, message in _io.read_json(record):
+                warnings.warn(message, _category(name), stacklevel=2)
 
     def _summarize(self, reports):
         checks = _run_checks(self.settings, reports)
         names = {"load": "data", "overview": "field", "combine": "fit"}
         sections = {names.get(k, k): dict(v) for k, v in reports.items()}
         return sections, checks
+
+
+def _category(name):
+    """The builtin warning class of that name; ``UserWarning`` otherwise."""
+    import builtins
+
+    cls = getattr(builtins, name, None)
+    ok = isinstance(cls, type) and issubclass(cls, Warning)
+    return cls if ok else UserWarning
 
 
 # === HELPERS ===

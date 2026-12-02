@@ -576,6 +576,7 @@ def test_a_members_warnings_are_saved_and_replayed(
 
     def noisy(*a, **k):
         warnings.warn("probe warning")
+        warnings.warn("probe deprecation", DeprecationWarning)
         return real(*a, **k)
 
     monkeypatch.setattr(image_module, "_evidence_grid", noisy)
@@ -583,6 +584,11 @@ def test_a_members_warnings_are_saved_and_replayed(
     pipe.run(through="hyperparameters")
     pipe.run_member(1)
     saved = pipe.output / "members" / "001" / "warnings.json"
-    assert "probe warning" in json.loads(saved.read_text())
-    with pytest.warns(UserWarning, match="probe warning"):
+    assert ["UserWarning", "probe warning"] in json.loads(saved.read_text())
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         pipe.run_member(1)  # saved: replayed, not fitted again
+    replayed = {str(w.message): w.category for w in caught}
+    assert replayed["probe warning"] is UserWarning
+    # The category survives: a DeprecationWarning is benign, not a "warn".
+    assert replayed["probe deprecation"] is DeprecationWarning
