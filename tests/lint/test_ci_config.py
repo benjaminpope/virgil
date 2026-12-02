@@ -625,19 +625,28 @@ def test_readme_integration_badge_is_scoped_to_main_push():
         ), rel
 
 
+def _code(text):
+    """The workflow text without comment lines."""
+    return "\n".join(
+        ln for ln in text.splitlines() if not ln.lstrip().startswith("#")
+    )
+
+
 def test_py311_jobs_run_with_one_pjrt_thread():
     """jaxlib 0.10.x deadlocks in the LAPACK FFI thread pool on py3.11 (#786).
 
-    Every job that can be py3.11 (macOS, Linux, the floors) sets PJRT_NPROC=1
-    in the test step; the script, not ``env``, sets it, since an empty value
-    is not unset.
+    Every py3.11 job (macOS, Linux, the floors) and any job resolving jaxlib
+    0.10.x sets PJRT_NPROC=1 in the test step; the script, not ``env``, sets
+    it, since an empty value is not unset.
     """
-    tests = (ROOT / ".github/workflows/tests.yml").read_text()
+    raw = (ROOT / ".github/workflows/tests.yml").read_text()
+    tests = _code(raw)
     assert (
         'if [ "${{ matrix.python-version }}" = "3.11" ]; then '
         "export PJRT_NPROC=1; fi"
     ) in tests
-    assert "#786" in tests
+    assert "0.10.*) export PJRT_NPROC=1;; esac" in tests
+    assert "#786" in raw
     py311 = [
         j
         for e in ("pull_request", "push", "schedule", "workflow_dispatch")
@@ -651,5 +660,8 @@ def test_py311_jobs_run_with_one_pjrt_thread():
 def test_main_report_counts_a_timed_out_shard_as_failure():
     """A shard that hits its time limit is `cancelled` in ``needs``; the
     main-report job must open the red-main issue for it, not skip (773#8.3)."""
-    tests = (ROOT / ".github/workflows/tests.yml").read_text()
-    assert "contains(needs.*.result, 'cancelled')" in tests
+    tests = _code((ROOT / ".github/workflows/tests.yml").read_text())
+    assert (
+        "RESULT: ${{ (contains(needs.*.result, 'failure') || "
+        "contains(needs.*.result, 'cancelled')) && 'failure'"
+    ) in tests

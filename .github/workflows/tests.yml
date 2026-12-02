@@ -153,12 +153,15 @@ jobs:
             sysctl -n hw.ncpu hw.memsize
             sh .github/scripts/mem_sampler_macos.sh > mem-macos.log 2>&1 &
           fi
-          # py3.11 (newest JAX 0.10.2): jaxlib 0.10.x deadlocks in the LAPACK
+          # jaxlib 0.10.x (py3.11's newest, 0.10.2) deadlocks in the LAPACK
           # FFI thread pool (ParallelBatchMap), hanging a test until the 300 s
-          # timeout; one pool thread avoids it (0 of 5 hangs against 4 of 5).
-          # Issue #786. Remove when py3.11 is dropped or jaxlib fixes it.
-          # Set here, not in env: an empty PJRT_NPROC is not unset.
+          # timeout; one pool thread avoids it (0 of 5 hangs against 4 of 5,
+          # measured on macOS py3.11). Set on every py3.11 job, the floors
+          # (older jaxlib, unmeasured) included, and on any job that resolves
+          # jaxlib 0.10.x. Issue #786: remove when py3.11 is dropped or
+          # jaxlib fixes it. Set here, not in env: an empty value is not unset.
           if [ "${{ matrix.python-version }}" = "3.11" ]; then export PJRT_NPROC=1; fi
+          case "$(.venv/bin/python -c 'import jaxlib; print(jaxlib.__version__)')" in 0.10.*) export PJRT_NPROC=1;; esac
           echo "per-test budget: ${VIRGIL_TEST_BUDGET:-off} s"
           # --timeout-method=thread: the 300 s per-test timeout (pyproject.toml,
           # unchanged) cannot interrupt a test stuck in native code with the
@@ -166,7 +169,7 @@ jobs:
           # the job cap). The thread method dumps every thread's stack, which
           # names the hung test, and ends that worker.
           .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -rs --durations=30 \
-            --timeout-method=thread --max-worker-restart 0 \
+            --timeout-method=thread ${{ runner.os == 'macOS' && '--max-worker-restart 0' || '' }} \
             --ignore=tests/lint \
             ${{ (matrix.fast_only || !matrix.slow && !matrix.orbit_slow) && '-m "not slow"' || '' }} \
             ${{ matrix.skip_full_only && '-m "not full_only"' || '' }} \
