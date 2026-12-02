@@ -1045,7 +1045,7 @@ def test_term_data_are_arguments_not_constants():
     data_bytes = sum(
         x.nbytes for x in jax.tree.leaves(eqx.filter(term, eqx.is_array))
     )
-    assert _captured_bytes(as_arg) < 1e6
+    assert _captured_bytes(as_arg) < 5e5
     # the documented pitfall: the closure captures (at least half) the data
     assert _captured_bytes(closed) > 0.5 * data_bytes
 
