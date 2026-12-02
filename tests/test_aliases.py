@@ -1748,6 +1748,16 @@ def test_a_fitted_primary_diameter_after_a_real_fit(tmp_path):
 @pytest.mark.slow
 def test_a_real_fit_saves_and_loads_back(tmp_path):
     data, result = _real_fit(DIAM)
+    # Diagnostic for a band that fits no mode (seen on the jax 0.12.1 CI only):
+    # say which bands, how they ended and on what platform.
+    summary = "\n".join(
+        f"n={b.n} p=[{b.p_lo:.4g},{b.p_hi:.4g}] modes={len(b.modes)} "
+        f"log_z={b.log_z} ess={b.ess} flags={b.flags} error={b.error!r} "
+        f"failed={b.n_starts_failed} epochs={len(b.epochs)}"
+        for b in result.bands
+    )
+    where = f"jax {jax.__version__} on {jax.default_backend()}"
+    assert result.best.modes, f"best band fitted no mode ({where}):\n{summary}"
     result.save(tmp_path / "fit.json")
     loaded = AliasResult.load(tmp_path / "fit.json")
     assert loaded.best.n == result.best.n

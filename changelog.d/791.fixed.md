@@ -1,0 +1,1 @@
+`MultipoleDisk.model` computes its baseline frequencies at trace time, so a frozen profile with closed-over geometry compiles only the cached path on every JAX version; a band with no fitted mode now raises a clear error from `chi2_per_night` instead of a dataset-count mismatch.

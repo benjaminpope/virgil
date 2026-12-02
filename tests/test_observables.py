@@ -857,13 +857,19 @@ def test_visphi_cached_cholesky_gives_the_same_whitening():
         fresh.whiten(prediction, block.data(), None),
     ):
         onp.testing.assert_allclose(a, b, rtol=1e-5, atol=1e-6)
-    # The likelihood, its jit and its gradient go through the cache.
-    loglike = eqx.filter_jit(model_loglike)
-    onp.testing.assert_allclose(
-        loglike(other, data), model_loglike(other, data), rtol=1e-6
-    )
-    grads = eqx.filter_jit(eqx.filter_grad(model_loglike))(other, data)
-    assert bool(np.isfinite(grads.parts[1].dra))
+    # The likelihood, its jit and its gradient go through the cache. Compared
+    # in float64, as fits run: float32 eager and jit differ by ~1e-5 here from
+    # op ordering alone, which varies between JAX versions.
+    from virgil._precision import cast_tree
+
+    with jax.enable_x64(True):
+        other64, data64 = cast_tree((other, data), "float64")
+        loglike = eqx.filter_jit(model_loglike)
+        onp.testing.assert_allclose(
+            loglike(other64, data64), model_loglike(other64, data64), rtol=1e-6
+        )
+        grads = eqx.filter_jit(eqx.filter_grad(model_loglike))(other64, data64)
+        assert bool(np.isfinite(grads.parts[1].dra))
 
 
 def test_visphi_cached_factor_matches_a_float64_rebuild():
