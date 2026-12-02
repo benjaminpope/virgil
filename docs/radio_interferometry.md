@@ -214,8 +214,9 @@ number of points of each ddid.
     Do not write `jax.jit(lambda values: ... term(values) ...)`: a closure over the
     term makes every visibility a compile-time constant of that one program (inlined
     in the compiled code on older JAX, hoisted to executable inputs on JAX ≥ 0.12.1),
-    so every new mask or term recompiles; at ALMA scale that means gigabytes, slow
-    compiles and executables too big for the persistent cache. The same holds for a
+    so every new mask or term recompiles. On older JAX, at ALMA scale, that also meant
+    gigabytes in the program (JAX's "large amount of constants were captured"
+    warning), slow compiles and executables too big for the persistent cache. The same holds for a
     `jax.jit(jax.value_and_grad(f))` where `f` closes over `term`.
 
 ## Antenna-based gains

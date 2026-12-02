@@ -1817,8 +1817,8 @@ class AliasBandResult:
         Raises
         ------
         ValueError
-            If ``primary_diam`` or ``vis_amp`` is unrecorded, or ``data`` does not
-            match the epochs.
+            If the band has no fitted mode, ``primary_diam`` or ``vis_amp``
+            is unrecorded, or ``data`` does not match the epochs.
         """
         rows = self._whitened(list(data), params)
         return [{name: r for name, _, _, _, r in row} for row, _ in rows]

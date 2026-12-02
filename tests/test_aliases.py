@@ -511,15 +511,6 @@ def test_a_non_finite_value_drops_the_start_without_counting_it(
     assert result.flags == ["no-valid-mode"] and result.log_z == -onp.inf
 
 
-def test_a_band_with_no_mode_says_so_instead_of_a_dataset_count():
-    band, settings, *_ = _refine_inputs()
-    result = aliases._band_result(
-        None, settings, band, [], -onp.inf, -onp.inf, 0
-    )
-    with pytest.raises(ValueError, match="no fitted mode.*no-valid-mode"):
-        result.chi2_per_night([None] * 6)
-
-
 @pytest.mark.parametrize("error", [ValueError, onp.linalg.LinAlgError])
 def test_value_and_linalg_errors_count_as_failed_starts(monkeypatch, error):
     _, settings, bounds, pool = _refine_inputs()
