@@ -226,7 +226,11 @@ class ImagingPipeline(_Pipeline):
                 ),
             )
         if record.exists():
-            for name, message in _io.read_json(record):
+            for entry in _io.read_json(record):
+                # Older runs saved the message alone.
+                name, message = (
+                    ("UserWarning", entry) if isinstance(entry, str) else entry
+                )
                 warnings.warn(message, _category(name), stacklevel=2)
 
     def _summarize(self, reports):
@@ -234,6 +238,17 @@ class ImagingPipeline(_Pipeline):
         names = {"load": "data", "overview": "field", "combine": "fit"}
         sections = {names.get(k, k): dict(v) for k, v in reports.items()}
         return sections, checks
+
+
+def _builtin_name(category):
+    """The name of the nearest builtin class among ``category``'s ancestors."""
+    import builtins
+
+    return next(
+        c.__name__
+        for c in category.__mro__
+        if getattr(builtins, c.__name__, None) is c
+    )
 
 
 def _category(name):

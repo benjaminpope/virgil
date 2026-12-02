@@ -58,3 +58,26 @@ def test_select_observables_alone_works_on_ami_lattice_data():
     onp.testing.assert_array_equal(
         onp.asarray(kept.vis), onp.asarray(data.vis)
     )
+
+
+def test_select_observables_splits_kernel_data_with_both_channels():
+    """Each part must still evaluate: the other channel's operator is dropped."""
+    import jax.numpy as np
+
+    n, m, k = 8, 5, 3
+    rng = onp.random.default_rng(1)
+    record = _record(onp.full(m, 0.9), onp.full(m, 0.01))
+    record.update(
+        phi=onp.full(k, 0.1),
+        d_phi=onp.full(k, 0.02),
+        phi_mat=rng.normal(size=(k, n)),
+    )
+    data = OIData(record)
+    cvis = np.full(n, 0.8 + 0.0j)  # zero phase: the phase part is exactly 0
+    only_vis = data.select(observables="vis")
+    only_phi = data.select(observables="phi")
+    assert only_vis.phi_mat is None and only_phi.vis_mat is None
+    assert only_vis.standardize_model(cvis).shape == (m,)
+    phases = only_phi.standardize_model(cvis)
+    assert phases.shape == (k,)
+    onp.testing.assert_array_equal(onp.asarray(phases), onp.zeros(k))

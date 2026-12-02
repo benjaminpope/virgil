@@ -50,3 +50,15 @@ def test_saved_member_warning_category_is_restored(name, cls):
     from virgil.pipeline.image import _category
 
     assert _category(name) is cls
+
+
+def test_saved_member_warning_uses_the_nearest_builtin_ancestor():
+    from virgil._deprecate import CheckWarning
+    from virgil.pipeline.image import _builtin_name
+
+    class Mine(CheckWarning):
+        pass
+
+    assert _builtin_name(DeprecationWarning) == "DeprecationWarning"
+    assert _builtin_name(CheckWarning) == "RuntimeWarning"
+    assert _builtin_name(Mine) == "RuntimeWarning"

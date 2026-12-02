@@ -694,9 +694,9 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         )
         if "vis" not in names:
             out = eqx.tree_at(
-                lambda d: (d.vis, d.d_vis, d.vis_index, d.gains),
+                lambda d: (d.vis, d.d_vis, d.vis_index, d.vis_mat, d.gains),
                 out,
-                (out.vis[:0], out.d_vis[:0], empty, gains),
+                (out.vis[:0], out.d_vis[:0], empty, None, gains),
                 is_leaf=lambda x: x is None,
             )
         elif gains is not out.gains:
@@ -715,6 +715,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                     d.phi_index,
                     d.cp_noise,
                     d.phase_offsets,
+                    d.phi_mat,
                 ),
                 out,
                 (
@@ -724,6 +725,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                     None,
                     None,
                     empty,
+                    None,
                     None,
                     None,
                 ),

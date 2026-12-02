@@ -592,3 +592,7 @@ def test_a_members_warnings_are_saved_and_replayed(
     assert replayed["probe warning"] is UserWarning
     # The category survives: a DeprecationWarning is benign, not a "warn".
     assert replayed["probe deprecation"] is DeprecationWarning
+    # A file saved by an older version holds bare messages.
+    saved.write_text(json.dumps(["old message"]))
+    with pytest.warns(UserWarning, match="old message"):
+        pipe.run_member(1)
