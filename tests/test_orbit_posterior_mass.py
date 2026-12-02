@@ -312,7 +312,19 @@ def test_a_budget_gone_during_start_up_gives_a_flagged_token_run(monkeypatch):
     p = types.SimpleNamespace(
         settings={**SETTINGS, "posterior_max_tree_depth": 4}
     )
-    _, _, summary = orbit_module._sample_band(p, None, [], 1, deadline=5.0)
+    runs, real = [], orbit_module._run_chains
+
+    def spy(model, s, start, **kw):
+        runs.append((s["num_warmup"], s["num_samples"], kw["jitter"]))
+        return real(model, s, start, **kw)
+
+    monkeypatch.setattr(orbit_module, "_run_chains", spy)
+    _, stats, summary = orbit_module._sample_band(p, None, [], 1, deadline=5.0)
+    # The armed run failed at the start-up; the fallback is the token run.
+    assert len(runs) == 2
+    assert runs[0][:2] == (150, 300) and runs[0][2] is None
+    assert runs[1] == (0, 8, None)
+    assert onp.asarray(stats["num_steps"]).shape[-1] == 8
     assert summary["sampler"]["budget_exhausted"] is True
     assert summary["sampler"]["token_run"] is True
     assert summary["converged"] is False
