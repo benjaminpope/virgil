@@ -906,9 +906,9 @@ def test_fit_recovers_an_injected_rv_jitter():
 
 GAIA_STAR = (120.0, -30.0)  # RA, Dec (deg)
 GAIA_TRUTH = dict(
-    phot_scale=0.3, ra0=1.5, dec0=-2.0, pm_ra=5.0, pm_dec=-3.0, plx=2.0
+    phot_scale=0.3, dra0=1.5, ddec0=-2.0, pm_ra=5.0, pm_dec=-3.0, plx=2.0
 )
-GAIA_FREE = ("ra0", "dec0", "pm_ra", "pm_dec", "plx")
+GAIA_FREE = ("dra0", "ddec0", "pm_ra", "pm_dec", "plx")
 
 
 def _observer(mjd):
@@ -974,8 +974,8 @@ def test_gaia_scan_measures_the_offset_along_the_scan_direction():
     with jax.enable_x64(True):
         data = _gaia_scans(onp.full(psi.size, T_REF), psi)
 
-        def along(ra0, dec0):
-            model = data.model(_orbit(), 0.0, ra0, dec0, 0.0, 0.0, 0.0)
+        def along(dra0, ddec0):
+            model = data.model(_orbit(), 0.0, dra0, ddec0, 0.0, 0.0, 0.0)
             return onp.asarray(model)
 
         # A scan at position angle 0 runs North, at 90 East.
@@ -1134,6 +1134,17 @@ def test_gaia_epoch_astrometry_checks_its_inputs():
     data = GaiaEpochAstrometry(mjd, zeros, 0.5, zeros, zeros)
     onp.testing.assert_array_equal(data.d_cp, [0.5, 0.5, 0.5])
     assert data.t_ref == T_REF  # the first epoch by default
+
+
+def test_gaia_model_warns_for_an_orbit_without_t_ref():
+    # The orbit's t_ref = 0 puts the times near MJD 60500, as in KeplerOrbit.
+    data = _gaia_scans([T_REF, T_REF + 10.0], [0.0, 90.0])
+    bare = KeplerOrbit(**{**ORBIT, "a_mas": 20.0})
+    with pytest.warns(UserWarning, match="t_ref"):
+        data.model(bare, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data.model(_orbit(), 0.3, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 # A Gaia ID above 2**53: as a float it cannot be told from GAIA_ID + 1.

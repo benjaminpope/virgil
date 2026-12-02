@@ -1342,6 +1342,16 @@ class GaiaEpochAstrometry(zdx.Base):
     ``epoch_astrometry`` VOTable with
     [`from_votable`][virgil.orbits.GaiaEpochAstrometry.from_votable].
 
+    Source: Lindegren et al. (2012) for the along-scan model, and the Gaia DR4
+    ``epoch_astrometry`` data model; prior art Thompson et al. (2023),
+    [references](../references.md#lindegren2012).
+
+    Gaia times are barycentric TCB, while interferometric MJDs are usually
+    UTC; the offset of about a minute is negligible for orbits. CCDs within
+    a transit share attitude errors, so per-CCD errors may be correlated:
+    ``merge_transits=True`` in ``from_votable`` or a fitted ``jitter`` is the
+    conservative choice.
+
     Parameters
     ----------
     mjd : array-like
@@ -1416,7 +1426,7 @@ class GaiaEpochAstrometry(zdx.Base):
         self.ra_ref = None if ra_ref is None else float(ra_ref)
         self.dec_ref = None if dec_ref is None else float(dec_ref)
 
-    def model(self, orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx):
+    def model(self, orbit, phot_scale, dra0, ddec0, pm_ra, pm_dec, plx):
         """Predicted along-scan centroid positions (mas).
 
         Parameters
@@ -1428,9 +1438,9 @@ class GaiaEpochAstrometry(zdx.Base):
             G-band flux fraction, ``flux / (1 + flux)`` for a companion/primary
             ratio ``flux``: the photocentre moves as ``-phot_scale`` times the
             relative position.
-        ra0, dec0 : float
+        dra0, ddec0 : float
             Offset of the barycentre from the tangent point at ``t_ref``
-            (mas, East and North; ``ra0`` is ``ΔRA cos δ``).
+            (mas, East and North; ``dra0`` is ``ΔRA cos δ``).
         pm_ra, pm_dec : float
             Proper motion (mas/yr; ``pm_ra`` includes ``cos δ``).
         plx : float
@@ -1438,9 +1448,11 @@ class GaiaEpochAstrometry(zdx.Base):
         """
         tau = self.dt / 365.25  # Julian years, the proper motion's unit
         psi = np.deg2rad(self.scan_angle)
-        dra, ddec, _ = orbit._relative(self.dt + (self.t_ref - orbit.t_ref))
-        ra = ra0 + pm_ra * tau - phot_scale * dra
-        dec = dec0 + pm_dec * tau - phot_scale * ddec
+        dt_orbit = self.dt + (self.t_ref - orbit.t_ref)
+        _warn_if_mjd_without_t_ref(orbit.t_ref, dt_orbit)
+        dra, ddec, _ = orbit._relative(dt_orbit)
+        ra = dra0 + pm_ra * tau - phot_scale * dra
+        dec = ddec0 + pm_dec * tau - phot_scale * ddec
         return ra * np.sin(psi) + dec * np.cos(psi) + plx * self.plxf
 
     def errors(self, jitter=0.0):
@@ -1448,14 +1460,14 @@ class GaiaEpochAstrometry(zdx.Base):
         return np.sqrt(self.d_cp**2 + jitter**2)
 
     def whitened_residuals(
-        self, orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx, jitter=0.0
+        self, orbit, phot_scale, dra0, ddec0, pm_ra, pm_dec, plx, jitter=0.0
     ):
         """``(cp - model) / sqrt(d_cp² + jitter²)`` for every measurement."""
-        model = self.model(orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx)
+        model = self.model(orbit, phot_scale, dra0, ddec0, pm_ra, pm_dec, plx)
         return (self.cp - model) / self.errors(jitter)
 
     def loglike(
-        self, orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx, jitter=0.0
+        self, orbit, phot_scale, dra0, ddec0, pm_ra, pm_dec, plx, jitter=0.0
     ):
         """Gaussian log-likelihood of the along-scan centroid positions.
 
@@ -1463,7 +1475,7 @@ class GaiaEpochAstrometry(zdx.Base):
         the normalization then depends on it.
         """
         resid = self.whitened_residuals(
-            orbit, phot_scale, ra0, dec0, pm_ra, pm_dec, plx, jitter
+            orbit, phot_scale, dra0, ddec0, pm_ra, pm_dec, plx, jitter
         )
         return (
             -0.5 * resid @ resid
@@ -1477,7 +1489,7 @@ class GaiaEpochAstrometry(zdx.Base):
         Parameters
         ----------
         params : callable
-            Maps the fitted values to ``(orbit, phot_scale, ra0, dec0, pm_ra,
+            Maps the fitted values to ``(orbit, phot_scale, dra0, ddec0, pm_ra,
             pm_dec, plx)``.
         jitter : str, optional
             Path of a fitted value holding a jitter ``s`` (mas), which
