@@ -25,3 +25,23 @@ tests that pin it, the virgil-validation (vv) check or "none yet", and a **Statu
 - **References.** In `references/provenance.toml` (checked on arXiv, not on ADS): Tuthill, Monnier & Danchi
   1999, Nature 398, 487 (arXiv:astro-ph/9904092); Tuthill et al. 2008, ApJ 675, 698 (arXiv:0712.2111); Han et
   al. 2020, MNRAS 498, 5604 (arXiv:2008.05834).
+
+## M2. Learned-decoder images (`fields.DecodedField`)
+
+- **What.** An `Image` whose log-brightness is `log(decoder(z))` (or `decoder(z)` with `output="log"`) for a
+  decoder trained outside virgil, fitted in its latent `z` under a standard-normal prior (`image_priors`). A
+  cube-valued decoder with `channel=` ties several filters to one latent, with free per-filter fluxes through a
+  function model.
+- **Status: novel / experimental.** Ported from J. Goldfine's latent-space models on dorito's
+  `frito_overhaul` branch (`LatentBasis`, `TransformedResolvedDiscoModel`, `JointResolvedDiscoModel`,
+  `latent_gaussian_prior`), which are unpublished. Generative-model image priors in interferometry have a
+  literature, but it has not yet been searched (ADS) for a published method this matches; until it is, no
+  reference beyond dorito is cited.
+- **Why opt-in.** It is a new class; nothing builds one by default. The decoder, and so the prior, is the
+  user's.
+- **Tests.** `tests/test_decoded_field.py`: linear and log outputs against the normalised decoder image and its
+  softmax, computed directly; no flux where the decoder is not positive; channel slices of a cube; the latent
+  prior's shape and density; recovery of a simulated decoded image (single filter) and of three per-filter
+  fluxes and images with a shared latent (joint).
+- **vv check.** None yet.
+- **To do.** ADS literature search; references in `references/provenance.toml`.

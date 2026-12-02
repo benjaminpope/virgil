@@ -21,6 +21,7 @@
  "tests/test_coverage.py": 4.5,
  "tests/test_crescent.py": 28.0,
  "tests/test_crossval.py": 16.0,
+ "tests/test_decoded_field.py": 15.0,
  "tests/test_deprecate.py": 8.9,
  "tests/test_detection.py": 216.8,
  "tests/test_diagnose.py": 19.1,
