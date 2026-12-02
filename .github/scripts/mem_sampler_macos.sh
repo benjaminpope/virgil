@@ -6,7 +6,7 @@
 # drops as pages are compressed). Evidence for the macOS worker crashes; the
 # log is uploaded as an artifact.
 #
-# P1.1 experiment: a second loop watches for a hang dump (faulthandler's
+# Native-stack watcher: a second loop watches for a hang dump (faulthandler's
 # "Timeout (" in test-hang-<pid>.log, written at 240 s) and then, inside the
 # 60 s before the 300 s kill, records the thread CPU states (ps -M) twice,
 # then native stacks with sample, sudo -n sample, or lldb.
@@ -33,6 +33,7 @@ native_stacks() {
     lp=$!
     sleep 25
     kill "$lp" 2>/dev/null
+    kill -CONT "$pid" 2>/dev/null  # lldb may leave the worker stopped
   fi
   echo "[native] $(date +%T) pid $pid done: $(wc -c < sample-$pid.txt 2>/dev/null) bytes"
 }
