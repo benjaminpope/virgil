@@ -1446,9 +1446,9 @@ def test_gaia_from_votable_rejects_unusable_files(
         GaiaEpochAstrometry.from_votable(path)
 
 
-# Seven transits of a public DR4 epoch_astrometry file, as the archive's
-# DataLink serves it for one source (tests/data/README.md): the source, its
-# tangent point and the release are PARAMs, not columns. Transit 4 has no CCD
+# Seven transits of a public DR4 epoch_astrometry file for one source
+# (tests/data/README.md; astropy re-serialised the XML when trimming): the
+# source, its tangent point and the release are PARAMs, not columns. Transit 4 has no CCD
 # used by AGIS and transit 6 has no barycentric correction or parallax factor.
 GAIA_DR4_FIXTURE = pathlib.Path(__file__).parent / "data"
 GAIA_DR4_FIXTURE = GAIA_DR4_FIXTURE / "gaia_dr4_epoch_fixture.vot"
@@ -1478,6 +1478,20 @@ def test_gaia_from_votable_reads_a_public_dr4_single_source_file():
     assert float(per_ccd.d_cp[0]) == pytest.approx(1.0473836660385132)
     assert float(per_ccd.scan_angle[0]) == pytest.approx(99.76558301105933)
     assert float(per_ccd.plxf[0]) == pytest.approx(0.5838873386383057)
+    # The merged first transit is the inverse-variance weighted mean of its
+    # nine AF CCDs, computed here from the file with astropy and numpy only.
+    from astropy.io.votable import parse
+
+    row = parse(GAIA_DR4_FIXTURE).get_first_table().array[0]
+    cp = onp.ma.getdata(row["centroid_pos_al"])[1:].astype(float)
+    err = onp.ma.getdata(row["centroid_pos_error_al"])[1:].astype(float)
+    weight = 1.0 / err**2
+    assert float(merged.cp[0]) == pytest.approx(
+        onp.sum(weight * cp) / onp.sum(weight), rel=1e-5
+    )
+    assert float(merged.d_cp[0]) == pytest.approx(
+        1.0 / onp.sqrt(onp.sum(weight)), rel=1e-5
+    )
 
 
 def test_gaia_epoch_astrometry_rejects_non_finite_times_and_positions():

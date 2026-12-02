@@ -1373,7 +1373,8 @@ class GaiaEpochAstrometry(zdx.Base):
     ------
     ValueError
         If ``mjd`` is empty, ``cp``, ``scan_angle`` or ``plxf`` does not
-        have its shape, or ``d_cp`` is not positive and finite.
+        have its shape, ``d_cp`` is not positive and finite, or ``mjd``,
+        ``cp``, ``scan_angle`` or ``plxf`` is not finite.
     """
 
     dt: jax.Array
