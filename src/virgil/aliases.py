@@ -539,18 +539,25 @@ class _KernelProblem(eqx.Module):
     def rows(self, x):
         model = _model(x, self.cfg)
         # The mixture's IRLS weight: each night's rows count with its
-        # inlier probability, d ln L / d ln L_k = 1 - q_k.
-        keep = 1.0 - jax.lax.stop_gradient(
-            group_outlier_probabilities(
-                *_night_terms(
-                    self.surfaces,
-                    x,
-                    self.data,
-                    self.cfg,
-                    self.dof,
-                    self.log_broad,
+        # inlier probability, d ln L / d ln L_k = 1 - q_k. The clip is the
+        # identity on a probability: q can round to 1 + ulp under jit (x86,
+        # jax 0.12.1), and sqrt(-ulp) would make the night's rows NaN.
+        keep = np.clip(
+            1.0
+            - jax.lax.stop_gradient(
+                group_outlier_probabilities(
+                    *_night_terms(
+                        self.surfaces,
+                        x,
+                        self.data,
+                        self.cfg,
+                        self.dof,
+                        self.log_broad,
+                    )
                 )
-            )
+            ),
+            0.0,
+            1.0,
         )
         return np.concatenate(
             [

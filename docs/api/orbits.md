@@ -67,8 +67,11 @@ AJ 166, 164; it also fits closure phases and kernel phases of point sources)
 and [orvara](https://github.com/t-brandt/orvara) (Brandt et al. 2021). They
 document the same conventions as virgil (the secondary's ω, +z away from the
 observer), not yet checked numerically. virgil's orbits exist to drive
-time-dependent scenes, extended components included, in JAX; for Hipparcos and
-Gaia absolute astrometry use one of those codes and bring the result in as a
+time-dependent scenes, extended components included, in JAX.
+[`GaiaEpochAstrometry.term`][virgil.orbits.GaiaEpochAstrometry.term] adds
+Gaia DR4 along-scan epoch astrometry of the photocentre to `fit`, jointly with
+positions, RVs and interferometric scenes; for Hipparcos, HGCA or Gaia
+catalogue astrometry use one of those codes and bring the result in as a
 prior.
 
 ::: virgil.orbits
@@ -79,6 +82,7 @@ prior.
         - StateVectorOrbit
         - PositionData
         - RVData
+        - GaiaEpochAstrometry
         - period_grid
         - starting_orbits
         - total_mass
