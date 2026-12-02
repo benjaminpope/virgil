@@ -488,8 +488,8 @@ class ComplexVisData(eqx.Module):
         Notes
         -----
         In your own jitted code pass the term as an argument with
-        ``eqx.filter_jit``; a ``jax.jit`` closure bakes the data in as
-        constants (see the radio interferometry page).
+        ``eqx.filter_jit``; a ``jax.jit`` closure makes the data
+        compile-time constants, so each new term recompiles (see the radio interferometry page).
 
         Source: [Zawadzki et al. (2023)](../references.md#zawadzki2023);
         [Pawitan (2001)](../references.md#pawitan2001) for the profiled ``ŝ``.

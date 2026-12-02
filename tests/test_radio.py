@@ -987,13 +987,28 @@ def test_sigma_scale_needs_fields():
 # -- the data stay jit arguments, not compile-time constants -----------------
 
 
-def _constant_bytes(lowered):
-    """Bytes of dense constants embedded in a lowered module's text."""
+def _captured_bytes(lowered):
+    """Bytes a lowered module captures from its closure, in either form.
+
+    JAX < 0.12.1 inlines closed-over arrays as ``dense<"0x…">`` constants
+    (two hex characters per byte); from 0.12.1 they are extra ``@main``
+    arguments tagged ``jax.const = true``.
+    """
     import re
 
-    return sum(
-        len(m) for m in re.findall(r"dense<[^>]{200,}>", lowered.as_text())
+    text = lowered.as_text()
+    inlined = sum(
+        len(m) // 2 for m in re.findall(r"dense<[^>]{200,}>", text)
     )
+    size = {"i32": 4, "f32": 4, "i64": 8, "f64": 8, "complex<f32>": 8}
+    size["complex<f64>"] = 16
+    hoisted = 0
+    for dims, dtype in re.findall(
+        r"tensor<((?:\d+x)*)([a-z0-9<>]+)>\s*\{jax\.const = true\}", text
+    ):
+        n = int(onp.prod([int(d) for d in dims.split("x") if d]))
+        hoisted += n * size[dtype]
+    return inlined + hoisted
 
 
 def _big_term_problem(n=200_000):
@@ -1029,8 +1044,12 @@ def test_term_data_are_arguments_not_constants():
 
     as_arg = eqx.filter_jit(loss).lower(term, values)
     closed = jax.jit(lambda v: loss(term, v)).lower(values)
-    assert _constant_bytes(as_arg) < 1e6
-    assert _constant_bytes(closed) > 1e7  # the documented pitfall
+    data_bytes = sum(
+        x.nbytes for x in jax.tree.leaves(eqx.filter(term, eqx.is_array))
+    )
+    assert _captured_bytes(as_arg) < 1e6
+    # the documented pitfall: the closure captures (at least half) the data
+    assert _captured_bytes(closed) > 0.5 * data_bytes
 
 
 @pytest.mark.filterwarnings("ignore:fit.*did not converge")

@@ -511,6 +511,15 @@ def test_a_non_finite_value_drops_the_start_without_counting_it(
     assert result.flags == ["no-valid-mode"] and result.log_z == -onp.inf
 
 
+def test_a_band_with_no_mode_says_so_instead_of_a_dataset_count():
+    band, settings, *_ = _refine_inputs()
+    result = aliases._band_result(
+        None, settings, band, [], -onp.inf, -onp.inf, 0
+    )
+    with pytest.raises(ValueError, match="no fitted mode.*no-valid-mode"):
+        result.chi2_per_night([None] * 6)
+
+
 @pytest.mark.parametrize("error", [ValueError, onp.linalg.LinAlgError])
 def test_value_and_linalg_errors_count_as_failed_starts(monkeypatch, error):
     _, settings, bounds, pool = _refine_inputs()
@@ -1748,6 +1757,16 @@ def test_a_fitted_primary_diameter_after_a_real_fit(tmp_path):
 @pytest.mark.slow
 def test_a_real_fit_saves_and_loads_back(tmp_path):
     data, result = _real_fit(DIAM)
+    # Diagnostic for a band that fits no mode (seen on the jax 0.12.1 CI only):
+    # say which bands, how they ended and on what platform.
+    summary = "\n".join(
+        f"n={b.n} p=[{b.p_lo:.4g},{b.p_hi:.4g}] modes={len(b.modes)} "
+        f"log_z={b.log_z} ess={b.ess} flags={b.flags} error={b.error!r} "
+        f"failed={b.n_starts_failed} epochs={len(b.epochs)}"
+        for b in result.bands
+    )
+    where = f"jax {jax.__version__} on {jax.default_backend()}"
+    assert result.best.modes, f"best band fitted no mode ({where}):\n{summary}"
     result.save(tmp_path / "fit.json")
     loaded = AliasResult.load(tmp_path / "fit.json")
     assert loaded.best.n == result.best.n

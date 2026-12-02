@@ -1764,6 +1764,11 @@ class AliasBandResult:
         ``epochs``, so that the residuals at ``params`` are those of the
         fit's likelihood there; at ``best`` it returns the fitted one.
         """
+        if not self.epochs:
+            raise ValueError(
+                f"band n={self.n} has no fitted mode (flags: {self.flags}); "
+                "there is no orbit to evaluate."
+            )
         if _unrecorded(self.vis_amp):
             raise ValueError(_UNRECORDED_MESSAGE.format("vis_amp"))
         if len(data) != len(self.epochs):
