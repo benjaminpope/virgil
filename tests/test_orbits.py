@@ -1494,20 +1494,6 @@ def test_gaia_from_votable_reads_a_public_dr4_single_source_file():
     )
 
 
-def test_gaia_epoch_astrometry_rejects_non_finite_times_and_positions():
-    from virgil.orbits import GaiaEpochAstrometry
-
-    mjd = T_REF + onp.arange(3.0)
-    zeros = onp.zeros(3)
-    columns = {"mjd": mjd, "cp": zeros, "scan_angle": zeros, "plxf": zeros}
-    for name in columns:
-        for bad in (onp.nan, onp.inf):
-            values = columns[name].copy()
-            values[1] = bad
-            with pytest.raises(ValueError, match=f"{name} must be finite"):
-                GaiaEpochAstrometry(d_cp=1.0, **(columns | {name: values}))
-
-
 # -- analytic marginalization of the instrument zero points ----------------
 
 

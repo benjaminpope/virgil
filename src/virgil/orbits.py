@@ -1373,8 +1373,7 @@ class GaiaEpochAstrometry(zdx.Base):
     ------
     ValueError
         If ``mjd`` is empty, ``cp``, ``scan_angle`` or ``plxf`` does not
-        have its shape, ``d_cp`` is not positive and finite, or ``mjd``,
-        ``cp``, ``scan_angle`` or ``plxf`` is not finite.
+        have its shape, or ``d_cp`` is not positive and finite.
     """
 
     dt: jax.Array
@@ -1417,14 +1416,6 @@ class GaiaEpochAstrometry(zdx.Base):
                 )
         if not onp.all(onp.isfinite(d_cp) & (d_cp > 0)):
             raise ValueError("d_cp must be positive and finite.")
-        for name, x in (
-            ("mjd", mjd),
-            ("cp", cp),
-            ("scan_angle", scan_angle),
-            ("plxf", plxf),
-        ):
-            if not onp.all(onp.isfinite(x)):
-                raise ValueError(f"{name} must be finite.")
         self.t_ref = float(mjd.min() if t_ref is None else t_ref)
         self.dt = np.asarray(mjd - self.t_ref)
         self.cp, self.d_cp, self.scan_angle, self.plxf = (
