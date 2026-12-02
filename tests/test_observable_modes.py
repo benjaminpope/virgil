@@ -1155,7 +1155,7 @@ def test_diffphase_warns_when_line_channels_lost():
     """782#10: a baseline lacking line channels drops the frame; say so."""
     cols, stations, wl = _diffphase_inputs(5, (3, 4, 5))
     line = [(wl[3] - 1e-10, wl[5] + 1e-10)]
-    with pytest.warns(UserWarning, match="line channel"):
+    with pytest.warns(UserWarning, match="data channels"):
         DifferentialPhase.build(*cols, stations, lines=line, closure_free=True)
 
 
@@ -1181,3 +1181,39 @@ def test_diffphase_simulated_guard_channels_on_continuum():
         for b in range(6):
             fit = onp.polyfit(sig[idx], ph[b, idx], 1)
             assert abs(ph[b, 4] - onp.polyval(fit, sig[4])) < 1e-6
+
+
+def test_diffphase_simulated_matches_stored_basis_unequal_frames():
+    """Padded rows of ``w`` must not shift the continuum scaling; jit-safe."""
+    pairs = [(0, 1), (0, 2), (1, 2)]
+    wl = onp.linspace(2.15e-6, 2.18e-6, 9)
+    cols = [[], [], [], [], [], []]
+    for f, chans in enumerate((range(2, 9), range(9))):
+        for b, p in enumerate(pairs):
+            for c in chans:
+                n = len(cols[2])
+                for col, x in zip(
+                    cols, (0.0, 0.01, n, wl[c], f, pairs[b]), strict=True
+                ):
+                    col.append(x)
+    vals, errs, samp, wavel, frame, stn = (onp.array(c) for c in cols)
+    blk = DifferentialPhase.build(
+        vals,
+        errs,
+        samp,
+        wavel,
+        frame,
+        stn,
+        prior_width=(0.05, 0.05),
+        closure_free=False,
+    )
+    cvis = np.ones(vals.size, complex)
+    key = jax.random.PRNGKey(3)
+    sim = jax.jit(lambda k: blk.simulated(None, cvis, None, key=k))(key)
+    lat = jax.random.normal(key, (2, 3, 2)) * onp.array([0.05, 0.05])
+    for f in range(2):
+        for b in range(3):
+            nc = int(onp.asarray(blk.chan[f, b]).sum())
+            want = onp.asarray(blk.basis[f, :nc]) @ onp.asarray(lat[f, b])
+            got = onp.asarray(sim.values[blk.grid[f, b, :nc]])
+            onp.testing.assert_allclose(got, want, atol=1e-5)

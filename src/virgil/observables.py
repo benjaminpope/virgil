@@ -847,9 +847,11 @@ class DifferentialPhase(_Block):
                 "A differential-phase spectrum has two values at one "
                 "wavelength; give each spectrum its own row."
             )
-        frames, units = [], []  # units: rows coupled through shared channels
-        lost = []  # line channels kept, per frame that loses some
-        n_line = lambda c: _line_mask(c, continuum, lines).sum()  # noqa: E731
+        frames, units, lost = [], [], []  # units: rows sharing channels
+        n_line = lambda c: (  # noqa: E731
+            _line_mask(c, continuum, lines)
+            | ((prior_width is not None) & _line_mask(c, lines, continuum))
+        ).sum()
         for in_frame in group_indices(frame):
             rows = onp.unique(row[in_frame])
             chans = [onp.sort(wavel[by_row[r]]) for r in rows]
@@ -861,7 +863,7 @@ class DifferentialPhase(_Block):
             else:
                 units += [(rows[[k]], c) for k, c in enumerate(chans)]
         if lost:
-            msg = f"{len(lost)} frame(s) lose line channels in the shared set"
+            msg = f"{len(lost)} frame(s) lose data channels in the shared set"
             warnings.warn(f"{msg} ({lost.count(0)} dropped).", UserWarning, 2)
         for rows, channels in units:
             if channels.size == 0:
@@ -1257,24 +1259,19 @@ class DifferentialPhase(_Block):
             widths = np.asarray(self.prior_width, values.dtype)
             channels = onp.argmax(onp.asarray(self.w), axis=-1)
             wavel = onp.asarray(self.wavel, float)
-            lat = onp.asarray(latent)
-            w_np = onp.asarray(widths)
             for f in range(n_f):
-                used = channels[f, : self.basis.shape[1]]
+                used = channels[f][onp.asarray(self.w[f]).any(-1)]
                 for b in onp.flatnonzero(onp.asarray(self.chan[f]).any(-1)):
                     # The same polynomial at every real channel (guard
                     # channels too), scaled by the used channels' sigma.
                     real = onp.flatnonzero(onp.asarray(self.chan[f, b]))
                     sig = 1.0 / wavel[onp.asarray(self.grid[f, b])]
                     span = sig[used].max() - sig[used].min()
-                    x = (sig[real] - sig[used].mean()) / (
-                        span if span > 0 else 1.0
-                    )
-                    poly = sum(
-                        lat[f, b, j] * w_np[j] * x**j for j in range(len(w_np))
-                    )
+                    x = (sig[real] - sig[used].mean()) / (span or 1.0)
+                    design = onp.stack([x**j for j in range(n_mode)], -1)
                     values = values.at[self.grid[f, b, real]].add(
-                        np.asarray(poly, values.dtype)
+                        np.asarray(design, values.dtype)
+                        @ (latent[f, b] * widths)
                     )
         if mode_key is not None and self.modes is not None:
             raw_modes = np.asarray(self.modes, values.dtype)
