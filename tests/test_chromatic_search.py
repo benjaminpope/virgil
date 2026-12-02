@@ -349,8 +349,10 @@ def test_oiflux_injection_limit_is_invariant_to_the_data_units(mu):
     assert limit == pytest.approx(
         _flux_limit(_null_flux_data(1.0, mu / ADU)), rel=1e-3
     )
-    # Guard 724#12.3b: injecting at mu instead of k would move the limit by
-    # mu/k (~3x at mu = k/3); the prior alone moves it by under 9% (8.3% at k/3 in x64, 1.9% in float32).
+    # Guard 724#12.3b: injecting at mu instead of k moves the limit by about
+    # 200% (mu/k ~ 3x at mu = k/3). Measured shifts from the prior alone, at
+    # mu = k/2 and k/3: x64 2.6% and 8.3%; float32 0.4% and 1.9%. 15% holds
+    # both and rejects the bug.
     assert limit == pytest.approx(
         _flux_limit(_null_flux_data(ADU, ADU)), rel=0.15
     )
