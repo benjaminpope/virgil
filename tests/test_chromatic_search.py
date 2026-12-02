@@ -345,9 +345,14 @@ def test_oiflux_injection_limit_is_invariant_to_the_data_units(mu):
     level; the exact invariant is the data's units: the same data and prior
     in ADU and in unit scale give the same limit.
     """
-    reference = _flux_limit(_null_flux_data(1.0, mu / ADU))
-    assert _flux_limit(_null_flux_data(ADU, mu)) == pytest.approx(
-        reference, rel=1e-3
+    limit = _flux_limit(_null_flux_data(ADU, mu))
+    assert limit == pytest.approx(
+        _flux_limit(_null_flux_data(1.0, mu / ADU)), rel=1e-3
+    )
+    # Guard 724#12.3b: injecting at mu instead of k would move the limit by
+    # mu/k (~3x at mu = k/3); the prior alone moves it by under 2%.
+    assert limit == pytest.approx(
+        _flux_limit(_null_flux_data(ADU, ADU)), rel=3e-2
     )
 
 

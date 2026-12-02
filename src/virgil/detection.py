@@ -260,7 +260,11 @@ def _detection_statistics(
         )
     )
     log_null = jax.nn.logsumexp(
-        loglike0 + _log_prior_weights(loglike0.shape, loglike0.dtype)
+        np.where(
+            np.isnan(loglike0),
+            -np.inf,
+            loglike0 + _log_prior_weights(loglike0.shape, loglike0.dtype),
+        )
     )
     log_bayes_factor = log_alt - log_null
 

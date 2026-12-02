@@ -188,6 +188,7 @@ def limit_significances(template, data, grid, limits, kind):
             # model differ by the signal only), and both models are then
             # scored under the user's stated prior (mu, sd), never a prior
             # restated at k.
+            # Assumes one scale group (extras[0]) and no gain coupling.
             spectra = flux_scale_posterior(null, data, kinds="flux")
             k = float(spectra["flux"]["mean"][0, 0]) if spectra else 1.0
             mu = float(data.extras[0].scale[0]) if spectra else 1.0
