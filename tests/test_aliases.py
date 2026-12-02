@@ -2284,11 +2284,48 @@ def test_a_twin_fit_is_labels_free_with_default_arguments():
     )
     assert result.labels_free
     assert result.best.chi2_red < 3.0
-    # What OrbitPipeline reports from it (summary ``modes.labels_free`` is
-    # ``bool(result.labels_free)``): the check warns.
-    from virgil.pipeline import _checks
+    # The pipeline's own stages report it: ``search.labels_free`` feeds the
+    # check, ``modes.labels_free`` the summary.
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest import mock
 
-    assert _checks.labels_free(result.labels_free).status == "warn"
+    import virgil.pipeline.orbit as po
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        (out / "stages" / "search").mkdir(parents=True)
+        (out / "plots").mkdir()
+        p = SimpleNamespace(
+            output=out,
+            data=SimpleNamespace(
+                data=data, dataset_names=[f"n{k}" for k in range(4)],
+                times=times,
+            ),
+            settings=dict(max_modes=0, posterior_p_min=0.5),
+        )  # fmt: skip
+        with (
+            mock.patch.object(po, "_alias_search", return_value=result),
+            mock.patch.object(po, "_read_positions"),
+            mock.patch.object(po, "_band_checkpoints"),
+            mock.patch.object(po, "_save"),
+            mock.patch.object(po, "_load_result", return_value=result),
+            mock.patch.object(po, "_plot_sky"),
+            mock.patch.object(
+                po, "_null_verdict",
+                return_value=dict(delta_log_z=50.0, verdict="orbit"),
+            ),
+        ):  # fmt: skip
+            search = po._search(p)
+            modes = po._modes(p)
+    _, checks = po._summarize(
+        dict(alias_nats=3.0, no_orbit_nats=10.0),
+        {"search": search, "modes": modes},
+    )
+    assert search["labels_free"] is True
+    assert modes["labels_free"] is True
+    assert {c.name: c.status for c in checks}["labels_free"] == "warn"
 
 
 @pytest.mark.slow
