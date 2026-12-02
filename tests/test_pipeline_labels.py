@@ -40,7 +40,10 @@ def test_quicklook_names_the_limit_method_that_ran(method, label):
         ("RuntimeWarning", RuntimeWarning),
         ("UserWarning", UserWarning),
         ("NoSuchWarning", UserWarning),
-        ("ValueError", UserWarning),  # not a Warning: never raised or looked up
+        (
+            "ValueError",
+            UserWarning,
+        ),  # not a Warning: never raised or looked up
     ],
 )
 def test_saved_member_warning_category_is_restored(name, cls):

@@ -40,7 +40,9 @@ def test_select_observables_alone_works_on_projected_data():
     vis = onp.linspace(0.5, 0.9, 5)
     data = OIData(_record(vis, onp.full(5, 0.01)))
     kept = data.select(observables="vis")
-    onp.testing.assert_array_equal(onp.asarray(kept.vis), onp.asarray(data.vis))
+    onp.testing.assert_array_equal(
+        onp.asarray(kept.vis), onp.asarray(data.vis)
+    )
     assert onp.size(kept.phi) == 0
     # A wavelength window would split projected samples: still refused.
     with pytest.raises(ValueError, match="Only unprojected"):
@@ -53,4 +55,6 @@ def test_select_observables_alone_works_on_ami_lattice_data():
     data = OIData(ami_grid_record(pitch_m=1.0))
     assert data.uv_grid is not None
     kept = data.select(observables="vis")
-    onp.testing.assert_array_equal(onp.asarray(kept.vis), onp.asarray(data.vis))
+    onp.testing.assert_array_equal(
+        onp.asarray(kept.vis), onp.asarray(data.vis)
+    )

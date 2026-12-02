@@ -221,7 +221,9 @@ class ImagingPipeline(_Pipeline):
             _save_fit(folder, best.result, list(best.result.values))
             _io.write_json(
                 record,
-                sorted({(w.category.__name__, str(w.message)) for w in caught}),
+                sorted(
+                    {(w.category.__name__, str(w.message)) for w in caught}
+                ),
             )
         if record.exists():
             for name, message in _io.read_json(record):
