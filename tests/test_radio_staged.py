@@ -258,3 +258,18 @@ def test_stage_three_kkt_is_normalized_against_the_nominal_calibration():
     rel = float(staged.kkt["nuisances"]["cal.gain"]["grad_rel"])
     assert rel < NUISANCE_TOL, rel
     assert staged.kkt["converged"] is True
+
+
+@pytest.mark.parametrize("sigma", [1e-3, 0.3])
+def test_stage_three_nuisance_certificate_holds_for_a_well_calibrated_dataset(
+    sigma,
+):
+    # The nominal start's gradient is smallest when the true gains are 1; the
+    # nuisance grad_rel must still be below NUISANCE_TOL there.
+    from virgil.fitting import NUISANCE_TOL
+
+    result = _run(
+        _data([1.0, 1.0, 1.0], sigma=sigma), ref_obs=0, max_steps=2000
+    )
+    rel = float(result.kkt["nuisances"]["cal.gain"]["grad_rel"])
+    assert rel < NUISANCE_TOL, rel
