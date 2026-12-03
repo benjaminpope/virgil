@@ -154,8 +154,7 @@ Trust status of each piece, from the radio register:
   [#778](https://github.com/benjaminpope/virgil/issues/778).
 - **Nightly [#574](https://github.com/benjaminpope/virgil/issues/574)** was red on two lowest-dependency-pin tests,
   `test_the_shape_gate_decides_on_both_sides_of_the_threshold[data2-4.0-True]` and
-  `test_optimized_flux_grid_converges_everywhere_in_float32`. Fixed in this release (923b114); #574 stays open until
-  two consecutive green nightlies.
+  `test_optimized_flux_grid_converges_everywhere_in_float32`. Fixed in this release (923b114).
 - **The `StarPipeline` limb-darkening tutorial posterior is unreliable.** Its `divergences` check fails (about half
   the steps diverge) and `r_hat` and `ess` warn, because closure phases flip at a visibility null and give the
   posterior hard walls ([#578](https://github.com/benjaminpope/virgil/issues/578),
