@@ -199,9 +199,9 @@ Releases go to PyPI as `virgil-astro` (the import name is `virgil`) through `.gi
    python3 scripts/dev_carbon.py --release
    ```
    and commit the changed `docs/dev_carbon.md`, `docs/generated/dev_carbon*.json`, `docs/index.md` and README badge. `--release` refuses `--offline` or `--sources` and fails if any source cannot be fetched; it stamps `dev_carbon.json` with the `pyproject.toml` version. The lint job `carbon-stamp` fails a PR that bumps the version without a matching stamp, and `publish.yml` refuses to publish unless the stamp matches the tag and was made at most 7 days before the tagged commit. If a source is down for good (an NT outage), put a line `carbon-gate: skip <reason>` in the release notes (or PR description); the gate then passes with a warning and the page keeps naming the version it was last refreshed for.
-3. **Main is green on the tagged commit, in the full tier.** Label the release PR `full-ci`, merge it, then dispatch the full tier on the merge commit and wait for it to pass (a push run lacks macOS, py3.13 and the floors, and a newer push may have cancelled it):
+3. **The full tier is green on the tagged commit.** The tagged commit is the final release-branch head on which every gate ran; the release PR is merged afterwards. Label the release PR `full-ci`, then dispatch the full tier on the release branch at that head and wait for it to pass (a push run lacks macOS, py3.13 and the floors, and a newer push may have cancelled it). Any later commit to the branch voids the result:
    ```bash
-   gh workflow run tests.yml --ref main
+   gh workflow run tests.yml --ref <release branch>
    ```
    `publish.yml` refuses to build unless `tests.yml` succeeded in the full tier (macOS, py3.13 and the dependency floors) on exactly the tagged commit, so a release can never ship untested code. A red `main` opens an issue labelled `red-main`; close it first.
    The nightly run (the slow set included) must also have passed twice in a row on `main` before the release PR is merged: check its last two runs with `gh run list --workflow tests.yml --event schedule --branch main --limit 2`. A red nightly is a finding to fix, or to record under the release notes' known issues; it is not waited out.

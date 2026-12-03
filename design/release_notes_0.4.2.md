@@ -160,8 +160,28 @@ Trust status of each piece, from the radio register:
   the steps diverge) and `r_hat` and `ess` warn, because closure phases flip at a visibility null and give the
   posterior hard walls ([#578](https://github.com/benjaminpope/virgil/issues/578),
   [#580](https://github.com/benjaminpope/virgil/issues/580)). The tutorial says so.
-- **macOS CI** runs two workers and skips the orbit modules outside the nightly, because of runner memory
-  ([#783](https://github.com/benjaminpope/virgil/pull/783)). This is not a user-facing bug.
+- **Python 3.11 and jaxlib 0.10.x.** The newest jaxlib on Python 3.11 (0.10.2) can deadlock in its LAPACK FFI
+  thread pool and hang batched linear algebra. Set `PJRT_NPROC=1` to avoid it; our CI does so on 3.11
+  ([#786](https://github.com/benjaminpope/virgil/issues/786)). The lock file's Python < 3.12 environment stays on jax 0.10.2; Python 3.12 and later use the newest
+  jax.
+- **Equal-flux twin binaries.** `labels_free` was intermittently `False` where it should be `True` in nightly Linux
+  runs (not reproduced in 20 instrumented runs). The suspected cause is a band's mode pool lacking the label-swapped
+  partner ([#788](https://github.com/benjaminpope/virgil/issues/788)). The end-to-end twin test is a non-strict xfail and a unit assertion pins the decision.
+- **Closure-phase offsets, wrap penalty (F26).** With closure-phase offsets marginalized and `scale_penalty=True` (the
+  default), each closure phase's wrap-penalty scale uses the full declared offset variance diag(M Mᵀ), including any
+  part outside the span of the closure relation on four or more telescopes. This matches the unprojected residual the
+  penalty rows see, but an offset mode along the dependent (closure-of-closures) combination then changes
+  `model_loglike` slightly, although the projected sine rows ignore it. In tests the effect on fitted parameters and
+  their errors is below 1e-3 σ for offset widths up to 0.1 rad. The orbit-search scorer uses the same unprojected
+  scale ([#796](https://github.com/benjaminpope/virgil/issues/796)). The definition will be revisited in 0.4.3 ([#795](https://github.com/benjaminpope/virgil/pull/795), #796).
+- **`kkt_report` for `LinearImage("sqrt")` (F31).** The `want_grow` threshold scales with sqrt(f_peak / f_i), so a
+  pixel stuck near zero with a large flux gradient is not flagged and a fit can read converged. A rule that separates
+  this from 1/x noise in converged MaxEntropy fits moves to 0.4.3; `kkt_report` is provisional.
+- **Zero-scatter jitter (F34).** virgil-validation finding F34: a zero-scatter jitter case returns NaN. Tracked in
+  virgil-validation; not fixed in 0.4.2.
+- **`GaiaEpochAstrometry`** reads single-source public DR4 files. The reader was checked on one public DR4 file;
+  the error calibration (per-CCD correlations, `merge_transits` default) is unvalidated.
+- **0.4.3 audit batch** ([#800](https://github.com/benjaminpope/virgil/issues/800)): audit findings deferred to 0.4.3.
 - **A staged fit can report success with an unconverged stage 3.** `fit_staged_nuisances`'s `failed` ignores
   stage-3 convergence; the fix is [#771](https://github.com/benjaminpope/virgil/pull/771), planned for 0.4.3.
 - **Antenna-gain phase prior (D4).** The prior on antenna-gain phase and its test tolerances are a known limitation;

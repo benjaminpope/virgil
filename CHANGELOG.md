@@ -7,7 +7,7 @@ anything before 1.0 may change between minor versions.
 
 <!-- towncrier release notes start -->
 
-## 0.4.2 (2026-12-01)
+## 0.4.2 (2026-12-03)
 
 Radio imaging is experimental in this release because the IM Lup regularizer-weight gate ([#534](https://github.com/benjaminpope/virgil/issues/534)) failed its convergence criterion.
 Known issues are listed in the 0.4.2 release notes.
@@ -111,6 +111,7 @@ Known issues are listed in the 0.4.2 release notes.
 - virgil.orbit_cells (provisional): the period domain `[P_cut, P_max]` (declared, reported, overridable by `p_range`), anchors, cells in `T/P = N + ρ` (an exact partition, edges at the half-integers of `T/P`) and the position-level fit per cell in the `(ln P, z, ζ)` coordinates: `search_cell` finds the modes of the label-summed target (minimal sets of nights, variable projection of the Thiele–Innes constants, C-steps, Newton), `position_leg` puts a defensive Student-t mixture on the modes and the 15 images of the target's symmetry group and returns the importance-sampling `ln Z` with its delta-method error, and an HMC resample-move gives the posterior draws; `position_cells` runs every cell (one compile per system) and reports `p(N)`. A cell whose draws sit at the all-outlier floor although the search found a mode above it is failed (`cell-at-floor`), and so is a cell with an effective sample size below 10 whose `ln mass + max(ln Ẑ, Laplace)` is within the sentinel margin of the best cell's (`unreliable`); neither is ever reported as an evidence. Above 2000 minimal sets every span pair is kept with random interior triplets, and the ln P grid is sized by the widest set. An opt-in pruning records the dropped position-level mass. Stage 3b of the alias-resolved orbit fit; nothing calls it yet. It replaces and removes the tempered-SMC leg (`valley_edges`, `LegResult`, the Luger move).
 - Adds `virgil.enable_compilation_cache` (provisional), an opt-in helper that turns on JAX's persistent compilation cache with thresholds suited to virgil's many small programs, so later processes skip most compilation; see the Performance page. The Laplace covariance (`regularized_inverse`) and the fit tolerances now run on the host in NumPy, removing about fifteen single-operation compiles from a cold `laplace_cov`. ([#742](https://github.com/benjaminpope/virgil/pull/742))
 - Adds `Crescent` (provisional), an outer disk minus an offset inner disk times a linear slash, with a closed-form visibility and a consistent image, and `Blurred(source, fwhm)`, a wrapper that convolves any model with a circular Gaussian.
+- `GaiaEpochAstrometry` (provisional): Gaia along-scan epoch astrometry of a binary's photocentre, fitted with `fit` through `term` jointly with positions, RVs and scenes; `from_votable` reads Gaia DR4 `epoch_astrometry` VOTables.
 
 ### Changed
 
@@ -162,6 +163,8 @@ Known issues are listed in the 0.4.2 release notes.
 - Shard the nightly's full tier more finely (6 float32, 5 float64, 6 each for py3.13 and the floors) from refreshed per-file timings (`tests/test_durations_full.json`, with the `full_only` tests), so no nightly job reaches its 90-minute cap; the nightly issue now names cancelled jobs.
 - Split `tests/test_orbit_cells.py` into three files (pure moves) and shard the full tiers into 9 float32 and 6 float64 jobs, so no `full-ci` shard is estimated above about 25 of its 45 minutes.
 - `flux_scale_posterior` skips a coupled `corrflux` spectrum unless requested, also when it is the only spectrum (previously `NotImplementedError`).
+- Known issue with jaxlib 0.10.x (the newest on Python 3.11): its LAPACK FFI thread pool can deadlock, hanging batched linear algebra. Set `PJRT_NPROC=1` to avoid it (see issue 786). ([#786](https://github.com/benjaminpope/virgil/pull/786))
+- `kkt_report` known issue: for `LinearImage("sqrt")` the `want_grow` threshold scales with sqrt(f_peak / f_i), so a pixel stuck near zero with a large flux gradient is not flagged and a fit can read converged. A rule that separates this from 1/x noise in converged MaxEntropy fits moves to 0.4.3.
 
 ### Fixed
 
@@ -228,6 +231,23 @@ Known issues are listed in the 0.4.2 release notes.
 - `StarPipeline.run()` no longer crashes on data with flagged visibilities: `plot_v2_models` now pairs each plotted V² with the spatial frequency of its own baseline (`vis_index`), and skips the data points when a `vis_mat` operator makes them unpairable. Display only; fit results are unchanged.
 - `apply_noise_spec` now requires `insname=` when the spec names an instrument (`OIData` records none, so the check never ran), skips closure-phase offsets on data without closure phases instead of raising, and refuses data whose `FluxSpectrum` carries nuisance modes. Also: `instrument_match` accepts a 0-d name array; the scale-marginalized surface leaves out empty extra blocks; `DifferentialPhase` keeps per-row channels when rows are uncoupled, wraps simulated draws and handles no line channels; `score_orbits` no longer profiles zero-width gain or offset groups (in the degrees of freedom or the χ²); the profiled Toeplitz gradient is zero where a ddid has no power.
 - `injection_limits` on `OI_FLUX` (and correlated-flux) data was wrong whenever the grey-scale prior mean `mu` differed from the data's own scale `k`: the companion's spectral signal was injected at `mu` instead of `k`. In a test scene the limit was 0.031 at `mu = k`, 0.091 at `mu = k/2` and clipped to the search bound (1.0) at `mu = k/3`. The null and companion models are now evaluated at the null fit's grey scale, so the limits no longer depend on `mu` or the data's units.
+- Fixed `KeplerOrbit.from_jaxoplanet` giving the wrong line-of-sight sign (and radial velocity) for a body with negative inclination. ([#785](https://github.com/benjaminpope/virgil/pull/785))
+- `MultipoleDisk.model` computes its baseline frequencies at trace time, so a frozen profile with closed-over geometry compiles only the cached path on every JAX version; a band with no fitted mode now raises a clear error from `chi2_per_night` instead of a dataset-count mismatch. ([#791](https://github.com/benjaminpope/virgil/pull/791))
+- `OrbitPipeline`: a posterior band whose time budget runs out during the NUTS start-up no longer raises a `ValueError`; it runs a token chain from the mode with the deadline disarmed and reports `budget_exhausted: true`, `token_run: true` (773#7.4). ([#792](https://github.com/benjaminpope/virgil/pull/792))
+- `fit_orbit_aliases`: a near-certain outlier night no longer makes the Gauss-Newton start non-finite when its outlier probability rounds above 1 under jit (seen on x86 with jax 0.12.1, #719); the band was silently dropped. ([#799](https://github.com/benjaminpope/virgil/pull/799))
+- Fix a crash in the last stage of `ImagingPipeline` on projected (kernel, DISCO) or AMI lattice data: `OIData.select(observables=...)` alone no longer splits the samples.
+- Fix the binary quicklook always saying "Absil method": it names the limit method that ran (Ruffio by default).
+- Gravity-darkening `solve_ELR`: the effective gravity uses a hypot form, fixing float32 cancellation near omega -> 1 at the equator (Teff ratio read 0.0000 at omega = 0.9999).
+- Keep the category of a member warning replayed by `ImagingPipeline.run_member`, so a benign `DeprecationWarning` no longer becomes a `UserWarning`.
+- The Claude review workflow no longer runs on fork pull requests when a maintainer comments `@claude`, so the OAuth token never reaches a fork.
+- `DifferentialPhase.build` warns when a frame's rows do not share all line channels (frames were dropped silently; audit #782 finding 10); the per-baseline fix is planned for 0.4.3
+- `DifferentialPhase.simulated` adds the `prior_width` continuum draw at guard channels too, so the line channels no longer land on the wrong 2π branch (audit #773 finding 10)
+- `GaiaEpochAstrometry.from_votable` reads the single-source files the Gaia archive's DataLink serves (source and tangent point as PARAMs, not columns), checked on a public DR4 `epoch_astrometry` file.
+- `detection_statistics` now takes its null (flux = 0) over the grid's host axes instead of at the first grid point, which gave a false detection when the first host value was wrong (764#7). `injection_limits` now scores both models under the stated flux-scale prior, so its limits reach the requested significance (they gave 2.92–2.98σ for 3σ, 782#1).
+- `kkt_report` no longer clips the coordinates of a non-`lbfgsb` fit to the physical `Uniform` bounds: those fits are unconstrained, and a fit at its exact optimum could read "not converged". `fit_staged_nuisances` normalizes Stage 3's nuisance gradient against the nominal calibration (g = 1) instead of Stage 2's minimised values, which falsely reported `kkt["converged"] = False` at a stationary joint solution.
+
+  The Stage 3 `kkt_report` of `fit_staged_nuisances` now also normalizes its image certificate (`kkt_rel`, the `want_grow` margin) against the nominal-calibration start, so `kkt_rel` of a poorly converged image fit can read higher than before.
+- `log_evidence(priors=...)` accepts an `AngleVector` prior (new `AngleVector.angle_log_prob`, a density on the angle in degrees) instead of crashing.
 
 ### Deprecated
 
@@ -261,6 +281,8 @@ Known issues are listed in the 0.4.2 release notes.
 - Stability page: `fit(method="lbfgsb")`, `fit(post_step=)` and the observable nuisance modes are listed as provisional; notes on `MultipoleDisk` radial support, `l_curve` weights and the `regularized_inverse` ridge. ([#752](https://github.com/benjaminpope/virgil/pull/752))
 - Document the Bayes-factor validity range in `linear_flux_grid`, the boundary variance of `GaussianField`, the `FlaredDisk` area-Jacobian caveat, the fixed nominal closure-offset widths, and the one-pixel floor of `ArchimedeanSpiral` images; correct the `gauss_newton_diag` docstring.
 - performance docs: for a seven-parameter astrometric orbit fit, compare by time per leapfrog step (one chain, warmup excluded), not a jitted gradient call; the deterministic angle sites cost nothing in the sampler
+- Correct the guidance on the JAX compilation cache: it is not safe to share between users, since JAX loads compiled programs from it; use one directory per user.
+- Known issue: for an equal-flux binary, `labels_free` was intermittently `False` where it should be `True` in nightly Linux runs (not reproduced in 20 instrumented runs; the 3-nat comparison was not near its threshold, so the suspected cause is a band's mode pool lacking the label-swapped partner); the end-to-end twin test is an xfail (non-strict) and a unit-level assertion pins the decision until 0.4.3 (#788).
 
 ## 0.4.1 (2026-10-23)
 
