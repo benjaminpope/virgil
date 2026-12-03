@@ -1,5 +1,6 @@
 """Closure-phase offsets per frame (virgil.gains.ClosureOffsets, Stage 6d)."""
 
+import equinox as eqx
 import jax
 import jax.numpy as np
 import numpy as onp
@@ -28,6 +29,21 @@ def _data(key=0, stations=None, hours=(-2.0, 0.0, 2.0)):
     return data.with_model(TRUTH, jax.random.PRNGKey(key))
 
 
+def _observable(modes, cp_noise, sigma):
+    """Dense ``modes`` (n_phase, n_mode) projected, per correlated group and in
+    the σ-whitened space, onto the observable closure phases (column space
+    of T)."""
+    modes, sigma = onp.asarray(modes, float), onp.asarray(sigma, float)
+    out = onp.zeros_like(modes)
+    for g in range(cp_noise.groups.shape[0]):
+        keep = onp.asarray(cp_noise.mask[g], bool)
+        idx = onp.asarray(cp_noise.groups[g])[keep]
+        q = onp.asarray(cp_noise.basis[g], float)[:, keep]
+        x = modes[idx] / sigma[idx, None]
+        out[idx] = sigma[idx, None] * (q.T @ (q @ x))
+    return out
+
+
 @pytest.mark.validates(
     "virgil.gains.ClosureOffsets", roots=["self-consistency"], kind="check"
 )
@@ -48,7 +64,7 @@ def test_offsets_match_the_dense_whitened_covariance():
     cov = onp.eye(w.size) + wu @ wu.T
     chi2 = w @ onp.linalg.solve(cov, w)
     logdet = onp.linalg.slogdet(cov)[1]
-    std = onp.sqrt(onp.sum(modes**2, axis=1))
+    std = onp.sqrt(onp.sum(_observable(modes, cp_noise, sigma) ** 2, axis=1))
     pen_num = 2.0 * onp.sin(0.5 * onp.asarray(resid, float)) ** 2
     sigma_f = onp.asarray(sigma, float)
     pen_diff = -0.5 * onp.sum(
@@ -396,7 +412,9 @@ def test_spanning_closure_offsets_keep_per_frame_blocks_and_match_dense():
             cov = onp.eye(w.size) + wu @ wu.T
             chi2 = w @ onp.linalg.solve(cov, w)
             logdet = onp.linalg.slogdet(cov)[1]
-            std = onp.sqrt(onp.sum(dense_modes**2, axis=1))
+            std = onp.sqrt(
+                onp.sum(_observable(dense_modes, cp_noise, sigma) ** 2, axis=1)
+            )
             pen_num = 2.0 * onp.sin(0.5 * resid) ** 2
             pen_diff = -0.5 * onp.sum(
                 (pen_num / onp.hypot(sigma, std)) ** 2 - (pen_num / sigma) ** 2
@@ -612,10 +630,14 @@ def test_independent_dense_kammerer_plus_offset_loglike_and_penalty():
             q_full[idx, col : col + q.shape[1]] = q
             col += q.shape[1]
 
-        sigma_off_nom = onp.sqrt(
-            onp.sum((tau_tri_nom * m_tri) ** 2, axis=1)
-            + onp.sum((tau_mode_nom * span_modes.T) ** 2, axis=1)
+        design = onp.concatenate(
+            [tau_tri_nom * m_tri, tau_mode_nom * span_modes.T], axis=1
         )
+        observable = onp.zeros_like(design)
+        for idx, q in zip(idx_blocks, q_blocks):
+            x = design[idx] / d_phi[idx, None]
+            observable[idx] = d_phi[idx, None] * (q @ (q.T @ x))
+        sigma_off_nom = onp.sqrt(onp.sum(observable**2, axis=1))
         pen_denom2 = d_phi**2 + sigma_off_nom**2
 
         def dense_phi_term(model, tau_tri, tau_mode):
@@ -809,3 +831,151 @@ def test_scorer_chi2_is_unchanged_when_every_width_is_positive():
     onp.testing.assert_array_equal(
         onp.asarray(sc.chi2(cvis, plain, gains, offsets)), onp.asarray(old)
     )
+
+
+def _frame_modes(data, rng, null):
+    """Modes common to the channels of each frame: along the left null space
+    of the frame's triangle-baseline matrix T (``null``) or its column space.
+
+    T is built here from the station pairs, not from the library's ClosureNoise.
+    """
+    legs = [onp.asarray(i) for i in (data.i_cps1, data.i_cps2, data.i_cps3)]
+    sta = onp.asarray(data.stations)
+    frame = onp.asarray(data.frame)[legs[0]]
+    n_phi = legs[0].size
+
+    def row(t):
+        out = {}
+        for leg, sign in zip(legs, (1.0, 1.0, -1.0)):
+            a, b = (int(x) for x in sta[leg[t]])
+            out[(min(a, b), max(a, b))] = sign * (1.0 if a < b else -1.0)
+        return out
+
+    tri = [tuple(sorted(row(t).items())) for t in range(n_phi)]
+    modes = []
+    for f in onp.unique(frame):
+        rows = onp.flatnonzero(frame == f)
+        unique = list(dict.fromkeys(tri[t] for t in rows))
+        pairs = sorted({p for u in unique for p, _ in u})
+        t_mat = onp.zeros((len(unique), len(pairs)))
+        for i, u in enumerate(unique):
+            for p, s in u:
+                t_mat[i, pairs.index(p)] = s
+        _, sv, vt = onp.linalg.svd(t_mat.T)
+        rank = int(onp.sum(sv > 1e-9))
+        space = vt[rank:] if null else vt[:rank]
+        assert (space.shape[0] > 0) or not null
+        vec = rng.normal(size=space.shape[0]) @ space
+        if null:
+            assert onp.abs(vec @ t_mat).max() < 1e-12
+        mode = onp.zeros(n_phi)
+        for t in rows:
+            mode[t] = vec[unique.index(tri[t])]
+        modes.append(mode)
+    return onp.array(modes)
+
+
+@pytest.mark.validates(
+    "virgil.gains.ClosureOffsets", roots=["self-consistency"], kind="check"
+)
+@pytest.mark.parametrize("n_tel", [4, 5])
+@pytest.mark.parametrize("amplitude", [0.05, 0.3, 1.0])
+def test_scaled_penalty_ignores_the_closure_null_mode(n_tel, amplitude):
+    """An offset along the left null vector of T (nᵀT = 0) is unobservable:
+    with scale_penalty it leaves model_loglike at the offset-free value, and
+    added to an observable offset it changes nothing (F26)."""
+    from virgil._precision import cast_tree
+
+    rng = onp.random.default_rng(7 + n_tel)
+    angle = onp.linspace(0.0, 2 * onp.pi, n_tel, endpoint=False)
+    stations = 40.0 * onp.stack([onp.cos(angle), 1.3 * onp.sin(angle)], 1)
+    with jax.enable_x64(True):
+        data = cast_tree(
+            _data(stations=stations, hours=(-1.0, 1.0)), "float64"
+        )
+        # Unequal errors: the projection is in the σ-whitened space.
+        spread = 1.0 + rng.uniform(0.0, 1.5, data.phi.size)
+        data = eqx.tree_at(lambda d: d.d_phi, data, data.d_phi * spread)
+        model = cast_tree(TRUTH, "float64")
+        plain = float(model_loglike(model, data))
+        # The closure covariance is σσᵀ ∘ corr(T), so the unobservable modes
+        # are σ times the null vectors of T.
+        unit = onp.asarray(data.d_phi) / onp.median(onp.asarray(data.d_phi))
+        null = amplitude * unit * _frame_modes(data, rng, True)
+        live = 0.1 * unit * _frame_modes(data, rng, False)
+        only_null = data.with_closure_offsets(modes=null)
+        assert (
+            onp.abs(
+                only_null.phase_offsets.marginal_std(
+                    None, only_null.cp_noise, data.d_phi
+                )
+            ).max()
+            < 1e-12
+        )
+        assert float(model_loglike(model, only_null)) == pytest.approx(
+            plain, abs=1e-9
+        )
+        base = float(
+            model_loglike(model, data.with_closure_offsets(modes=live))
+        )
+        both = data.with_closure_offsets(modes=live + null)
+        assert float(model_loglike(model, both)) == pytest.approx(
+            base, abs=1e-9
+        )
+
+
+@pytest.mark.validates(
+    "virgil.gains.ClosureOffsets", roots=["self-consistency"], kind="check"
+)
+def test_scaled_penalty_uses_observable_offsets_only_on_three_telescopes():
+    """With three telescopes every offset is observable: the penalty divides
+    by hypot(σ, |m| τ) of the unprojected mode, as an independent sum gives."""
+    from virgil._precision import cast_tree
+
+    with jax.enable_x64(True):
+        data = cast_tree(_three_telescopes(), "float64")
+        model = cast_tree(TRUTH, "float64")
+        mode = onp.random.default_rng(3).normal(0.0, 0.2, (2, data.phi.size))
+        scaled = data.with_closure_offsets(modes=mode)
+        std = onp.sqrt(onp.sum(mode**2, axis=0))
+        got = onp.asarray(
+            scaled.phase_offsets.marginal_std(
+                None, scaled.cp_noise, data.d_phi
+            )
+        )
+        assert onp.allclose(got, std, atol=1e-12)
+        unscaled = data.with_closure_offsets(modes=mode, scale_penalty=False)
+        resid = onp.asarray(
+            data.model(model)[data.vis.size :] - data.phi, float
+        )
+        sigma = onp.asarray(data.d_phi, float)
+        pen = 2.0 * onp.sin(0.5 * resid) ** 2
+        want = -0.5 * float(
+            onp.sum((pen / onp.hypot(sigma, std)) ** 2 - (pen / sigma) ** 2)
+        )
+        diff = float(model_loglike(model, scaled)) - float(
+            model_loglike(model, unscaled)
+        )
+        assert diff == pytest.approx(want, abs=1e-10)
+
+
+@pytest.mark.validates(
+    "virgil.gains.ClosureOffsets", roots=["mathematics"], kind="check"
+)
+@pytest.mark.parametrize("n_tel", [4, 5])
+def test_triangle_offsets_sigma_off_closed_form(n_tel):
+    """With equal errors, a unit offset on every triangle of one frame has an
+    observable part of rank(T)/n_triangle per triangle: the mean over triangles
+    of σ_off² is τ² · rank(T) / n_triangle = τ² (n-1)(n-2)/2 / C(n,3)
+    = τ² · 3 / n, i.e. σ_off = τ √(3/n) on every triangle by symmetry."""
+    tau = 0.17
+    angle = onp.linspace(0.0, 2 * onp.pi, n_tel, endpoint=False)
+    stations = 40.0 * onp.stack([onp.cos(angle), 1.3 * onp.sin(angle)], 1)
+    data = _data(stations=stations, hours=(0.0,)).with_closure_offsets(
+        triangle=tau
+    )
+    sigma = np.full(data.phi.size, 0.01)
+    got = onp.asarray(
+        data.phase_offsets.marginal_std(None, data.cp_noise, sigma)
+    )
+    assert onp.allclose(got, tau * onp.sqrt(3.0 / n_tel), rtol=1e-5)

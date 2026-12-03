@@ -723,7 +723,7 @@ class _Surface:
                 x = data.cp_noise.whiten(np.sin(r), e)[0]
                 problem = offsets.marginal_problem(data.cp_noise, x, e, widths)
                 std = (
-                    offsets.marginal_std(offsets.widths)
+                    offsets.marginal_std(offsets.widths, data.cp_noise, e)
                     if offsets.scale_penalty
                     else np.zeros_like(e)
                 )
