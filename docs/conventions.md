@@ -264,7 +264,7 @@ with jax.default_device(mtl):
 - Keep on the CPU: `fit`, NUTS, pipelines and anything float64. Sequential work is much slower on Metal, so do not make it the default device.
 - Known limit (2026-12-03): with jax 0.12.1 and jax-graft 0.0.5, `jax.random.normal` fails on Metal, so `injection_recovery` cannot draw there; jax 0.12.0.1 works.
 
-Only `"gpu"` gets the accelerator batch and memory budgets (calibrated on an A100); Metal gets the CPU ones.
+Only `"gpu"` gets the accelerator batch and memory budgets (calibrated on an A100); Metal, TPU and the CPU get the CPU ones. Pass `batch_size=` or `memory_budget=` to override.
 
 ### Fourier transform of pixel images
 
