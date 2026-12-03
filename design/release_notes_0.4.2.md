@@ -185,6 +185,10 @@ Trust status of each piece, from the radio register:
   stage-3 convergence; the fix is [#771](https://github.com/benjaminpope/virgil/pull/771), planned for 0.4.3.
 - **Antenna-gain phase prior (D4).** The prior on antenna-gain phase and its test tolerances are a known limitation;
   the review is planned for 0.4.3.
+- **Flaky starlet weight-range test** ([#802](https://github.com/benjaminpope/virgil/issues/802)).
+  `test_default_weight_ranges_hold_the_corner_with_room_below[starlet]` sometimes sees cut-off rather than converged
+  L-BFGS fits on identical code, so a CI shard can fail and pass on a rerun. Whether default weight ranges vary with
+  it is not yet checked.
 - **Radio imaging is experimental**, as above.
 - **Closure phases near a visibility null** ([#578](https://github.com/benjaminpope/virgil/issues/578), which
   supersedes the closed #309). A closure
