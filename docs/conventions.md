@@ -247,6 +247,25 @@ virgil never switches on JAX's 64-bit mode globally. Library code runs in float3
 
 Float32 is why absolute times are stored as `dt`. Matrix products and Fourier transforms over pixels use the highest matmul precision, because on A100 and H100 GPUs the default silently uses TF32, with a relative error of about $10^{-3}$.
 
+### Apple GPUs (experimental)
+
+Experimental: not tested in CI, and it relies on the third-party alpha backend [jax-graft](https://github.com/dfm/jax-graft), which supports float32 and complex64 only. Install `jax-graft`, start Python with `JAX_PLATFORMS=cpu,mtl` so the CPU stays the default device, and scope the GPU around a batched float32 call:
+
+```python
+import jax
+from virgil.grid_fit import likelihood_grid
+
+mtl = jax.devices("mtl")[0]
+with jax.default_device(mtl):
+    log_like = likelihood_grid(BinaryModelCartesian, data=data, grid=grid)
+```
+
+- Good for [`likelihood_grid`][virgil.grid_fit.likelihood_grid] and [`injection_recovery`][virgil.detection.injection_recovery]: on an M4 MacBook Air (2026-12-03, 24-baseline fixture) about 3–6× faster warm than its CPU at 2 threads, and within about 0.1 in log-likelihood of CPU float32 on a peak of 281.
+- Keep on the CPU: `fit`, NUTS, pipelines and anything float64. Sequential work is much slower on Metal, so do not make it the default device.
+- Known limit (2026-12-03): with jax 0.12.1 and jax-graft 0.0.5, `jax.random.normal` fails on Metal, so `injection_recovery` cannot draw there; jax 0.12.0.1 works.
+
+Only `"gpu"` gets the accelerator batch and memory budgets (calibrated on an A100); Metal gets the CPU ones.
+
 ### Fourier transform of pixel images
 
 An [`Image`][virgil.models.Image] (and the `FlaredDisk` family) computes visibilities at irregular uv points either as an exact sum over pixels or with a non-uniform FFT (nufftax). The argument `ft` is `"auto"` (default), `"dft"` or `"nufft"`. With `"auto"` virgil uses the NUFFT only where it is faster: on a CPU for images of 64² pixels or larger with at least $\max(500, 2N)$ points ($N$ the larger side), and on a GPU for images of 128² or larger with 3000 or more points; otherwise it uses the exact sum. The NUFFT agrees with the sum to $10^{-5}$ in float32 and $10^{-12}$ in float64 of the zero-baseline visibility (the sum of the pixels), not of each visibility: a faint, low-$|V|$ point can be wrong by more of its own value, so pass `ft="dft"` when that matters. Data on a regular uv lattice, such as AMI (`data.uv_grid`), use the exact matrix Fourier transform whatever `ft` says, when the pixel grid's `rotation_deg` matches the lattice's; a `FlaredDisk` follows each data set's lattice by default (`rotation_deg="grid"`). Its pixels are then in the lattice's frame on lattice data and North up elsewhere (`disk.model(u, v, wavel)`, bandwidth smearing, data without a `uv_grid`), so the two paths differ by the pixel discretization, not the transform; a numeric `rotation_deg` fixes the frame for every path. `Rotated` does not pass the lattice on: its angle is traced inside fits.

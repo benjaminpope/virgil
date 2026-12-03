@@ -1,0 +1,1 @@
+Only `"gpu"` gets the accelerator batch and memory budgets (calibrated on an A100); Apple Metal and any unrecognized platform get the CPU ones. Docs: experimental Apple GPU recipe (float32, `jax-graft`).

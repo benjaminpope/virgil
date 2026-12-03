@@ -14,11 +14,14 @@ import pytest
 pytest.importorskip("jaxoplanet")
 
 from virgil.epochs import (  # noqa: E402
+    ACCELERATOR_MEMORY_BUDGET,
+    CPU_MEMORY_BUDGET,
     Epochs,
     OrbitStart,
     _loss_order,
     _warn_if_coarse,
     chain_starts,
+    default_memory_budget,
     epoch_positions,
     rank_orbits,
     start_from_positions,
@@ -68,6 +71,22 @@ def _orbit(**changes):
 # ---------------------------------------------------------------------------
 # Names and times
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "platform, expected",
+    [
+        ("cpu", CPU_MEMORY_BUDGET),
+        ("gpu", ACCELERATOR_MEMORY_BUDGET),
+        ("mtl", CPU_MEMORY_BUDGET),
+        ("some-new-platform", CPU_MEMORY_BUDGET),
+    ],
+)
+def test_memory_budget_only_gpu_gets_the_accelerator_value(
+    monkeypatch, platform, expected
+):
+    monkeypatch.setattr(jax, "default_backend", lambda: platform)
+    assert default_memory_budget() == expected
 
 
 def test_epochs_and_datasets_are_named_and_ordered_epoch_by_epoch():
