@@ -177,7 +177,7 @@ Trust status of each piece, from the radio register:
 - **`kkt_report` for `LinearImage("sqrt")` (F31).** The `want_grow` threshold scales with sqrt(f_peak / f_i), so a
   pixel stuck near zero with a large flux gradient is not flagged and a fit can read converged. A rule that separates
   this from 1/x noise in converged MaxEntropy fits moves to 0.4.3; `kkt_report` is provisional.
-- **Zero-scatter jitter (F34).** virgil-validation finding F34: a zero-scatter jitter case returns NaN. Tracked in
+- **Zero-scatter jitter (F36).** virgil-validation finding F36: a zero-scatter jitter case returns NaN. Tracked in
   virgil-validation; not fixed in 0.4.2.
 - **`GaiaEpochAstrometry`** reads single-source public DR4 files. The reader was checked on one public DR4 file;
   the error calibration (per-CCD correlations, `merge_transits` default) is unvalidated.
