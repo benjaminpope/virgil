@@ -219,16 +219,48 @@ class ImagingPipeline(_Pipeline):
                             "field: it is fitted with the isotropic prior."
                         )
             _save_fit(folder, best.result, list(best.result.values))
-            _io.write_json(record, sorted({str(w.message) for w in caught}))
+            _io.write_json(
+                record,
+                sorted(
+                    {
+                        (_builtin_name(w.category), str(w.message))
+                        for w in caught
+                    }
+                ),
+            )
         if record.exists():
-            for message in _io.read_json(record):
-                warnings.warn(message, stacklevel=2)
+            for entry in _io.read_json(record):
+                # Older runs saved the message alone.
+                name, message = (
+                    ("UserWarning", entry) if isinstance(entry, str) else entry
+                )
+                warnings.warn(message, _category(name), stacklevel=2)
 
     def _summarize(self, reports):
         checks = _run_checks(self.settings, reports)
         names = {"load": "data", "overview": "field", "combine": "fit"}
         sections = {names.get(k, k): dict(v) for k, v in reports.items()}
         return sections, checks
+
+
+def _builtin_name(category):
+    """The name of the nearest builtin class among ``category``'s ancestors."""
+    import builtins
+
+    return next(
+        c.__name__
+        for c in category.__mro__
+        if getattr(builtins, c.__name__, None) is c
+    )
+
+
+def _category(name):
+    """The builtin warning class of that name; ``UserWarning`` otherwise."""
+    import builtins
+
+    cls = getattr(builtins, name, None)
+    ok = isinstance(cls, type) and issubclass(cls, Warning)
+    return cls if ok else UserWarning
 
 
 # === HELPERS ===

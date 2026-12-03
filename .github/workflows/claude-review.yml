@@ -13,7 +13,11 @@ name: claude review
 #
 # The review needs the Claude GitHub App installed on the repository and a
 # CLAUDE_CODE_OAUTH_TOKEN secret (from `claude setup-token`). Pull requests
-# from forks get no secrets, so they are neither reviewed nor labelled.
+# from forks are neither reviewed nor labelled. The `pull_request` event gives
+# a fork run no secrets, but `issue_comment` and `pull_request_review_comment`
+# run from the base repository with secrets, so the review job looks up the
+# head repository of the pull request and skips the review step unless it is
+# this repository.
 #
 # GitHub cannot filter comment events by their text, so a comment without
 # @claude starts a run whose jobs are skipped (no runner time). Comments by
@@ -69,7 +73,25 @@ jobs:
         with:
           fetch-depth: 1
 
+      # The comment events carry the secrets whatever the PR's origin, so
+      # the token must never reach a fork PR (pull_request is already
+      # restricted by the job condition).
+      - name: same-repository pull request
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.head.repo.full_name // ""')
+          if [ "$head" = "$GITHUB_REPOSITORY" ]; then
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::pull request head is '${head:-deleted fork}', not ${GITHUB_REPOSITORY}; skipping review"
+            echo "same=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: review
+        if: steps.head.outputs.same == 'true'
         uses: anthropics/claude-code-action@374f254f5efaf968abfe15d399fd90972e8138b9 # v1.0.251
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

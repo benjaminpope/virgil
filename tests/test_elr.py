@@ -388,3 +388,14 @@ def test_switching_x64_mode_reuses_the_mesh():
             dtype = np.float64 if x64 else np.float32
             assert use().dtype == dtype
             assert use().dtype == dtype
+
+
+@pytest.mark.parametrize("omega", [0.9995, 0.9998, 0.9999])
+def test_float32_equator_survives_cancellation_near_critical_rotation(omega):
+    # 782#6: the expanded g_eff^2 cancelled in float32 at theta = pi/2 (Teff
+    # ratio 0.0000 at omega = 0.9999). eq32 in float64 is the oracle.
+    with jax.enable_x64(True):
+        expect = float(_elr.eq32(np.float64(omega)))
+    _, t_eq, _ = _elr.solve_ELR(np.float32(omega), np.float32(onp.pi / 2))
+    _, t_pole, _ = _elr.solve_ELR(np.float32(omega), np.float32(0.0))
+    onp.testing.assert_allclose(float(t_eq / t_pole), expect, rtol=2e-3)

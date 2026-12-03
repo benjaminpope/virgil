@@ -1,0 +1,1 @@
+`fit_orbit_aliases`: a near-certain outlier night no longer makes the Gauss-Newton start non-finite when its outlier probability rounds above 1 under jit (seen on x86 with jax 0.12.1, #719); the band was silently dropped.
