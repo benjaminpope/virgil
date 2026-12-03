@@ -69,6 +69,7 @@ def _assert_sky_oriented(fig):
     [
         ("cpu", CPU_BATCH_VISIBILITIES),
         ("gpu", ACCELERATOR_BATCH_VISIBILITIES),
+        ("tpu", CPU_BATCH_VISIBILITIES),
         ("mtl", CPU_BATCH_VISIBILITIES),
         ("some-new-platform", CPU_BATCH_VISIBILITIES),
     ],

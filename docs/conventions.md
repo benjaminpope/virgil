@@ -254,6 +254,7 @@ Experimental: not tested in CI, and it relies on the third-party alpha backend [
 ```python
 import jax
 from virgil.grid_fit import likelihood_grid
+from virgil.models import BinaryModelCartesian
 
 mtl = jax.devices("mtl")[0]
 with jax.default_device(mtl):

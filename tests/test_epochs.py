@@ -78,6 +78,7 @@ def _orbit(**changes):
     [
         ("cpu", CPU_MEMORY_BUDGET),
         ("gpu", ACCELERATOR_MEMORY_BUDGET),
+        ("tpu", CPU_MEMORY_BUDGET),
         ("mtl", CPU_MEMORY_BUDGET),
         ("some-new-platform", CPU_MEMORY_BUDGET),
     ],
