@@ -42,6 +42,7 @@ Provisional, with no independent check yet:
 - `fit(method="lbfgsb")`, `fit(post_step=)`, `virgil.enable_compilation_cache`.
 - `ComplexVisData.term(chi2=...)`, `set_ft_defaults(toeplitz_*)`, `fit(adam_eps=, ftol_abs=, ftol_window=)`,
   `info["loss_history"]`, `virgil.radio_toeplitz` (opt-in `offsets="spread"`), `CalibrationNuisance(alpha=<float>)`.
+- `GaiaEpochAstrometry`.
 - A radio imaging tutorial on simulated data, and a pull-request gate on new single-use private helpers.
 - The **new orbit path** (`orbit_cells`, `mode_search`, `night_summaries`, `smc`) is provisional and **under
   census**. `OrbitPipeline` does not use it (see [Known issues](#known-issues)).
@@ -186,9 +187,10 @@ Trust status of each piece, from the radio register:
 - **Antenna-gain phase prior (D4).** The prior on antenna-gain phase and its test tolerances are a known limitation;
   the review is planned for 0.4.3.
 - **Flaky starlet weight-range test** ([#802](https://github.com/benjaminpope/virgil/issues/802)).
-  `test_default_weight_ranges_hold_the_corner_with_room_below[starlet]` sometimes sees cut-off rather than converged
-  L-BFGS fits on identical code, so a CI shard can fail and pass on a rerun. Whether default weight ranges vary with
-  it is not yet checked.
+  `test_default_weight_ranges_hold_the_corner_with_room_below[starlet]` sometimes fails on identical code: one
+  weak-weight fit stops at a non-optimal point, with its penalty out of weight order. That moves `LCurve.corner` and
+  can change the ensemble window `combine` chooses. The default weight ranges are constants and never change. A fix
+  for 0.4.3 is proposed in #802.
 - **Radio imaging is experimental**, as above.
 - **Closure phases near a visibility null** ([#578](https://github.com/benjaminpope/virgil/issues/578), which
   supersedes the closed #309). A closure
