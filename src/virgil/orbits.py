@@ -1505,6 +1505,9 @@ class GaiaEpochAstrometry(zdx.Base):
     ):
         """Read a Gaia ``epoch_astrometry`` VOTable.
 
+        The file is a multi-source table or a single-source DataLink file,
+        which holds the source and tangent point as PARAMs.
+
         The Sky Mapper CCD (not astrometric) is dropped, as is every CCD with
         a masked time, barycentric correction, centroid, error, scan angle or
         parallax factor. Times are made barycentric by adding each transit's
@@ -1559,6 +1562,16 @@ class GaiaEpochAstrometry(zdx.Base):
         else:
             raise ValueError(f"no reference epoch known for {release[0]}.")
         table = votable.to_table()
+        # A single-source file (DataLink) holds the source and its tangent
+        # point as PARAMs, not columns.
+        params = {p.name: p.value for p in votable.params}
+        for name in ("source_id", "ra0", "dec0"):
+            if name not in table.colnames:
+                if name not in params:
+                    raise ValueError(f"{file} has no {name}.")
+                value = params[name]
+                value = int(value) if name == "source_id" else float(value)
+                table[name] = onp.full(len(table), value)
         nsources = len(onp.unique(table["source_id"]))
         if nsources == 0:
             raise ValueError(f"{file} contains no sources.")

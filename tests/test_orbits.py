@@ -1,6 +1,7 @@
 """Orbit conventions (design/orbit_scene_joint_fitting.md §2, §5.1–5.2)."""
 
 import itertools
+import pathlib
 import warnings
 
 import jax
@@ -1443,6 +1444,54 @@ def test_gaia_from_votable_rejects_unusable_files(
     path = _gaia_votable(tmp_path / "epochs.xml", release, rows)
     with pytest.raises(error, match=match):
         GaiaEpochAstrometry.from_votable(path)
+
+
+# Seven transits of a public DR4 epoch_astrometry file for one source
+# (tests/data/README.md; astropy re-serialised the XML when trimming): the
+# source, its tangent point and the release are PARAMs, not columns. Transit 4 has no CCD
+# used by AGIS and transit 6 has no barycentric correction or parallax factor.
+GAIA_DR4_FIXTURE = pathlib.Path(__file__).parent / "data"
+GAIA_DR4_FIXTURE = GAIA_DR4_FIXTURE / "gaia_dr4_epoch_fixture.vot"
+
+
+def test_gaia_from_votable_reads_a_public_dr4_single_source_file():
+    from virgil.orbits import GaiaEpochAstrometry
+
+    # Counts and the first epoch were taken from the file with astropy alone.
+    per_ccd = GaiaEpochAstrometry.from_votable(GAIA_DR4_FIXTURE)
+    merged = GaiaEpochAstrometry.from_votable(
+        GAIA_DR4_FIXTURE, source_id=1386158505321789696, merge_transits=True
+    )
+    assert per_ccd.dt.shape == (45,)  # 5 usable transits of 9 AF CCDs
+    assert merged.dt.shape == (5,)
+    for data in (per_ccd, merged):
+        assert data.t_ref == 57936.375  # J2017.5
+        assert data.ra_ref == pytest.approx(242.19222569426245)
+        assert data.dec_ref == pytest.approx(44.93508469973611)
+        year = 2000.0 + (data.t_ref + onp.asarray(data.dt) - 51544.5) / 365.25
+        assert 2014.6 < year.min() and year.max() < 2020.1  # DR4's span
+        assert onp.all(onp.asarray(data.d_cp) > 0)
+    # First usable CCD: MJD, centroid (mas), error (mas), scan angle (deg).
+    mjd0 = per_ccd.t_ref + float(per_ccd.dt[0])
+    assert mjd0 == pytest.approx(57852.46643385327, abs=1e-3)
+    assert float(per_ccd.cp[0]) == pytest.approx(19.896631863089986, rel=1e-6)
+    assert float(per_ccd.d_cp[0]) == pytest.approx(1.0473836660385132)
+    assert float(per_ccd.scan_angle[0]) == pytest.approx(99.76558301105933)
+    assert float(per_ccd.plxf[0]) == pytest.approx(0.5838873386383057)
+    # The merged first transit is the inverse-variance weighted mean of its
+    # nine AF CCDs, computed here from the file with astropy and numpy only.
+    from astropy.io.votable import parse
+
+    row = parse(GAIA_DR4_FIXTURE).get_first_table().array[0]
+    cp = onp.ma.getdata(row["centroid_pos_al"])[1:].astype(float)
+    err = onp.ma.getdata(row["centroid_pos_error_al"])[1:].astype(float)
+    weight = 1.0 / err**2
+    assert float(merged.cp[0]) == pytest.approx(
+        onp.sum(weight * cp) / onp.sum(weight), rel=1e-5
+    )
+    assert float(merged.d_cp[0]) == pytest.approx(
+        1.0 / onp.sqrt(onp.sum(weight)), rel=1e-5
+    )
 
 
 # -- analytic marginalization of the instrument zero points ----------------
