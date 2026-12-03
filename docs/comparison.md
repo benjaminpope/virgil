@@ -24,7 +24,7 @@ Which features each package supports natively, checked on 12 October 2026 agains
 | **Imaging** | | | | | | |
 | RML / MaxEnt | :material-check-circle:{ .yes } | :material-close-circle:{ .no } | :material-close-circle:{ .no } | :material-check-circle:{ .yes } | :material-check-circle:{ .yes } | :material-close-circle:{ .no } |
 | Gaussian-process image priors | :material-check-circle:{ .yes } | :material-close-circle:{ .no } | :material-close-circle:{ .no } | :material-close-circle:{ .no } | :material-help-circle:{ .maybe } | :material-close-circle:{ .no } |
-| CLEAN | :material-check-circle:{ .yes } | :material-close-circle:{ .no } | :material-close-circle:{ .no } | :material-check-circle:{ .yes } | :material-close-circle:{ .no } | :material-close-circle:{ .no } |
+| CLEAN | :material-check-circle:{ .yes } (radio: experimental in 0.4.2) | :material-close-circle:{ .no } | :material-close-circle:{ .no } | :material-check-circle:{ .yes } | :material-close-circle:{ .no } | :material-close-circle:{ .no } |
 | Posterior sampling of images | :material-check-circle:{ .yes } | :material-close-circle:{ .no } | :material-close-circle:{ .no } | :material-close-circle:{ .no } | :material-help-circle:{ .maybe } | :material-close-circle:{ .no } |
 | **Inference and engine** | | | | | | |
 | MCMC / nested sampling | :material-check-circle:{ .yes } | :material-close-circle:{ .no } | :material-close-circle:{ .no } | :material-check-circle:{ .yes } | :material-help-circle:{ .maybe } | :material-check-circle:{ .yes } |
@@ -41,6 +41,7 @@ Which features each package supports natively, checked on 12 October 2026 agains
 **virgil**
 
 - Radio visibilities: complex visibilities are fitted; measurement sets are read with `ComplexVisData.read_ms` and there is no UVFITS reader.
+- Experimental: virgil's radio CLEAN (`radio_clean`) is experimental in 0.4.2 because the IM Lup gate failed (see [Stability](stability.md#experimental-in-042)); the imaging `clean` is provisional.
 - Provisional: the CLEAN, orbit-fitting and variational-inference rows describe features marked provisional in virgil, without independent validation of every path (see [Stability](stability.md)). The table is a snapshot at the commit named above, not at the release.
 
 **PMOIRED**
