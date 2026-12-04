@@ -1,0 +1,1 @@
+`virgil.fields.LatentField` (provisional): an `Image` log-brightness from a trained decoder, so a fit steps in its latent space under `image_priors`' standard-normal prior; a cube-valued decoder with `channel=` gives joint multi-filter fits with a shared latent (the latent-space models of dorito's `frito_overhaul` branch).
