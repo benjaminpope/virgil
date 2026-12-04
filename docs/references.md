@@ -172,6 +172,7 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 | Symbol | Source | Relation |
 |---|---|---|
 | `(module)` | [Enßlin, Frommert & Kitaura (2008)](#ensslin2009), [arXiv:0806.3474](https://arxiv.org/abs/0806.3474), [ADS](https://ui.adsabs.harvard.edu/abs/2009PhRvD..80j5005E/abstract) | after |
+| `DecodedField` | [Charles et al. (2026)](#dorito), [arXiv:2510.10924](https://arxiv.org/abs/2510.10924), [ADS](https://ui.adsabs.harvard.edu/abs/2026PASA...43...48C/abstract) | ported |
 | `GaussianField` | [Arras et al. (2020)](#arras2022), [arXiv:2002.05218](https://arxiv.org/abs/2002.05218), [ADS](https://ui.adsabs.harvard.edu/abs/2022NatAs...6..259A/abstract) | after |
 | `GaussianField` | [Edenhofer et al. (2024)](#edenhofer2024), [arXiv:2402.16683](https://arxiv.org/abs/2402.16683), [ADS](https://ui.adsabs.harvard.edu/abs/2024JOSS....9.6593E/abstract) | after |
 | `GaussianField` | [Enßlin (2018)](#ensslin2019), [arXiv:1804.03350](https://arxiv.org/abs/1804.03350), [ADS](https://ui.adsabs.harvard.edu/abs/2019AnP...53100127E/abstract) | after |

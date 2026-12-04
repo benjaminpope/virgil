@@ -30,6 +30,7 @@ from ._utils import concrete, dtor
 from .models import _check_nu, _gp_factor, _log_azimuthal_spectrum
 
 __all__ = [
+    "DecodedField",
     "GaussianField",
     "MultipoleField",
     "field_spectrum",
@@ -38,6 +39,7 @@ __all__ = [
 ]
 
 __provisional__ = (
+    "DecodedField",
     "MultipoleField",
     "multipole_field_priors",
 )
@@ -245,6 +247,94 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         if self.mean is not None:
             eta = _add_template(eta, self.mean, self.mean_floor)
         return eta
+
+
+class DecodedField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
+    """A learned decoder's image as the log-brightness of an `Image`.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+
+    The image is ``decoder(latent)``, from a decoder trained elsewhere on
+    images of the expected source, so a fit steps in its latent space. With
+    the standard-normal latent prior of
+    [`image_priors`][virgil.imaging.image_priors] this is MAP estimation
+    under the decoder's generative prior. A decoder that returns a cube
+    ``(n_channels, nrow, ncol)`` serves a multi-filter fit: give each
+    filter's `Image` its ``channel`` and the same latent (see the example).
+    The decoder fixes the image grid, so give the `Image` the pixel scale it
+    was trained at. Source: Goldfine's latent-space models in dorito, Charles
+    et al. (2026), [references](../references.md#dorito).
+
+    Parameters
+    ----------
+    latent : array-like
+        The decoder's input; any shape.
+    decoder : callable
+        A jax-traceable ``decoder(latent)``, e.g. an ``equinox.Module``;
+        its arrays are held fixed by ``fit``.
+    channel : int, optional
+        The channel of a cube-valued decoder (default ``None``: a 2D image).
+    output : {"linear", "log"}, optional
+        Whether the decoder returns brightness (default; values at or below
+        zero carry no flux) or natural-log brightness.
+
+    Examples
+    --------
+    ```python
+    def three(latent, f1, f2, f3, **_):
+        return [System(star=PointSource(),
+                       env=Image(DecodedField(latent, net, channel=i), 10.0,
+                                 flux=f))
+                for i, f in enumerate((f1, f2, f3))]
+    fit(three, priors, [d380, d430, d480], init=start)
+    ```
+    """
+
+    latent: jax.Array
+    decoder: object
+    channel: int | None = eqx.field(static=True)
+    output: str = eqx.field(static=True)
+
+    def __init__(self, latent, decoder, channel=None, output="linear"):
+        if output not in ("linear", "log"):
+            raise ValueError(
+                f"output must be 'linear' or 'log', not {output!r}."
+            )
+        self.latent = np.asarray(latent, dtype=float)
+        # A Partial keeps a plain function out of the leaves (zodiax's get
+        # converts leaves to arrays); a Module's weights stay traced leaves.
+        if not isinstance(decoder, eqx.Module):
+            decoder = jax.tree_util.Partial(decoder)
+        self.decoder = decoder
+        self.channel = None if channel is None else int(channel)
+        self.output = output
+
+        # jax clamps an out-of-range index, which would fit the wrong filter.
+        shape = jax.eval_shape(decoder, self.latent).shape
+        if self.channel is not None and not (
+            len(shape) == 3 and -shape[0] <= self.channel < shape[0]
+        ):
+            raise ValueError(
+                f"channel {channel} is not in a decoder output of shape "
+                f"{shape}; it needs (n_channels, nrow, ncol)."
+            )
+
+    @property
+    def shape(self):
+        """The latent's shape."""
+        return self.latent.shape
+
+    def evaluate(self, pixel_scale_mas):
+        """The log-brightness; the decoder sets the grid, so the scale is
+        unused."""
+        out = self.decoder(self.latent)
+        if self.channel is not None:
+            out = out[self.channel]
+        if self.output == "log":
+            return out
+        # The smallest normal number: its log is finite, its flux nil.
+        return np.log(np.maximum(out, np.finfo(out.dtype).tiny))
 
 
 # ---------------------------------------------------------------------------
