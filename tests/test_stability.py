@@ -76,7 +76,7 @@ EXPECTED = {
         "gp_priors",
     },
     "virgil.fields": {
-        "DecodedField",
+        "LatentField",
         "MultipoleField",
         "multipole_field_priors",
     },

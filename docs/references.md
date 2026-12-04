@@ -172,13 +172,13 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 | Symbol | Source | Relation |
 |---|---|---|
 | `(module)` | [Enßlin, Frommert & Kitaura (2008)](#ensslin2009), [arXiv:0806.3474](https://arxiv.org/abs/0806.3474), [ADS](https://ui.adsabs.harvard.edu/abs/2009PhRvD..80j5005E/abstract) | after |
-| `DecodedField` | [Charles et al. (2026)](#dorito), [arXiv:2510.10924](https://arxiv.org/abs/2510.10924), [ADS](https://ui.adsabs.harvard.edu/abs/2026PASA...43...48C/abstract) | ported |
 | `GaussianField` | [Arras et al. (2020)](#arras2022), [arXiv:2002.05218](https://arxiv.org/abs/2002.05218), [ADS](https://ui.adsabs.harvard.edu/abs/2022NatAs...6..259A/abstract) | after |
 | `GaussianField` | [Edenhofer et al. (2024)](#edenhofer2024), [arXiv:2402.16683](https://arxiv.org/abs/2402.16683), [ADS](https://ui.adsabs.harvard.edu/abs/2024JOSS....9.6593E/abstract) | after |
 | `GaussianField` | [Enßlin (2018)](#ensslin2019), [arXiv:1804.03350](https://arxiv.org/abs/1804.03350), [ADS](https://ui.adsabs.harvard.edu/abs/2019AnP...53100127E/abstract) | after |
 | `GaussianField` | [Lindgren, Rue & Lindström (2011)](#lindgren2011), [doi:10.1111/j.1467-9868.2011.00777.x](https://doi.org/10.1111/j.1467-9868.2011.00777.x) | after |
 | `GaussianField` | [Enßlin group (Arras, Edenhofer et al.)](#nifty), [link](https://ift.pages.mpcdf.de/nifty/user/index.html) | after |
 | `GaussianField` | [Strang (1999)](#strang1999), [ADS](https://ui.adsabs.harvard.edu/abs/1999SIAMR..41..135S/abstract), [doi:10.1137/S0036144598336745](https://doi.org/10.1137/S0036144598336745) | after |
+| `LatentField` | [Charles et al. (2026)](#dorito), [arXiv:2510.10924](https://arxiv.org/abs/2510.10924), [ADS](https://ui.adsabs.harvard.edu/abs/2026PASA...43...48C/abstract) | ported |
 | `MultipoleField` | [virgil (own design) (2026)](#virgil_multipole) | after |
 | `field_spectrum` | [Lindgren, Rue & Lindström (2011)](#lindgren2011), [doi:10.1111/j.1467-9868.2011.00777.x](https://doi.org/10.1111/j.1467-9868.2011.00777.x) | after |
 | `field_spectrum` | [Strang (1999)](#strang1999), [ADS](https://ui.adsabs.harvard.edu/abs/1999SIAMR..41..135S/abstract), [doi:10.1137/S0036144598336745](https://doi.org/10.1137/S0036144598336745) | after |

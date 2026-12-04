@@ -30,7 +30,7 @@ from ._utils import concrete, dtor
 from .models import _check_nu, _gp_factor, _log_azimuthal_spectrum
 
 __all__ = [
-    "DecodedField",
+    "LatentField",
     "GaussianField",
     "MultipoleField",
     "field_spectrum",
@@ -39,7 +39,7 @@ __all__ = [
 ]
 
 __provisional__ = (
-    "DecodedField",
+    "LatentField",
     "MultipoleField",
     "multipole_field_priors",
 )
@@ -249,7 +249,7 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         return eta
 
 
-class DecodedField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
+class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     """A learned decoder's image as the log-brightness of an `Image`.
 
     !!! warning "Provisional"
@@ -284,7 +284,7 @@ class DecodedField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     ```python
     def three(latent, f1, f2, f3, **_):
         return [System(star=PointSource(),
-                       env=Image(DecodedField(latent, net, channel=i), 10.0,
+                       env=Image(LatentField(latent, net, channel=i), 10.0,
                                  flux=f))
                 for i, f in enumerate((f1, f2, f3))]
     fit(three, priors, [d380, d430, d480], init=start)

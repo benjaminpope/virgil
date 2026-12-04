@@ -6,7 +6,7 @@ import numpyro.distributions as dist
 import pytest
 
 from virgil.coverage import vlti_oidata
-from virgil.fields import DecodedField
+from virgil.fields import LatentField
 from virgil.fitting import fit
 from virgil.imaging import image_priors
 from virgil.models import Image, PointSource, System
@@ -53,7 +53,7 @@ def test_linear_output_is_the_normalised_decoder_image():
     z = onp.array([0.3, -1.0, 2.0])
     amplitude = onp.log1p(onp.exp(z + 1.0))
     expected = (amplitude @ BASIS).reshape(NPIX, NPIX)
-    image = Image(DecodedField(z, _decoder), SCALE)
+    image = Image(LatentField(z, _decoder), SCALE)
     assert onp.allclose(image.brightness, expected / expected.sum(), atol=1e-6)
 
 
@@ -61,14 +61,14 @@ def test_linear_output_gives_no_flux_where_the_decoder_is_not_positive():
     def signed(latent):
         return np.outer(np.array([1.0, -1.0, 0.0, 2.0]), np.ones(4)) * latent
 
-    image = Image(DecodedField(1.0, signed), SCALE)
+    image = Image(LatentField(1.0, signed), SCALE)
     rows = onp.asarray(image.brightness).sum(axis=1)
     assert onp.allclose(rows, [4 / 12, 0.0, 0.0, 8 / 12], atol=1e-6)
 
 
 def test_log_output_is_the_softmax_of_the_decoder_image():
     ramp = onp.linspace(-2.0, 1.0, NPIX * NPIX).reshape(NPIX, NPIX)
-    image = Image(DecodedField(1.0, lambda s: s * ramp, output="log"), SCALE)
+    image = Image(LatentField(1.0, lambda s: s * ramp, output="log"), SCALE)
     expected = onp.exp(ramp) / onp.exp(ramp).sum()
     assert onp.allclose(image.brightness, expected, atol=1e-6)
 
@@ -77,7 +77,7 @@ def test_each_channel_is_its_slice_of_the_cube():
     z = onp.array([0.5, 0.0, -0.5])
     cube = onp.asarray(_cube_decoder(z))
     for channel in range(3):
-        field = DecodedField(z, _cube_decoder, channel=channel)
+        field = LatentField(z, _cube_decoder, channel=channel)
         got = Image(field, SCALE).brightness
         want = cube[channel] / cube[channel].sum()
         assert onp.allclose(got, want, atol=1e-6)
@@ -90,13 +90,13 @@ def test_each_channel_is_its_slice_of_the_cube():
 def test_a_wrong_channel_or_output_is_rejected(kwargs):
     decoder = _cube_decoder if kwargs.pop("cube", True) else _decoder
     with pytest.raises(ValueError, match="channel|output"):
-        DecodedField(onp.zeros(3), decoder, **kwargs)
+        LatentField(onp.zeros(3), decoder, **kwargs)
 
 
 def test_image_priors_put_a_standard_normal_on_the_latent_vector():
     start = System(
         star=PointSource(),
-        env=Image(DecodedField(onp.zeros(3), _decoder), SCALE, flux=0.4),
+        env=Image(LatentField(onp.zeros(3), _decoder), SCALE, flux=0.4),
     )
     priors = image_priors(start)
     prior = priors["env.log_brightness.latent"]
@@ -109,7 +109,7 @@ def test_image_priors_put_a_standard_normal_on_the_latent_vector():
 
 def _scene(latent, flux, channel=None):
     decoder = _decoder if channel is None else _cube_decoder
-    field = DecodedField(latent, decoder, channel=channel)
+    field = LatentField(latent, decoder, channel=channel)
     return System(star=PointSource(), env=Image(field, SCALE, flux=flux))
 
 
