@@ -8,6 +8,10 @@ from scipy.special import xlogy
 
 from virgil.newton_cg import (
     ForcingTerm,
+    _armijo,
+    _boundary_step,
+    _direction,
+    _make_solver,
     cg_solve_scaled,
     newton_cg,
     newton_certificate,
@@ -259,3 +263,28 @@ def test_option_errors():
         _run(T, r, flux, line_search="nope")
     with pytest.raises(ValueError):
         ForcingTerm("bad")
+
+
+def test_boundary_step_and_armijo_helpers():
+    f = onp.array([1.0, 2.0])
+    assert _boundary_step(f, onp.array([-2.0, 1.0])) == pytest.approx(0.45)
+    assert _boundary_step(f, onp.array([1.0, 1.0])) == 1.0
+    # J(a) = (a - 0.3)^2 from J(0) = 0.09, slope -0.6: a = 1 fails, 0.5 passes
+    got = _armijo(0.09, -0.6, 1.0, lambda a: ((a - 0.3) ** 2, a))
+    assert got[0] == 0.5 and got[2] == 0.5
+    assert _armijo(0.0, 1.0, 1.0, lambda a: (a + 1.0, a)) is None
+
+
+def test_direction_is_descent_and_falls_back():
+    T, r, flux = _problem()
+    Tj = np.asarray(T)
+    solver = _make_solver(lambda v: Tj @ v, None)
+    f = onp.full(N, flux / N)
+    g = T @ f - r + (W / flux) * onp.log(f / (flux / N))
+    shift = 4 * W / flux
+    df, k = _direction(solver, f, g, np.diag(Tj), 1e-3, 300, shift)
+    assert k > 0 and g @ df < 0
+    df0, k0 = _direction(
+        solver, f, g, np.diag(Tj), 1e-3, 0, shift
+    )  # no CG iterations: x = 0, the fallback
+    assert k0 == 0 and g @ df0 < 0

@@ -235,6 +235,33 @@ def _boundary_step(f, df, frac=0.9):
     return float(min(1.0, frac * onp.min(f[neg] / -df[neg])))
 
 
+def _direction(solver, f, g, diag, eta, maxit, shift):
+    """The Newton step ``df = 2 √f δ`` from the device CG and the CG iterations used.
+
+    If ``df`` is not a descent direction (CG failed at its first step) it is the steepest entropy-metric step instead.
+    """
+    x, k, _, _ = solver(
+        np.asarray(f), np.asarray(g), diag, float(eta), int(maxit), shift
+    )
+    df = 2.0 * onp.sqrt(onp.maximum(f, 0.0)) * onp.asarray(x, float)
+    if g @ df >= 0:
+        df = -f * g / onp.maximum(onp.max(onp.abs(f * g)), _TINY) * onp.min(f)
+    return df, int(k)
+
+
+def _armijo(J, gdf, alpha, trial):
+    """Armijo backtracking from ``alpha``: ``(alpha, J_new, payload)`` of the first ``trial(alpha) -> (J_new, payload)`` with sufficient decrease, or ``None``.
+
+    The ``1e-14 |J|`` term allows for ``J``'s own rounding near the optimum.
+    """
+    for _ in range(40):
+        Jn, payload = trial(alpha)
+        if Jn <= J + 1e-4 * alpha * gdf + 1e-14 * abs(J):
+            return alpha, Jn, payload
+        alpha *= 0.5
+    return None
+
+
 def _require_x64():
     if not jax.config.jax_enable_x64:
         raise RuntimeError(
@@ -309,29 +336,25 @@ def newton_cg(
         weight, flux: entropy weight ``w`` and total flux ``F`` (the entropy is ``(w/F) Σ …``).
         prior_level: entropy prior ``q`` (default ``F / n``).
         hessian_diag: diagonal of ``H_d`` for the preconditioner (default zero: the entropy shift alone).
-        hvp_lowprec: float32 version of ``hvp``, used inside CG when ``cg_precision="float32"``.
-        cg_tol: floor of the CG relative-residual tolerance (the last steps are solved at least this tightly).
-        cg_forcing: ``"ew"`` (Eisenstat–Walker) or ``"fixed"`` (always ``cg_tol``).
-        cg_maxit: CG iteration cap per step.
-        cg_precision: ``"float64"`` or ``"float32"`` (needs ``hvp_lowprec``; accumulation stays float64).
-        line_search: ``"exact"`` (one ``value_and_grad`` call per trial step) or ``"quadratic"`` (data term quadratic in ``f``: one ``hvp`` per step,
-            exact ``value_and_grad`` refresh every ``refresh`` accepted steps; wrong for a data term that is not quadratic).
-        max_steps: Newton-step cap. dtol: stop when the step's decrement ``−½ g·df`` is below it. gtol: stop when ``max |∇J|`` is below it.
-        time_budget_s: stop between steps once this many seconds have elapsed (compilation excluded).
+        hvp_lowprec: float32 ``hvp`` for inside CG when ``cg_precision="float32"``.
+        cg_tol, cg_forcing, cg_maxit: CG tolerance floor, forcing (``"ew"`` or ``"fixed"``) and iteration cap per step.
+        cg_precision: ``"float64"`` or ``"float32"`` (accumulation stays float64).
+        line_search: ``"exact"`` (a ``value_and_grad`` call per trial) or ``"quadratic"`` (one ``hvp`` per step, ``value_and_grad`` refresh every
+            ``refresh`` accepted steps; valid only for a data term quadratic in ``f``).
+        max_steps, dtol, gtol: step cap; stop below this decrement ``−½ g·df``; stop below this ``max |∇J|``.
+        time_budget_s: stop between steps after this many seconds (compilation excluded).
         callback: ``callback(step, f, value)`` after each accepted step.
 
     Returns:
         A [`NewtonCGResult`][virgil.newton_cg.NewtonCGResult].
     """
     _require_x64()
-    if line_search not in ("exact", "quadratic"):
-        raise ValueError(
-            f"line_search must be 'exact' or 'quadratic', not {line_search!r}"
-        )
-    if cg_precision not in ("float64", "float32"):
-        raise ValueError(
-            f"cg_precision must be 'float64' or 'float32', not {cg_precision!r}"
-        )
+    for name, val, ok in (
+        ("line_search", line_search, ("exact", "quadratic")),
+        ("cg_precision", cg_precision, ("float64", "float32")),
+    ):
+        if val not in ok:
+            raise ValueError(f"{name} must be one of {ok}, not {val!r}")
     if cg_precision == "float32" and hvp_lowprec is None:
         raise ValueError("cg_precision='float32' needs hvp_lowprec")
     f = onp.array(f0, float)
@@ -349,12 +372,10 @@ def newton_cg(
         hvp, hvp_lowprec if cg_precision == "float32" else None
     )
     shift = float(4.0 * weight / flux)
-    # compile outside the clock: a zero-iteration solve, a gradient call and a product
-    fj = np.asarray(f)
-    jax.block_until_ready(solver(fj, fj, diag, 1.0, 0, shift))
-    jax.block_until_ready(vg(fj))
-    if line_search == "quadratic":
-        jax.block_until_ready(hv(fj))
+    fj = np.asarray(f)  # compile outside the clock
+    jax.block_until_ready(
+        (solver(fj, fj, diag, 1.0, 0, shift), vg(fj), hv(fj))
+    )
 
     counts = dict(hvps=0, vgs=0)
 
@@ -384,64 +405,40 @@ def newton_cg(
         ):
             reason = "budget"
             break
-        X = onp.sqrt(onp.maximum(f, 0.0))
         if (
             eta is None or strikes == 0
         ):  # a retry after a failed line search solves at the floor and does not advance the history
-            eta = forcing.next(float(onp.linalg.norm(2.0 * X * g)))
+            eta = forcing.next(float(onp.linalg.norm(2.0 * onp.sqrt(f) * g)))
         else:
             eta = forcing.floor
-        x, k, _, _ = solver(
-            np.asarray(f),
-            np.asarray(g),
-            diag,
-            float(eta),
-            int(cg_maxit),
-            shift,
-        )
-        counts["hvps"] += int(k)
-        df = 2.0 * X * onp.asarray(x, float)
-        if (
-            g @ df >= 0
-        ):  # not a descent direction (CG failed on its first step): steepest entropy-metric step
-            df = (
-                -f
-                * g
-                / onp.maximum(onp.max(onp.abs(f * g)), _TINY)
-                * onp.min(f)
-            )
+        df, k = _direction(solver, f, g, diag, eta, cg_maxit, shift)
+        counts["hvps"] += k
         decrement = -0.5 * float(g @ df)
         if dtol is not None and decrement < dtol:
             reason = "converged"
             break
-        alpha = _boundary_step(f, df)
         gdf = float(g @ df)
         if line_search == "quadratic":
             Td = onp.asarray(hv(np.asarray(df)), float)
             counts["hvps"] += 1
-            curv = float(df @ Td)
-            gd_df = float(gd @ df)
-        ok = False
-        for _ in range(40):
-            fn = f + alpha * df
+            curv, gd_df = float(df @ Td), float(gd @ df)
+
+        def trial(al):
+            fn = f + al * df
             if line_search == "quadratic":
-                dn = d + alpha * gd_df + 0.5 * alpha * alpha * curv
-                Jn = dn + _entropy(fn, a, q)
+                dn, gdn = d + al * gd_df + 0.5 * al * al * curv, None
             else:
                 dn, gdn = data_vg(fn)
-                Jn = dn + _entropy(fn, a, q)
-            if Jn <= J + 1e-4 * alpha * gdf + 1e-14 * abs(
-                J
-            ):  # the last term: J's own rounding near the optimum
-                ok = True
-                break
-            alpha *= 0.5
-        if not ok:
+            return dn + _entropy(fn, a, q), (fn, dn, gdn)
+
+        found = _armijo(J, gdf, _boundary_step(f, df), trial)
+        if found is None:
             strikes += 1
             if strikes >= 2:
                 reason = "stalled"
                 break
             continue
+        alpha, Jn, (fn, dn, gdn) = found
         strikes = 0
         if line_search == "quadratic":
             accepted += 1
@@ -456,15 +453,12 @@ def newton_cg(
         if callback is not None:
             callback(steps, f, J)
     wall = time.perf_counter() - t0
-    d, gd = data_vg(
-        f
-    )  # exact value and gradient of the returned iterate (outside the wall clock)
-    J = d + _entropy(f, a, q)
+    d, gd = data_vg(f)  # exact, outside the wall clock
     gmax = float(onp.max(onp.abs(gd + _entropy_grad(f, a, q))))
     return NewtonCGResult(
         f=f,
         reason=reason,
-        value=J,
+        value=d + _entropy(f, a, q),
         grad_inf=gmax,
         decrement=decrement,
         steps=steps,
