@@ -58,6 +58,7 @@ may change in any 0.4.x release without a deprecation. See
 - [Radio](radio.md): `ComplexVisData`, `CalibrationNuisance`, complex visibilities from CASA measurement sets with per-observation calibration nuisances (provisional)
 - [Radio CLEAN](radio_clean.md): `clean`, CLEAN deconvolution of complex visibilities (provisional)
 - [Radio Toeplitz](radio_toeplitz.md): `ToeplitzVisData`, the radio χ² of a one-Image fit through precomputed dirty beams (provisional)
+- [Newton-CG](newton_cg.md): `newton_cg`, truncated Newton-CG for entropy-regularized positive images (provisional)
 
 ## Orbits
 
