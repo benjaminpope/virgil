@@ -64,7 +64,7 @@ import numpy as onp
 from jax import lax
 from scipy.special import xlogy
 
-from ._precision import in_float64
+from ._precision import cast_tree, in_float64
 
 __provisional__ = ("*",)
 
@@ -204,7 +204,7 @@ def cg_solve_scaled(
     hvp_lowprec : callable, optional
         float32 ``hvp`` used in place of ``hvp``.
     context : pytree, optional
-        Traced data passed as ``hvp(v, context)`` (and ``hvp_lowprec``; it receives the float64 context, so it must cast to float32 itself).
+        Traced data passed as ``hvp(v, context)`` (and ``hvp_lowprec``, which receives a float32 copy of the context).
 
     Returns
     -------
@@ -273,7 +273,19 @@ def _kernels(vg, hvp, hvp_lowprec, has_ctx, warm=None, need_hv=False):
         f, diag, shift, ctx = warm
         calls = [(solver, (f, f, diag, 1.0, 0, shift, ctx))]
         calls += [(k, (f, ctx)) for k in (vgj, hvj) if k is not None]
-        jax.block_until_ready([k(*args) for k, args in calls])
+        leaves, tree = jax.tree_util.tree_flatten((f, diag, ctx))
+        sig = (
+            tree,
+            tuple(
+                (onp.shape(x), str(getattr(x, "dtype", type(x))))
+                for x in leaves
+            ),
+        )
+        _cached(  # once per kernel set and input signature
+            ("warm", vg, hvp, hvp_lowprec, need_hv, sig),
+            lambda: jax.block_until_ready([k(*args) for k, args in calls]),
+            has_ctx,
+        )
     return vgj, solver, hvj
 
 
@@ -295,6 +307,9 @@ def _make_solver(hvp: Callable, hvp_lowprec: Callable | None, has_ctx=False):
                 return hvp(v, ctx)
 
         else:
+            ctx_lo = cast_tree(
+                ctx, "float32"
+            )  # once per solve, outside the CG loop
 
             def matmul(
                 v,
@@ -302,7 +317,8 @@ def _make_solver(hvp: Callable, hvp_lowprec: Callable | None, has_ctx=False):
                 sc = np.linalg.norm(v)
                 u = np.where(sc > 0, v / np.where(sc > 0, sc, 1.0), 0.0)
                 return (
-                    hvp_lowprec(u.astype(np.float32), ctx).astype(v.dtype) * sc
+                    hvp_lowprec(u.astype(np.float32), ctx_lo).astype(v.dtype)
+                    * sc
                 )
 
         X = np.sqrt(np.maximum(f, 0.0))
@@ -526,7 +542,7 @@ def newton_cg(
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
     context : pytree, optional
-        Traced data given to ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` as a second argument (fixed shapes and dtypes reuse the compiled kernels; only with a context are kernels cached, on callable identity, so the callables must not read changing global state). ``hvp_lowprec`` gets the float64 context and must cast to float32 itself, or ``cg_precision='float32'`` silently runs in float64.
+        Traced data given to ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` as a second argument (fixed shapes and dtypes reuse the compiled kernels; only with a context are kernels cached, on callable identity, so the callables must not read changing global state). ``hvp_lowprec`` gets a float32 copy of the context.
     forcing_state : tuple, optional
         The ``forcing_state`` of an earlier result, to continue its Eisenstat–Walker history instead of restarting at ``eta_max`` (default: restart). Experimental: the residual ratio then spans two objectives (new nuisances), so it is a heuristic, safe through the ``[floor, eta_max]`` clip.
 

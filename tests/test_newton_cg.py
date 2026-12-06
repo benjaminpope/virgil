@@ -596,3 +596,37 @@ def test_unhashable_callable_skips_the_cache():
         max_steps=3,
     )
     assert res.steps > 0
+
+
+def test_context_float32_inner_products_and_warmup_once():
+    """``hvp_lowprec`` gets float32 ``v`` and context; the kernels warm once per signature."""
+    seen = []
+    traces = dict(vg=0)
+
+    def vg(f, ctx):
+        traces["vg"] += 1
+        return 0.5 * f @ ctx[0] @ f - ctx[1] @ f, ctx[0] @ f - ctx[1]
+
+    def lo(v, ctx):
+        seen.append((v.dtype, ctx[0].dtype))
+        return ctx[0] @ v
+
+    def hvp(v, ctx):
+        return ctx[0] @ v
+
+    for seed in range(2):
+        T, r, flux = _problem(seed)
+        res = newton_cg(
+            vg,
+            hvp,
+            onp.full(N, flux / N),
+            weight=W,
+            flux=flux,
+            hvp_lowprec=lo,
+            cg_precision="float32",
+            context=(np.asarray(T), np.asarray(r)),
+            max_steps=4,
+        )
+        assert res.steps > 0
+    assert seen and all(d == (np.float32, np.float32) for d in seen)
+    assert traces["vg"] == 1, traces
