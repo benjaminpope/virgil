@@ -4,6 +4,9 @@
 !!! warning "Provisional"
     May change in any 0.4.x release without a deprecation cycle.
 
+!!! warning "Experimental in 0.4.2"
+    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-042). Check results against an independent imager.
+
 This tutorial takes a simulated ALMA-like observation from visibilities to an image: build a `ComplexVisData`, set up the calibration nuisances, start from CLEAN, then fit a pixel `Image` and compare it with the truth. Everything is synthetic and seeded, so it runs anywhere in about a minute on a laptop CPU. For real data, replace the simulation with `ComplexVisData.read_ms`; the [radio interferometry guide](radio_interferometry.md) and the [CLEAN guide](radio_clean.md) document each piece.
 
 ??? note "Imports and setup"

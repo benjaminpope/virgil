@@ -114,6 +114,15 @@ def record_keys(obj: object) -> set[str]:
 
 
 def structure_violations(data: dict) -> list[str]:
+    # The release stamp's ``sources`` lists data-source names, not records:
+    # exempt it only when it is a list of plain strings.
+    stamp = data.get("release")
+    names = stamp.get("sources") if isinstance(stamp, dict) else None
+    if isinstance(names, list) and all(isinstance(n, str) for n in names):
+        data = {
+            **data,
+            "release": {k: v for k, v in stamp.items() if k != "sources"},
+        }
     found = [f"raw record key {k!r}" for k in sorted(record_keys(data))]
     # Science items are shown only as anonymised "<source>|excluded" rows.
     found += [
@@ -215,6 +224,11 @@ def test_private_data_is_flagged(text: str, expected: str) -> None:
 )
 def test_aggregates_are_not_flagged(text: str) -> None:
     assert violations(text) == []
+
+
+def test_release_sources_exempt_only_as_plain_names() -> None:
+    assert structure_violations({"release": {"sources": ["claude"]}}) == []
+    assert structure_violations({"release": {"sources": [{"sid": "x"}]}}) != []
 
 
 def test_raw_record_tables_are_flagged() -> None:
