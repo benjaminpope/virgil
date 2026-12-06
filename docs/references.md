@@ -350,6 +350,13 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 | `multipole_disk_cvis` | [Jennings et al. (2020)](#frank), [arXiv:2005.07709](https://arxiv.org/abs/2005.07709), [ADS](https://ui.adsabs.harvard.edu/abs/2020MNRAS.495.3209J/abstract), [GitHub](https://github.com/discsim/frank) | after |
 | `multipole_disk_cvis` | [Kennedy (2025)](#visr), [arXiv:2502.17619](https://arxiv.org/abs/2502.17619), [ADS](https://ui.adsabs.harvard.edu/abs/2025RASTI...4....4D/abstract), [GitHub](https://github.com/drgmk/vis-r) | after |
 
+### `virgil.newton_cg`
+
+| Symbol | Source | Relation |
+|---|---|---|
+| `ForcingTerm` | [Eisenstat & Walker (1996)](#eisenstatwalker1996), [doi:10.1137/0917003](https://doi.org/10.1137/0917003) | after |
+| `newton_cg` | [Skilling & Bryan (1984)](#skillingbryan1984), [ADS](https://ui.adsabs.harvard.edu/abs/1984MNRAS.211..111S/abstract) | after |
+
 ### `virgil.night_summaries`
 
 | Symbol | Source | Relation |
@@ -671,6 +678,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="diazcordoves1992"></a>**Díaz-Cordovés & Giménez (1992)**. A new nonlinear approximation to the limb-darkening of hot stars. [ADS](https://ui.adsabs.harvard.edu/abs/1992A&A...259..227D/abstract). A&A 259, 227; the square-root limb-darkening law. *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="edenhofer2024"></a>**Edenhofer et al. (2024)**. Re-Envisioning Numerical Information Field Theory (NIFTy.re): A Library for Gaussian Processes and Variational Inference. [arXiv:2402.16683](https://arxiv.org/abs/2402.16683), [ADS](https://ui.adsabs.harvard.edu/abs/2024JOSS....9.6593E/abstract). JOSS 9, 6593.
 - <a id="efron1979"></a>**Efron (1979)**. Bootstrap Methods: Another Look at the Jackknife. [doi:10.1214/aos/1176344552](https://doi.org/10.1214/aos/1176344552).
+- <a id="eisenstatwalker1996"></a>**Eisenstat & Walker (1996)**. Choosing the forcing terms in an inexact Newton method. [doi:10.1137/0917003](https://doi.org/10.1137/0917003). SIAM J. Sci. Comput. 17, 16; choice 2 with their safeguard; the CG tolerance of each Newton step. *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="elsworth2025"></a>**Elsworth et al. (2025)**. Measuring the environmental impact of delivering AI at Google Scale. [arXiv:2508.15734](https://arxiv.org/abs/2508.15734), [ADS](https://ui.adsabs.harvard.edu/abs/2025arXiv250815734E/abstract). Google's measured 0.24 Wh per median Gemini Apps text prompt; a cross-check for the Gemini figure in the development-carbon estimate (docs/dev_carbon.md).
 - <a id="ensslin2019"></a>**Enßlin (2018)**. Information theory for fields. [arXiv:1804.03350](https://arxiv.org/abs/1804.03350), [ADS](https://ui.adsabs.harvard.edu/abs/2019AnP...53100127E/abstract). Annalen der Physik 531, 1800127 (2019).
 - <a id="nifty"></a>**Enßlin group (Arras, Edenhofer et al.)**. NIFTy: Numerical Information Field Theory. [link](https://ift.pages.mpcdf.de/nifty/user/index.html). papers: edenhofer2024, arras2021, ensslin2009. *Not yet verified against arXiv, Crossref or ADS.*

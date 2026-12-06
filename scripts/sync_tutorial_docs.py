@@ -79,6 +79,17 @@ PROVISIONAL_NOTEBOOKS = {
 }
 
 
+# Provisional tutorials whose feature is also experimental (docs/stability.md)
+# get this second notice under the first.
+EXPERIMENTAL_NOTEBOOKS = {"notebooks/radio_tutorial.ipynb"}
+EXPERIMENTAL_ADMONITION = (
+    '!!! warning "Experimental in 0.4.2"\n'
+    "    Radio imaging did not pass its IM Lup gate; see "
+    "[stability](stability.md#experimental-in-042). "
+    "Check results against an independent imager."
+)
+
+
 def _provisional_admonition() -> str:
     path = Path(__file__).resolve().parents[1] / "src/virgil/_stability.py"
     spec = importlib.util.spec_from_file_location("_stability", path)
@@ -180,6 +191,8 @@ def render_notebook_markdown(
                 # Under the title: the first heading of the page.
                 head, _, rest = text.partition("\n")
                 text = f"{head}\n\n{_provisional_admonition()}"
+                if relative_nb_path in EXPERIMENTAL_NOTEBOOKS:
+                    text += f"\n\n{EXPERIMENTAL_ADMONITION}"
                 if rest.strip():
                     text += f"\n\n{rest.strip()}"
             lines.append(text)

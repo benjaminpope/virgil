@@ -1,1 +1,0 @@
-`kkt_report` known issue: for `LinearImage("sqrt")` the `want_grow` threshold scales with sqrt(f_peak / f_i), so a pixel stuck near zero with a large flux gradient is not flagged and a fit can read converged. A rule that separates this from 1/x noise in converged MaxEntropy fits moves to 0.4.3.

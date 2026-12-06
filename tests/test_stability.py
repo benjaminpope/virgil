@@ -47,6 +47,7 @@ EXPECTED = {
     "virgil.radio": {"*"},
     "virgil.radio_clean": {"*"},
     "virgil.radio_toeplitz": {"*"},
+    "virgil.newton_cg": {"*"},
     "virgil.crossval": {"*"},
     "virgil.noise_spec": {"*"},
     "virgil.pipeline": {"*"},
@@ -163,6 +164,7 @@ PAGES = [
     "docs/radio_clean.md",
     "docs/api/radio_clean.md",
     "docs/api/radio_toeplitz.md",
+    "docs/api/newton_cg.md",
     "docs/api/noise_spec.md",
     "docs/stability.md",
 ]
