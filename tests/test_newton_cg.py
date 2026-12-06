@@ -305,12 +305,12 @@ def test_direction_is_descent_and_falls_back():
     f = onp.full(N, flux / N)
     g = T @ f - r + (W / flux) * onp.log(f / (flux / N))
     shift = 4 * W / flux
-    df, k = _direction(solver, f, g, np.diag(Tj), 1e-3, 300, shift)
-    assert k > 0 and g @ df < 0
-    df0, k0 = _direction(
+    df, k, ok = _direction(solver, f, g, np.diag(Tj), 1e-3, 300, shift)
+    assert k > 0 and ok and g @ df < 0
+    df0, k0, ok0 = _direction(
         solver, f, g, np.diag(Tj), 1e-3, 0, shift
     )  # no CG iterations: x = 0, the fallback
-    assert k0 == 0 and g @ df0 < 0
+    assert k0 == 0 and not ok0 and g @ df0 < 0
 
 
 def test_forcing_term_formula_by_hand():
@@ -367,3 +367,41 @@ def test_float32_products_are_used():
         **kw,
     )[0]
     assert _rel(x_lo, x_hi) > 1e-3
+
+
+def test_certificate_matches_dense_formula_off_optimum():
+    T, r, flux = _problem()
+    q = 0.5 * flux / N
+    f = onp.exp(onp.random.default_rng(7).normal(size=N)) * flux / N
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj)  # noqa: E731
+    cert = newton_certificate(
+        vg,
+        lambda v: Tj @ v,
+        f,
+        weight=W,
+        flux=flux,
+        prior_level=q,
+        rtol=1e-11,
+        hessian_diag=np.diag(Tj),
+    )
+    g = T @ f - r + (W / flux) * onp.log(f / q)
+    H = T + onp.diag((W / flux) / f)
+    assert cert["decrement"] == pytest.approx(
+        0.5 * g @ onp.linalg.solve(H, g), rel=1e-8
+    )
+    assert cert["grad_inf"] == pytest.approx(onp.max(onp.abs(g)), rel=1e-12)
+
+
+def test_input_validation():
+    T, r, flux = _problem()
+    with pytest.raises(ValueError):
+        newton_cg(
+            lambda f: (0.0 * f.sum(), 0.0 * f),
+            lambda v: v,
+            onp.zeros(N),
+            weight=W,
+            flux=flux,
+        )
+    with pytest.raises(ValueError):
+        _run(T, r, flux, weight=-1.0)

@@ -214,13 +214,17 @@ def _make_solver(hvp: Callable, hvp_lowprec: Callable | None):
         matmul = hvp
     else:
 
-        def matmul(v):
-            return hvp_lowprec(v.astype(np.float32)).astype(v.dtype)
+        def matmul(
+            v,
+        ):  # hvp_lowprec is linear: scale v to unit norm so float32 neither underflows nor overflows
+            sc = np.linalg.norm(v)
+            u = np.where(sc > 0, v / np.where(sc > 0, sc, 1.0), 0.0)
+            return hvp_lowprec(u.astype(np.float32)).astype(v.dtype) * sc
 
     def solve(f, g, diag, rtol, maxit, shift):
         X = np.sqrt(np.maximum(f, 0.0))
         b = -2.0 * X * g
-        dg = 4.0 * f * diag + shift
+        dg = np.maximum(4.0 * f * np.maximum(diag, 0.0) + shift, _TINY)
         nb = np.linalg.norm(b)
         z0 = b / dg
         init = (
@@ -276,27 +280,37 @@ def _boundary_step(f, df, frac=0.9):
 
 
 def _direction(solver, f, g, diag, eta, maxit, shift):
-    """The Newton step ``df = 2 √f δ`` from the device CG and the CG iterations used.
+    """The Newton step ``df = 2 √f δ``, the CG iterations used and whether CG converged.
 
-    If ``df`` is not a descent direction (CG failed at its first step) it is the steepest entropy-metric step instead.
+    If ``df`` is not a descent direction (CG failed at its first step) it is the steepest entropy-metric step instead, and ``ok`` is False.
     """
-    x, k, _, _ = solver(
+    x, k, _, ok = solver(
         np.asarray(f), np.asarray(g), diag, float(eta), int(maxit), shift
     )
     df = 2.0 * onp.sqrt(onp.maximum(f, 0.0)) * onp.asarray(x, float)
     if g @ df >= 0:
-        df = -f * g / onp.maximum(onp.max(onp.abs(f * g)), _TINY) * onp.min(f)
-    return df, int(k)
+        df, ok = -f * g / onp.maximum(onp.max(onp.abs(g)), _TINY), False
+    return df, int(k), bool(ok)
+
+
+def _check_inputs(f, weight, flux):
+    """The flat float64 image, after requiring ``f > 0``, ``weight > 0`` and ``flux > 0``."""
+    f = onp.array(f, float).ravel()
+    if not (onp.all(f > 0) and weight > 0 and flux > 0):
+        raise ValueError("need f > 0 everywhere, weight > 0 and flux > 0")
+    return f
 
 
 def _armijo(J, gdf, alpha, trial):
     """Armijo backtracking from ``alpha``: ``(alpha, J_new, payload)`` of the first ``trial(alpha) -> (J_new, payload)`` with sufficient decrease, or ``None``.
 
-    The ``1e-14 |J|`` term allows for ``J``'s own rounding near the optimum.
+    Strict Armijo, except that when the predicted decrease is itself at the rounding level of ``J`` the test allows that rounding.
     """
+    eps = 4.0 * onp.finfo(float).eps * abs(J)
     for _ in range(40):
         Jn, payload = trial(alpha)
-        if Jn <= J + 1e-4 * alpha * gdf + 1e-14 * abs(J):
+        slack = eps if -alpha * gdf < 1e3 * eps else 0.0
+        if Jn <= J + 1e-4 * alpha * gdf + slack:
             return alpha, Jn, payload
         alpha *= 0.5
     return None
@@ -340,7 +354,7 @@ def newton_certificate(
     dict
         ``grad_inf``, ``decrement``, ``converged`` and ``rel_residual``.
     """
-    f = onp.asarray(f, float)
+    f = _check_inputs(f, weight, flux)
     d, gd = jax.jit(value_and_grad)(np.asarray(f))
     g = onp.asarray(gd, float) + _entropy_grad(
         f, weight / flux, flux / f.size if prior_level is None else prior_level
@@ -389,7 +403,7 @@ def newton_cg(
 ) -> NewtonCGResult:
     """Minimize ``data(f) + (w/F) Σ [f ln(f/q) − f + q]`` over ``f > 0`` by truncated Newton-CG.
 
-    Runs in float64 (a local ``jax.enable_x64`` context). See the module docstring for the method.
+    Runs in float64 (a local ``jax.enable_x64`` context).
 
     Parameters
     ----------
@@ -398,7 +412,7 @@ def newton_cg(
     hvp : callable
         ``v -> H_d v``, the data Hessian product (a JAX function, linear in ``v``, symmetric positive semi-definite).
     f0 : array-like
-        Positive starting image.
+        Positive starting image (flattened; the result is a flat vector).
     weight, flux : float
         Entropy weight ``w`` and total flux ``F``.
     prior_level : float, optional
@@ -411,19 +425,13 @@ def newton_cg(
         CG tolerance floor, forcing (``"ew"`` or ``"fixed"``) and iteration cap per step.
     cg_precision : {"float64", "float32"}
         Precision of the CG products (accumulation stays float64).
-    line_search : {"exact", "quadratic"}
+    line_search, refresh : {"exact", "quadratic"}, int
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
-    max_steps : int
-        Step cap.
-    dtol : float, optional
-        Stop when the step's decrement ``−½ g·df`` is below this.
-    gtol : float, optional
-        Stop when ``max |∇J|`` is below this.
-    time_budget_s : float, optional
-        Stop between steps after this many seconds (compilation excluded).
-    callback : callable, optional
-        ``callback(step, f, value)`` after each accepted step.
+    max_steps, dtol, gtol : int, float, float
+        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol``, or ``max |∇J|`` is below ``gtol``.
+    time_budget_s, callback : float, callable, optional
+        Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
 
     Returns
     -------
@@ -433,7 +441,7 @@ def newton_cg(
     Raises
     ------
     ValueError
-        For an unknown ``line_search`` or ``cg_precision``, or ``cg_precision="float32"`` without ``hvp_lowprec``.
+        For an unknown ``line_search`` or ``cg_precision``, ``cg_precision="float32"`` without ``hvp_lowprec``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
     """
     for name, val, ok in (
         ("line_search", line_search, ("exact", "quadratic")),
@@ -443,16 +451,14 @@ def newton_cg(
             raise ValueError(f"{name} must be one of {ok}, not {val!r}")
     if cg_precision == "float32" and hvp_lowprec is None:
         raise ValueError("cg_precision='float32' needs hvp_lowprec")
-    f = onp.array(f0, float)
+    f = _check_inputs(f0, weight, flux)
     n = f.size
     a = weight / flux
     q = flux / n if prior_level is None else float(prior_level)
     vg = jax.jit(value_and_grad)
     hv = jax.jit(hvp)
-    diag = (
-        np.zeros(n)
-        if hessian_diag is None
-        else np.asarray(hessian_diag, float)
+    diag = np.zeros(n) + np.asarray(
+        0.0 if hessian_diag is None else hessian_diag, float
     )
     solver = _make_solver(
         hvp, hvp_lowprec if cg_precision == "float32" else None
@@ -491,16 +497,19 @@ def newton_cg(
         ):
             reason = "budget"
             break
-        if (
-            eta is None or strikes == 0
-        ):  # a retry after a failed line search solves at the floor and does not advance the history
-            eta = forcing.next(float(onp.linalg.norm(2.0 * onp.sqrt(f) * g)))
-        else:
-            eta = forcing.floor
-        df, k = _direction(solver, f, g, diag, eta, cg_maxit, shift)
+        # a retry after a failed line search solves at the floor and does not advance the history
+        fresh = eta is None or strikes == 0
+        eta = (
+            forcing.next(float(onp.linalg.norm(2 * onp.sqrt(f) * g)))
+            if fresh
+            else forcing.floor
+        )
+        df, k, ok = _direction(solver, f, g, diag, eta, cg_maxit, shift)
         counts["hvps"] += k
         decrement = -0.5 * float(g @ df)
-        if dtol is not None and decrement < dtol:
+        # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor
+        sure = ok and eta <= forcing.floor
+        if dtol is not None and decrement < dtol and sure:
             reason = "converged"
             break
         gdf = float(g @ df)
