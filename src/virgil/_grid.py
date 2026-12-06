@@ -20,16 +20,18 @@ from ._deprecate import CheckWarning, external_stacklevel
 # batches are faster on small data, especially on GPUs. The public
 # functions take ``batch_size=`` to override it. Warm grid times stop
 # improving at ~1e6 visibilities per batch on a CPU and ~1e7 on an A100.
+# The accelerator value was calibrated on an A100: only "gpu" gets it, and
+# any other platform (CPU, Apple Metal, unrecognized) gets the CPU value.
 CPU_BATCH_VISIBILITIES = 2**20
 ACCELERATOR_BATCH_VISIBILITIES = 2**23
 MIN_BATCH_SIZE = 256
 
 
 def batch_visibilities():
-    """Model visibilities per batch by default, for JAX's default backend."""
-    if jax.default_backend() == "cpu":
-        return CPU_BATCH_VISIBILITIES
-    return ACCELERATOR_BATCH_VISIBILITIES
+    """Model visibilities per batch: the accelerator value on ``"gpu"``, else the CPU value."""
+    if jax.default_backend() == "gpu":
+        return ACCELERATOR_BATCH_VISIBILITIES
+    return CPU_BATCH_VISIBILITIES
 
 
 def batch_size_or_default(batch_size, data):
