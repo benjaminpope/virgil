@@ -234,38 +234,47 @@ _KERNEL_CACHE: dict = {}
 _KERNEL_CACHE_MAX = 8
 
 
-def _kernels(vg, hvp, hvp_lowprec, has_ctx, warm=None):
-    """The cached jitted ``(value_and_grad, solve, hvp)`` kernels for these callables.
+def _cached(key, build, has_ctx):
+    """``build()``, memoized (LRU) on ``key`` only with a context: a closure may read state that changes between calls.
 
-    With a traced ``context`` the kernels are keyed on the callables' identity, so repeated calls with the same objects reuse one compiled program.
-    Without one nothing is cached (a closure may read state that changes between calls).
-    The cache holds the last few entries and keeps their callables alive. ``warm = (f, diag, shift, ctx)`` runs each kernel once,
-    so compilation falls outside a caller's clock.
+    An unhashable callable in ``key`` skips the cache.
     """
-    key = (vg, hvp, hvp_lowprec, has_ctx)
-    hit = (
-        _KERNEL_CACHE.get(key) if has_ctx else None
-    )  # closures may read mutable state: never cached
-    if hit is None:
-        if has_ctx and len(_KERNEL_CACHE) >= _KERNEL_CACHE_MAX:
+    if not has_ctx:
+        return build()
+    try:
+        hash(key)  # an empty dict's pop skips hashing
+        hit = _KERNEL_CACHE.pop(key)
+    except KeyError:
+        hit = build()
+        if len(_KERNEL_CACHE) >= _KERNEL_CACHE_MAX:
             _KERNEL_CACHE.pop(next(iter(_KERNEL_CACHE)))
-        hit = (
-            None if vg is None else jax.jit(_with_ctx(vg, has_ctx)),
-            _make_solver(hvp, hvp_lowprec, has_ctx),
-            jax.jit(_with_ctx(hvp, has_ctx)),
-        )
-        if has_ctx:
-            _KERNEL_CACHE[key] = hit
+    except TypeError:
+        return build()
+    _KERNEL_CACHE[key] = hit
+    return hit
+
+
+def _kernels(vg, hvp, hvp_lowprec, has_ctx, warm=None, need_hv=False):
+    """The jitted ``(value_and_grad, solve, hvp)`` kernels, each ``None`` if not asked for (``vg is None``, ``need_hv`` False).
+
+    With a traced ``context`` each kernel is cached on its callables (the last 8, kept alive), so repeated calls with the same objects reuse
+    one compiled program; the CG solver is shared by ``newton_cg``, ``newton_certificate`` and ``cg_solve_scaled``.
+    ``warm = (f, diag, shift, ctx)`` runs each kernel once, so compilation falls outside a caller's clock.
+    """
+    jit = lambda fn: lambda: jax.jit(lambda x, c: _with_ctx(fn, has_ctx)(x, c))  # noqa: E731
+    vgj = None if vg is None else _cached(("vg", vg), jit(vg), has_ctx)
+    hvj = _cached(("hv", hvp), jit(hvp), has_ctx) if need_hv else None
+    solver = _cached(
+        ("solve", hvp, hvp_lowprec),
+        lambda: _make_solver(hvp, hvp_lowprec, has_ctx),
+        has_ctx,
+    )
     if warm is not None:
         f, diag, shift, ctx = warm
-        jax.block_until_ready(
-            (
-                hit[1](f, f, diag, 1.0, 0, shift, ctx),
-                hit[0](f, ctx),
-                hit[2](f, ctx),
-            )
-        )
-    return hit
+        calls = [(solver, (f, f, diag, 1.0, 0, shift, ctx))]
+        calls += [(k, (f, ctx)) for k in (vgj, hvj) if k is not None]
+        jax.block_until_ready([k(*args) for k, args in calls])
+    return vgj, solver, hvj
 
 
 def _with_ctx(fn, has_ctx):
@@ -531,13 +540,10 @@ def newton_cg(
     ValueError
         For an unknown ``line_search`` or ``cg_precision``, ``cg_precision="float32"`` without ``hvp_lowprec``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
     """
-    if line_search not in ("exact", "quadratic") or cg_precision not in (
-        "float64",
-        "float32",
-    ):
-        raise ValueError(
-            f"line_search is 'exact' or 'quadratic', cg_precision 'float64' or 'float32', not {line_search!r}, {cg_precision!r}"
-        )
+    if line_search not in ("exact", "quadratic"):
+        raise ValueError(f"bad line_search {line_search!r}")
+    if cg_precision not in ("float64", "float32"):
+        raise ValueError(f"bad cg_precision {cg_precision!r}")
     if cg_precision == "float32" and hvp_lowprec is None:
         raise ValueError("cg_precision='float32' needs hvp_lowprec")
     f = _check_inputs(f0, weight, flux)
@@ -554,6 +560,7 @@ def newton_cg(
         hvp_lowprec if cg_precision == "float32" else None,
         context is not None,
         (np.asarray(f), diag, shift, context),
+        line_search == "quadratic",
     )
     counts = dict(hvps=0, vgs=0)
 
@@ -567,7 +574,7 @@ def newton_cg(
     J = d + _entropy(f, a, q)
     forcing = ForcingTerm(cg_forcing, floor=cg_tol, state=forcing_state)
     trace: list = []
-    steps, strikes, accepted, eta = 0, 0, 0, None
+    steps, strikes, accepted, eta, fstate = 0, 0, 0, None, forcing.state()
     reason, decrement = "max_steps", float("nan")
     while True:
         g = gd + _entropy_grad(f, a, q)
@@ -622,7 +629,7 @@ def newton_cg(
                 break
             continue
         alpha, Jn, (fn, dn, gdn) = found
-        strikes = 0
+        strikes, fstate = 0, forcing.state()
         if line_search == "quadratic":
             accepted += 1
             if accepted % max(int(refresh), 1) == 0:
@@ -649,5 +656,5 @@ def newton_cg(
         value_grads=counts["vgs"],
         wall=wall,
         trace=trace,
-        forcing_state=forcing.state(),
+        forcing_state=fstate,
     )

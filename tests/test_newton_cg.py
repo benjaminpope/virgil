@@ -524,3 +524,75 @@ def test_closure_path_is_not_cached():
     m.r = 0.5 * m.r
     second = newton_cg(m.vg, m.hvp, f0, **kw)
     assert _rel(first.f, second.f) > 1e-3
+
+
+def test_forcing_state_continues_a_run():
+    """Three steps then one with the saved state equals four steps in one call."""
+    T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    hv = lambda v: Tj @ v  # noqa: E731
+    kw = dict(weight=W, flux=flux, hessian_diag=onp.diag(T))
+    f0 = onp.full(N, flux / N)
+    full = newton_cg(vg, hv, f0, max_steps=4, **kw)
+    a = newton_cg(vg, hv, f0, max_steps=3, **kw)
+    warm = newton_cg(
+        vg, hv, a.f, max_steps=1, forcing_state=a.forcing_state, **kw
+    )
+    onp.testing.assert_allclose(warm.f, full.f, rtol=1e-13)
+    assert a.hvps + warm.hvps == full.hvps
+
+
+def test_context_cg_solve_and_certificate_share_kernels():
+    """``cg_solve_scaled`` and ``newton_certificate`` at a generic ``f``/``prior_level`` agree with the closure path, with one HVP trace."""
+    vg, hvp, traces = _ctx_problem()
+    for seed in range(3):
+        T, r, flux = _problem(seed)
+        ctx = (np.asarray(T), np.asarray(r))
+        f = onp.exp(onp.random.default_rng(seed).normal(size=N)) * flux / N
+        q = 0.7 * flux / N
+        kw = dict(weight=W, flux=flux, prior_level=q)
+        cert = newton_certificate(vg, hvp, f, context=ctx, **kw)
+        Tj, rj = ctx
+        ref = newton_certificate(
+            lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj),
+            lambda v: Tj @ v,
+            f,
+            **kw,
+        )
+        assert cert["decrement"] == pytest.approx(ref["decrement"], rel=1e-10)
+        g = onp.asarray(Tj @ f - rj) + (W / flux) * onp.log(f / q)
+        d1 = cg_solve_scaled(
+            hvp, f, g, weight=W, flux=flux, rtol=1e-8, maxit=200, context=ctx
+        )[0]
+        d2 = cg_solve_scaled(
+            lambda v: Tj @ v, f, g, weight=W, flux=flux, rtol=1e-8, maxit=200
+        )[0]
+        onp.testing.assert_allclose(d1, d2, rtol=1e-10)
+    assert traces["hvp"] == 1, (
+        traces
+    )  # one CG trace shared by both entry points
+
+
+def test_unhashable_callable_skips_the_cache():
+    class Obj:
+        __hash__ = None  # unhashable, like an array-bearing dataclass
+
+        def __call__(self, f, ctx):
+            return 0.5 * f @ ctx[0] @ f - ctx[1] @ f, ctx[0] @ f - ctx[1]
+
+    class Hv(Obj):
+        def __call__(self, v, ctx):
+            return ctx[0] @ v
+
+    T, r, flux = _problem()
+    res = newton_cg(
+        Obj(),
+        Hv(),
+        onp.full(N, flux / N),
+        weight=W,
+        flux=flux,
+        context=(np.asarray(T), np.asarray(r)),
+        max_steps=3,
+    )
+    assert res.steps > 0
