@@ -1929,6 +1929,8 @@ class LCurve:
             & (penalty > 0)
         )
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
+        order = onp.argsort(-weights, kind="stable")  # strong to weak
+        weights, chi2, penalty = weights[order], chi2[order], penalty[order]
         # Longest non-decreasing runs (ties within rounding count as equal): f
         # and g are the run lengths ending and starting at each fit.
         n = penalty.size
@@ -1944,16 +1946,24 @@ class LCurve:
                     g[j] = max(g[j], g[k] + 1)
         on_run = (f + g - 1) == (f.max() if n else 0)
         keep = on_run & (onp.bincount(f[on_run], minlength=n + 2)[f] == 1)
+        if keep.sum() < 3:
+            raise ValueError(
+                "The sweep needs at least three weights in penalty order; "
+                f"the order filter left {int(keep.sum())} of {n} fits."
+            )
         weights, chi2, penalty = weights[keep], chi2[keep], penalty[keep]
         points = onp.stack([onp.log(chi2), onp.log(penalty)], axis=1)
         # One χ² unit of N data; without ndata, min χ² stands in for N.
-        scale = 1.0 / (self.ndata or (chi2.min() if n else 1.0))
-        kept = [0] if points.size else []
+        scale = 1.0 / (self.ndata or chi2.min())
+        kept = [0]
         for i in range(1, len(points)):
             if onp.hypot(*(points[i] - points[kept[-1]])) >= scale:
                 kept.append(i)
         if len(kept) < 3:
-            raise ValueError("The sweep needs at least three weights.")
+            raise ValueError(
+                "The sweep needs at least three distinct fits; merging fits "
+                f"closer than 1/N left {len(kept)} of {len(points)}."
+            )
         steps = onp.diff(points[kept], axis=0)
         angle = onp.arctan2(steps[:, 1], steps[:, 0])
         clockwise = -onp.angle(onp.exp(1j * (angle[1:] - angle[:-1])))

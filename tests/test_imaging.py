@@ -403,6 +403,54 @@ def test_corner_raises_when_too_few_fits_are_in_order():
         curve.corner()
 
 
+def _curve_from_turns(angles_deg, length=0.3, ndata=100):
+    # A curve (ln chi2, ln penalty) whose segments have the given directions
+    # (degrees; 90-180 keeps chi2 falling and the penalty rising), weights
+    # falling by a decade per fit. Angles that fall turn clockwise.
+    steps = length * onp.array(
+        [[onp.cos(a), onp.sin(a)] for a in onp.radians(angles_deg)]
+    )
+    xy = onp.cumsum(onp.vstack([[onp.log(1000.0), 0.0], steps]), axis=0)
+    chi2, penalty = onp.exp(xy[:, 0]), onp.exp(xy[:, 1])
+    w = 10.0 ** -onp.arange(len(chi2), dtype=float)
+    return LCurve(w, chi2, chi2 / ndata, penalty, [], ndata=ndata)
+
+
+def test_corner_counts_only_clockwise_turns():
+    # Turns at fits 1-4 are 0, +55 (counterclockwise), -25 (clockwise), 0
+    # degrees: the sharper counterclockwise wiggle at fit 2 must not win.
+    curve = _curve_from_turns([120, 120, 175, 150, 150])
+    assert curve.corner() == curve.weights[3]
+
+
+def test_corner_raises_when_no_turn_is_clockwise():
+    curve = _curve_from_turns([100, 120, 150, 175])
+    with pytest.raises(ValueError, match="no clockwise turn"):
+        curve.corner()
+
+
+def test_corner_raises_when_the_order_filter_leaves_nothing():
+    # Penalties [2, 1, 4, 3] have two equal-length longest runs per fit.
+    w = onp.array([1e3, 1e2, 1e1, 1e0])
+    chi2 = onp.array([40.0, 30.0, 20.0, 10.0])
+    curve = LCurve(w, chi2, chi2, onp.array([2.0, 1.0, 4.0, 3.0]), [])
+    with pytest.raises(ValueError, match="order filter left 0 of 4"):
+        curve.corner()
+
+
+def test_corner_does_not_depend_on_the_order_of_the_fits():
+    clean = _starlet_like_curve()
+    shuffled = LCurve(
+        clean.weights[::-1],
+        clean.chi2[::-1],
+        clean.chi2_red[::-1],
+        clean.penalty[::-1],
+        [],
+        ndata=clean.ndata,
+    )
+    assert shuffled.corner() == clean.corner()
+
+
 def test_corner_ignores_a_stalled_weak_end():
     # virgil#802, CI run 47618039989: a monotone sweep whose last fits barely
     # move gave a corner at the stalled end (index 9, curvature 202) instead of

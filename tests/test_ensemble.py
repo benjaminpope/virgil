@@ -68,7 +68,7 @@ def _group(index, models):
     # A stand-in L-curve (chi2 falls as w falls, then flattens; the corner is
     # the middle point): the fits' own chi2 is not monotone, so the curve would
     # have no clockwise turn. The selection tests read chi2 from the results.
-    chi2 = onp.array([1000.0, 100.0, 90.0][: len(models)])
+    chi2 = onp.array([1000.0, 100.0, 50.0][: len(models)])
     curve = LCurve(
         weights,
         chi2,
@@ -457,7 +457,7 @@ def test_v2_only_combine_registers_point_inverted_members():
         weights,
         # A stand-in L-curve with a clockwise corner at the middle point (the
         # fits' own chi2 is not monotone); combine reads chi2 from the results.
-        onp.array([1000.0, 100.0, 90.0]),
+        onp.array([1000.0, 100.0, 50.0]),
         onp.array([[r.info["chi2"][0] / 18] for r in results]),
         onp.array([1.0, 2.0, 4.0]),
         results,
