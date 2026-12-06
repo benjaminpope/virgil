@@ -1,1 +1,0 @@
-`detection_statistics` now takes its null (flux = 0) over the grid's host axes instead of at the first grid point, which gave a false detection when the first host value was wrong (764#7). `injection_limits` now scores both models under the stated flux-scale prior, so its limits reach the requested significance (they gave 2.92–2.98σ for 3σ, 782#1).
