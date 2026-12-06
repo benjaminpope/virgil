@@ -204,7 +204,7 @@ def cg_solve_scaled(
     hvp_lowprec : callable, optional
         float32 ``hvp`` used in place of ``hvp``.
     context : pytree, optional
-        Traced data passed as ``hvp(v, context)`` (and ``hvp_lowprec``).
+        Traced data passed as ``hvp(v, context)`` (and ``hvp_lowprec``; it receives the float64 context, so it must cast to float32 itself).
 
     Returns
     -------
@@ -237,20 +237,25 @@ _KERNEL_CACHE_MAX = 8
 def _kernels(vg, hvp, hvp_lowprec, has_ctx, warm=None):
     """The cached jitted ``(value_and_grad, solve, hvp)`` kernels for these callables.
 
-    Keyed on the callables' identity, so repeated calls with the same objects (and a traced ``context``) reuse one compiled program.
+    With a traced ``context`` the kernels are keyed on the callables' identity, so repeated calls with the same objects reuse one compiled program.
+    Without one nothing is cached (a closure may read state that changes between calls).
     The cache holds the last few entries and keeps their callables alive. ``warm = (f, diag, shift, ctx)`` runs each kernel once,
     so compilation falls outside a caller's clock.
     """
     key = (vg, hvp, hvp_lowprec, has_ctx)
-    hit = _KERNEL_CACHE.get(key)
+    hit = (
+        _KERNEL_CACHE.get(key) if has_ctx else None
+    )  # closures may read mutable state: never cached
     if hit is None:
-        if len(_KERNEL_CACHE) >= _KERNEL_CACHE_MAX:
+        if has_ctx and len(_KERNEL_CACHE) >= _KERNEL_CACHE_MAX:
             _KERNEL_CACHE.pop(next(iter(_KERNEL_CACHE)))
-        hit = _KERNEL_CACHE[key] = (
+        hit = (
             None if vg is None else jax.jit(_with_ctx(vg, has_ctx)),
             _make_solver(hvp, hvp_lowprec, has_ctx),
             jax.jit(_with_ctx(hvp, has_ctx)),
         )
+        if has_ctx:
+            _KERNEL_CACHE[key] = hit
     if warm is not None:
         f, diag, shift, ctx = warm
         jax.block_until_ready(
@@ -419,7 +424,7 @@ def newton_certificate(
     hessian_diag : array-like, optional
         Diagonal of ``H_d`` for the preconditioner.
     context : pytree, optional
-        Traced data passed as the second argument of ``value_and_grad`` and ``hvp``.
+        Traced data passed as the second argument of ``value_and_grad`` and ``hvp``; this and ``cg_solve_scaled`` cache their kernels only with a context.
 
     Returns
     -------
@@ -512,9 +517,9 @@ def newton_cg(
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
     context : pytree, optional
-        Traced data given to ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` as a second argument (fixed shapes and dtypes reuse the compiled kernels).
+        Traced data given to ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` as a second argument (fixed shapes and dtypes reuse the compiled kernels; only with a context are kernels cached, on callable identity, so the callables must not read changing global state). ``hvp_lowprec`` gets the float64 context and must cast to float32 itself, or ``cg_precision='float32'`` silently runs in float64.
     forcing_state : tuple, optional
-        The ``forcing_state`` of an earlier result, to continue its Eisenstat–Walker history instead of restarting at ``eta_max`` (default: restart).
+        The ``forcing_state`` of an earlier result, to continue its Eisenstat–Walker history instead of restarting at ``eta_max`` (default: restart). Experimental: the residual ratio then spans two objectives (new nuisances), so it is a heuristic, safe through the ``[floor, eta_max]`` clip.
 
     Returns
     -------

@@ -481,21 +481,46 @@ def test_context_certificate_and_cg_solve():
 
 
 def test_forcing_state_warm_start():
+    """A restored state gives the Eisenstat-Walker formula from ``prev``; a cold start gives ``eta_max``."""
+    prev, eta_prev, bnorm = 2.0, 0.4, 1.0
+    cold, warm = ForcingTerm(), ForcingTerm(state=(eta_prev, prev))
+    assert cold.next(bnorm) == cold.eta_max
+    eta = 0.9 * (bnorm / prev) ** 2
+    safe = 0.9 * eta_prev**2
+    expect = onp.clip(max(eta, safe) if safe > 0.1 else eta, 1e-3, 0.5)
+    assert warm.next(bnorm) == pytest.approx(expect)
+    assert expect != cold.eta_max
     T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    res = newton_cg(
+        lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj),
+        lambda v: Tj @ v,
+        onp.full(N, flux / N),
+        weight=W,
+        flux=flux,
+        max_steps=2,
+    )
+    assert res.forcing_state[1] is not None and res.forcing_state[0] <= 0.5
+
+
+def test_closure_path_is_not_cached():
+    """Mutating state read by a bound method between calls changes the answer."""
+
+    class Model:
+        def __init__(self, T, r):
+            self.T, self.r = T, r
+
+        def vg(self, f):
+            return 0.5 * f @ self.T @ f - self.r @ f, self.T @ f - self.r
+
+        def hvp(self, v):
+            return self.T @ v
+
+    T, r, flux = _problem()
+    m = Model(np.asarray(T), np.asarray(r))
+    kw = dict(weight=W, flux=flux, max_steps=12)
     f0 = onp.full(N, flux / N)
-    kw = dict(weight=W, flux=flux, hessian_diag=onp.diag(T), dtol=1e-12)
-    vg = lambda f: (
-        0.5 * f @ np.asarray(T) @ f - np.asarray(r) @ f,
-        np.asarray(T) @ f - np.asarray(r),
-    )
-    hv = lambda v: np.asarray(T) @ v
-    a = newton_cg(vg, hv, f0, max_steps=3, **kw)
-    assert a.forcing_state is not None
-    cold = newton_cg(vg, hv, a.f, max_steps=1, **kw)
-    warm = newton_cg(
-        vg, hv, a.f, max_steps=1, forcing_state=a.forcing_state, **kw
-    )
-    cold_default = newton_cg(vg, hv, a.f, max_steps=1, **kw)
-    assert cold.hvps == cold_default.hvps  # default unchanged
-    assert warm.forcing_state[1] is not None
-    assert warm.forcing_state != cold.forcing_state or warm.hvps == cold.hvps
+    first = newton_cg(m.vg, m.hvp, f0, **kw)
+    m.r = 0.5 * m.r
+    second = newton_cg(m.vg, m.hvp, f0, **kw)
+    assert _rel(first.f, second.f) > 1e-3
