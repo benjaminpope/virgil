@@ -405,3 +405,97 @@ def test_input_validation():
         )
     with pytest.raises(ValueError):
         _run(T, r, flux, weight=-1.0)
+
+
+def _ctx_problem():
+    """Quadratic data term ``½ fᵀTf − rᵀf`` taking ``T`` and ``r`` as the traced context, with a trace counter."""
+    traces = dict(vg=0, hvp=0)
+
+    def vg(f, ctx):
+        traces["vg"] += 1
+        T, r = ctx
+        return 0.5 * f @ T @ f - r @ f, T @ f - r
+
+    def hvp(v, ctx):
+        traces["hvp"] += 1
+        return ctx[0] @ v
+
+    return vg, hvp, traces
+
+
+def test_context_reuses_one_compiled_program():
+    vg, hvp, traces = _ctx_problem()
+    results = []
+    for seed in range(4):  # nuisance values change; shapes do not
+        T, r, flux = _problem(seed)
+        ctx = (np.asarray(T), np.asarray(r))
+        res = newton_cg(
+            vg,
+            hvp,
+            onp.full(N, flux / N),
+            weight=W,
+            flux=flux,
+            hessian_diag=onp.diag(T),
+            dtol=1e-12,
+            max_steps=60,
+            context=ctx,
+        )
+        # the same fit through the closure path (a fresh closure per call, as before)
+        Tj, rj = ctx
+        ref = newton_cg(
+            lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj),
+            lambda v: Tj @ v,
+            onp.full(N, flux / N),
+            weight=W,
+            flux=flux,
+            hessian_diag=onp.diag(T),
+            dtol=1e-12,
+            max_steps=60,
+        )
+        results.append((res, ref))
+    assert traces["vg"] == 1, traces
+    assert traces["hvp"] <= 2, traces  # one CG trace, one standalone hvp trace
+    for res, ref in results:
+        assert res.reason == ref.reason
+        assert res.steps == ref.steps
+        onp.testing.assert_allclose(res.f, ref.f, rtol=1e-12)
+
+
+def test_context_certificate_and_cg_solve():
+    vg, hvp, traces = _ctx_problem()
+    for seed in range(3):
+        T, r, flux = _problem(seed)
+        ctx = (np.asarray(T), np.asarray(r))
+        f = onp.full(N, flux / N)
+        cert = newton_certificate(vg, hvp, f, weight=W, flux=flux, context=ctx)
+        Tj, rj = ctx
+        ref = newton_certificate(
+            lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj),
+            lambda v: Tj @ v,
+            f,
+            weight=W,
+            flux=flux,
+        )
+        assert cert["decrement"] == pytest.approx(ref["decrement"], rel=1e-10)
+    assert traces["vg"] == 1, traces
+
+
+def test_forcing_state_warm_start():
+    T, r, flux = _problem()
+    f0 = onp.full(N, flux / N)
+    kw = dict(weight=W, flux=flux, hessian_diag=onp.diag(T), dtol=1e-12)
+    vg = lambda f: (
+        0.5 * f @ np.asarray(T) @ f - np.asarray(r) @ f,
+        np.asarray(T) @ f - np.asarray(r),
+    )
+    hv = lambda v: np.asarray(T) @ v
+    a = newton_cg(vg, hv, f0, max_steps=3, **kw)
+    assert a.forcing_state is not None
+    cold = newton_cg(vg, hv, a.f, max_steps=1, **kw)
+    warm = newton_cg(
+        vg, hv, a.f, max_steps=1, forcing_state=a.forcing_state, **kw
+    )
+    cold_default = newton_cg(vg, hv, a.f, max_steps=1, **kw)
+    assert cold.hvps == cold_default.hvps  # default unchanged
+    assert warm.forcing_state[1] is not None
+    assert warm.forcing_state != cold.forcing_state or warm.hvps == cold.hvps

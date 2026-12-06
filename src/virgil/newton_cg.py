@@ -83,7 +83,7 @@ class NewtonCGResult:
     ``"max_steps"``, ``"budget"`` (wall-clock budget spent), or ``"stalled"`` (the line search failed twice in a row).
     ``value``: ``J(f)``. ``grad_inf``: ``max |∇J|``. ``decrement``: ``½ ∇Jᵀ H⁻¹ ∇J`` of the last Newton system (at the last accepted iterate
     unless ``reason == "converged"``, when it is the one that triggered the stop). ``steps``, ``hvps`` (CG iterations plus line-search products), ``value_grads``
-    (data value-and-gradient calls), ``wall`` (seconds, excluding compilation), ``trace`` (per accepted step: ``(step, wall, value)``).
+    (data value-and-gradient calls), ``wall`` (seconds, excluding compilation), ``trace`` (per accepted step: ``(step, wall, value)``), ``forcing_state`` (the Eisenstat–Walker state ``(eta, prev)``; pass it as ``forcing_state`` to a later call to continue the forcing history).
     """
 
     f: onp.ndarray
@@ -96,6 +96,7 @@ class NewtonCGResult:
     value_grads: int
     wall: float
     trace: list
+    forcing_state: tuple | None = None
 
 
 class ForcingTerm:
@@ -143,6 +144,14 @@ class ForcingTerm:
         )
         self.eta, self.prev = self.eta_max, None
 
+    def state(self) -> tuple:
+        return (self.eta, self.prev)
+
+    def restore(self, state) -> None:
+        eta, prev = state
+        self.eta = float(onp.clip(eta, self.floor, self.eta_max))
+        self.prev = None if prev is None else float(prev)
+
     def next(self, bnorm: float) -> float:
         if self.mode == "fixed":
             return self.floor
@@ -168,11 +177,12 @@ def cg_solve_scaled(
     maxit: int,
     hessian_diag=None,
     hvp_lowprec: Callable | None = None,
+    context=None,
 ) -> tuple[onp.ndarray, int, float, bool]:
     """Solve the scaled Newton system at ``f`` by device CG; the step is ``df = 2 √f δ``.
 
     The system is ``(4 X H X + (4w/F) I) δ = −2 X g``, ``X = diag √f``, ``H v = hvp(v)``. A non-positive curvature stops CG with ``converged`` False.
-    Runs in float64; compiles on each call (`newton_cg` compiles once).
+    Runs in float64; the compiled kernel is cached on the callables' identity (see `newton_cg`).
 
     Parameters
     ----------
@@ -188,13 +198,15 @@ def cg_solve_scaled(
         Diagonal of ``H_d`` for the preconditioner (default zero).
     hvp_lowprec : callable, optional
         float32 ``hvp`` used in place of ``hvp``.
+    context : pytree, optional
+        Traced data passed as ``hvp(v, context)`` (and ``hvp_lowprec``).
 
     Returns
     -------
     tuple
         ``(delta, iterations, relative residual, converged)``.
     """
-    solver = _make_solver(hvp, hvp_lowprec)
+    solver = _kernels(None, hvp, hvp_lowprec, context is not None)[1]
     f, g = np.asarray(f, float), np.asarray(g, float)
     diag = (
         np.zeros_like(f)
@@ -202,26 +214,68 @@ def cg_solve_scaled(
         else np.asarray(hessian_diag, float)
     )
     x, k, rel, ok = solver(
-        f, g, diag, float(rtol), int(maxit), float(4.0 * weight / flux)
+        f,
+        g,
+        diag,
+        float(rtol),
+        int(maxit),
+        float(4.0 * weight / flux),
+        context,
     )
     return onp.asarray(x, float), int(k), float(rel), bool(ok)
 
 
-def _make_solver(hvp: Callable, hvp_lowprec: Callable | None):
-    """The jitted CG ``solve(f, g, diag, rtol, maxit, shift) -> (x, iterations, relative residual, ok)``."""
+_KERNEL_CACHE: dict = {}
+_KERNEL_CACHE_MAX = 8
 
-    if hvp_lowprec is None:
-        matmul = hvp
-    else:
 
-        def matmul(
-            v,
-        ):  # hvp_lowprec is linear: scale v to unit norm so float32 neither underflows nor overflows
-            sc = np.linalg.norm(v)
-            u = np.where(sc > 0, v / np.where(sc > 0, sc, 1.0), 0.0)
-            return hvp_lowprec(u.astype(np.float32)).astype(v.dtype) * sc
+def _kernels(vg, hvp, hvp_lowprec, has_ctx):
+    """The cached jitted ``(value_and_grad, solve, hvp)`` kernels for these callables.
 
-    def solve(f, g, diag, rtol, maxit, shift):
+    Keyed on the callables' identity, so repeated calls with the same objects (and a traced ``context``) reuse one compiled program.
+    The cache holds the last few entries and keeps their callables alive.
+    """
+    key = (vg, hvp, hvp_lowprec, has_ctx)
+    hit = _KERNEL_CACHE.get(key)
+    if hit is None:
+        if len(_KERNEL_CACHE) >= _KERNEL_CACHE_MAX:
+            _KERNEL_CACHE.pop(next(iter(_KERNEL_CACHE)))
+        hit = _KERNEL_CACHE[key] = (
+            None if vg is None else jax.jit(_with_ctx(vg, has_ctx)),
+            _make_solver(hvp, hvp_lowprec, has_ctx),
+            jax.jit(_with_ctx(hvp, has_ctx)),
+        )
+    return hit
+
+
+def _with_ctx(fn, has_ctx):
+    """``fn(x, ctx)``; without a context the callable takes ``x`` alone."""
+    return fn if has_ctx else (lambda x, ctx: fn(x))
+
+
+def _make_solver(hvp: Callable, hvp_lowprec: Callable | None, has_ctx=False):
+    """The jitted CG ``solve(f, g, diag, rtol, maxit, shift, ctx) -> (x, iterations, relative residual, ok)``."""
+    hvp = _with_ctx(hvp, has_ctx)
+    if hvp_lowprec is not None:
+        hvp_lowprec = _with_ctx(hvp_lowprec, has_ctx)
+
+    def solve(f, g, diag, rtol, maxit, shift, ctx):
+        if hvp_lowprec is None:
+
+            def matmul(v):
+                return hvp(v, ctx)
+
+        else:
+
+            def matmul(
+                v,
+            ):  # hvp_lowprec is linear: scale v to unit norm so float32 neither underflows nor overflows
+                sc = np.linalg.norm(v)
+                u = np.where(sc > 0, v / np.where(sc > 0, sc, 1.0), 0.0)
+                return (
+                    hvp_lowprec(u.astype(np.float32), ctx).astype(v.dtype) * sc
+                )
+
         X = np.sqrt(np.maximum(f, 0.0))
         b = -2.0 * X * g
         dg = np.maximum(4.0 * f * np.maximum(diag, 0.0) + shift, _TINY)
@@ -279,13 +333,13 @@ def _boundary_step(f, df, frac=0.9):
     return float(min(1.0, frac * onp.min(f[neg] / -df[neg])))
 
 
-def _direction(solver, f, g, diag, eta, maxit, shift):
+def _direction(solver, f, g, diag, eta, maxit, shift, ctx=None):
     """The Newton step ``df = 2 √f δ``, the CG iterations used and whether CG converged.
 
     If ``df`` is not a descent direction (CG failed at its first step) it is the steepest entropy-metric step instead, and ``ok`` is False.
     """
     x, k, _, ok = solver(
-        np.asarray(f), np.asarray(g), diag, float(eta), int(maxit), shift
+        np.asarray(f), np.asarray(g), diag, float(eta), int(maxit), shift, ctx
     )
     df = 2.0 * onp.sqrt(onp.maximum(f, 0.0)) * onp.asarray(x, float)
     if g @ df >= 0:
@@ -328,6 +382,7 @@ def newton_certificate(
     rtol: float = 1e-3,
     maxit: int = 1500,
     hessian_diag=None,
+    context=None,
 ) -> dict:
     """Stationarity measures of an iterate ``f``: gradient inf-norm and Newton decrement.
 
@@ -348,6 +403,8 @@ def newton_certificate(
         CG tolerance and iteration cap.
     hessian_diag : array-like, optional
         Diagonal of ``H_d`` for the preconditioner.
+    context : pytree, optional
+        Traced data passed as the second argument of ``value_and_grad`` and ``hvp``.
 
     Returns
     -------
@@ -355,7 +412,9 @@ def newton_certificate(
         ``grad_inf``, ``decrement``, ``converged`` and ``rel_residual``.
     """
     f = _check_inputs(f, weight, flux)
-    d, gd = jax.jit(value_and_grad)(np.asarray(f))
+    d, gd = _kernels(value_and_grad, hvp, None, context is not None)[0](
+        np.asarray(f), context
+    )
     g = onp.asarray(gd, float) + _entropy_grad(
         f, weight / flux, flux / f.size if prior_level is None else prior_level
     )
@@ -368,6 +427,7 @@ def newton_certificate(
         rtol=rtol,
         maxit=maxit,
         hessian_diag=hessian_diag,
+        context=context,
     )
     b = -2.0 * onp.sqrt(onp.maximum(f, 0.0)) * g
     return dict(
@@ -400,17 +460,24 @@ def newton_cg(
     gtol: float | None = None,
     time_budget_s: float | None = None,
     callback: Callable | None = None,
+    context=None,
+    forcing_state: tuple | None = None,
 ) -> NewtonCGResult:
     """Minimize ``data(f) + (w/F) Σ [f ln(f/q) − f + q]`` over ``f > 0`` by truncated Newton-CG.
 
     Runs in float64 (a local ``jax.enable_x64`` context).
 
+    The jitted kernels are cached on the identity of ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` (the last 8 sets). To refit with changing
+    nuisance values (offsets, flux scales, weights) without recompiling, define the callables once taking a second argument, ``value_and_grad(f, context)``
+    and ``hvp(v, context)``, and pass the nuisances as the pytree ``context``: it is traced, not baked in. Without ``context`` the callables take
+    one argument and values closed over are constants, so a new closure per call recompiles.
+
     Parameters
     ----------
     value_and_grad : callable
-        ``f -> (data value, data gradient)``, a JAX function (jitted here).
+        ``f -> (data value, data gradient)``, or ``(f, context) -> ...`` with ``context``; a JAX function (jitted here).
     hvp : callable
-        ``v -> H_d v``, the data Hessian product (a JAX function, linear in ``v``, symmetric positive semi-definite).
+        ``v -> H_d v`` (``(v, context) -> H_d v`` with ``context``), the data Hessian product (a JAX function, linear in ``v``, symmetric positive semi-definite).
     f0 : array-like
         Positive starting image (flattened; the result is a flat vector).
     weight, flux : float
@@ -432,6 +499,10 @@ def newton_cg(
         Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol``, or ``max |∇J|`` is below ``gtol``.
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
+    context : pytree, optional
+        Traced data given to ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` as a second argument (see above). Its shapes and dtypes must stay fixed to reuse the compiled kernels.
+    forcing_state : tuple, optional
+        The ``forcing_state`` of an earlier result, to continue its Eisenstat–Walker history instead of restarting at ``eta_max`` (default: restart).
 
     Returns
     -------
@@ -455,24 +526,30 @@ def newton_cg(
     n = f.size
     a = weight / flux
     q = flux / n if prior_level is None else float(prior_level)
-    vg = jax.jit(value_and_grad)
-    hv = jax.jit(hvp)
+    has_ctx = context is not None
+    vg, solver, hv = _kernels(
+        value_and_grad,
+        hvp,
+        hvp_lowprec if cg_precision == "float32" else None,
+        has_ctx,
+    )
     diag = np.zeros(n) + np.asarray(
         0.0 if hessian_diag is None else hessian_diag, float
-    )
-    solver = _make_solver(
-        hvp, hvp_lowprec if cg_precision == "float32" else None
     )
     shift = float(4.0 * weight / flux)
     fj = np.asarray(f)  # compile outside the clock
     jax.block_until_ready(
-        (solver(fj, fj, diag, 1.0, 0, shift), vg(fj), hv(fj))
+        (
+            solver(fj, fj, diag, 1.0, 0, shift, context),
+            vg(fj, context),
+            hv(fj, context),
+        )
     )
 
     counts = dict(hvps=0, vgs=0)
 
     def data_vg(x):
-        d, gd = vg(np.asarray(x))
+        d, gd = vg(np.asarray(x), context)
         counts["vgs"] += 1
         return float(d), onp.asarray(gd, float)
 
@@ -480,6 +557,8 @@ def newton_cg(
     d, gd = data_vg(f)
     J = d + _entropy(f, a, q)
     forcing = ForcingTerm(cg_forcing, floor=cg_tol)
+    if forcing_state is not None:
+        forcing.restore(forcing_state)
     trace: list = []
     steps, strikes, accepted, eta = 0, 0, 0, None
     reason, decrement = "max_steps", float("nan")
@@ -504,7 +583,9 @@ def newton_cg(
             if fresh
             else forcing.floor
         )
-        df, k, ok = _direction(solver, f, g, diag, eta, cg_maxit, shift)
+        df, k, ok = _direction(
+            solver, f, g, diag, eta, cg_maxit, shift, context
+        )
         counts["hvps"] += k
         decrement = -0.5 * float(g @ df)
         # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor
@@ -514,7 +595,7 @@ def newton_cg(
             break
         gdf = float(g @ df)
         if line_search == "quadratic":
-            Td = onp.asarray(hv(np.asarray(df)), float)
+            Td = onp.asarray(hv(np.asarray(df), context), float)
             counts["hvps"] += 1
             curv, gd_df = float(df @ Td), float(gd @ df)
 
@@ -561,4 +642,5 @@ def newton_cg(
         value_grads=counts["vgs"],
         wall=wall,
         trace=trace,
+        forcing_state=forcing.state(),
     )
