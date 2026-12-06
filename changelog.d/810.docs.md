@@ -1,0 +1,1 @@
+The radio tutorial CLEANs the whole field (`usemask="user"`) and checks the CLEAN model is non-empty before fitting from it: `auto-multithresh` seeds nothing when the source fills the field (#809); the library fix follows in 0.4.3.
