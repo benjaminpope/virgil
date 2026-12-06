@@ -1,0 +1,261 @@
+"""Tests for virgil.newton_cg against a host-numpy reference of the virgil-validation solver (alma_optim 2500710)."""
+
+import jax
+import jax.numpy as np
+import numpy as onp
+import pytest
+from scipy.special import xlogy
+
+from virgil.newton_cg import (
+    ForcingTerm,
+    cg_solve_scaled,
+    newton_cg,
+    newton_certificate,
+)
+
+jax.config.update("jax_enable_x64", True)
+
+N, W = 48, 0.5
+
+
+def _problem(seed=0):
+    rng = onp.random.default_rng(seed)
+    A = rng.normal(size=(30, N)) / onp.sqrt(N)
+    f_true = onp.exp(rng.normal(size=N)) * (rng.random(N) > 0.3)
+    f_true += 1e-3
+    y = A @ f_true + 0.01 * rng.normal(size=30)
+    T = A.T @ A
+    r = A.T @ y
+    return T, r, float(f_true.sum())
+
+
+def _ref_cg(matvec, b, pre, rtol, maxit):
+    x, r = onp.zeros_like(b), b.copy()
+    z = pre(r)
+    p, rz, nb = z.copy(), float(r @ z), onp.linalg.norm(b)
+    for k in range(1, maxit + 1):
+        Ap = matvec(p)
+        den = float(p @ Ap)
+        if den <= 0:
+            return x, k
+        a = rz / den
+        x += a * p
+        r -= a * Ap
+        if onp.linalg.norm(r) < rtol * nb:
+            return x, k
+        z = pre(r)
+        rzn = float(r @ z)
+        p = z + rzn / rz * p
+        rz = rzn
+    return x, maxit
+
+
+def _ref_newton(T, r, flux, steps, floor=1e-3, forcing="ew", maxit=300):
+    """The vv loop: scaled system, fraction to boundary, Armijo, ForcingTerm. Returns the iterates."""
+    q, a = flux / N, W / flux
+    ent = lambda f: a * onp.sum(xlogy(f, f / q) - f + q)  # noqa: E731
+    J = lambda f: 0.5 * f @ T @ f - r @ f + ent(f)  # noqa: E731
+    grad = lambda f: T @ f - r + a * onp.log(f / q)  # noqa: E731
+    f = onp.full(N, q)
+    ft = ForcingTerm(forcing, floor=floor)
+    out = []
+    for _ in range(steps):
+        g = grad(f)
+        X = onp.sqrt(f)
+        shift = 4 * W / flux
+        diag = 4 * f * onp.diag(T) + shift
+        eta = ft.next(float(onp.linalg.norm(2 * X * g)))
+        delta, _ = _ref_cg(
+            lambda v: 4 * X * (T @ (X * v)) + shift * v,
+            -2 * X * g,
+            lambda z: z / diag,
+            eta,
+            maxit,
+        )
+        df = 2 * X * delta
+        neg = df < 0
+        alpha = (
+            min(1.0, 0.9 * onp.min(f[neg] / -df[neg])) if neg.any() else 1.0
+        )
+        for _ in range(40):
+            if J(f + alpha * df) <= J(f) + 1e-4 * alpha * (
+                g @ df
+            ) + 1e-14 * abs(J(f)):
+                break
+            alpha *= 0.5
+        f = f + alpha * df
+        out.append(f.copy())
+    return out
+
+
+def _run(T, r, flux, **kw):
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    args = dict(weight=W, flux=flux, hessian_diag=np.diag(Tj), max_steps=12)
+    args.update(kw)
+    return (
+        newton_cg(vg, lambda v: Tj @ v, onp.full(N, flux / N), **args),
+        vg,
+        Tj,
+    )
+
+
+def _rel(a, b):
+    return float(onp.sqrt(onp.mean((a - b) ** 2)) / onp.max(onp.abs(b)))
+
+
+@pytest.mark.parametrize("forcing", ["ew", "fixed"])
+def test_matches_vv_reference_iterates(forcing):
+    T, r, flux = _problem()
+    floor = 1e-3 if forcing == "ew" else 1e-8
+    ref = _ref_newton(T, r, flux, 6, floor=floor, forcing=forcing)
+    got = []
+    res, _, _ = _run(
+        T,
+        r,
+        flux,
+        max_steps=6,
+        cg_forcing=forcing,
+        cg_tol=floor,
+        callback=lambda k, f, J: got.append(f.copy()),
+    )
+    assert len(got) == len(ref)
+    for g, e in zip(got, ref):
+        assert _rel(g, e) < 1e-6
+
+
+def test_device_cg_matches_reference_cg():
+    T, r, flux = _problem(1)
+    f = onp.exp(onp.random.default_rng(2).normal(size=N)) + 0.1
+    g = onp.random.default_rng(3).normal(size=N)
+    X = onp.sqrt(f)
+    shift = 4 * W / flux
+    diag = 4 * f * onp.diag(T) + shift
+    b = -2 * X * g
+    x_ref, k_ref = _ref_cg(
+        lambda v: 4 * X * (T @ (X * v)) + shift * v,
+        b,
+        lambda z: z / diag,
+        1e-8,
+        300,
+    )
+    Tj = np.asarray(T)
+    x, k, rel, ok = cg_solve_scaled(
+        lambda v: Tj @ v,
+        f,
+        g,
+        weight=W,
+        flux=flux,
+        rtol=1e-8,
+        maxit=300,
+        hessian_diag=onp.diag(T),
+    )
+    assert ok and rel < 1e-8 and abs(k - k_ref) <= 1
+    assert _rel(x, x_ref) < 1e-6
+
+
+def test_converges_and_certificate():
+    T, r, flux = _problem()
+    res, vg, Tj = _run(T, r, flux, max_steps=60, dtol=1e-13)
+    assert res.reason == "converged"
+    cert = newton_certificate(
+        vg,
+        lambda v: Tj @ v,
+        res.f,
+        weight=W,
+        flux=flux,
+        rtol=1e-10,
+        hessian_diag=np.diag(Tj),
+    )
+    assert (
+        cert["converged"]
+        and cert["decrement"] < 1e-10
+        and cert["grad_inf"] < 1e-6
+    )
+    assert res.grad_inf < 1e-6
+
+
+def test_quadratic_line_search_same_optimum():
+    T, r, flux = _problem()
+    base, _, _ = _run(T, r, flux, max_steps=60, dtol=1e-13)
+    quad, _, _ = _run(
+        T,
+        r,
+        flux,
+        max_steps=60,
+        dtol=1e-13,
+        line_search="quadratic",
+        refresh=3,
+    )
+    assert quad.reason == "converged"
+    assert _rel(quad.f, base.f) < 1e-6
+    assert quad.value_grads < base.value_grads
+
+
+def test_float32_cg_same_optimum():
+    T, r, flux = _problem()
+    T32 = np.asarray(T, np.float32)
+    base, _, _ = _run(T, r, flux, max_steps=60, dtol=1e-12)
+    low, _, _ = _run(
+        T,
+        r,
+        flux,
+        max_steps=60,
+        dtol=1e-12,
+        cg_precision="float32",
+        hvp_lowprec=lambda v: T32 @ v,
+        line_search="quadratic",
+    )
+    assert low.reason == "converged"
+    assert _rel(low.f, base.f) < 1e-6
+
+
+def test_hessian_free_matvec():
+    """The Hessian is never formed: a matrix-free circulant T from FFTs, checked against the dense solve."""
+    shape = (8, 8)
+    n = 64
+    rng = onp.random.default_rng(5)
+    spec = rng.random((8, 5)) + 0.1  # rfft2 half-spectrum, positive
+    Tm = lambda v: np.fft.irfft2(
+        np.fft.rfft2(v.reshape(shape)) * spec, s=shape
+    ).ravel()  # noqa: E731
+    Td = onp.stack(
+        [onp.asarray(Tm(np.asarray(e))) for e in onp.eye(n)], axis=1
+    )
+    rr = Td @ (onp.exp(rng.normal(size=n)) * 0.1) + 0.01 * rng.normal(size=n)
+    rj = np.asarray(rr)
+    vg = lambda f: (0.5 * f @ Tm(f) - rj @ f, Tm(f) - rj)  # noqa: E731
+    flux = float(rr.sum()) + 1.0
+    res = newton_cg(
+        vg,
+        Tm,
+        onp.full(n, flux / n),
+        weight=W,
+        flux=flux,
+        max_steps=80,
+        dtol=1e-13,
+    )
+    ref = newton_cg(
+        lambda f: (
+            0.5 * f @ np.asarray(Td) @ f - rj @ f,
+            np.asarray(Td) @ f - rj,
+        ),
+        lambda v: np.asarray(Td) @ v,
+        onp.full(n, flux / n),
+        weight=W,
+        flux=flux,
+        max_steps=80,
+        dtol=1e-13,
+    )
+    assert res.reason == "converged"
+    assert _rel(res.f, ref.f) < 1e-6
+
+
+def test_option_errors():
+    T, r, flux = _problem()
+    with pytest.raises(ValueError):
+        _run(T, r, flux, cg_precision="float32")
+    with pytest.raises(ValueError):
+        _run(T, r, flux, line_search="nope")
+    with pytest.raises(ValueError):
+        ForcingTerm("bad")

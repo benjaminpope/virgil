@@ -1080,7 +1080,7 @@ note = "Maximum Entropy and Bayesian Methods, Cambridge 1988; the un-normalised 
 authors = "Skilling & Bryan"
 year = 1984
 title = "Maximum entropy image reconstruction: general algorithm"
-used_in = ["virgil.imaging:MaxEntropy", "virgil.fitting:gauss_newton_diag", "virgil.fitting:fit"]
+used_in = ["virgil.imaging:MaxEntropy", "virgil.fitting:gauss_newton_diag", "virgil.fitting:fit", "virgil.newton_cg:newton_cg"]
 note = "MNRAS 211, 111; bibcode 1984MNRAS.211..111S; precondition=\"diag\" generalizes its entropy metric to the local curvature of data and regularizers"
 bibcode = "1984MNRAS.211..111S"
 verified = true
@@ -2476,3 +2476,12 @@ doi = "10.1088/1538-3873/ab5e14"
 bibcode = "2020PASP..132b4505K"
 verified = true
 verified_via = "arxiv"
+
+[ref.eisenstatwalker1996]
+authors = "Eisenstat & Walker"
+year = 1996
+title = "Choosing the forcing terms in an inexact Newton method"
+doi = "10.1137/0917003"
+used_in = ["virgil.newton_cg:ForcingTerm"]
+note = "SIAM J. Sci. Comput. 17, 16; choice 2 with their safeguard; the CG tolerance of each Newton step"
+verified = false

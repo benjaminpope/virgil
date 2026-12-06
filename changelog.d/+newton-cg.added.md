@@ -1,0 +1,1 @@
+New `virgil.newton_cg.newton_cg`: truncated Newton-CG for entropy-regularized positive images (Eisenstat–Walker forcing, on-device CG, optional FFT-free line search and float32 inner CG), ported from virgil-validation.
