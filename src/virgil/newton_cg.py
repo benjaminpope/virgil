@@ -41,6 +41,10 @@ res = newton_cg(vg, lambda v: T @ v, np.full(r.size, 1.0), weight=0.1, flux=r.si
 res.f, res.decrement, res.reason
 ```
 
+Refits with new nuisances reuse one compiled program: give the callables a second ``context`` argument,
+``vg = lambda f, ctx: ...``, and pass ``context=ctx`` (a traced pytree of fixed shape); a new closure per call recompiles.
+``res.forcing_state``, passed back as ``forcing_state``, continues the forcing history.
+
 !!! warning "Provisional"
     May change in any 0.4.x release without a deprecation cycle.
 
