@@ -1853,21 +1853,6 @@ def clean(
     )
 
 
-def _longest_nondecreasing(values):
-    """Indices of a longest non-decreasing subsequence of ``values`` (O(n²))."""
-    n = len(values)
-    length, prev = [1] * n, [-1] * n
-    for k in range(n):
-        for j in range(k):
-            if values[j] <= values[k] and length[j] + 1 > length[k]:
-                length[k], prev[k] = length[j] + 1, j
-    k, keep = (int(onp.argmax(length)) if n else -1), []
-    while k >= 0:
-        keep.append(k)
-        k = prev[k]
-    return onp.array(keep[::-1], dtype=int)
-
-
 @dataclasses.dataclass(frozen=True)
 class LCurve:
     """The result of :func:`l_curve`.
@@ -1920,7 +1905,17 @@ class LCurve:
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
         # Weights fall along the array, so the penalty must not fall: keep the
         # longest non-decreasing run, which drops as few fits as possible.
-        keep = _longest_nondecreasing(penalty)
+        n = penalty.size
+        length, prev = [1] * n, [-1] * n
+        for k in range(n):
+            for j in range(k):
+                if penalty[j] <= penalty[k] and length[j] + 1 > length[k]:
+                    length[k], prev[k] = length[j] + 1, j
+        k, keep = (int(onp.argmax(length)) if n else -1), []
+        while k >= 0:
+            keep.append(k)
+            k = prev[k]
+        keep = onp.array(keep[::-1], dtype=int)
         weights, chi2, penalty = weights[keep], chi2[keep], penalty[keep]
         t = np.log(weights)
         x, y = np.log(chi2), np.log(penalty)
