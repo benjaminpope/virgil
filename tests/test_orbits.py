@@ -1,5 +1,6 @@
 """Orbit conventions (design/orbit_scene_joint_fitting.md §2, §5.1–5.2)."""
 
+import re
 import itertools
 import pathlib
 import warnings
@@ -1307,6 +1308,10 @@ def _gaia_votable(path, release="Gaia DR4", rows=None):
     # format) unreadably; both parse to the same masked cells.
     table.format = "tabledata"
     votable.to_xml(str(path))
+    # astropy 6.1's writer prints numpy 2 scalars by repr, "np.float64(1.5)",
+    # which no reader parses: keep the number.
+    text = re.sub(r"np\.(?:float|int)\d+\(([^()]*)\)", r"\1", path.read_text())
+    path.write_text(text)
     return path
 
 

@@ -94,7 +94,10 @@ NOT_AUTHORS = {
     "Changelog NumPy SciPy PyTorch By The".split(),
 }
 # Pairs that read as a citation but name a project or event, not a paper.
-NOT_CITATIONS: set[tuple[str, str]] = set()
+NOT_CITATIONS: set[tuple[str, str]] = {
+    # "to 23 Oct 2026" in the carbon page's data-source table
+    ("oct", "2026"),
+}
 # The generated page restates the TOML, so it cannot check it.
 EXCLUDED = {"docs/references.md"}
 SKIP_DIRS = {
