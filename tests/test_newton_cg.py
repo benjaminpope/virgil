@@ -17,7 +17,12 @@ from virgil.newton_cg import (
     newton_certificate,
 )
 
-jax.config.update("jax_enable_x64", True)
+
+@pytest.fixture(autouse=True)
+def _float64():
+    with jax.enable_x64(True):
+        yield
+
 
 N, W = 48, 0.5
 
@@ -54,6 +59,24 @@ def _ref_cg(matvec, b, pre, rtol, maxit):
     return x, maxit
 
 
+class _RefForcing:
+    """Eisenstat-Walker choice 2 written out independently of virgil.newton_cg.ForcingTerm."""
+
+    def __init__(self, mode, floor):
+        self.mode, self.floor, self.eta, self.prev = mode, floor, 0.5, None
+
+    def next(self, bnorm):
+        if self.mode == "fixed":
+            return self.floor
+        if self.prev is not None:
+            eta = 0.9 * (bnorm / self.prev) ** 2
+            if 0.9 * self.eta**2 > 0.1:
+                eta = max(eta, 0.9 * self.eta**2)
+            self.eta = min(max(eta, self.floor), 0.5)
+        self.prev = bnorm
+        return self.eta
+
+
 def _ref_newton(T, r, flux, steps, floor=1e-3, forcing="ew", maxit=300):
     """The vv loop: scaled system, fraction to boundary, Armijo, ForcingTerm. Returns the iterates."""
     q, a = flux / N, W / flux
@@ -61,7 +84,7 @@ def _ref_newton(T, r, flux, steps, floor=1e-3, forcing="ew", maxit=300):
     J = lambda f: 0.5 * f @ T @ f - r @ f + ent(f)  # noqa: E731
     grad = lambda f: T @ f - r + a * onp.log(f / q)  # noqa: E731
     f = onp.full(N, q)
-    ft = ForcingTerm(forcing, floor=floor)
+    ft = _RefForcing(forcing, floor)
     out = []
     for _ in range(steps):
         g = grad(f)
@@ -288,3 +311,59 @@ def test_direction_is_descent_and_falls_back():
         solver, f, g, np.diag(Tj), 1e-3, 0, shift
     )  # no CG iterations: x = 0, the fallback
     assert k0 == 0 and g @ df0 < 0
+
+
+def test_forcing_term_formula_by_hand():
+    ft = ForcingTerm("ew", floor=1e-3)
+    assert ft.next(8.0) == 0.5  # eta_0 = eta_max
+    # ratio 0.5: 0.9 * 0.25 = 0.225; safeguard 0.9 * 0.5**2 = 0.225 > 0.1, so max(0.225, 0.225)
+    assert ft.next(4.0) == pytest.approx(0.225)
+    # ratio 0.1: 0.9 * 0.01 = 0.009; safeguard 0.9 * 0.225**2 = 0.0455 < 0.1, not applied
+    assert ft.next(0.4) == pytest.approx(0.009)
+    # ratio 0.01: 0.9e-4 clipped up to the floor
+    assert ft.next(0.004) == 1e-3
+    # a growing norm: ratio 100 gives 9000, clipped to eta_max
+    assert ft.next(0.4) == 0.5
+    assert ForcingTerm("fixed", floor=2e-3).next(5.0) == 2e-3
+
+
+def test_certificate_honours_prior_level():
+    T, r, flux = _problem()
+    q = 0.3 * flux / N
+    res, vg, Tj = _run(T, r, flux, max_steps=80, dtol=1e-13, prior_level=q)
+    kw = dict(weight=W, flux=flux, rtol=1e-10, hessian_diag=np.diag(Tj))
+    good = newton_certificate(vg, lambda v: Tj @ v, res.f, prior_level=q, **kw)
+    bad = newton_certificate(vg, lambda v: Tj @ v, res.f, **kw)
+    assert good["grad_inf"] < 1e-6 and good["decrement"] < 1e-10
+    assert bad["grad_inf"] > 1e-3
+
+
+def test_float32_products_are_used():
+    T, r, flux = _problem()
+    T32 = np.asarray(T, np.float32)
+    seen = []
+
+    def low(v):
+        seen.append(v.dtype)
+        return T32 @ v
+
+    res, _, _ = _run(
+        T, r, flux, max_steps=3, cg_precision="float32", hvp_lowprec=low
+    )
+    assert seen and all(d == np.float32 for d in seen)
+    assert res.f.dtype == onp.float64
+    # a deliberately different (still PSD) product changes the CG solution
+    f = onp.full(N, flux / N)
+    g = onp.random.default_rng(4).normal(size=N)
+    kw = dict(
+        weight=W, flux=flux, rtol=1e-8, maxit=300, hessian_diag=onp.diag(T)
+    )
+    x_hi = cg_solve_scaled(lambda v: np.asarray(T) @ v, f, g, **kw)[0]
+    x_lo = cg_solve_scaled(
+        lambda v: np.asarray(T) @ v,
+        f,
+        g,
+        hvp_lowprec=lambda v: 2.0 * np.asarray(T, np.float32) @ v,
+        **kw,
+    )[0]
+    assert _rel(x_lo, x_hi) > 1e-3

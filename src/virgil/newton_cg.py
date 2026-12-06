@@ -29,11 +29,13 @@ gradient inf-norm and the Newton decrement ``½ gᵀH⁻¹g`` of an iterate.
 Example (a quadratic data term ``½ fᵀTf − rᵀf`` with a dense ``T``):
 
 ```python
+import jax
 import jax.numpy as np
 from virgil.newton_cg import newton_cg
 
-T = np.asarray(T_matrix)          # symmetric positive semi-definite
-r = np.asarray(rhs)
+with jax.enable_x64(True):         # build the data in float64
+    T = np.asarray(T_matrix)       # symmetric positive semi-definite
+    r = np.asarray(rhs)
 vg = lambda f: (0.5 * f @ T @ f - r @ f, T @ f - r)
 res = newton_cg(vg, lambda v: T @ v, np.full(r.size, 1.0), weight=0.1, flux=r.size, hessian_diag=np.diag(T), dtol=1e-12)
 res.f, res.decrement, res.reason
@@ -42,9 +44,8 @@ res.f, res.decrement, res.reason
 !!! warning "Provisional"
     May change in any 0.4.x release without a deprecation cycle.
 
-Source: [Eisenstat & Walker (1996)](../references.md#eisenstatwalker1996);
-the scaled system and the entropy follow the maximum-entropy imaging of
-[Skilling & Bryan (1984)](../references.md#skillingbryan1984).
+Source: the entropy and scaled system follow [Skilling & Bryan (1984)](../references.md#skillingbryan1984);
+the forcing term is after [Eisenstat & Walker (1996)](../references.md#eisenstatwalker1996).
 """
 
 from __future__ import annotations
@@ -58,6 +59,8 @@ import jax.numpy as np
 import numpy as onp
 from jax import lax
 from scipy.special import xlogy
+
+from ._precision import in_float64
 
 __provisional__ = ("*",)
 
@@ -96,10 +99,27 @@ class NewtonCGResult:
 
 
 class ForcingTerm:
-    """The inexact-Newton forcing term ``η_k``: the CG tolerance of step ``k``, relative to ``‖b_k‖`` with ``b = −2 X g``.
+    """The inexact-Newton forcing term: the CG tolerance ``η_k`` of Newton step ``k``.
 
-    ``"fixed"``: ``η_k = floor``. ``"ew"``: Eisenstat & Walker (1996), choice 2, ``η_k = γ (‖b_k‖/‖b_{k−1}‖)^α`` with ``γ = 0.9``,
-    ``α = 2``, their safeguard (``η`` may not fall faster than ``γ η_{k−1}^α`` while that exceeds 0.1), clipped to ``[floor, eta_max = 0.5]``, ``η_0 = eta_max``.
+    ``"fixed"`` gives ``floor``. ``"ew"`` follows Eisenstat & Walker's choice 2, ``η_k = γ (‖b_k‖/‖b_{k−1}‖)^α``, with their safeguard, clipped to
+    ``[floor, eta_max]``, ``η_0 = eta_max``. They define it on the residual of one fixed nonlinear map; here ``b_k = −2 X_k g_k`` changes metric
+    each step, so this is an adaptation (the floor keeps it safe).
+
+    Parameters
+    ----------
+    mode : {"ew", "fixed"}
+        Forcing rule.
+    floor, eta_max : float
+        Bounds on ``η``.
+    gamma, alpha : float
+        Eisenstat–Walker constants (0.9 and 2).
+
+    Raises
+    ------
+    ValueError
+        If ``mode`` is not ``"ew"`` or ``"fixed"``.
+
+    Source: after [Eisenstat & Walker (1996)](../references.md#eisenstatwalker1996).
     """
 
     def __init__(
@@ -136,6 +156,7 @@ class ForcingTerm:
         return self.eta
 
 
+@in_float64
 def cg_solve_scaled(
     hvp: Callable,
     f,
@@ -148,11 +169,30 @@ def cg_solve_scaled(
     hessian_diag=None,
     hvp_lowprec: Callable | None = None,
 ) -> tuple[onp.ndarray, int, float, bool]:
-    """Solve the scaled Newton system at ``f`` by device CG: ``(delta, iterations, relative residual, converged)``; the step is ``df = 2 √f δ``.
+    """Solve the scaled Newton system at ``f`` by device CG; the step is ``df = 2 √f δ``.
 
-    The system is ``(4 X H X + (4w/F) I) δ = −2 X g`` with ``X = diag √f``, ``H v = hvp(v)``. Preconditioned CG stops at ``‖r‖ < rtol ‖b‖``; a
-    non-positive curvature ``pᵀAp`` is a failure (``converged`` False). With ``hvp_lowprec`` the products run in float32 and ``δ``, ``r``, ``p`` stay float64.
-    A convenience wrapper that compiles on each call; [`newton_cg`][virgil.newton_cg.newton_cg] compiles once.
+    The system is ``(4 X H X + (4w/F) I) δ = −2 X g``, ``X = diag √f``, ``H v = hvp(v)``. A non-positive curvature stops CG with ``converged`` False.
+    Runs in float64; compiles on each call (`newton_cg` compiles once).
+
+    Parameters
+    ----------
+    hvp : callable
+        ``v -> H_d v``, the data Hessian product (JAX).
+    f, g : array-like
+        Image and the full gradient of ``J`` (data plus entropy).
+    weight, flux : float
+        Entropy weight ``w`` and total flux ``F``.
+    rtol, maxit : float, int
+        Relative-residual tolerance and iteration cap.
+    hessian_diag : array-like, optional
+        Diagonal of ``H_d`` for the preconditioner (default zero).
+    hvp_lowprec : callable, optional
+        float32 ``hvp`` used in place of ``hvp``.
+
+    Returns
+    -------
+    tuple
+        ``(delta, iterations, relative residual, converged)``.
     """
     solver = _make_solver(hvp, hvp_lowprec)
     f, g = np.asarray(f, float), np.asarray(g, float)
@@ -262,13 +302,7 @@ def _armijo(J, gdf, alpha, trial):
     return None
 
 
-def _require_x64():
-    if not jax.config.jax_enable_x64:
-        raise RuntimeError(
-            "newton_cg needs float64: set jax.config.update('jax_enable_x64', True) (virgil does this on import)"
-        )
-
-
+@in_float64
 def newton_certificate(
     value_and_grad: Callable,
     hvp: Callable,
@@ -276,16 +310,41 @@ def newton_certificate(
     *,
     weight: float,
     flux: float,
+    prior_level: float | None = None,
     rtol: float = 1e-3,
     maxit: int = 1500,
     hessian_diag=None,
 ) -> dict:
-    """Stationarity measures of ``f``: ``grad_inf`` (``max |∇J|``), ``decrement`` (``½ ∇Jᵀ H⁻¹ ∇J``, by device CG to ``rtol``) and ``converged``
-    (CG reached ``rtol``; a decrement from an unconverged solve is not trustworthy). ``H`` is the Hessian of ``J``, data plus ``(w/F)/f`` on the diagonal."""
-    _require_x64()
+    """Stationarity measures of an iterate ``f``: gradient inf-norm and Newton decrement.
+
+    ``decrement`` is ``½ ∇Jᵀ H⁻¹ ∇J`` by device CG to ``rtol``; ``H`` is the Hessian of ``J`` (data plus ``(w/F)/f`` on the diagonal). A decrement from
+    an unconverged solve is not trustworthy, so ``converged`` reports whether CG reached ``rtol``. Runs in float64.
+
+    Parameters
+    ----------
+    value_and_grad, hvp : callable
+        As for [`newton_cg`][virgil.newton_cg.newton_cg].
+    f : array-like
+        The image to certify.
+    weight, flux : float
+        Entropy weight and total flux.
+    prior_level : float, optional
+        Entropy prior ``q`` (default ``F / n``); use the value the fit used.
+    rtol, maxit : float, int
+        CG tolerance and iteration cap.
+    hessian_diag : array-like, optional
+        Diagonal of ``H_d`` for the preconditioner.
+
+    Returns
+    -------
+    dict
+        ``grad_inf``, ``decrement``, ``converged`` and ``rel_residual``.
+    """
     f = onp.asarray(f, float)
     d, gd = jax.jit(value_and_grad)(np.asarray(f))
-    g = onp.asarray(gd, float) + _entropy_grad(f, weight / flux, flux / f.size)
+    g = onp.asarray(gd, float) + _entropy_grad(
+        f, weight / flux, flux / f.size if prior_level is None else prior_level
+    )
     delta, _, rel, ok = cg_solve_scaled(
         hvp,
         f,
@@ -305,6 +364,7 @@ def newton_certificate(
     )
 
 
+@in_float64
 def newton_cg(
     value_and_grad: Callable,
     hvp: Callable,
@@ -329,26 +389,52 @@ def newton_cg(
 ) -> NewtonCGResult:
     """Minimize ``data(f) + (w/F) Σ [f ln(f/q) − f + q]`` over ``f > 0`` by truncated Newton-CG.
 
-    Args:
-        value_and_grad: ``f -> (data value, data gradient)``, a JAX function of a float64 vector (jitted here).
-        hvp: ``v -> H_d v``, the data Hessian applied to ``v`` (a JAX function; nuisances closed over). Must be linear in ``v`` and symmetric positive semi-definite.
-        f0: positive starting image (flat at ``F/n`` is the usual start).
-        weight, flux: entropy weight ``w`` and total flux ``F`` (the entropy is ``(w/F) Σ …``).
-        prior_level: entropy prior ``q`` (default ``F / n``).
-        hessian_diag: diagonal of ``H_d`` for the preconditioner (default zero: the entropy shift alone).
-        hvp_lowprec: float32 ``hvp`` for inside CG when ``cg_precision="float32"``.
-        cg_tol, cg_forcing, cg_maxit: CG tolerance floor, forcing (``"ew"`` or ``"fixed"``) and iteration cap per step.
-        cg_precision: ``"float64"`` or ``"float32"`` (accumulation stays float64).
-        line_search: ``"exact"`` (a ``value_and_grad`` call per trial) or ``"quadratic"`` (one ``hvp`` per step, ``value_and_grad`` refresh every
-            ``refresh`` accepted steps; valid only for a data term quadratic in ``f``).
-        max_steps, dtol, gtol: step cap; stop below this decrement ``−½ g·df``; stop below this ``max |∇J|``.
-        time_budget_s: stop between steps after this many seconds (compilation excluded).
-        callback: ``callback(step, f, value)`` after each accepted step.
+    Runs in float64 (a local ``jax.enable_x64`` context). See the module docstring for the method.
 
-    Returns:
-        A [`NewtonCGResult`][virgil.newton_cg.NewtonCGResult].
+    Parameters
+    ----------
+    value_and_grad : callable
+        ``f -> (data value, data gradient)``, a JAX function (jitted here).
+    hvp : callable
+        ``v -> H_d v``, the data Hessian product (a JAX function, linear in ``v``, symmetric positive semi-definite).
+    f0 : array-like
+        Positive starting image.
+    weight, flux : float
+        Entropy weight ``w`` and total flux ``F``.
+    prior_level : float, optional
+        Entropy prior ``q`` (default ``F / n``).
+    hessian_diag : array-like, optional
+        Diagonal of ``H_d`` for the preconditioner (default zero: the entropy shift alone).
+    hvp_lowprec : callable, optional
+        float32 ``hvp`` for inside CG when ``cg_precision="float32"``.
+    cg_tol, cg_forcing, cg_maxit : float, str, int
+        CG tolerance floor, forcing (``"ew"`` or ``"fixed"``) and iteration cap per step.
+    cg_precision : {"float64", "float32"}
+        Precision of the CG products (accumulation stays float64).
+    line_search : {"exact", "quadratic"}
+        ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
+        term quadratic in ``f``.
+    max_steps : int
+        Step cap.
+    dtol : float, optional
+        Stop when the step's decrement ``−½ g·df`` is below this.
+    gtol : float, optional
+        Stop when ``max |∇J|`` is below this.
+    time_budget_s : float, optional
+        Stop between steps after this many seconds (compilation excluded).
+    callback : callable, optional
+        ``callback(step, f, value)`` after each accepted step.
+
+    Returns
+    -------
+    NewtonCGResult
+        Final image, stop reason, value, certificate quantities and counters.
+
+    Raises
+    ------
+    ValueError
+        For an unknown ``line_search`` or ``cg_precision``, or ``cg_precision="float32"`` without ``hvp_lowprec``.
     """
-    _require_x64()
     for name, val, ok in (
         ("line_search", line_search, ("exact", "quadratic")),
         ("cg_precision", cg_precision, ("float64", "float32")),
