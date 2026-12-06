@@ -1,0 +1,1 @@
+LCurve.corner leaves out fits whose penalty is out of weight order (not the optimum at their weight), so one non-optimal weak-end fit can no longer move the corner (#802); sweeps with a monotone penalty are unchanged.

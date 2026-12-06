@@ -330,6 +330,46 @@ def test_l_curve_trades_chi2_against_the_penalty():
     assert np.all(np.diff(curve.penalty) >= 0.0)  # rises
 
 
+def _starlet_like_curve(scale_at_1e4=1.0):
+    # w/n from 3.2 down to 3e-5; a flat chi2 and a gently rising penalty at the
+    # weak end, as in the starlet sweep of virgil#802.
+    w = onp.geomspace(10**0.5, 10**-4.5, 11)
+    t = onp.log10(w)
+    chi2 = 100 * (1 + 10.0 ** (1.5 * onp.clip(t + 0.5, 0, None)))
+    chi2 = chi2 * (1 + 0.001 * -t)
+    penalty = 10.0 ** (-0.02 * (t + 0.5)) / (
+        1 + 4 * 10.0 ** (2 * onp.clip(t + 0.5, None, 0))
+    )
+    penalty[onp.argmin(abs(w - 1e-4))] *= scale_at_1e4
+    return LCurve(w, chi2, chi2 / 100, penalty, [])
+
+
+def test_corner_ignores_fits_with_out_of_order_penalty():
+    # virgil#802: a weak-end fit with a penalty 9% out of line made the
+    # curvature there beat the true corner, which sits at w = 0.316.
+    clean = _starlet_like_curve()
+    assert onp.all(onp.diff(clean.penalty) >= 0.0)
+    assert onp.isclose(clean.corner(), 10**-0.5)
+    bad = _starlet_like_curve(0.91)
+    assert onp.isclose(bad.corner(), 10**-0.5), (
+        f"corner {bad.corner():.4g}; weights {bad.weights}, "
+        f"chi2 {bad.chi2}, penalty {bad.penalty}"
+    )
+
+
+def test_corner_raises_when_too_few_fits_are_in_order():
+    w = onp.array([1.0, 0.1, 0.01])
+    curve = LCurve(
+        w,
+        onp.array([3.0, 2.0, 1.0]),
+        onp.ones(3),
+        onp.array([2.0, 1.0, 3.0]),
+        [],
+    )
+    with pytest.raises(ValueError, match="at least three"):
+        curve.corner()
+
+
 def test_corner_and_discrepancy_on_a_known_curve():
     # An "L": chi2 falls fast as w drops to 1, then flattens; the penalty
     # grows slowly, then fast.

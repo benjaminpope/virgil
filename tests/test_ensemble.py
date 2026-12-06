@@ -1,4 +1,5 @@
 import dataclasses
+import platform
 
 import equinox as eqx
 import warnings
@@ -334,8 +335,8 @@ def test_default_weight_ranges_hold_the_corner_with_room_below(family):
         float(w) for w in onp.geomspace(high * n_data, low * n_data, 11)
     )
     starts = reference_starts(data, True, ("flat",))
-    # Converged fits: the corner of a 200-step L-BFGS curve depends on where
-    # the fits were cut off (starlet: 3e-4 at 200 steps, 0.3 converged).
+    # Converged fits (see virgil#802: a fit stopping at a non-optimal point
+    # makes the penalty non-monotone; corner() leaves such fits out).
     method, steps = ("lm", 200) if family == "tsv" else ("lbfgs", 20_000)
     group = run_group(
         data,
@@ -348,8 +349,14 @@ def test_default_weight_ranges_hold_the_corner_with_room_below(family):
     )
     corner = group.curve.corner() / n_data
     # The whole window below the corner lies inside the range.
-    assert low * 10**spec.window_dex <= corner * (1 + 1e-9)
-    assert corner < high
+    curve = group.curve
+    where = (
+        f"{family}: corner {corner:.4g}; chi2 {onp.asarray(curve.chi2)}, "
+        f"penalty {onp.asarray(curve.penalty)}; "
+        f"cpu {platform.processor() or platform.machine()}"
+    )
+    assert low * 10**spec.window_dex <= corner * (1 + 1e-9), where
+    assert corner < high, where
 
 
 SMALL = EnsembleSpec(

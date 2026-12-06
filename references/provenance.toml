@@ -643,6 +643,16 @@ bibcode = "1993SJSC...14.1487H"
 verified = true
 verified_via = "ads"
 
+[ref.hansen1992]
+authors = "Hansen"
+year = 1992
+title = "Analysis of Discrete Ill-Posed Problems by Means of the L-Curve"
+doi = "10.1137/1034115"
+used_in = ["virgil.imaging:LCurve.corner"]
+verified = true
+verified_via = "crossref"
+note = "SIAM Review 34, 561; the penalty of the minimizers is monotone in the weight, so an out-of-order fit is not the optimum"
+
 [ref.cornwell2008]
 authors = "Cornwell"
 year = 2008

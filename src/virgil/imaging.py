@@ -1890,12 +1890,29 @@ class LCurve:
         The curve is ``(log χ², log penalty)`` parametrized by ``log w``; the corner
         is the interior point of largest curvature (Hansen & O'Leary 1993). Check
         it by eye: a sparse or noisy sweep has a noisy curvature. A fit with a
-        non-finite χ² or penalty is left out.
+        non-finite χ² or penalty, or out of the penalty's weight order (so not
+        the optimum at its weight), is left out.
+
+        The minimizers of ``χ² + w·P + R`` have a penalty ``P`` that never falls
+        as ``w`` falls (Hansen 1992), so a pair of fits in the wrong order proves
+        that at least one stopped at a non-optimal point; both are dropped.
         """
         weights = onp.asarray(self.weights)
         chi2, penalty = onp.asarray(self.chi2), onp.asarray(self.penalty)
         ok = onp.isfinite(chi2) & onp.isfinite(penalty)
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
+        # Weights fall along the array, so the penalty must not fall: drop both
+        # fits of every pair j < k with penalty[k] < penalty[j].
+        later_lower = penalty[None, :] < penalty[:, None]
+        in_order = ~(
+            onp.triu(later_lower, 1).any(axis=1)
+            | onp.triu(later_lower, 1).any(axis=0)
+        )
+        weights, chi2, penalty = (
+            weights[in_order],
+            chi2[in_order],
+            penalty[in_order],
+        )
         t = np.log(weights)
         x, y = np.log(chi2), np.log(penalty)
         if t.size < 3:
