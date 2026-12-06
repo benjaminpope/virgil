@@ -114,6 +114,8 @@ class ForcingTerm:
         Bounds on ``η``.
     gamma, alpha : float
         Eisenstat–Walker constants (0.9 and 2).
+    state : tuple, optional
+        ``(eta, prev)`` from [`state`][virgil.newton_cg.ForcingTerm.state] of an earlier run, to continue its history.
 
     Raises
     ------
@@ -130,6 +132,7 @@ class ForcingTerm:
         eta_max: float = 0.5,
         gamma: float = 0.9,
         alpha: float = 2.0,
+        state: tuple | None = None,
     ):
         if mode not in ("fixed", "ew"):
             raise ValueError(
@@ -143,14 +146,12 @@ class ForcingTerm:
             alpha,
         )
         self.eta, self.prev = self.eta_max, None
+        if state is not None:
+            self.eta = float(onp.clip(state[0], self.floor, self.eta_max))
+            self.prev = state[1]
 
     def state(self) -> tuple:
         return (self.eta, self.prev)
-
-    def restore(self, state) -> None:
-        eta, prev = state
-        self.eta = float(onp.clip(eta, self.floor, self.eta_max))
-        self.prev = None if prev is None else float(prev)
 
     def next(self, bnorm: float) -> float:
         if self.mode == "fixed":
@@ -229,11 +230,12 @@ _KERNEL_CACHE: dict = {}
 _KERNEL_CACHE_MAX = 8
 
 
-def _kernels(vg, hvp, hvp_lowprec, has_ctx):
+def _kernels(vg, hvp, hvp_lowprec, has_ctx, warm=None):
     """The cached jitted ``(value_and_grad, solve, hvp)`` kernels for these callables.
 
     Keyed on the callables' identity, so repeated calls with the same objects (and a traced ``context``) reuse one compiled program.
-    The cache holds the last few entries and keeps their callables alive.
+    The cache holds the last few entries and keeps their callables alive. ``warm = (f, diag, shift, ctx)`` runs each kernel once,
+    so compilation falls outside a caller's clock.
     """
     key = (vg, hvp, hvp_lowprec, has_ctx)
     hit = _KERNEL_CACHE.get(key)
@@ -244,6 +246,15 @@ def _kernels(vg, hvp, hvp_lowprec, has_ctx):
             None if vg is None else jax.jit(_with_ctx(vg, has_ctx)),
             _make_solver(hvp, hvp_lowprec, has_ctx),
             jax.jit(_with_ctx(hvp, has_ctx)),
+        )
+    if warm is not None:
+        f, diag, shift, ctx = warm
+        jax.block_until_ready(
+            (
+                hit[1](f, f, diag, 1.0, 0, shift, ctx),
+                hit[0](f, ctx),
+                hit[2](f, ctx),
+            )
         )
     return hit
 
@@ -467,10 +478,7 @@ def newton_cg(
 
     Runs in float64 (a local ``jax.enable_x64`` context).
 
-    The jitted kernels are cached on the identity of ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` (the last 8 sets). To refit with changing
-    nuisance values (offsets, flux scales, weights) without recompiling, define the callables once taking a second argument, ``value_and_grad(f, context)``
-    and ``hvp(v, context)``, and pass the nuisances as the pytree ``context``: it is traced, not baked in. Without ``context`` the callables take
-    one argument and values closed over are constants, so a new closure per call recompiles.
+    Kernels are cached on the callables' identity: for refits with new nuisances, pass ``context`` (below) instead of a new closure.
 
     Parameters
     ----------
@@ -500,7 +508,7 @@ def newton_cg(
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
     context : pytree, optional
-        Traced data given to ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` as a second argument (see above). Its shapes and dtypes must stay fixed to reuse the compiled kernels.
+        Traced data given to ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` as a second argument (fixed shapes and dtypes reuse the compiled kernels).
     forcing_state : tuple, optional
         The ``forcing_state`` of an earlier result, to continue its Eisenstat–Walker history instead of restarting at ``eta_max`` (default: restart).
 
@@ -514,38 +522,30 @@ def newton_cg(
     ValueError
         For an unknown ``line_search`` or ``cg_precision``, ``cg_precision="float32"`` without ``hvp_lowprec``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
     """
-    for name, val, ok in (
-        ("line_search", line_search, ("exact", "quadratic")),
-        ("cg_precision", cg_precision, ("float64", "float32")),
+    if line_search not in ("exact", "quadratic") or cg_precision not in (
+        "float64",
+        "float32",
     ):
-        if val not in ok:
-            raise ValueError(f"{name} must be one of {ok}, not {val!r}")
+        raise ValueError(
+            f"line_search is 'exact' or 'quadratic', cg_precision 'float64' or 'float32', not {line_search!r}, {cg_precision!r}"
+        )
     if cg_precision == "float32" and hvp_lowprec is None:
         raise ValueError("cg_precision='float32' needs hvp_lowprec")
     f = _check_inputs(f0, weight, flux)
     n = f.size
     a = weight / flux
     q = flux / n if prior_level is None else float(prior_level)
-    has_ctx = context is not None
-    vg, solver, hv = _kernels(
-        value_and_grad,
-        hvp,
-        hvp_lowprec if cg_precision == "float32" else None,
-        has_ctx,
-    )
     diag = np.zeros(n) + np.asarray(
         0.0 if hessian_diag is None else hessian_diag, float
     )
-    shift = float(4.0 * weight / flux)
-    fj = np.asarray(f)  # compile outside the clock
-    jax.block_until_ready(
-        (
-            solver(fj, fj, diag, 1.0, 0, shift, context),
-            vg(fj, context),
-            hv(fj, context),
-        )
+    shift = 4.0 * a
+    vg, solver, hv = _kernels(  # compiled here, outside the clock
+        value_and_grad,
+        hvp,
+        hvp_lowprec if cg_precision == "float32" else None,
+        context is not None,
+        (np.asarray(f), diag, shift, context),
     )
-
     counts = dict(hvps=0, vgs=0)
 
     def data_vg(x):
@@ -556,9 +556,7 @@ def newton_cg(
     t0 = time.perf_counter()
     d, gd = data_vg(f)
     J = d + _entropy(f, a, q)
-    forcing = ForcingTerm(cg_forcing, floor=cg_tol)
-    if forcing_state is not None:
-        forcing.restore(forcing_state)
+    forcing = ForcingTerm(cg_forcing, floor=cg_tol, state=forcing_state)
     trace: list = []
     steps, strikes, accepted, eta = 0, 0, 0, None
     reason, decrement = "max_steps", float("nan")
