@@ -2,12 +2,18 @@ import warnings
 
 import equinox as eqx
 
+import jax
 import jax.numpy as np
 import numpy as onp
 from matplotlib import get_backend
 import matplotlib.pyplot as plt
 import pytest
 
+from virgil._grid import (
+    ACCELERATOR_BATCH_VISIBILITIES,
+    CPU_BATCH_VISIBILITIES,
+    batch_visibilities,
+)
 from virgil.grid_fit import (
     laplace_flux_uncertainty_grid,
     likelihood_grid,
@@ -56,6 +62,23 @@ def _assert_sky_oriented(fig):
         xlim, ylim = ax.get_xlim(), ax.get_ylim()
         assert xlim[0] > xlim[1], f"x-axis not East-left: {xlim}"
         assert ylim[0] < ylim[1], f"y-axis not North-up: {ylim}"
+
+
+@pytest.mark.parametrize(
+    "platform, expected",
+    [
+        ("cpu", CPU_BATCH_VISIBILITIES),
+        ("gpu", ACCELERATOR_BATCH_VISIBILITIES),
+        ("tpu", CPU_BATCH_VISIBILITIES),
+        ("mtl", CPU_BATCH_VISIBILITIES),
+        ("some-new-platform", CPU_BATCH_VISIBILITIES),
+    ],
+)
+def test_batch_visibilities_only_gpu_gets_the_accelerator_value(
+    monkeypatch, platform, expected
+):
+    monkeypatch.setattr(jax, "default_backend", lambda: platform)
+    assert batch_visibilities() == expected
 
 
 def test_likelihood_grid():

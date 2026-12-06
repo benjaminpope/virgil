@@ -218,8 +218,8 @@ def likelihood_grid(model, *, data, grid, batch_size=None):
         Parameter name or path to 1D values (``dra``/``ddec`` in mas, ``flux``
         as companion/primary); the output has one axis per key, in this order.
     batch_size : int, optional
-        Grid points evaluated at once (default about 2**20 model visibilities
-        on a CPU, 2**23 elsewhere, at least 256); smaller bounds memory.
+        Grid points evaluated at once (default about 2**23 model visibilities
+        on a GPU, 2**20 elsewhere, at least 256); smaller bounds memory.
 
     Returns
     -------
