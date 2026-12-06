@@ -653,6 +653,16 @@ verified = true
 verified_via = "crossref"
 note = "SIAM Review 34, 561; the penalty of the minimizers is monotone in the weight, so an out-of-order fit is not the optimum"
 
+[ref.hansen2007]
+authors = "Hansen, Jensen & Rodriguez"
+year = 2007
+title = "An adaptive pruning algorithm for the discrete L-curve criterion"
+doi = "10.1016/j.cam.2005.09.026"
+used_in = ["virgil.imaging:LCurve.corner"]
+verified = true
+verified_via = "crossref"
+note = "J. Comput. Appl. Math. 198, 483; the corner of a discrete L-curve from the angles between consecutive segments. virgil takes the largest clockwise turn after merging fits closer than 1/N; the multi-level pruning is not adopted"
+
 [ref.cornwell2008]
 authors = "Cornwell"
 year = 2008

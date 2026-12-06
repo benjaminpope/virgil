@@ -331,17 +331,29 @@ def test_l_curve_trades_chi2_against_the_penalty():
 
 
 def _starlet_like_curve(scale_at_1e4=1.0):
-    # w/n from 3.2 down to 3e-5; a flat chi2 and a gently rising penalty at the
-    # weak end, as in the starlet sweep of virgil#802.
+    # w/n from 3.2 down to 3e-5; χ² falls gently and the penalty rises gently at
+    # the weak end, as in the starlet sweep of virgil#802.
     w = onp.geomspace(10**0.5, 10**-4.5, 11)
     t = onp.log10(w)
     chi2 = 100 * (1 + 10.0 ** (1.5 * onp.clip(t + 0.5, 0, None)))
-    chi2 = chi2 * (1 + 0.001 * -t)
+    chi2 = chi2 * (1 + 0.001 * (t + 5.0))
     penalty = 10.0 ** (-0.02 * (t + 0.5)) / (
         1 + 4 * 10.0 ** (2 * onp.clip(t + 0.5, None, 0))
     )
     penalty[onp.argmin(abs(w - 1e-4))] *= scale_at_1e4
-    return LCurve(w, chi2, chi2 / 100, penalty, [])
+    return LCurve(w, chi2, chi2 / 100, penalty, [], ndata=100)
+
+
+def _without(curve, drop):
+    keep = onp.setdiff1d(onp.arange(len(curve.weights)), drop)
+    return LCurve(
+        curve.weights[keep],
+        curve.chi2[keep],
+        curve.chi2_red[keep],
+        curve.penalty[keep],
+        [],
+        ndata=curve.ndata,
+    )
 
 
 def test_corner_ignores_fits_with_out_of_order_penalty():
@@ -349,6 +361,7 @@ def test_corner_ignores_fits_with_out_of_order_penalty():
     # curvature there beat the true corner, which sits at w = 0.316.
     clean = _starlet_like_curve()
     assert onp.all(onp.diff(clean.penalty) >= 0.0)
+    assert onp.all(onp.diff(clean.chi2) <= 0.0)
     assert onp.isclose(clean.corner(), 10**-0.5)
     bad = _starlet_like_curve(0.91)
     assert onp.isclose(bad.corner(), 10**-0.5), (
@@ -358,12 +371,23 @@ def test_corner_ignores_fits_with_out_of_order_penalty():
 
 
 def test_corner_drops_only_the_inverted_fit():
-    # virgil#802 review: one early-stopped fit must not remove its good
-    # neighbours; here fit 9 alone is dropped and the sweep still has a corner.
-    w = onp.geomspace(10**0.5, 10**-4.5, 11)
-    penalty = onp.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 0.5, 11.0])
-    chi2 = 100 * (1 + 10.0 ** (1.5 * onp.clip(onp.log10(w) + 0.5, 0, None)))
-    assert onp.isfinite(LCurve(w, chi2, chi2 / 100, penalty, []).corner())
+    # One early-stopped fit must not remove the good fits it crosses: the
+    # corner of the damaged sweep is that of the sweep without the bad fit.
+    # Fit 3 sits next to the corner (index 2) and crosses fits 0-2.
+    clean = _starlet_like_curve()
+    for index in (3, 9):
+        bad = _starlet_like_curve()
+        bad.penalty[index] = 0.05
+        assert bad.corner() == _without(bad, [index]).corner()
+    assert onp.isclose(_without(clean, [9]).corner(), 10**-0.5)
+
+
+def test_corner_drops_an_ambiguous_inverted_pair():
+    # [.., 2, 1, 3, ..]: penalty order cannot say which of the pair is
+    # wrong, so neither is kept.
+    curve = _starlet_like_curve()
+    curve.penalty[4], curve.penalty[5] = curve.penalty[5], curve.penalty[4]
+    assert curve.corner() == _without(curve, [4, 5]).corner()
 
 
 def test_corner_raises_when_too_few_fits_are_in_order():
@@ -377,6 +401,42 @@ def test_corner_raises_when_too_few_fits_are_in_order():
     )
     with pytest.raises(ValueError, match="at least three"):
         curve.corner()
+
+
+def test_corner_ignores_a_stalled_weak_end():
+    # virgil#802, CI run 47618039989: a monotone sweep whose last fits barely
+    # move gave a corner at the stalled end (index 9, curvature 202) instead of
+    # at index 3 (curvature 29).
+    chi2 = onp.array(
+        [468.5466, 278.99692, 247.6036, 242.89, 238.79889, 236.16547]
+        + [234.5957, 233.6821, 233.21361, 233.21303, 233.21254]
+    )
+    penalty = onp.array(
+        [1.3381081, 1.4060416, 1.4412979, 1.4611459, 1.5254093, 1.6305007]
+        + [1.8666625, 2.231015, 2.7667983, 2.7688959, 2.7745411]
+    )
+    w = onp.logspace(0, -5, 11)
+    for ndata in (100, 233, 1000, 10000):
+        curve = LCurve(w, chi2, chi2 / ndata, penalty, [], ndata=ndata)
+        assert curve.corner() == w[3], f"N={ndata}: {curve.corner()}"
+
+
+def test_corner_merges_stuck_fits():
+    # A known L plus three fits stuck at the weak end with 1e-7 jitter.
+    w = onp.logspace(3, -3, 13)
+    t = onp.log10(w)
+    chi2 = 100.0 * (1.0 + 10.0 ** onp.clip(t, 0, None))
+    penalty = 1.0 + 10.0 ** onp.clip(-t, 0, None)
+    reference = LCurve(w, chi2, chi2 / 100, penalty, [], ndata=100).corner()
+    jitter = 1e-7 * onp.array([1.0, -2.0, 3.0])
+    stuck = 1e-3 * 10.0 ** -onp.arange(1, 4)
+    wide = onp.concatenate([w, w[-1] * stuck / stuck[0] * 0.1])
+    chi2_all = onp.concatenate([chi2, chi2[-1] * (1.0 + jitter)])
+    penalty_all = onp.concatenate(
+        [penalty, penalty[-1] * (1.0 + 1e-7 * onp.arange(1, 4))]
+    )
+    curve = LCurve(wide, chi2_all, chi2_all / 100, penalty_all, [], ndata=100)
+    assert curve.corner() == reference
 
 
 def test_corner_and_discrepancy_on_a_known_curve():
