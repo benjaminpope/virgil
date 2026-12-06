@@ -357,6 +357,15 @@ def test_corner_ignores_fits_with_out_of_order_penalty():
     )
 
 
+def test_corner_drops_only_the_inverted_fit():
+    # virgil#802 review: one early-stopped fit must not remove its good
+    # neighbours; here fit 9 alone is dropped and the sweep still has a corner.
+    w = onp.geomspace(10**0.5, 10**-4.5, 11)
+    penalty = onp.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 0.5, 11.0])
+    chi2 = 100 * (1 + 10.0 ** (1.5 * onp.clip(onp.log10(w) + 0.5, 0, None)))
+    assert onp.isfinite(LCurve(w, chi2, chi2 / 100, penalty, []).corner())
+
+
 def test_corner_raises_when_too_few_fits_are_in_order():
     w = onp.array([1.0, 0.1, 0.01])
     curve = LCurve(

@@ -1853,6 +1853,21 @@ def clean(
     )
 
 
+def _longest_nondecreasing(values):
+    """Indices of a longest non-decreasing subsequence of ``values`` (O(n²))."""
+    n = len(values)
+    length, prev = [1] * n, [-1] * n
+    for k in range(n):
+        for j in range(k):
+            if values[j] <= values[k] and length[j] + 1 > length[k]:
+                length[k], prev[k] = length[j] + 1, j
+    k, keep = (int(onp.argmax(length)) if n else -1), []
+    while k >= 0:
+        keep.append(k)
+        k = prev[k]
+    return onp.array(keep[::-1], dtype=int)
+
+
 @dataclasses.dataclass(frozen=True)
 class LCurve:
     """The result of :func:`l_curve`.
@@ -1895,24 +1910,18 @@ class LCurve:
 
         The minimizers of ``χ² + w·P + R`` have a penalty ``P`` that never falls
         as ``w`` falls (Hansen 1992), so a pair of fits in the wrong order proves
-        that at least one stopped at a non-optimal point; both are dropped.
+        that at least one stopped at a non-optimal point. The fewest fits that
+        restore the order (the longest non-decreasing run of the penalty) are
+        left out; if fewer than three remain, it raises ``ValueError``.
         """
         weights = onp.asarray(self.weights)
         chi2, penalty = onp.asarray(self.chi2), onp.asarray(self.penalty)
         ok = onp.isfinite(chi2) & onp.isfinite(penalty)
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
-        # Weights fall along the array, so the penalty must not fall: drop both
-        # fits of every pair j < k with penalty[k] < penalty[j].
-        later_lower = penalty[None, :] < penalty[:, None]
-        in_order = ~(
-            onp.triu(later_lower, 1).any(axis=1)
-            | onp.triu(later_lower, 1).any(axis=0)
-        )
-        weights, chi2, penalty = (
-            weights[in_order],
-            chi2[in_order],
-            penalty[in_order],
-        )
+        # Weights fall along the array, so the penalty must not fall: keep the
+        # longest non-decreasing run, which drops as few fits as possible.
+        keep = _longest_nondecreasing(penalty)
+        weights, chi2, penalty = weights[keep], chi2[keep], penalty[keep]
         t = np.log(weights)
         x, y = np.log(chi2), np.log(penalty)
         if t.size < 3:
