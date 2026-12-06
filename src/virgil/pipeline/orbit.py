@@ -1165,6 +1165,8 @@ def _sample_band(  # deliberate: named step
         inverse_mass = inverse_mass[onp.ix_(order, order)]
         jitter = jitter[onp.ix_(order, order)]
 
+    armed = [deadline is not None]  # read when the model is traced
+
     def model():  # uniform priors, tempered scale-marginalized likelihood
         x = np.stack([numpyro.sample(k, d) for k, d in priors.items()])
         numpyro.factor(
@@ -1178,7 +1180,7 @@ def _sample_band(  # deliberate: named step
                 problem.log_broad,
             ),
         )
-        if deadline is not None:
+        if armed[0]:
             numpyro.factor("deadline", _deadline_factor(deadline, x))
 
     cap = s["posterior_max_tree_depth"]
@@ -1195,8 +1197,12 @@ def _sample_band(  # deliberate: named step
     except ValueError:
         if deadline is None or time.monotonic() <= deadline:
             raise
-        # The budget ran out during the start-up: every jittered start is
-        # -inf. Start every chain at the mode and drain, for the report.
+        # The budget ran out during the start-up: the armed deadline makes
+        # every start -inf. Disarm it and run a token chain from the mode,
+        # for the report (flagged budget_exhausted below).
+        armed[0] = False
+        late = True
+        s = {**s, "num_warmup": 0, "num_samples": 8}
         mcmc = _run_chains(model, s, start, jitter=None, **kwargs)
     seconds = time.monotonic() - t0
     exhausted = late or (deadline is not None and time.monotonic() > deadline)

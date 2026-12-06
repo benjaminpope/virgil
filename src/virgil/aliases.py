@@ -539,18 +539,25 @@ class _KernelProblem(eqx.Module):
     def rows(self, x):
         model = _model(x, self.cfg)
         # The mixture's IRLS weight: each night's rows count with its
-        # inlier probability, d ln L / d ln L_k = 1 - q_k.
-        keep = 1.0 - jax.lax.stop_gradient(
-            group_outlier_probabilities(
-                *_night_terms(
-                    self.surfaces,
-                    x,
-                    self.data,
-                    self.cfg,
-                    self.dof,
-                    self.log_broad,
+        # inlier probability, d ln L / d ln L_k = 1 - q_k. The clip is the
+        # identity on a probability: q can round to 1 + ulp under jit (x86,
+        # jax 0.12.1), and sqrt(-ulp) would make the night's rows NaN.
+        keep = np.clip(
+            1.0
+            - jax.lax.stop_gradient(
+                group_outlier_probabilities(
+                    *_night_terms(
+                        self.surfaces,
+                        x,
+                        self.data,
+                        self.cfg,
+                        self.dof,
+                        self.log_broad,
+                    )
                 )
-            )
+            ),
+            0.0,
+            1.0,
         )
         return np.concatenate(
             [
@@ -1764,6 +1771,11 @@ class AliasBandResult:
         ``epochs``, so that the residuals at ``params`` are those of the
         fit's likelihood there; at ``best`` it returns the fitted one.
         """
+        if not self.epochs:
+            raise ValueError(
+                f"band n={self.n} has no fitted mode (flags: {self.flags}); "
+                "there is no orbit to evaluate."
+            )
         if _unrecorded(self.vis_amp):
             raise ValueError(_UNRECORDED_MESSAGE.format("vis_amp"))
         if len(data) != len(self.epochs):
@@ -1812,8 +1824,8 @@ class AliasBandResult:
         Raises
         ------
         ValueError
-            If ``primary_diam`` or ``vis_amp`` is unrecorded, or ``data`` does not
-            match the epochs.
+            If the band has no fitted mode, ``primary_diam`` or ``vis_amp``
+            is unrecorded, or ``data`` does not match the epochs.
         """
         rows = self._whitened(list(data), params)
         return [{name: r for name, _, _, _, r in row} for row, _ in rows]

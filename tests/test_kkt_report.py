@@ -347,3 +347,37 @@ def test_band_limit_refuses_non_square_images():
         _band_limit(img, 7.5, 1.0 / (4 * 7.5 * MAS))
     with pytest.raises(ValueError, match="square"):
         _smooth(img, 1.0)
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "lm"])
+def test_unboxed_fit_with_a_uniform_prior_has_no_box_in_the_certificate(
+    method,
+):
+    # 764#1: a non-lbfgsb fit works in unconstrained coordinates, so a Uniform
+    # prior's [low, high] must not clip the KKT gradient. Noiseless data from
+    # the truth: the truth is the exact optimum, so the gradient there is ~0.
+    truth = System(
+        star=PointSource(),
+        comp=PointSource(flux=1.0, dra=60.0, ddec=30.0),
+    )
+    data = DATA.with_model(truth)
+    priors = {
+        "comp.flux": dist.Uniform(0.7, 1.3),
+        "comp.dra": dist.Uniform(0.0, 100.0),
+        "comp.ddec": dist.Uniform(0.0, 50.0),
+    }
+    start = System(
+        star=PointSource(),
+        comp=PointSource(flux=0.99, dra=59.9, ddec=30.1),
+    )
+    result = fit(start, priors, data, method=method)
+    assert abs(float(result.values["comp.flux"]) - 1.0) < 1e-6
+    report = kkt_report(
+        result,
+        priors,
+        data,
+        start={"comp.flux": 0.99, "comp.dra": 59.9, "comp.ddec": 30.1},
+    )
+    for entry in report["nuisances"].values():
+        assert entry["grad_rel"] < 1e-3, report
+    assert report["converged"], report

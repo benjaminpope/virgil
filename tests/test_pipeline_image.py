@@ -24,6 +24,7 @@ import pytest
 pytest.importorskip("h5py")
 pytest.importorskip("nbclient")
 
+from virgil._deprecate import CheckWarning  # noqa: E402
 from virgil.coverage import vlti_oidata  # noqa: E402
 from virgil.pipeline import image as image_module  # noqa: E402
 from virgil.metrics import align, ncc  # noqa: E402
@@ -576,6 +577,8 @@ def test_a_members_warnings_are_saved_and_replayed(
 
     def noisy(*a, **k):
         warnings.warn("probe warning")
+        warnings.warn("probe deprecation", DeprecationWarning)
+        warnings.warn(CheckWarning("probe check", check="convergence"))
         return real(*a, **k)
 
     monkeypatch.setattr(image_module, "_evidence_grid", noisy)
@@ -583,6 +586,16 @@ def test_a_members_warnings_are_saved_and_replayed(
     pipe.run(through="hyperparameters")
     pipe.run_member(1)
     saved = pipe.output / "members" / "001" / "warnings.json"
-    assert "probe warning" in json.loads(saved.read_text())
-    with pytest.warns(UserWarning, match="probe warning"):
+    assert ["UserWarning", "probe warning"] in json.loads(saved.read_text())
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         pipe.run_member(1)  # saved: replayed, not fitted again
+    replayed = {str(w.message): w.category for w in caught}
+    assert replayed["probe warning"] is UserWarning
+    # The category survives: a DeprecationWarning is benign, not a "warn".
+    assert replayed["probe deprecation"] is DeprecationWarning
+    assert replayed["probe check"] is RuntimeWarning
+    # A file saved by an older version holds bare messages.
+    saved.write_text(json.dumps(["old message"]))
+    with pytest.warns(UserWarning, match="old message"):
+        pipe.run_member(1)

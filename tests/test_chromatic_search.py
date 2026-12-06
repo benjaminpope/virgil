@@ -69,7 +69,7 @@ def _scaled(ratio):
     return Scaled(PowerLaw(1.0, wavel0=W0), ratio)
 
 
-def _template(blocks=("v2", "t3", "visphi", "flux"), sigma_phi=0.01):
+def _template(blocks=("v2", "t3", "visphi", "flux"), sigma_phi=0.01, unit=1.0):
     """GRAVITY AT-like snapshots with zero data, in dictionary form."""
     base = vlti_oidata(
         hour_angles_h=(-1.0, 1.0),
@@ -109,16 +109,23 @@ def _template(blocks=("v2", "t3", "visphi", "flux"), sigma_phi=0.01):
         record["flux"] = {
             "wavel": onp.asarray(base.wavel),
             "value": onp.ones(n),
-            "error": onp.full(n, 0.05),
+            "error": onp.full(n, 0.05 * unit),
             "row": rows,
         }
     return record
 
 
-def _data(truth, blocks=("v2", "t3", "visphi", "flux"), sigma_phi=0.01, key=1):
-    data = OIData(_template(blocks, sigma_phi))
+def _data(
+    truth,
+    blocks=("v2", "t3", "visphi", "flux"),
+    sigma_phi=0.01,
+    key=1,
+    unit=1.0,
+):
+    """``unit`` is the spectrum's continuum level (1, or e.g. raw ADU)."""
+    data = OIData(_template(blocks, sigma_phi, unit))
     if "flux" in blocks:
-        data = data.with_flux_scale(scale=(1.0, 0.5))
+        data = data.with_flux_scale(scale=(unit, 0.5 * unit))
     if "visphi" in blocks:
         data = data.with_continuum(CONTINUUM, lines=LINE)
     return data.with_model(truth, key=jax.random.PRNGKey(key))
@@ -304,3 +311,56 @@ def test_differential_phase_alone_detects_what_a_grey_fit_misses():
     assert float(chromatic["comp.dra"]) == pytest.approx(sep, rel=1e-5)
     assert float(chromatic["delta_chi2"]) > 30.0
     assert float(constant["delta_chi2"]) < 9.0
+
+
+ADU = 1e5
+
+
+def _flux_limit(data):
+    positions = {
+        "comp.dra": onp.array([0.2]),
+        "comp.ddec": onp.array([0.0]),
+        "comp.flux.ratio": onp.array([0.01]),
+    }
+    template = _scene(_power(0.05))
+    return float(injection_limits(template, data, positions, 3.0)[0, 0])
+
+
+def _null_flux_data(unit, mu):
+    """Null-scene data whose spectrum has grey scale ~``unit``, then the
+    scale prior restated with mean ``mu`` (the data are not regenerated)."""
+    blocks = ("v2", "t3", "flux")
+    data = _data(_scene(_power(1e-9)), blocks, unit=unit)
+    return data.with_flux_scale(scale=(mu, 0.5 * mu))
+
+
+@pytest.mark.parametrize("mu", [ADU, ADU / 2, 2 * ADU, ADU / 3])
+def test_oiflux_injection_limit_is_invariant_to_the_data_units(mu):
+    """Audit finding 724#12.3b: injected at the data's grey scale, not at mu.
+
+    `FluxSpectrum.predict` returns ``mu t``, so adding its change of ``t`` at
+    ``mu`` scaled the injection by ``mu / k`` (limits ~3x too loose at
+    ``mu = k / 3``). The stated prior now counts (782#1: both models are
+    scored under it), so the limit may move with ``mu/k`` at the per cent
+    level; the exact invariant is the data's units: the same data and prior
+    in ADU and in unit scale give the same limit.
+    """
+    limit = _flux_limit(_null_flux_data(ADU, mu))
+    assert limit == pytest.approx(
+        _flux_limit(_null_flux_data(1.0, mu / ADU)), rel=1e-3
+    )
+    # Guard 724#12.3b: injecting at mu instead of k moves the limit by about
+    # 200% (mu/k ~ 3x at mu = k/3). Measured shifts from the prior alone, at
+    # mu = k/2 and k/3: x64 2.6% and 8.3%; float32 0.4% and 1.9%. 15% holds
+    # both and rejects the bug.
+    assert limit == pytest.approx(
+        _flux_limit(_null_flux_data(ADU, ADU)), rel=0.15
+    )
+
+
+def test_oiflux_tightens_the_injection_limit():
+    """The spectrum tightens an unresolved companion's limit (null data)."""
+    blocks = ("v2", "t3")
+    without = _flux_limit(_data(_scene(_power(1e-9)), blocks))
+    with_flux = _flux_limit(_null_flux_data(ADU, ADU))
+    assert with_flux < 0.8 * without

@@ -24,11 +24,12 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 |         | dispatch with `tier=main`    | the same (the daily lock-upgrade PR)    |
 | full    | `full-ci` label, dispatch    | main + the `full_only` tests in 9       |
 |         |                              | float32 and 6 float64 shards, macOS     |
-|         |                              | py3.11, py3.13 and the floors (the last |
-|         |                              | two fast tier, 2 shards each)           |
+|         |                              | py3.11 (fast tier, 4 shards of 1        |
+|         |                              | worker), py3.13 and the floors (the     |
+|         |                              | last two fast tier, 2 shards each)      |
 | nightly | daily schedule               | full, all with slow tests except macOS  |
 |         |                              | (fast tier); py3.13 and the floors in 6 |
-|         |                              | shards each (28 jobs in all)            |
+|         |                              | shards each (31 jobs in all)            |
 
 The float64 gate jobs skip the dtype-independent test files, so they add
 about 0.57x the float32 suite, not 2x. The lock-upgrade PR tests the newest
@@ -72,6 +73,7 @@ SHARED_TEST_HELPERS = ("tests/_orbit_pipeline.py", "tests/_orbit_toy.py")
 FULL_F32_SHARDS = 9
 FULL_X64_SHARDS = 6
 NIGHTLY_FLOOR_SHARDS = 6
+MACOS_SHARDS = 4
 
 LINUX = {"os": "ubuntu-latest", "python-version": "3.12", "x64": "0"}
 
@@ -182,7 +184,11 @@ def choose(
     if full:
         # A float32 platform check: macOS py3.11, fast tier. It does not
         # test x64 (the Linux gate jobs do).
-        include.append(
+        # Four shards of one worker each: unsharded, the 7 GB runner lost
+        # workers when per-test memory spikes coincided, and two workers
+        # still lost one; the unsharded run was minutes from the 45-minute
+        # limit.
+        include += [
             {
                 "os": "macos-latest",
                 "python-version": "3.11",
@@ -191,8 +197,13 @@ def choose(
                 # Unsharded, its 3 cores took over 3 hours for the whole
                 # suite: the nightly's 90-minute limit fits the fast tier.
                 "fast_only": True,
+                "shard": f"{k}/{MACOS_SHARDS}",
+                "workers": "1",
+                # Packed by the fast-tier timings: it runs no slow tests.
+                "full_durations": False,
             }
-        )
+            for k in range(1, MACOS_SHARDS + 1)
+        ]
         # Two shards each: unsharded, py3.13 and the floors outgrew the
         # 30-minute pull-request limit (tests.yml), which stays as the hang
         # detector.

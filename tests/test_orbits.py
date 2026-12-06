@@ -1,6 +1,9 @@
 """Orbit conventions (design/orbit_scene_joint_fitting.md §2, §5.1–5.2)."""
 
+import re
 import itertools
+import pathlib
+import warnings
 
 import jax
 import jax.numpy as np
@@ -901,6 +904,601 @@ def test_fit_recovers_an_injected_rv_jitter():
     assert float(result.values["gamma"]) == pytest.approx(3.0, abs=0.6)
 
 
+# -- Gaia along-scan astrometry ---------------------------------------------
+
+GAIA_STAR = (120.0, -30.0)  # RA, Dec (deg)
+GAIA_TRUTH = dict(
+    phot_scale=0.3, dra0=1.5, ddec0=-2.0, pm_ra=5.0, pm_dec=-3.0, plx=2.0
+)
+GAIA_FREE = ("dra0", "ddec0", "pm_ra", "pm_dec", "plx")
+
+
+def _observer(mjd):
+    """Barycentric position (au, equatorial) of an observer on a circular
+    1-au orbit in the ecliptic."""
+    lon = 2 * onp.pi * (onp.asarray(mjd) - T_REF) / 365.25
+    obliquity = onp.deg2rad(23.44)
+    return onp.array(
+        [
+            onp.cos(lon),
+            onp.sin(lon) * onp.cos(obliquity),
+            onp.sin(lon) * onp.sin(obliquity),
+        ]
+    )
+
+
+def _parallax_factors(mjd, psi):
+    """Along-scan parallax factors of GAIA_STAR at scan angles psi (deg)."""
+    x, y, z = _observer(mjd)
+    ra, dec = onp.deg2rad(GAIA_STAR)
+    east = x * onp.sin(ra) - y * onp.cos(ra)
+    north = (x * onp.cos(ra) + y * onp.sin(ra)) * onp.sin(dec)
+    north -= z * onp.cos(dec)
+    psi = onp.deg2rad(psi)
+    return east * onp.sin(psi) + north * onp.cos(psi)
+
+
+def _gaia_setup(n=30, jitter=1.0, d_cp=0.1, seed=3):
+    from virgil.orbits import GaiaEpochAstrometry
+
+    rng = onp.random.default_rng(seed)
+    mjd = T_REF + onp.sort(rng.uniform(-900.0, 900.0, n))  # ~5 yr
+    psi = rng.uniform(-180.0, 180.0, n)
+    plxf = _parallax_factors(mjd, psi)
+    truth = _orbit()
+    with jax.enable_x64(True):
+        clean = GaiaEpochAstrometry(mjd, onp.zeros(n), d_cp, psi, plxf, T_REF)
+        model = onp.asarray(clean.model(truth, **GAIA_TRUTH))
+        noise = rng.normal(0.0, onp.hypot(d_cp, jitter), n)
+        data = GaiaEpochAstrometry(mjd, model + noise, d_cp, psi, plxf, T_REF)
+    return truth, data
+
+
+def _gaia_term(truth, data, jitter="gaia_jitter"):
+    def params(v):
+        free = (v[k] for k in GAIA_FREE)
+        return (truth, GAIA_TRUTH["phot_scale"], *free)
+
+    return data.term(params, jitter=jitter)
+
+
+def _gaia_scans(mjd, psi, plxf=0.0, t_ref=None):
+    """Noiseless scans: only the model is used."""
+    from virgil.orbits import GaiaEpochAstrometry
+
+    zeros = onp.zeros(onp.size(mjd))
+    return GaiaEpochAstrometry(mjd, zeros, 1.0, psi, zeros + plxf, t_ref)
+
+
+def test_gaia_scan_measures_the_offset_along_the_scan_direction():
+    # Pairs of scans 90 deg apart.
+    psi = onp.array([0.0, 90.0, 180.0, 270.0, -60.0, 30.0, 125.0, 215.0])
+    with jax.enable_x64(True):
+        data = _gaia_scans(onp.full(psi.size, T_REF), psi)
+
+        def along(dra0, ddec0):
+            model = data.model(_orbit(), 0.0, dra0, ddec0, 0.0, 0.0, 0.0)
+            return onp.asarray(model)
+
+        # A scan at position angle 0 runs North, at 90 East.
+        north, east = along(0.0, 2.0), along(2.0, 0.0)
+        # An offset of 3 mas at position angle 35 deg.
+        length, pa = 3.0, onp.deg2rad(35.0)
+        offset = along(length * onp.sin(pa), length * onp.cos(pa))
+    onp.testing.assert_allclose(north[:4], [2.0, 0.0, -2.0, 0.0], atol=1e-12)
+    onp.testing.assert_allclose(east[:4], [0.0, 2.0, 0.0, -2.0], atol=1e-12)
+    onp.testing.assert_allclose(
+        offset, length * onp.cos(onp.deg2rad(psi) - pa), atol=1e-12
+    )
+    # Two perpendicular scans recover the offset's length.
+    onp.testing.assert_allclose(
+        onp.hypot(*offset.reshape(-1, 2).T), length, rtol=1e-12
+    )
+
+
+def test_gaia_proper_motion_is_in_mas_per_julian_year():
+    years = onp.array([-0.5, 0.0, 1.0, 2.0])
+    psi = onp.tile([0.0, 90.0], years.size)  # North, East
+    with jax.enable_x64(True):
+        data = _gaia_scans(
+            T_REF + 365.25 * onp.repeat(years, 2), psi, 0, T_REF
+        )
+        model = data.model(_orbit(), 0.0, 1.0, -2.0, 4.0, -3.0, 0.0)
+        north, east = onp.asarray(model).reshape(-1, 2).T
+    onp.testing.assert_allclose(north, -2.0 - 3.0 * years, atol=1e-12)
+    onp.testing.assert_allclose(east, 1.0 + 4.0 * years, atol=1e-12)
+
+
+def test_gaia_photocentre_moves_against_the_relative_orbit():
+    orbit = _orbit()
+    epochs = T_REF + onp.linspace(-100.0, 400.0, 9)
+    psi = onp.tile([0.0, 90.0], epochs.size)  # North, East
+    with jax.enable_x64(True):
+        east, north, _ = (onp.asarray(x) for x in orbit.relative(epochs))
+        # A reference time other than the orbit's: the orbit is still
+        # evaluated at the absolute times.
+        data = _gaia_scans(onp.repeat(epochs, 2), psi, 0.0, 60123.0)
+        for s in (0.3, -0.6):
+            model = data.model(orbit, s, 0.0, 0.0, 0.0, 0.0, 0.0)
+            along = onp.asarray(model).reshape(-1, 2).T
+            onp.testing.assert_allclose(along[0], -s * north, atol=1e-10)
+            onp.testing.assert_allclose(along[1], -s * east, atol=1e-10)
+
+
+def test_gaia_parallax_factors_give_the_shift_of_a_nearby_star():
+    # The exact direction of a star 100 pc away (parallax 10 mas) seen from
+    # the observer, against its direction from the barycentre.
+    mjd = T_REF + onp.linspace(0.0, 365.25, 13)
+    psi = onp.linspace(-170.0, 170.0, 13)
+    ra, dec = onp.deg2rad(GAIA_STAR)
+    distance_au = 100.0 * 648000 / onp.pi
+    star = distance_au * onp.array(
+        [onp.cos(dec) * onp.cos(ra), onp.cos(dec) * onp.sin(ra), onp.sin(dec)]
+    )
+    seen = star[:, None] - _observer(mjd)
+    dra = onp.arctan2(seen[1], seen[0]) - ra
+    dra = (dra + onp.pi) % (2 * onp.pi) - onp.pi
+    ddec = onp.arcsin(seen[2] / onp.linalg.norm(seen, axis=0)) - dec
+    mas = 648000e3 / onp.pi
+    east, north = dra * onp.cos(dec) * mas, ddec * mas
+    shift, pa = onp.hypot(east, north), onp.arctan2(east, north)
+    with jax.enable_x64(True):
+        data = _gaia_scans(mjd, psi, _parallax_factors(mjd, psi))
+        model = data.model(_orbit(), 0.0, 0.0, 0.0, 0.0, 0.0, 10.0)
+    assert shift.max() == pytest.approx(10.0, rel=0.1)
+    onp.testing.assert_allclose(
+        onp.asarray(model), shift * onp.cos(onp.deg2rad(psi) - pa), atol=1e-5
+    )
+
+
+def test_gaia_jitter_loglike_is_the_gaussian_with_inflated_errors():
+    from scipy.stats import norm
+
+    truth, data = _gaia_setup(n=8)
+    s = 0.7
+    values = {k: GAIA_TRUTH[k] + 0.2 for k in GAIA_FREE} | {"gaia_jitter": s}
+    args = (truth, GAIA_TRUTH["phot_scale"], *(values[k] for k in GAIA_FREE))
+    with jax.enable_x64(True):
+        model = onp.asarray(data.model(*args))
+        sigma = onp.sqrt(onp.asarray(data.d_cp) ** 2 + s**2)
+        expected = norm.logpdf(onp.asarray(data.cp), model, sigma).sum()
+        term = _gaia_term(truth, data)
+        assert float(term.loglike(values)) == pytest.approx(expected)
+        assert float(data.loglike(*args, jitter=s)) == pytest.approx(expected)
+        assert float(term.log_norm(values)) == pytest.approx(
+            onp.log(sigma).sum()
+        )
+
+
+def test_gaia_jitter_zero_matches_the_plain_term():
+    truth, data = _gaia_setup(n=8)
+    zero = {k: GAIA_TRUTH[k] for k in GAIA_FREE} | {"gaia_jitter": 0.0}
+    with jax.enable_x64(True):
+        term, plain = _gaia_term(truth, data), _gaia_term(truth, data, None)
+        assert float(term.loglike(zero)) == pytest.approx(
+            float(plain.loglike(zero))
+        )
+        onp.testing.assert_allclose(term(zero), plain(zero))
+    assert term.has_log_norm and not plain.has_log_norm
+
+
+def test_fit_recovers_an_injected_gaia_jitter_and_the_barycentre():
+    import numpyro.distributions as dist
+
+    from virgil.fitting import fit
+
+    n, jitter, d_cp = 40, 1.0, 0.1
+    truth, data = _gaia_setup(n=n, jitter=jitter, d_cp=d_cp)
+    priors = {k: dist.Uniform(-50.0, 50.0) for k in GAIA_FREE}
+    priors["gaia_jitter"] = dist.HalfNormal(5.0)
+    init = {k: 0.0 for k in GAIA_FREE} | {"gaia_jitter": 0.5}
+    with jax.enable_x64(True):
+        result = fit(
+            lambda **k: None,
+            priors,
+            (),
+            init=init,
+            likelihoods=[_gaia_term(truth, data)],
+        )
+    assert result.info["method"] == "lbfgs"
+    s = float(result.values["gaia_jitter"])
+    assert s == pytest.approx(jitter, abs=3 / onp.sqrt(2 * n))
+    # The barycentre to 4 sigma of linear least squares: the positions are
+    # linear in it, with derivatives the scan direction's East and North
+    # components, those times the epoch (yr), and the parallax factor.
+    psi = onp.deg2rad(onp.asarray(data.scan_angle))
+    unit = onp.stack([onp.sin(psi), onp.cos(psi)], axis=1)
+    years = onp.asarray(data.dt)[:, None] / 365.25
+    design = onp.hstack([unit, years * unit, onp.asarray(data.plxf)[:, None]])
+    cov = onp.hypot(d_cp, jitter) ** 2 * onp.linalg.inv(design.T @ design)
+    for k, sd in zip(GAIA_FREE, onp.sqrt(onp.diag(cov))):
+        assert float(result.values[k]) == pytest.approx(
+            GAIA_TRUTH[k], abs=4 * sd
+        )
+
+
+def test_gaia_epoch_astrometry_checks_its_inputs():
+    from virgil.orbits import GaiaEpochAstrometry
+
+    mjd = T_REF + onp.arange(3.0)
+    zeros = onp.zeros(3)
+    for d_cp in (0.0, -1.0, onp.nan, [1.0, onp.inf, 1.0]):
+        with pytest.raises(ValueError, match="d_cp"):
+            GaiaEpochAstrometry(mjd, zeros, d_cp, zeros, zeros)
+    columns = {"cp": zeros, "scan_angle": zeros, "plxf": zeros}
+    for name in columns:
+        with pytest.raises(ValueError, match=f"^{name} has shape"):
+            GaiaEpochAstrometry(
+                mjd, d_cp=1.0, **(columns | {name: onp.zeros(2)})
+            )
+    with pytest.raises(ValueError, match="empty"):
+        GaiaEpochAstrometry([], [], 1.0, [], [])
+    data = GaiaEpochAstrometry(mjd, zeros, 0.5, zeros, zeros)
+    onp.testing.assert_array_equal(data.d_cp, [0.5, 0.5, 0.5])
+    assert data.t_ref == T_REF  # the first epoch by default
+
+
+def test_gaia_model_warns_for_an_orbit_without_t_ref():
+    # The orbit's t_ref = 0 puts the times near MJD 60500, as in KeplerOrbit.
+    data = _gaia_scans([T_REF, T_REF + 10.0], [0.0, 90.0])
+    bare = KeplerOrbit(**{**ORBIT, "a_mas": 20.0})
+    with pytest.warns(UserWarning, match="t_ref"):
+        data.model(bare, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data.model(_orbit(), 0.3, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+# A Gaia ID above 2**53: as a float it cannot be told from GAIA_ID + 1.
+GAIA_ID = 5_000_000_000_000_000_001
+GAIA_DAY0 = 2739.5  # days after JD 2455197.5 (MJD 55197), Gaia's time zero
+GAIA_FIELDS = {
+    "source_id": "long",
+    "transit_id": "long",
+    "ra0": "double",
+    "dec0": "double",
+    "obs_time_tcb": "long*",
+    "obs_time_bary_corr": "float",
+    "scan_pos_angle": "double*",
+    "parallax_factor_al": "float",
+    "centroid_pos_al": "double*",
+    "centroid_pos_error_al": "float*",
+    "used_by_agis_al": "boolean*",
+    "multipeak": "boolean",
+    "blended": "boolean",
+}
+
+
+def _gaia_transit(source, transit, hours, cp, d_cp=1.0, **changes):
+    """One row: per-CCD (SM, AF1-9) values, NaN for masked."""
+    ccd = onp.arange(10)
+    row = {
+        "source_id": source,
+        "transit_id": transit,
+        "ra0": GAIA_STAR[0],
+        "dec0": GAIA_STAR[1],
+        # ns, 4.4 s between CCDs
+        "obs_time_tcb": (GAIA_DAY0 + hours / 24) * 86400e9 + 4.4e9 * ccd,
+        "obs_time_bary_corr": -256e9,  # ns
+        "scan_pos_angle": 40.0 + 0.001 * ccd,
+        "parallax_factor_al": 0.4,
+        "centroid_pos_al": cp,
+        "centroid_pos_error_al": d_cp,
+        "used_by_agis_al": True,
+        "multipeak": False,
+        "blended": False,
+    } | changes
+    for name, kind in GAIA_FIELDS.items():
+        if kind.endswith("*"):
+            dtype = {"long": onp.int64, "boolean": bool}.get(kind[:-1], float)
+            value = onp.broadcast_to(row[name], 10)
+            mask = onp.isnan(value.astype(float))
+            row[name] = onp.ma.array(value.astype(dtype), mask=mask)
+    return row
+
+
+def _gaia_votable(path, release="Gaia DR4", rows=None):
+    """An epoch_astrometry VOTable with Gaia DR4's column types: per-CCD
+    columns hold variable-length arrays, masked where missing. No release
+    PARAM if ``release`` is None.
+
+    By default, source GAIA_ID has five transits: 1001 has AF3's centroid,
+    AF7's scan angle and AF8's error masked, AF5 unused by AGIS and AF1 with
+    half the others' error; 1002 is scanned across ±180 deg; 1003 has no
+    centroids, scan angles, parallax factor or barycentric correction; 1004
+    (multipeak) only lacks its barycentric correction and 1005 (blended) its
+    parallax factor. GAIA_ID + 1 has one multipeak and blended transit.
+    """
+    from astropy.io.votable.tree import (
+        Field,
+        Param,
+        Resource,
+        TableElement,
+        VOTableFile,
+    )
+
+    ccd = onp.arange(10)
+    if rows is None:
+        rows = [
+            _gaia_transit(
+                GAIA_ID,
+                1001,
+                0.0,
+                onp.where(ccd == 3, onp.nan, 1.0 + 0.01 * ccd),
+                onp.select([ccd == 1, ccd == 8], [0.5, onp.nan], 1.0),
+                used_by_agis_al=ccd != 5,
+                scan_pos_angle=onp.where(
+                    ccd == 7, onp.nan, 40.0 + 0.001 * ccd
+                ),
+            ),
+            _gaia_transit(
+                GAIA_ID,
+                1002,
+                6.0,
+                2.0 + 0.01 * ccd,
+                scan_pos_angle=(359.55 + 0.1 * ccd) % 360.0 - 180.0,
+                parallax_factor_al=-0.2,
+            ),
+            _gaia_transit(
+                GAIA_ID,
+                1003,
+                12.0,
+                onp.nan,
+                onp.nan,
+                scan_pos_angle=onp.nan,
+                parallax_factor_al=onp.nan,
+                obs_time_bary_corr=onp.nan,
+            ),
+            _gaia_transit(
+                GAIA_ID,
+                1004,
+                18.0,
+                4.0 + 0.01 * ccd,
+                obs_time_bary_corr=onp.nan,
+                multipeak=True,
+            ),
+            _gaia_transit(
+                GAIA_ID,
+                1005,
+                24.0,
+                5.0 + 0.01 * ccd,
+                parallax_factor_al=onp.nan,
+                blended=True,
+            ),
+            _gaia_transit(
+                GAIA_ID + 1,
+                2001,
+                0.0,
+                3.0 + 0.01 * ccd,
+                multipeak=True,
+                blended=True,
+            ),
+        ]
+
+    votable = VOTableFile()
+    resource = Resource()
+    votable.resources.append(resource)
+    table = TableElement(votable)
+    resource.tables.append(table)
+    if release is not None:
+        table.params.append(
+            Param(
+                votable,
+                name="release",
+                datatype="char",
+                arraysize="*",
+                value=release,
+            )
+        )
+    for name, kind in GAIA_FIELDS.items():
+        array = "*" if kind.endswith("*") else None
+        table.fields.append(
+            Field(
+                votable, name=name, datatype=kind.rstrip("*"), arraysize=array
+            )
+        )
+    table.create_arrays(len(rows))
+    for i, row in enumerate(rows):
+        for name, value in row.items():
+            if onp.ndim(value) == 0 and onp.isnan(value):
+                table.array.mask[name][i] = True
+            else:
+                table.array.data[name][i] = value
+    # TABLEDATA: astropy 8.0 writes boolean arrays in BINARY2 (the archive's
+    # format) unreadably; both parse to the same masked cells.
+    table.format = "tabledata"
+    votable.to_xml(str(path))
+    # astropy 6.1's writer prints numpy 2 scalars by repr, "np.float64(1.5)",
+    # which no reader parses: keep the number.
+    text = re.sub(r"np\.(?:float|int)\d+\(([^()]*)\)", r"\1", path.read_text())
+    path.write_text(text)
+    return path
+
+
+def test_gaia_from_votable_selects_one_source(tmp_path):
+    from virgil.orbits import GaiaEpochAstrometry
+
+    path = _gaia_votable(tmp_path / "epochs.xml")
+    with pytest.raises(ValueError, match="2 sources: pass source_id"):
+        GaiaEpochAstrometry.from_votable(path)
+    with pytest.raises(ValueError, match="no source_id"):
+        GaiaEpochAstrometry.from_votable(path, GAIA_ID + 2)
+    with pytest.raises(TypeError, match="cannot be interpreted as an integer"):
+        GaiaEpochAstrometry.from_votable(path, float(GAIA_ID))
+    # No warning: GAIA_ID's flagged transits are all dropped.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data = GaiaEpochAstrometry.from_votable(path, GAIA_ID)
+        same = GaiaEpochAstrometry.from_votable(path, onp.int64(GAIA_ID))
+    onp.testing.assert_array_equal(data.cp, same.cp)
+    assert onp.all(onp.asarray(data.cp) < 3.0)  # not the other source's
+    with (
+        pytest.warns(UserWarning, match="multipeak"),
+        pytest.warns(UserWarning, match="blended"),
+    ):
+        other = GaiaEpochAstrometry.from_votable(path, GAIA_ID + 1)
+    onp.testing.assert_allclose(other.cp, 3.0 + 0.01 * onp.arange(1, 10))
+
+
+def test_gaia_from_votable_drops_unusable_ccds_and_makes_times_barycentric(
+    tmp_path,
+):
+    from virgil.orbits import GaiaEpochAstrometry
+
+    path = _gaia_votable(tmp_path / "epochs.xml")
+    with jax.enable_x64(True):
+        data = GaiaEpochAstrometry.from_votable(path, GAIA_ID)
+        unflagged = GaiaEpochAstrometry.from_votable(
+            path, GAIA_ID, drop_agis_flagged=False
+        )
+    # Not SM (1.00) nor AF3, AF7 or AF8 (masked) of transit 1001, nor AF5
+    # (flagged) unless asked; none of transits 1003-1005.
+    kept = [1.01, 1.02, 1.04, 1.06, 1.09]
+    kept += list(2.0 + 0.01 * onp.arange(1, 10))
+    cp = onp.asarray(data.cp)
+    onp.testing.assert_allclose(onp.sort(cp), kept)
+    onp.testing.assert_allclose(
+        onp.sort(onp.asarray(unflagged.cp)), sorted(kept + [1.05])
+    )
+    # AF1 of transit 1001: 4.4 s after SM, 256 s barycentric correction.
+    mjd = data.t_ref + onp.asarray(data.dt)
+    af1 = onp.argmin(onp.abs(cp - 1.01))
+    assert mjd[af1] == pytest.approx(
+        55197.0 + GAIA_DAY0 + (4.4 - 256.0) / 86400, abs=1e-9
+    )
+    assert data.t_ref == 57936.375  # J2017.5
+    assert (data.ra_ref, data.dec_ref) == GAIA_STAR
+    onp.testing.assert_allclose(
+        onp.asarray(data.plxf), onp.where(cp < 2.0, 0.4, -0.2), rtol=1e-6
+    )
+    onp.testing.assert_allclose(
+        onp.asarray(data.d_cp), onp.where(onp.isclose(cp, 1.01), 0.5, 1.0)
+    )
+
+
+def test_gaia_from_votable_merges_transits_by_inverse_variance(tmp_path):
+    from virgil.orbits import GaiaEpochAstrometry
+
+    path = _gaia_votable(tmp_path / "epochs.xml")
+    with jax.enable_x64(True):
+        data = GaiaEpochAstrometry.from_votable(
+            path, GAIA_ID, merge_transits=True
+        )
+    # Transit 1001: weight 4 for AF1 (1.01), 1 for AF2, 4, 6 and 9.
+    # Transit 1002: equal weights for AF1-9, at 179.65 to 180.45 deg.
+    cp = (4 * 1.01 + 1.02 + 1.04 + 1.06 + 1.09) / 8
+    onp.testing.assert_allclose(onp.asarray(data.cp), [cp, 2.05])
+    onp.testing.assert_allclose(
+        onp.asarray(data.d_cp), [1 / onp.sqrt(8.0), 1 / 3.0]
+    )
+    # Mean CCD index (4.4 s each): (4 * 1 + 2 + 4 + 6 + 9) / 8 = 3.125 and 5.
+    mjd = data.t_ref + onp.asarray(data.dt)
+    day0 = 55197.0 + GAIA_DAY0
+    onp.testing.assert_allclose(
+        mjd,
+        [
+            day0 + (3.125 * 4.4 - 256) / 86400,
+            day0 + 0.25 + (5 * 4.4 - 256) / 86400,
+        ],
+        rtol=0,
+        atol=1e-9,
+    )
+    psi = onp.asarray(data.scan_angle)
+    assert psi[0] == pytest.approx(40.003125)
+    # 180.05 deg, wrapped: not the ~0 of a plain mean across ±180.
+    assert (psi[1] - 180.05 + 180.0) % 360.0 - 180.0 == pytest.approx(
+        0.0, abs=1e-9
+    )
+    onp.testing.assert_allclose(onp.asarray(data.plxf), [0.4, -0.2], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "release, rows, error, match",
+    [
+        ("Gaia DR5", None, NotImplementedError, "DR5 is not supported"),
+        (
+            "Gaia DR3",
+            None,
+            ValueError,
+            "no reference epoch known for Gaia DR3",
+        ),
+        (None, None, ValueError, "no Gaia data release"),
+        ("Gaia DR4", [], ValueError, "contains no sources"),
+        (
+            "Gaia DR4",
+            [_gaia_transit(GAIA_ID, 1, 0.0, onp.nan)],
+            ValueError,
+            "no valid along-scan measurements",
+        ),
+        (
+            "Gaia DR4",
+            [
+                _gaia_transit(GAIA_ID, 1, 0.0, 1.0),
+                _gaia_transit(GAIA_ID, 2, 6.0, 1.0, ra0=GAIA_STAR[0] + 1e-6),
+            ],
+            ValueError,
+            "inconsistent tangent point ra0",
+        ),
+    ],
+)
+def test_gaia_from_votable_rejects_unusable_files(
+    tmp_path, release, rows, error, match
+):
+    from virgil.orbits import GaiaEpochAstrometry
+
+    path = _gaia_votable(tmp_path / "epochs.xml", release, rows)
+    with pytest.raises(error, match=match):
+        GaiaEpochAstrometry.from_votable(path)
+
+
+# Seven transits of a public DR4 epoch_astrometry file for one source
+# (tests/data/README.md; astropy re-serialised the XML when trimming): the
+# source, its tangent point and the release are PARAMs, not columns. Transit 4 has no CCD
+# used by AGIS and transit 6 has no barycentric correction or parallax factor.
+GAIA_DR4_FIXTURE = pathlib.Path(__file__).parent / "data"
+GAIA_DR4_FIXTURE = GAIA_DR4_FIXTURE / "gaia_dr4_epoch_fixture.vot"
+
+
+def test_gaia_from_votable_reads_a_public_dr4_single_source_file():
+    from virgil.orbits import GaiaEpochAstrometry
+
+    # Counts and the first epoch were taken from the file with astropy alone.
+    per_ccd = GaiaEpochAstrometry.from_votable(GAIA_DR4_FIXTURE)
+    merged = GaiaEpochAstrometry.from_votable(
+        GAIA_DR4_FIXTURE, source_id=1386158505321789696, merge_transits=True
+    )
+    assert per_ccd.dt.shape == (45,)  # 5 usable transits of 9 AF CCDs
+    assert merged.dt.shape == (5,)
+    for data in (per_ccd, merged):
+        assert data.t_ref == 57936.375  # J2017.5
+        assert data.ra_ref == pytest.approx(242.19222569426245)
+        assert data.dec_ref == pytest.approx(44.93508469973611)
+        year = 2000.0 + (data.t_ref + onp.asarray(data.dt) - 51544.5) / 365.25
+        assert 2014.6 < year.min() and year.max() < 2020.1  # DR4's span
+        assert onp.all(onp.asarray(data.d_cp) > 0)
+    # First usable CCD: MJD, centroid (mas), error (mas), scan angle (deg).
+    mjd0 = per_ccd.t_ref + float(per_ccd.dt[0])
+    assert mjd0 == pytest.approx(57852.46643385327, abs=1e-3)
+    assert float(per_ccd.cp[0]) == pytest.approx(19.896631863089986, rel=1e-6)
+    assert float(per_ccd.d_cp[0]) == pytest.approx(1.0473836660385132)
+    assert float(per_ccd.scan_angle[0]) == pytest.approx(99.76558301105933)
+    assert float(per_ccd.plxf[0]) == pytest.approx(0.5838873386383057)
+    # The merged first transit is the inverse-variance weighted mean of its
+    # nine AF CCDs, computed here from the file with astropy and numpy only.
+    from astropy.io.votable import parse
+
+    row = parse(GAIA_DR4_FIXTURE).get_first_table().array[0]
+    cp = onp.ma.getdata(row["centroid_pos_al"])[1:].astype(float)
+    err = onp.ma.getdata(row["centroid_pos_error_al"])[1:].astype(float)
+    weight = 1.0 / err**2
+    assert float(merged.cp[0]) == pytest.approx(
+        onp.sum(weight * cp) / onp.sum(weight), rel=1e-5
+    )
+    assert float(merged.d_cp[0]) == pytest.approx(
+        1.0 / onp.sqrt(onp.sum(weight)), rel=1e-5
+    )
+
+
 # -- analytic marginalization of the instrument zero points ----------------
 
 
@@ -1613,3 +2211,32 @@ def test_unit_orbit_and_gradients_are_finite_at_parabolic_boundary():
         lambda t: np.sum(np.stack(_unit_orbit(t, 400.0, 0.0, 1.0)) ** 2)
     )(dt)
     assert np.isfinite(grad_ecc) and np.all(np.isfinite(grad_dt))
+
+
+def test_from_jaxoplanet_negative_inclination_matches_jaxoplanet():
+    """764#9: a body with i < 0 keeps jaxoplanet's sky and line-of-sight track."""
+    from jaxoplanet.orbits import keplerian as K
+
+    t = onp.linspace(0.0, 100.0, 7)
+    with jax.enable_x64(True):
+        for inc in (0.6, -0.6):
+            body = K.OrbitalBody(
+                K.Central(mass=1.0, radius=1.0),
+                K.Body(
+                    period=100.0,
+                    time_peri=5.0,
+                    eccentricity=0.3,
+                    inclination=inc,
+                    omega_peri=0.7,
+                    asc_node=1.1,
+                ),
+            )
+            x, y, z = body.relative_position(t)
+            scale = 20.0 / body.semimajor
+            dra, ddec, dz = KeplerOrbit.from_jaxoplanet(
+                body, a_mas=20.0
+            ).relative(t)
+            expected = onp.array([y, x, -z]) * scale
+            assert onp.allclose(
+                onp.array([dra, ddec, dz]), expected, atol=1e-8
+            )

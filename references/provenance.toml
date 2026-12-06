@@ -255,13 +255,35 @@ arxiv = "2105.11671"
 verified = true
 verified_via = "ads"
 
+[ref.lindegren2012]
+authors = "Lindegren et al."
+year = 2012
+title = "The astrometric core solution for the Gaia mission. Overview of models, algorithms, and software implementation"
+doi = "10.1051/0004-6361/201117905"
+used_in = ["virgil.orbits:GaiaEpochAstrometry"]
+note = "A&A 538, A78 (2012); the along-scan observation model (scan angle, parallax factor)"
+bibcode = "2012A&A...538A..78L"
+arxiv = "1112.4139"
+verified = true
+verified_via = "ads"
+
+[ref.gaia_dr4_epoch_astrometry]
+authors = "Gaia Collaboration"
+year = 2026
+title = "Gaia DR4 documentation: the epoch_astrometry data model (ESA Gaia archive)"
+url = "https://gea.esac.esa.int/archive/documentation/GDR4/"
+verified = false
+verified_via = "none"
+used_in = ["virgil.orbits:GaiaEpochAstrometry.from_votable"]
+note = "column names, units and masks of the per-CCD epoch_astrometry table that from_votable reads; documentation root only, the page for the table not confirmed"
+
 [ref.thompson2023]
 authors = "Thompson et al."
 year = 2023
 title = "Octofitter: Fast, Flexible, and Accurate Orbit Modelling to Detect Exoplanets"
 doi = "10.3847/1538-3881/acf5cc"
-used_in = ["virgil.angles:AngleVector", "virgil.orbits:KeplerOrbit.from_position_angle", "virgil.orbits:PositionData.term", "virgil.oidata:OIData.with_north_angle"]
-note = "AJ 166, 164 (2023); the arXiv preprint was posted in February 2024, after publication"
+used_in = ["virgil.angles:AngleVector", "virgil.orbits:KeplerOrbit.from_position_angle", "virgil.orbits:PositionData.term", "virgil.orbits:GaiaEpochAstrometry", "virgil.oidata:OIData.with_north_angle"]
+note = "AJ 166, 164 (2023); the arXiv preprint was posted in February 2024, after publication; Octofitter also fits Gaia DR4 epoch astrometry (prior art for GaiaEpochAstrometry; ours is joint with interferometric scenes)"
 repo = "https://github.com/sefffal/Octofitter.jl"
 bibcode = "2023AJ....166..164T"
 arxiv = "2402.01971"
@@ -1058,7 +1080,7 @@ note = "Maximum Entropy and Bayesian Methods, Cambridge 1988; the un-normalised 
 authors = "Skilling & Bryan"
 year = 1984
 title = "Maximum entropy image reconstruction: general algorithm"
-used_in = ["virgil.imaging:MaxEntropy", "virgil.fitting:gauss_newton_diag", "virgil.fitting:fit"]
+used_in = ["virgil.imaging:MaxEntropy", "virgil.fitting:gauss_newton_diag", "virgil.fitting:fit", "virgil.newton_cg:newton_cg"]
 note = "MNRAS 211, 111; bibcode 1984MNRAS.211..111S; precondition=\"diag\" generalizes its entropy metric to the local curvature of data and regularizers"
 bibcode = "1984MNRAS.211..111S"
 verified = true
@@ -2454,3 +2476,12 @@ doi = "10.1088/1538-3873/ab5e14"
 bibcode = "2020PASP..132b4505K"
 verified = true
 verified_via = "arxiv"
+
+[ref.eisenstatwalker1996]
+authors = "Eisenstat & Walker"
+year = 1996
+title = "Choosing the forcing terms in an inexact Newton method"
+doi = "10.1137/0917003"
+used_in = ["virgil.newton_cg:ForcingTerm"]
+note = "SIAM J. Sci. Comput. 17, 16; choice 2 with their safeguard; the CG tolerance of each Newton step"
+verified = false
