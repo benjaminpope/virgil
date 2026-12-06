@@ -96,7 +96,7 @@ if not clean_flux > 0:
 start = onp.clip(res.model, 0, None) / clean_flux
 init = nuis.defaults()
 init["log_brightness"] = onp.log(start + 1e-4 * start.max())
-init["cal.flux"] = float(res.model.sum())
+init["cal.flux"] = clean_flux
 priors["log_brightness"] = dist.Normal(0.0, 3.0)
 
 term = data.term(scene, nuis, chi2="auto")
@@ -106,7 +106,7 @@ print(result.info["likelihood_forms"], f"converged={result.info['converged']} in
 ```
 
 ```text
-['toeplitz'] converged=True in 2882 steps
+['toeplitz'] converged=True in 3507 steps
 ```
 
 ## The image against the truth
@@ -161,8 +161,8 @@ print(f"fit reports χ² = {result.info['chi2'][0]:.0f} for {int(result.info['nd
 
 ```text
 CLEAN χ²/N = 1.005, flux 0.999 Jy (true 1.000), rms − truth 0.002 of peak
-fit   χ²/N = 1.003, flux 1.008 Jy (true 1.000), rms − truth 0.004 of peak
-fit reports χ² = 120348 for 120000 data
+fit   χ²/N = 1.001, flux 1.009 Jy (true 1.000), rms − truth 0.004 of peak
+fit reports χ² = 120078 for 120000 data
 ```
 
 ## Notes
