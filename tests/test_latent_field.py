@@ -246,7 +246,10 @@ def test_an_equinox_decoder_goes_through_get_fit_and_diagnose(make):
     got = onp.asarray(result.model.env.brightness)
     want = onp.asarray(truth.env.brightness)
     assert onp.abs(got - want).max() < 0.1 * want.max()
-    assert diagnose(result.model, data).checks
+    checks = diagnose(result.model, data).checks
+    assert onp.isclose(
+        checks["chi2_red"][0], result.info["chi2_red"], rtol=1e-3
+    )
 
 
 def test_the_latent_gradient_matches_finite_differences():
