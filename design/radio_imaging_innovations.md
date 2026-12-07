@@ -340,6 +340,7 @@ marked *(unverified)*. Corrections are listed at the end.
 | B6 float32 δV loss | derived; experimental | Wilkinson 1963; Higham 2002 | none on main (no code) | `test_radio_innovations.py` (the method alone) |
 | B7 marginalized gains | established (Stage 1, built, opt-in), derived (Stage 2, plan) | Broderick+ 2020; Arras+ 2019; Hartikainen & Särkkä 2010 | `test_radio_gains.py` (Stage 1) | none yet |
 | B8 ordered subsets | established; not built | Hudson & Larkin 1994; Johnson & Zhang 2013 | none | none yet |
+| B10 Newton-CG for entropy images (`virgil.newton_cg`) | Newton-CG with Armijo and fraction-to-boundary established; Eisenstat–Walker forcing derived (applied to the scaled gradient `‖−2 X g‖`, whose metric changes each step; the floor keeps it safe); float32 inner CG and the FFT-free quadratic line search derived, opt-in; `forcing_state` carried across fits: derived/experimental, opt-in (the residual ratio then spans two objectives when the state carries over; the floor and `eta_max` clip keep it safe; Eisenstat & Walker 1996) | Eisenstat & Walker 1996; Skilling & Bryan 1984 | `test_newton_cg.py` (iterates vs a host reference of the vv loop, forcing by hand, float32 path exercised) | `test_alma_optim.py` (vv, ported from the vv solver) |
 
 ### Provenance gaps
 

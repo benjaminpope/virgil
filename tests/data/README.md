@@ -1,0 +1,17 @@
+# Test data
+
+- `candid_injection_null.npz`: see `tests/test_injection_limits.py`.
+- `gaia_dr4_epoch_fixture.vot`: seven transits of the Gaia DR4 `epoch_astrometry`
+  table of Gaia DR4 1386158505321789696 (HIP 79101), retrieved from the ESA Gaia
+  archive on 2026-12-02 with the single-source DataLink service
+  (`RETRIEVAL_TYPE=EPOCH_ASTROMETRY`, `DATA_STRUCTURE=DATAMODEL_STANDARD`) and
+  trimmed to those rows with astropy, which re-serialised the XML; the values,
+  PARAMs and column definitions are the archive's. It tests
+  `virgil.orbits.GaiaEpochAstrometry.from_votable` on the public file layout.
+
+  This product has made use of data from the European Space Agency (ESA)
+  mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data
+  Processing and Analysis Consortium (DPAC,
+  https://www.cosmos.esa.int/web/gaia/dpac/consortium). Gaia data are released
+  under the Creative Commons Attribution-ShareAlike 3.0 IGO licence (CC BY-SA
+  3.0 IGO).

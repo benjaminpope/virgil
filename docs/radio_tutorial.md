@@ -4,6 +4,9 @@
 !!! warning "Provisional"
     May change in any 0.4.x release without a deprecation cycle.
 
+!!! warning "Experimental in 0.4.2"
+    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-042). Check results against an independent imager.
+
 This tutorial takes a simulated ALMA-like observation from visibilities to an image: build a `ComplexVisData`, set up the calibration nuisances, start from CLEAN, then fit a pixel `Image` and compare it with the truth. Everything is synthetic and seeded, so it runs anywhere in about a minute on a laptop CPU. For real data, replace the simulation with `ComplexVisData.read_ms`; the [radio interferometry guide](radio_interferometry.md) and the [CLEAN guide](radio_clean.md) document each piece.
 
 ??? note "Imports and setup"
@@ -69,16 +72,16 @@ priors = nuis.priors()  # just cal.flux
 
 ## A CLEAN start
 
-`radio_clean.clean` gives a first image and its restoring beam (`fit_beam` fits the beam to the dirty beam's core). We compare reconstructions through that beam, which is what a perfect image would look like at this resolution.
+`radio_clean.clean` gives a first image and its restoring beam (`fit_beam` fits the beam to the dirty beam's core). We compare reconstructions through that beam, which is what a perfect image would look like at this resolution. The source fills this small field, so we CLEAN the whole image (`usemask="user"`): `auto-multithresh` seeds nothing here ([#809](https://github.com/benjaminpope/virgil/issues/809)).
 
 ```python
 sigma_img = 1 / onp.sqrt(onp.sum(onp.asarray(data.weight)))  # thermal noise of the natural-weighted image
-res = clean(data, N, S, deconvolver="hogbom", threshold=3 * sigma_img, usemask="auto-multithresh")
+res = clean(data, N, S, deconvolver="hogbom", threshold=3 * sigma_img, usemask="user")
 print(f"CLEAN stopped on '{res.stop}' after {res.iterations} iterations; beam {res.beam[0]:.0f} x {res.beam[1]:.0f} mas")
 ```
 
 ```text
-CLEAN stopped on 'threshold' after 563 iterations; beam 49 x 46 mas
+CLEAN stopped on 'threshold' after 567 iterations; beam 49 x 46 mas
 ```
 
 ## Fitting an Image
@@ -87,10 +90,13 @@ The scene is a pixel `Image` (the pixels are `softmax(log_brightness)`, scaled b
 
 ```python
 scene = lambda values: Image(values["log_brightness"], pixel_scale_mas=S)
-start = onp.clip(res.model, 0, None) / onp.clip(res.model, 0, None).sum()
+clean_flux = float(onp.clip(res.model, 0, None).sum())
+if not clean_flux > 0:
+    raise ValueError(f"CLEAN model is empty (stop={res.stop!r}); cannot start the fit from it")
+start = onp.clip(res.model, 0, None) / clean_flux
 init = nuis.defaults()
 init["log_brightness"] = onp.log(start + 1e-4 * start.max())
-init["cal.flux"] = float(res.model.sum())
+init["cal.flux"] = clean_flux
 priors["log_brightness"] = dist.Normal(0.0, 3.0)
 
 term = data.term(scene, nuis, chi2="auto")
@@ -100,7 +106,7 @@ print(result.info["likelihood_forms"], f"converged={result.info['converged']} in
 ```
 
 ```text
-['toeplitz'] converged=True in 2792 steps
+['toeplitz'] converged=True in 3507 steps
 ```
 
 ## The image against the truth
@@ -155,8 +161,8 @@ print(f"fit reports χ² = {result.info['chi2'][0]:.0f} for {int(result.info['nd
 
 ```text
 CLEAN χ²/N = 1.005, flux 0.999 Jy (true 1.000), rms − truth 0.002 of peak
-fit   χ²/N = 1.003, flux 1.008 Jy (true 1.000), rms − truth 0.003 of peak
-fit reports χ² = 120350 for 120000 data
+fit   χ²/N = 1.001, flux 1.009 Jy (true 1.000), rms − truth 0.004 of peak
+fit reports χ² = 120078 for 120000 data
 ```
 
 ## Notes

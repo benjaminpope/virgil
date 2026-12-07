@@ -718,6 +718,23 @@ def test_the_kernel_rows_carry_the_gradient_of_the_likelihood(vis_amp):
 
 
 @in_float64
+def test_kernel_rows_stay_finite_when_an_outlier_probability_exceeds_one(
+    monkeypatch,
+):
+    # q is a probability, but the jitted sum of its weighted terms can come
+    # out as 1 + ulp (x86, jax 0.12.1); 1 - q is then negative under a sqrt.
+    data, _ = _synthetic(12.1)
+    _, problem = _problem(data)
+    x = jax.numpy.asarray(_x_truth() + 0.01)
+    over = jax.numpy.full(len(data), onp.nextafter(1.0, 2.0))
+    monkeypatch.setattr(
+        aliases, "group_outlier_probabilities", lambda *a: over
+    )
+    assert onp.all(onp.isfinite(problem.kernel.rows(x)))
+    assert onp.all(onp.isfinite(jax.jacfwd(problem.kernel.rows)(x)))
+
+
+@in_float64
 @pytest.mark.slow
 def test_a_kernel_that_stalls_falls_back_to_lbfgs_and_then_the_kernel(
     monkeypatch,

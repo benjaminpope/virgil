@@ -791,7 +791,8 @@ def test_batched_grid_matches_unbatched():
 
 
 @pytest.mark.parametrize(
-    "backend, budget", [("cpu", 2**20), ("gpu", 2**23), ("tpu", 2**23)]
+    "backend, budget",
+    [("cpu", 2**20), ("gpu", 2**23), ("tpu", 2**20), ("mtl", 2**20)],
 )
 def test_default_batch_size_scales_with_data_size(
     monkeypatch, backend, budget

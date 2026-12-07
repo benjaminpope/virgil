@@ -159,6 +159,7 @@ nav:
           - Radio: api/radio.md
           - Radio CLEAN: api/radio_clean.md
           - Radio Toeplitz: api/radio_toeplitz.md
+          - Newton-CG: api/newton_cg.md
       - Orbits:
           - Orbits: api/orbits.md
           - Epochs: api/epochs.md

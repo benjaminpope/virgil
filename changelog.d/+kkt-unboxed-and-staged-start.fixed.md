@@ -1,3 +1,0 @@
-`kkt_report` no longer clips the coordinates of a non-`lbfgsb` fit to the physical `Uniform` bounds: those fits are unconstrained, and a fit at its exact optimum could read "not converged". `fit_staged_nuisances` normalizes Stage 3's nuisance gradient against the nominal calibration (g = 1) instead of Stage 2's minimised values, which falsely reported `kkt["converged"] = False` at a stationary joint solution.
-
-The Stage 3 `kkt_report` of `fit_staged_nuisances` now also normalizes its image certificate (`kkt_rel`, the `want_grow` margin) against the nominal-calibration start, so `kkt_rel` of a poorly converged image fit can read higher than before.
