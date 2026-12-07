@@ -316,17 +316,21 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 f"output must be 'linear' or 'log', not {output!r}."
             )
         self.latent = np.asarray(latent, dtype=float)
+
         # A Partial keeps every callable leaf (a plain decoder, or an
         # equinox layer's activation) out of the array leaves, which zodiax's
         # get converts to floats; the weights stay traced leaves.
-        decoder = jax.tree_util.tree_map(
-            lambda x: (
-                jax.tree_util.Partial(x)
-                if callable(x) and not eqx.is_array(x)
-                else x
-            ),
-            decoder,
-        )
+        # The weights follow the latent's precision: a decoder closed over
+        # by a function model is not reached by fit's dtype cast, and a
+        # float32 conv weight against a float64 latent raises.
+        def prepare(x):
+            if eqx.is_array(x):
+                if np.issubdtype(x.dtype, np.floating):
+                    return x.astype(self.latent.dtype)
+                return x
+            return jax.tree_util.Partial(x) if callable(x) else x
+
+        decoder = jax.tree_util.tree_map(prepare, decoder)
         self.decoder = decoder
         self.channel = None if channel is None else int(channel)
         self.output = output
@@ -354,8 +358,15 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             out = out[self.channel]
         if self.output == "log":
             return out
-        # The smallest normal number: its log is finite, its flux nil.
-        return np.log(np.maximum(out, np.finfo(out.dtype).tiny))
+        # A floor whose log is finite and whose flux is nil. The double
+        # where keeps the gradient finite where the decoder is not positive
+        # (a maximum gives inf * 0 = NaN under large cotangents).
+        info = np.finfo(out.dtype)
+        floor = info.tiny / info.eps
+        positive = out > floor
+        return np.where(
+            positive, np.log(np.where(positive, out, 1.0)), np.log(floor)
+        )
 
 
 # ---------------------------------------------------------------------------

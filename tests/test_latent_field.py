@@ -294,3 +294,43 @@ def test_a_float32_fit_recovers_the_decoded_image():
     got = onp.asarray(result.model.env.brightness)
     want = onp.asarray(truth.env.brightness)
     assert onp.abs(got - want).max() < 0.1 * want.max()
+
+
+def test_a_float32_conv_decoder_closed_over_by_a_function_model_fits():
+    # fit's dtype cast cannot reach a decoder inside a closure; the field
+    # casts its own weights, or the conv sees float64 against float32.
+    decoder = jax.tree_util.tree_map(
+        lambda x: 4.0 * x if eqx.is_array(x) else x, _conv()
+    )
+    assert {
+        x.dtype for x in jax.tree_util.tree_leaves(decoder) if eqx.is_array(x)
+    } == {np.dtype("float32")}
+
+    def scene(latent):
+        field = LatentField(latent, decoder, channel=None)
+        return System(star=PointSource(), env=Image(field, SCALE, flux=0.4))
+
+    truth = scene(onp.array([2.0, -1.5, 1.5]))
+    data = _data(truth, 3.5e-6, seed=0)
+    priors = {"latent": dist.Normal(np.zeros(3), 1.0).to_event(1)}
+    result = fit(scene, priors, data, init={"latent": onp.zeros(3)})
+    assert result.info["converged"]
+    want = onp.asarray(truth.env.brightness)
+    got = onp.asarray(result.model.env.brightness)
+    assert onp.abs(got - want).max() < 0.1 * want.max()
+
+
+def test_the_gradient_is_finite_where_the_decoder_is_nowhere_positive():
+    with jax.enable_x64(True):
+
+        def dead(latent):
+            return -np.ones((8, 8)) + 0.0 * latent.sum()
+
+        u, v = onp.linspace(1e5, 5e6, 7), onp.linspace(-4e6, 3e5, 7)
+
+        def loss(z):
+            image = Image(LatentField(z, dead), SCALE)
+            return (1e6 * np.abs(image.model(u, v, 1.0) - 0.3) ** 2).sum()
+
+        grad = jax.grad(loss)(np.zeros(3))
+        assert onp.all(onp.isfinite(grad))
