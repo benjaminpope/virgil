@@ -353,10 +353,19 @@ def test_default_weight_ranges_hold_the_corner_with_room_below(family):
     corner = group.curve.corner() / n_data
     # The whole window below the corner lies inside the range.
     curve = group.curve
+    try:  # the model name, as /proc/cpuinfo gives it on Linux runners
+        with open("/proc/cpuinfo") as cpuinfo:
+            cpu = next(
+                line.split(":", 1)[1].strip()
+                for line in cpuinfo
+                if line.startswith("model name")
+            )
+    except (OSError, StopIteration):
+        cpu = platform.processor() or platform.machine()
     where = (
         f"{family}: corner {corner:.4g}; chi2 {onp.asarray(curve.chi2)}, "
         f"penalty {onp.asarray(curve.penalty)}; "
-        f"cpu {platform.processor() or platform.machine()}"
+        f"cpu {cpu}"
     )
     assert low * 10**spec.window_dex <= corner * (1 + 1e-9), where
     assert corner < high, where
