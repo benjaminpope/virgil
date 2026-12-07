@@ -363,7 +363,9 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         # (a maximum gives inf * 0 = NaN under large cotangents).
         info = np.finfo(out.dtype)
         floor = info.tiny / info.eps
-        positive = out > floor
+        # Not `out > floor`: that is False for NaN, which would hide a
+        # broken decoder as a zero-flux pixel; Image raises on NaN.
+        positive = ~(out <= floor)
         return np.where(
             positive, np.log(np.where(positive, out, 1.0)), np.log(floor)
         )

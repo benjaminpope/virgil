@@ -334,3 +334,11 @@ def test_the_gradient_is_finite_where_the_decoder_is_nowhere_positive():
 
         grad = jax.grad(loss)(np.zeros(3))
         assert onp.all(onp.isfinite(grad))
+
+
+def test_a_nan_decoder_output_raises_rather_than_becoming_zero_flux():
+    def broken(latent):
+        return np.ones((8, 8)).at[2, 3].set(np.nan) + 0.0 * latent.sum()
+
+    with pytest.raises(ValueError, match="NaN"):
+        Image(LatentField(onp.zeros(3), broken), SCALE)
