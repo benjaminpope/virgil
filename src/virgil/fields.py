@@ -270,8 +270,8 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     or in a detector frame, gives a mirrored sky that `rotation_deg` cannot
     undo. In a function model the decoder is a closure, so its weights
     become compile-time constants: fine for a small decoder, slow to compile
-    for millions of weights. Source: Goldfine's latent-space models,
-    [references](../references.md#frito); prior art Bora et al. (2017),
+    for millions of weights. Source: Goldfine et al. (in prep.),
+    [references](../references.md#frito); related work: Bora et al. (2017),
     [references](../references.md#bora2017).
 
     Parameters

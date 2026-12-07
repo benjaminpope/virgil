@@ -36,10 +36,11 @@ tests that pin it, the virgil-validation (vv) check or "none yet", and a **Statu
   latent space, not the MAP image (the mode of the induced image density differs by the decoder's volume
   factor, and the unit-sum normalization makes the map many-to-one). The standard-normal prior is the
   decoder's own only if it was trained with one (a VAE).
-- **Status: derived (proposed; Ben rules, R5), experimental, opt-in.** Ported from J. Goldfine's latent-space
-  models on the `frito_overhaul` branch of dorito (`LatentBasis`, `TransformedResolvedDiscoModel`,
-  `JointResolvedDiscoModel`, `latent_gaussian_prior`), unpublished (Goldfine et al., in prep.; `[ref.frito]`).
-  ADS searched 2026-12-07. Verified precedents: Bora et al. 2017 (arXiv:1703.03208), recovery of a signal by
+- **Status: experimental, opt-in; source Goldfine et al. (in prep.) (R5, Ben, 2026-12-07).** The paper will
+  depend on virgil, is not cited in the virgil paper, and will document the method fully; Ben is a coauthor.
+  Ported from J. Goldfine's latent-space models on the `frito_overhaul` branch of dorito (`LatentBasis`,
+  `TransformedResolvedDiscoModel`, `JointResolvedDiscoModel`, `latent_gaussian_prior`; `[ref.frito]`). Charles
+  et al. (2026) is not the source. Related work, context only, ADS-verified 2026-12-07:  Bora et al. 2017 (arXiv:1703.03208), recovery of a signal by
   optimizing the latent of a trained generator against linear measurements, which is this fit with a
   Fourier measurement operator; and Mars et al. 2025 (arXiv:2507.21270), generative imaging for radio
   interferometry (a related generative prior, not a latent MAP fit). Related, not the method: Sanchez-Bermudez

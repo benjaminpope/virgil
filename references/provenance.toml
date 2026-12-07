@@ -1209,7 +1209,7 @@ url = "https://github.com/JonahDG/frito"
 verified = false
 verified_via = "none"
 used_in = ["virgil.scenes", "virgil.fields:LatentField"]
-note = "LatentField follows Goldfine's latent-space models on the frito_overhaul branch of dorito (LatentBasis, latent_gaussian_prior), unpublished (Goldfine et al., in prep.)"
+note = "LatentField: Goldfine et al. (in prep.), the source of the method; code from the latent-space models on the frito_overhaul branch of dorito (LatentBasis, latent_gaussian_prior). Not yet published"
 
 [ref.jaxbessel]
 authors = "Pope et al."
