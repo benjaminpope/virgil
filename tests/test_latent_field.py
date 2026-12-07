@@ -299,8 +299,10 @@ def test_a_float32_fit_recovers_the_decoded_image():
 def test_a_float32_conv_decoder_closed_over_by_a_function_model_fits():
     # fit's dtype cast cannot reach a decoder inside a closure; the field
     # casts its own weights, or the conv sees float64 against float32.
+    # Cast explicitly: the suite runs with x64 on, so _conv() alone is float64.
     decoder = jax.tree_util.tree_map(
-        lambda x: 4.0 * x if eqx.is_array(x) else x, _conv()
+        lambda x: (4.0 * x).astype("float32") if eqx.is_array(x) else x,
+        _conv(),
     )
     assert {
         x.dtype for x in jax.tree_util.tree_leaves(decoder) if eqx.is_array(x)
