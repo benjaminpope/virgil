@@ -1562,15 +1562,17 @@ _FIXED_COPIES = 8
 # Counted floats are live arrays; the compiler keeps more (CI on Linux: 4.4 MB
 # against 3.0 MB counted for four float32 points), so the count is doubled.
 _TABLE_MARGIN = 2
+# The accelerator budget was calibrated on an 80 GB A100: only "gpu" gets it,
+# and any other platform (CPU, Apple Metal, unrecognized) gets the CPU budget.
 CPU_MEMORY_BUDGET = 2**30
 ACCELERATOR_MEMORY_BUDGET = 2**33
 
 
 def default_memory_budget():
-    """Bytes one batch may use by default, for JAX's default backend."""
-    if jax.default_backend() == "cpu":
-        return CPU_MEMORY_BUDGET
-    return ACCELERATOR_MEMORY_BUDGET
+    """Bytes one batch may use: the accelerator budget on ``"gpu"``, else the CPU one."""
+    if jax.default_backend() == "gpu":
+        return ACCELERATOR_MEMORY_BUDGET
+    return CPU_MEMORY_BUDGET
 
 
 def _whitening_floats(data):
@@ -1661,9 +1663,8 @@ def _table_floats(data):
 
 def _grid_batch(batch_size, memory_budget, data, surface, copies=None):
     """Grid points per batch: ``batch_size`` if given, else what fits in
-    ``memory_budget`` bytes (default ``CPU_MEMORY_BUDGET``, or
-    ``ACCELERATOR_MEMORY_BUDGET`` off the CPU) for data with gains or offsets,
-    where each point holds ``_table_floats`` float64s (or ``copies``
+    ``memory_budget`` bytes (default ``default_memory_budget()``) for data
+    with gains or offsets, where each point holds ``_table_floats`` float64s (or ``copies``
     whitenings of ``_whitening_floats``); the visibility rule of
     ``batch_size_or_default`` otherwise."""
     if batch_size is not None:

@@ -116,6 +116,10 @@ def test_use_nufft_decisions(monkeypatch):
     assert not _use_nufft((32, 32), 10**6)
     monkeypatch.setattr(jax, "default_backend", lambda: "tpu")
     assert _use_nufft((128, 128), 1_000)  # any other backend counts as cpu
+    monkeypatch.setattr(jax, "default_backend", lambda: "mtl")
+    assert _use_nufft((64, 64), 500)  # Apple Metal gets the CPU rule
+    assert not _use_nufft((64, 64), 499)
+    assert _use_nufft((128, 128), 1_000)
 
 
 def test_auto_follows_the_decision(monkeypatch):
