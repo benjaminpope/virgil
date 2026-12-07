@@ -8,7 +8,7 @@ import pytest
 from virgil.coverage import vlti_oidata
 from virgil.fields import LatentField
 from virgil.fitting import fit
-from virgil.imaging import image_priors
+from virgil.imaging import diagnose, image_priors
 from virgil.models import Image, PointSource, System
 
 NPIX, SCALE = 16, 1.0
@@ -49,7 +49,7 @@ _cube_decoder = _Decoder(
 )
 
 
-def test_linear_output_is_the_normalised_decoder_image():
+def test_linear_output_is_the_normalized_decoder_image():
     z = onp.array([0.3, -1.0, 2.0])
     amplitude = onp.log1p(onp.exp(z + 1.0))
     expected = (amplitude @ BASIS).reshape(NPIX, NPIX)
@@ -126,7 +126,6 @@ def _data(model, wavelength, seed):
 TRUE_Z = onp.array([1.2, -0.6, 0.4])
 
 
-@pytest.mark.slow
 def test_a_decoded_image_is_recovered_by_fitting_its_latent():
     truth = _scene(TRUE_Z, 0.4)
     data = _data(truth, 3.5e-6, seed=0)
@@ -140,7 +139,6 @@ def test_a_decoded_image_is_recovered_by_fitting_its_latent():
     assert result.info["chi2_red"] < 1.5
 
 
-@pytest.mark.slow
 def test_a_joint_fit_shares_the_latent_and_recovers_each_filter_flux():
     fluxes = (0.3, 0.4, 0.5)
     wavelengths = (3.8e-6, 4.3e-6, 4.8e-6)
@@ -156,7 +154,7 @@ def test_a_joint_fit_shares_the_latent_and_recovers_each_filter_flux():
         ]
 
     priors = {"latent": dist.Normal(np.zeros(3), 1.0).to_event(1)}
-    priors |= {f"f{i}": dist.Uniform(0.0, 1.0) for i in range(3)}
+    priors |= {f"f{i}": dist.LogUniform(1e-3, 1.0) for i in range(3)}
     init = {"latent": onp.zeros(3), "f0": 0.35, "f1": 0.35, "f2": 0.35}
     result = fit(three, priors, data, init=init)
 
@@ -169,3 +167,116 @@ def test_a_joint_fit_shares_the_latent_and_recovers_each_filter_flux():
         got = onp.asarray(model.env.brightness)
         want = onp.asarray(truth.env.brightness)
         assert onp.abs(got - want).max() < 0.1 * want.max()
+
+
+MAS2RAD = onp.pi / 180.0 / 3600.0 / 1000.0
+
+
+def test_row_zero_is_north_and_column_zero_is_east():
+    # One lit pixel at row 3, column 11 of a 16-pixel grid: North and West of
+    # the centre. The phasor is written out, not taken from a virgil model.
+    decoder = lambda z: z[0] * np.zeros((NPIX, NPIX)).at[3, 11].set(1.0)  # noqa: E731
+    image = Image(LatentField(onp.ones(1), decoder), 2.0)
+    offsets = (onp.arange(NPIX) - (NPIX - 1) / 2) * 2.0
+    dra, ddec = -offsets[11], -offsets[3]
+    assert dra < 0.0 < ddec
+    rng = onp.random.default_rng(0)
+    u, v = rng.uniform(-6.0, 6.0, (2, 40))
+    wavelength = 4.8e-6
+    phase = -2j * onp.pi * MAS2RAD * (u * dra + v * ddec) / wavelength
+    got = onp.asarray(image.model(u, v, wavelength))
+    assert onp.allclose(got, onp.exp(phase), atol=1e-5)
+
+
+def _mlp():
+    class Decoder(eqx.Module):
+        net: eqx.nn.MLP
+
+        def __call__(self, latent):
+            return self.net(latent).reshape(NPIX, NPIX)
+
+    net = eqx.nn.MLP(
+        3,
+        NPIX * NPIX,
+        24,
+        2,
+        final_activation=jax.nn.softplus,
+        key=jax.random.PRNGKey(1),
+    )
+    return Decoder(net)
+
+
+def _conv():
+    key = jax.random.split(jax.random.PRNGKey(2), 3)
+    return eqx.nn.Sequential(
+        [
+            eqx.nn.Linear(3, 8 * 4 * 4, key=key[0]),
+            eqx.nn.Lambda(jax.nn.relu),
+            eqx.nn.Lambda(lambda x: x.reshape(8, 4, 4)),
+            eqx.nn.ConvTranspose2d(
+                8, 4, 3, stride=2, padding=1, output_padding=1, key=key[1]
+            ),
+            eqx.nn.Lambda(jax.nn.relu),
+            eqx.nn.ConvTranspose2d(
+                4, 1, 3, stride=2, padding=1, output_padding=1, key=key[2]
+            ),
+            eqx.nn.Lambda(jax.nn.softplus),
+            eqx.nn.Lambda(lambda x: x[0]),
+        ]
+    )
+
+
+@pytest.mark.parametrize("make", [_mlp, _conv], ids=["mlp", "conv"])
+def test_an_equinox_decoder_goes_through_get_fit_and_diagnose(make):
+    decoder = make()
+
+    def scene(latent):
+        field = LatentField(latent, decoder)
+        return System(star=PointSource(), env=Image(field, SCALE, flux=0.4))
+
+    truth = scene(TRUE_Z)
+    start = scene(onp.zeros(3))
+    data = _data(truth, 3.5e-6, seed=0)
+    assert start.get("env.log_brightness.latent").shape == (3,)
+
+    result = fit(start, image_priors(start), data)
+    # A random-weight decoder has flat latent directions that the step
+    # limit meets before the stopping rule does; the data and image decide.
+    assert result.info["chi2_red"] < 1.5
+    got = onp.asarray(result.model.env.brightness)
+    want = onp.asarray(truth.env.brightness)
+    assert onp.abs(got - want).max() < 0.1 * want.max()
+    assert diagnose(result.model, data).checks
+
+
+def test_the_latent_gradient_matches_finite_differences():
+    with jax.enable_x64(True):
+        decoder = _Decoder(np.asarray(BASIS, dtype=float), None)
+        u, v = onp.linspace(1e5, 5e6, 7), onp.linspace(-4e6, 3e5, 7)
+
+        def amplitude(z):
+            image = Image(LatentField(z, decoder), SCALE)
+            return np.abs(image.model(u, v, 1.0)).sum()
+
+        z = np.array([0.4, -0.7, 1.1])
+        grad = jax.grad(amplitude)(z)
+        step = 1e-5
+        fd = onp.array(
+            [
+                (amplitude(z.at[i].add(step)) - amplitude(z.at[i].add(-step)))
+                / (2 * step)
+                for i in range(3)
+            ]
+        )
+        assert onp.allclose(grad, fd, rtol=1e-6, atol=1e-9)
+
+
+def test_a_float32_fit_recovers_the_decoded_image():
+    truth = _scene(TRUE_Z, 0.4)
+    data = _data(truth, 3.5e-6, seed=0)
+    start = _scene(onp.zeros(3), 0.4)
+    result = fit(start, image_priors(start), data, dtype="float32")
+    assert result.info["converged"]
+    got = onp.asarray(result.model.env.brightness)
+    want = onp.asarray(truth.env.brightness)
+    assert onp.abs(got - want).max() < 0.1 * want.max()

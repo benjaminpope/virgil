@@ -258,13 +258,21 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     The image is ``decoder(latent)``, from a decoder trained elsewhere on
     images of the expected source, so a fit steps in its latent space. With
     the standard-normal latent prior of
-    [`image_priors`][virgil.imaging.image_priors] this is MAP estimation
-    under the decoder's generative prior. A decoder that returns a cube
+    [`image_priors`][virgil.imaging.image_priors] this is MAP estimation in
+    the decoder's latent space (not the MAP image); the prior is right for a
+    decoder trained with one (a VAE), not for a plain autoencoder, whose
+    latents follow its encoder. A cube decoder
     ``(n_channels, nrow, ncol)`` serves a multi-filter fit: give each
     filter's `Image` its ``channel`` and the same latent (see the example).
     The decoder fixes the image grid, so give the `Image` the pixel scale it
-    was trained at. Source: Goldfine's latent-space models in dorito, Charles
-    et al. (2026), [references](../references.md#dorito).
+    was trained at, and its arrays are in the `Image` orientation: row 0 is
+    North and column 0 is East. A decoder trained with row 0 at the bottom,
+    or in a detector frame, gives a mirrored sky that `rotation_deg` cannot
+    undo. In a function model the decoder is a closure, so its weights
+    become compile-time constants: fine for a small decoder, slow to compile
+    for millions of weights. Source: Goldfine's latent-space models,
+    [references](../references.md#frito); prior art Bora et al. (2017),
+    [references](../references.md#bora2017).
 
     Parameters
     ----------
@@ -277,7 +285,8 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         The channel of a cube-valued decoder (default ``None``: a 2D image).
     output : {"linear", "log"}, optional
         Whether the decoder returns brightness (default; values at or below
-        zero carry no flux) or natural-log brightness.
+        zero carry no flux, so an output nowhere positive gives a flat
+        image) or natural-log brightness.
 
     Examples
     --------
@@ -302,23 +311,30 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 f"output must be 'linear' or 'log', not {output!r}."
             )
         self.latent = np.asarray(latent, dtype=float)
-        # A Partial keeps a plain function out of the leaves (zodiax's get
-        # converts leaves to arrays); a Module's weights stay traced leaves.
-        if not isinstance(decoder, eqx.Module):
-            decoder = jax.tree_util.Partial(decoder)
+        # A Partial keeps every callable leaf (a plain decoder, or an
+        # equinox layer's activation) out of the array leaves, which zodiax's
+        # get converts to floats; the weights stay traced leaves.
+        decoder = jax.tree_util.tree_map(
+            lambda x: (
+                jax.tree_util.Partial(x)
+                if callable(x) and not eqx.is_array(x)
+                else x
+            ),
+            decoder,
+        )
         self.decoder = decoder
         self.channel = None if channel is None else int(channel)
         self.output = output
 
-        # jax clamps an out-of-range index, which would fit the wrong filter.
-        shape = jax.eval_shape(decoder, self.latent).shape
-        if self.channel is not None and not (
-            len(shape) == 3 and -shape[0] <= self.channel < shape[0]
-        ):
-            raise ValueError(
-                f"channel {channel} is not in a decoder output of shape "
-                f"{shape}; it needs (n_channels, nrow, ncol)."
-            )
+        if self.channel is not None:
+            # jax clamps an out-of-range index, which would fit the wrong
+            # filter.
+            shape = jax.eval_shape(decoder, self.latent).shape
+            if not (len(shape) == 3 and -shape[0] <= self.channel < shape[0]):
+                raise ValueError(
+                    f"channel {channel} is not in a decoder output of shape "
+                    f"{shape}; it needs (n_channels, nrow, ncol)."
+                )
 
     @property
     def shape(self):

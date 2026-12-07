@@ -32,16 +32,27 @@ tests that pin it, the virgil-validation (vv) check or "none yet", and a **Statu
   decoder trained outside virgil, fitted in its latent `z` under a standard-normal prior (`image_priors`). A
   cube-valued decoder with `channel=` ties several filters to one latent, with free per-filter fluxes through a
   function model.
-- **Status: novel / experimental.** Ported from J. Goldfine's latent-space models on dorito's
-  `frito_overhaul` branch (`LatentBasis`, `TransformedResolvedDiscoModel`, `JointResolvedDiscoModel`,
-  `latent_gaussian_prior`), which are unpublished. Generative-model image priors in interferometry have a
-  literature, but it has not yet been searched (ADS) for a published method this matches; until it is, no
-  reference beyond dorito is cited.
+- **Claim.** With `z ~ N(0, I)`, the fit maximizes `log p(data | decoder(z)) + log N(z; 0, I)`: MAP estimation in
+  latent space, not the MAP image (the mode of the induced image density differs by the decoder's volume
+  factor, and the unit-sum normalization makes the map many-to-one). The standard-normal prior is the
+  decoder's own only if it was trained with one (a VAE).
+- **Status: derived (proposed; Ben rules, R5), experimental, opt-in.** Ported from J. Goldfine's latent-space
+  models on the `frito_overhaul` branch of dorito (`LatentBasis`, `TransformedResolvedDiscoModel`,
+  `JointResolvedDiscoModel`, `latent_gaussian_prior`), unpublished (Goldfine et al., in prep.; `[ref.frito]`).
+  ADS searched 2026-12-07. Verified precedents: Bora et al. 2017 (arXiv:1703.03208), recovery of a signal by
+  optimizing the latent of a trained generator against linear measurements, which is this fit with a
+  Fourier measurement operator; and Mars et al. 2025 (arXiv:2507.21270), generative imaging for radio
+  interferometry (a related generative prior, not a latent MAP fit). Related, not the method: Sanchez-Bermudez
+  et al. 2026 (SPIE 14148, Deep Image Prior, doi:10.1117/12.3104090), which trains no decoder beforehand.
+  Not found in ADS under any query tried: the ORGANIC GAN-prior reconstruction for optical interferometry (a
+  known precedent from memory, not verified, so not cited). What stays unpublished is the use on AMI DISCOs
+  and the joint multi-filter latent.
 - **Why opt-in.** It is a new class; nothing builds one by default. The decoder, and so the prior, is the
   user's.
-- **Tests.** `tests/test_latent_field.py`: linear and log outputs against the normalised decoder image and its
+- **Tests.** `tests/test_latent_field.py`: linear and log outputs against the normalized decoder image and its
   softmax, computed directly; no flux where the decoder is not positive; channel slices of a cube; the latent
-  prior's shape and density; recovery of a simulated decoded image (single filter) and of three per-filter
-  fluxes and images with a shared latent (joint).
-- **vv check.** None yet.
-- **To do.** ADS literature search; references in `references/provenance.toml`.
+  prior's shape and density; row 0 North and column 0 East, against a written-out point-source phasor; the
+  latent gradient against finite differences; `eqx.nn` MLP and `Sequential` conv decoders through `get`, `fit`
+  and `diagnose`; recovery of a simulated decoded image (single filter, float64 and float32) and of three
+  per-filter fluxes and images with a shared latent (joint).
+- **vv check.** None yet (LF-3).

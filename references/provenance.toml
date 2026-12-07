@@ -26,7 +26,7 @@ authors = "Charles et al."
 year = 2026
 title = "Image reconstruction with the JWST Interferometer"
 how = "ported"
-used_in = ["virgil.imaging:Image", "virgil.imaging:starting_image", "virgil.fitting:fit", "virgil.fields:LatentField"]
+used_in = ["virgil.imaging:Image", "virgil.imaging:starting_image", "virgil.fitting:fit"]
 note = "PASA 43, e048 (2026); fit(post_step=): they convolve the log-parameter image with a Gaussian (sigma ~0.25 pix) and renormalise every fitting epoch, to stop flux collapsing into a few pixels"
 bibcode = "2026PASA...43...48C"
 arxiv = "2510.10924"
@@ -1208,7 +1208,8 @@ how = "ported"
 url = "https://github.com/JonahDG/frito"
 verified = false
 verified_via = "none"
-used_in = ["virgil.scenes"]
+used_in = ["virgil.scenes", "virgil.fields:LatentField"]
+note = "LatentField follows Goldfine's latent-space models on the frito_overhaul branch of dorito (LatentBasis, latent_gaussian_prior), unpublished (Goldfine et al., in prep.)"
 
 [ref.jaxbessel]
 authors = "Pope et al."
@@ -2495,3 +2496,27 @@ doi = "10.1137/0917003"
 used_in = ["virgil.newton_cg:ForcingTerm"]
 note = "SIAM J. Sci. Comput. 17, 16; choice 2 with their safeguard; the CG tolerance of each Newton step"
 verified = false
+
+[ref.bora2017]
+authors = "Bora et al."
+year = 2017
+title = "Compressed Sensing using Generative Models"
+used_in = ["virgil.fields:LatentField"]
+note = "ICML 2017; recovers a signal by optimizing the latent of a trained generator against the measurements, as LatentField does for an image"
+role = "context"
+bibcode = "2017arXiv170303208B"
+arxiv = "1703.03208"
+verified = true
+verified_via = "ads"
+
+[ref.mars2025]
+authors = "Mars et al."
+year = 2025
+title = "Generative imaging for radio interferometry with fast uncertainty quantification"
+used_in = ["virgil.fields:LatentField"]
+note = "a generative prior for radio-interferometric imaging; not the latent-space MAP fit of LatentField"
+role = "context"
+bibcode = "2025arXiv250721270M"
+arxiv = "2507.21270"
+verified = true
+verified_via = "ads"
