@@ -29,7 +29,8 @@ def _blobs():
 
 class _Decoder(eqx.Module):
     """Blob amplitudes softplus(z + 1), positive and smooth in the latent;
-    with ``tint``, a cube of three channels whose blobs brighten in turn."""
+    with ``tint`` (channels, blobs), a cube whose channels weight the blobs
+    differently, so they differ in shape and not only in brightness."""
 
     basis: jax.Array
     tint: jax.Array | None
@@ -39,13 +40,14 @@ class _Decoder(eqx.Module):
         image = (amplitude @ self.basis).reshape(NPIX, NPIX)
         if self.tint is None:
             return image
-        return image[None] * self.tint ** np.arange(3)[:, None, None] / 2.0
+        return ((amplitude * self.tint) @ self.basis).reshape(-1, NPIX, NPIX)
 
 
 BASIS = _blobs()
 _decoder = _Decoder(np.asarray(BASIS), None)
 _cube_decoder = _Decoder(
-    np.asarray(BASIS), np.array([1.0, 1.5, 2.0])[:, None, None]
+    np.asarray(BASIS),
+    np.array([[1.0, 1.0, 1.0], [0.5, 1.0, 2.0], [2.0, 1.0, 0.5]]),
 )
 
 
@@ -200,6 +202,7 @@ def _mlp():
         NPIX * NPIX,
         24,
         2,
+        activation=jax.nn.softplus,
         final_activation=jax.nn.softplus,
         key=jax.random.PRNGKey(1),
     )
@@ -211,12 +214,12 @@ def _conv():
     return eqx.nn.Sequential(
         [
             eqx.nn.Linear(3, 8 * 4 * 4, key=key[0]),
-            eqx.nn.Lambda(jax.nn.relu),
+            eqx.nn.Lambda(jax.nn.softplus),
             eqx.nn.Lambda(lambda x: x.reshape(8, 4, 4)),
             eqx.nn.ConvTranspose2d(
                 8, 4, 3, stride=2, padding=1, output_padding=1, key=key[1]
             ),
-            eqx.nn.Lambda(jax.nn.relu),
+            eqx.nn.Lambda(jax.nn.softplus),
             eqx.nn.ConvTranspose2d(
                 4, 1, 3, stride=2, padding=1, output_padding=1, key=key[2]
             ),
@@ -228,24 +231,32 @@ def _conv():
 
 @pytest.mark.parametrize("make", [_mlp, _conv], ids=["mlp", "conv"])
 def test_an_equinox_decoder_goes_through_get_fit_and_diagnose(make):
-    decoder = make()
+    # Gain 4: random weights at unit gain barely depend on the latent, so the
+    # start would already fit.
+    decoder = jax.tree_util.tree_map(
+        lambda x: 4.0 * x if eqx.is_array(x) else x, make()
+    )
 
     def scene(latent):
         field = LatentField(latent, decoder)
         return System(star=PointSource(), env=Image(field, SCALE, flux=0.4))
 
-    truth = scene(TRUE_Z)
+    truth = scene(onp.array([2.0, -1.5, 1.5]))
     start = scene(onp.zeros(3))
     data = _data(truth, 3.5e-6, seed=0)
     assert start.get("env.log_brightness.latent").shape == (3,)
 
     result = fit(start, image_priors(start), data)
-    # A random-weight decoder has flat latent directions that the step
-    # limit meets before the stopping rule does; the data and image decide.
-    assert result.info["chi2_red"] < 1.5
-    got = onp.asarray(result.model.env.brightness)
+    assert result.info["converged"]
     want = onp.asarray(truth.env.brightness)
-    assert onp.abs(got - want).max() < 0.1 * want.max()
+
+    def error(model):
+        return onp.abs(onp.asarray(model.env.brightness) - want).max()
+
+    # The start is far from the truth: the fit must have moved to the data.
+    assert error(start) > 0.3 * want.max()
+    assert error(result.model) < 0.1 * want.max()
+    assert result.info["chi2_red"] < 1.5
     checks = diagnose(result.model, data).checks
     assert onp.isclose(
         checks["chi2_red"][0], result.info["chi2_red"], rtol=1e-3

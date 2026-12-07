@@ -38,15 +38,17 @@ tests that pin it, the virgil-validation (vv) check or "none yet", and a **Statu
   decoder's own only if it was trained with one (a VAE).
 - **Status: experimental, opt-in; source Goldfine et al. (in prep.) (R5, Ben, 2026-12-07).** The paper will
   depend on virgil, is not cited in the virgil paper, and will document the method fully; Ben is a coauthor.
-  Ported from J. Goldfine's latent-space models on the `frito_overhaul` branch of dorito (`LatentBasis`,
-  `TransformedResolvedDiscoModel`, `JointResolvedDiscoModel`, `latent_gaussian_prior`; `[ref.frito]`). Charles
-  et al. (2026) is not the source. Related work, context only, ADS-verified 2026-12-07:  Bora et al. 2017 (arXiv:1703.03208), recovery of a signal by
-  optimizing the latent of a trained generator against linear measurements, which is this fit with a
-  Fourier measurement operator; and Mars et al. 2025 (arXiv:2507.21270), generative imaging for radio
-  interferometry (a related generative prior, not a latent MAP fit). Related, not the method: Sanchez-Bermudez
-  et al. 2026 (SPIE 14148, Deep Image Prior, doi:10.1117/12.3104090), which trains no decoder beforehand.
-  Not found in ADS under any query tried: the ORGANIC GAN-prior reconstruction for optical interferometry (a
-  known precedent from memory, not verified, so not cited). What stays unpublished is the use on AMI DISCOs
+  Ported from J. Goldfine's latent-space models in the frito repository (`JonahDG/frito`, branch `dev`, commit
+  `054a646d501b3f2beea3ca8f9dd52decf04373ff`, `src/frito/dorito_updates.py`: `AutoencoderBasis`,
+  `TransformedResolvedDiscoModel`, `latent_gaussian_prior`; `[ref.frito]`). Charles et al. (2026) is not the
+  source. Related work, context only, ADS-verified 2026-12-07: Bora et al. 2017 (arXiv:1703.03208), recovery of
+  a signal by optimizing the latent of a trained generator against linear measurements, which is this fit with
+  a Fourier measurement operator; Claes et al. 2020 (ORGANIC, SPIE 11446, arXiv:2012.05947), a GAN prior
+  trained on radiative-transfer models for VLTI/CHARA image reconstruction, the closest optical-interferometry
+  precedent (it fits images from a generator under a prior, on synthetic data); and Mars et al. 2025
+  (arXiv:2507.21270), generative imaging for radio interferometry (a related generative prior, not a latent MAP
+  fit). Related, not the method: Sanchez-Bermudez et al. 2026 (SPIE 14148, Deep Image Prior,
+  doi:10.1117/12.3104090), which trains no decoder beforehand. What stays unpublished is the use on AMI DISCOs
   and the joint multi-filter latent.
 - **Why opt-in.** It is a new class; nothing builds one by default. The decoder, and so the prior, is the
   user's.

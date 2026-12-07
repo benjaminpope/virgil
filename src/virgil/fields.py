@@ -270,7 +270,11 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     or in a detector frame, gives a mirrored sky that `rotation_deg` cannot
     undo. In a function model the decoder is a closure, so its weights
     become compile-time constants: fine for a small decoder, slow to compile
-    for millions of weights. Source: wraps the latent-space
+    for millions of weights. Do not start a fit where the decoder's
+    derivative vanishes (z = 0 for a decoder that begins with a ReLU): it
+    stalls there, reported as converged. `log_evidence` and `laplace_samples`
+    accept a `LatentField`, but their Laplace step is unreliable for ReLU
+    decoders, whose Hessian sits at a kink. Source: wraps the latent-space
     decoder models of Jonah Goldfine's frito (Goldfine et al., in prep.),
     [references](../references.md#frito); related work: Bora et al. (2017),
     [references](../references.md#bora2017).

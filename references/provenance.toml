@@ -1209,7 +1209,7 @@ url = "https://github.com/JonahDG/frito"
 verified = false
 verified_via = "none"
 used_in = ["virgil.scenes", "virgil.fields:LatentField"]
-note = "LatentField: Goldfine et al. (in prep.), the source of the method; code from the latent-space models on the frito_overhaul branch of dorito (LatentBasis, latent_gaussian_prior). Not yet published"
+note = "LatentField: Goldfine et al. (in prep.), the source of the method; code from the latent-space models in this repository, branch dev, commit 054a646d501b3f2beea3ca8f9dd52decf04373ff (src/frito/dorito_updates.py: AutoencoderBasis, TransformedResolvedDiscoModel, latent_gaussian_prior). Not yet published"
 
 [ref.jaxbessel]
 authors = "Pope et al."
@@ -2518,5 +2518,17 @@ note = "a generative prior for radio-interferometric imaging; not the latent-spa
 role = "context"
 bibcode = "2025arXiv250721270M"
 arxiv = "2507.21270"
+verified = true
+verified_via = "ads"
+
+[ref.claes2020]
+authors = "Claes et al."
+year = 2020
+title = "Neural network based image reconstruction with astrophysical priors"
+used_in = ["virgil.fields:LatentField"]
+note = "SPIE 11446 (ORGANIC); a GAN prior trained on radiative-transfer models for VLTI/CHARA image reconstruction; the closest optical-interferometry precedent, not the source of LatentField"
+role = "context"
+bibcode = "2020SPIE11446E..1UC"
+arxiv = "2012.05947"
 verified = true
 verified_via = "ads"
