@@ -21,7 +21,7 @@
 - **Max Charles.** The image reconstruction is largely a port and extension of the visibility-based part of his `dorito`, written for [his NIRISS AMI paper](https://arxiv.org/abs/2510.10924) (PASA 43, e048, 2026). Some of the inspiration for `dorito` came from Ian Czekala's [MPoL](https://mpol-dev.github.io/MPoL/).
 - **Jonah Goldfine.**
     - The parametric scenes (`virgil.scenes`) come from his [frito](https://github.com/JonahDG/frito), together with geometric primitives from his unpublished work on PDS 70.
-    - `LatentField`, images from a decoder or autoencoder (for example from FRITO) fitted in latent space, is his contribution, from Goldfine et al. (in prep.).
+    - `LatentField`, images from a decoder or autoencoder (for example from FRITO) fitted in latent space, is his contribution, from Goldfine et al. (in prep.). It is a thin wrapper in virgil's `Image` interface for the latent-space code in his [frito](https://github.com/JonahDG/frito) repository.
 - **Toon De Prins.**
     - He contributed the inclined, azimuthally modulated rim (`ModulatedGaussianRim`) and the elliptical transforms, from his work on post-AGB disks.
     - He reviewed and fixed the 0.4.0 release, including the pipeline layer.
