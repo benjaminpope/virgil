@@ -49,6 +49,7 @@ EXPECTED = {
     "virgil.radio_toeplitz": {"*"},
     "virgil.newton_cg": {"*"},
     "virgil.crossval": {"*"},
+    "virgil.flat_nuts": {"*"},
     "virgil.noise_spec": {"*"},
     "virgil.pipeline": {"*"},
     "virgil._cache": {"enable_compilation_cache"},
