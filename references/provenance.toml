@@ -2477,6 +2477,16 @@ bibcode = "2020PASP..132b4505K"
 verified = true
 verified_via = "arxiv"
 
+[ref.jaxgraft]
+authors = "Foreman-Mackey"
+title = "jax-graft"
+repo = "https://github.com/dfm/jax-graft"
+used_in = []
+note = "third-party alpha JAX backend for Apple Metal (float32 only); cited in the Apple GPUs note of docs/conventions.md, not a dependency"
+role = "context"
+verified = false
+verified_via = "none"
+
 [ref.eisenstatwalker1996]
 authors = "Eisenstat & Walker"
 year = 1996

@@ -145,7 +145,8 @@ Precision of a fit: `"float64"` (the default) runs in a local
 `jax.enable_x64` context; `"float32"` is faster and less precise. The returned
 model and values are cast back to JAX's precision outside the fit (float32,
 unless x64 is enabled) so that they work with the rest of your code. See
-[Precision](conventions.md#precision).
+[Precision](conventions.md#precision) (which also covers
+[Apple GPUs](conventions.md#apple-gpus-experimental), float32 only).
 
 ## Stopping rules of `fit` {#fit-stopping}
 
