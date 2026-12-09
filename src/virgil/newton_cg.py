@@ -569,10 +569,8 @@ def newton_cg(
     n = f.size
     a = weight / flux
     q = flux / n if prior_level is None else float(prior_level)
-    diag = np.zeros(n) + (
-        0.0
-        if hessian_diag is None
-        else np.asarray(hessian_diag, float).ravel()
+    diag = np.zeros(n) + np.ravel(
+        0.0 if hessian_diag is None else hessian_diag
     )
     shift = 4.0 * a
     vg, solver, hv = _kernels(  # compiled here, outside the clock
