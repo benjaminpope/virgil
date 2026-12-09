@@ -83,7 +83,7 @@ _TINY = 1e-300
 class NewtonCGResult:
     """Outcome of [`newton_cg`][virgil.newton_cg.newton_cg].
 
-    ``f``: the final image. ``reason``: ``"converged"`` (decrement ``< dtol`` with ``½ q max|∇J|² < dtol w/F`` (every pixel would meet ``dtol`` at the prior level ``q``; unit-free), or gradient inf-norm ``< gtol``),
+    ``f``: the final image. ``reason``: ``"converged"`` (decrement ``< dtol`` with ``max_i ½ g_i² / (w/(F q) + H_ii) < dtol`` (unit-free), or gradient inf-norm ``< gtol``),
     ``"max_steps"``, ``"budget"`` (wall-clock budget spent), or ``"stalled"`` (the line search failed twice in a row).
     ``value``: ``J(f)``. ``grad_inf``: ``max |∇J|``. ``decrement``: ``½ ∇Jᵀ H⁻¹ ∇J`` of the last Newton system (at the last accepted iterate
     unless ``reason == "converged"``, when it is the one that triggered the stop). ``steps``, ``hvps`` (CG iterations plus line-search products), ``value_grads``
@@ -213,11 +213,7 @@ def cg_solve_scaled(
     """
     solver = _kernels(None, hvp, hvp_lowprec, context is not None)[1]
     f, g = np.asarray(f, float), np.asarray(g, float)
-    diag = (
-        np.zeros_like(f)
-        if hessian_diag is None
-        else np.asarray(hessian_diag, float).reshape(f.shape)
-    )
+    diag = _diag_like(hessian_diag, f)
     x, k, rel, ok = solver(
         f,
         g,
@@ -403,6 +399,17 @@ def _check_inputs(f, weight, flux):
     return f
 
 
+def _diag_like(h, f):
+    """``hessian_diag`` as an array shaped like ``f``: ``None`` is zero, a scalar is broadcast, an image is reshaped."""
+    h = np.asarray(0.0 if h is None else h, float)
+    return np.broadcast_to(h, f.shape) if h.ndim == 0 else h.reshape(f.shape)
+
+
+def _gap(g, a, q, diag):
+    """``max_i ½ g_i² / (a/q + H_ii)``: the largest per-pixel decrement, which unlike the Newton decrement sees faint pixels (unit-free)."""
+    return float(onp.max(0.5 * g * g / (a / q + onp.asarray(diag))))
+
+
 def _armijo(J, gdf, alpha, trial):
     """Armijo backtracking from ``alpha``: ``(alpha, J_new, payload)`` of the first ``trial(alpha) -> (J_new, payload)`` with sufficient decrease, or ``None``.
 
@@ -431,11 +438,13 @@ def newton_certificate(
     maxit: int = 1500,
     hessian_diag=None,
     context=None,
+    dtol: float = 1e-8,
 ) -> dict:
     """Stationarity measures of an iterate ``f``: gradient inf-norm and Newton decrement.
 
     ``decrement`` is ``½ ∇Jᵀ H⁻¹ ∇J`` by device CG to ``rtol``; ``H`` is the Hessian of ``J`` (data plus ``(w/F)/f`` on the diagonal). A decrement from
-    an unconverged solve is not trustworthy, so ``converged`` reports whether CG reached ``rtol``. Runs in float64.
+    an unconverged solve is not trustworthy, and the decrement is blind to faint pixels, so ``converged`` reports whether CG reached ``rtol`` and
+    ``max_i ½ g_i² / (w/(F q) + H_ii) < dtol`` (pass ``hessian_diag`` for a fair test of bright pixels). Runs in float64.
 
     Parameters
     ----------
@@ -450,9 +459,11 @@ def newton_certificate(
     rtol, maxit : float, int
         CG tolerance and iteration cap.
     hessian_diag : array-like, optional
-        Diagonal of ``H_d`` for the preconditioner.
+        Diagonal of ``H_d``: the preconditioner and the curvature in the per-pixel test; a scalar, a flat array or an image.
     context : pytree, optional
         Traced data passed as the second argument of ``value_and_grad`` and ``hvp``; this and ``cg_solve_scaled`` cache their kernels only with a context.
+    dtol : float
+        Threshold of the per-pixel test.
 
     Returns
     -------
@@ -463,9 +474,8 @@ def newton_certificate(
     d, gd = _kernels(value_and_grad, hvp, None, context is not None)[0](
         np.asarray(f), context
     )
-    g = onp.asarray(gd, float) + _entropy_grad(
-        f, weight / flux, flux / f.size if prior_level is None else prior_level
-    )
+    a, q = weight / flux, flux / f.size if prior_level is None else prior_level
+    g = onp.asarray(gd, float) + _entropy_grad(f, a, q)
     delta, _, rel, ok = cg_solve_scaled(
         hvp,
         f,
@@ -481,7 +491,8 @@ def newton_certificate(
     return dict(
         grad_inf=float(onp.max(onp.abs(g))),
         decrement=0.5 * float(b @ delta),
-        converged=ok,
+        converged=bool(ok)
+        and _gap(g, a, q, _diag_like(hessian_diag, f)) < dtol,
         rel_residual=rel,
     )
 
@@ -541,7 +552,7 @@ def newton_cg(
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
     max_steps, dtol, gtol : int, float, float
-        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol`` and ``½ q max|∇J|² < dtol w/F`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
+        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol`` and ``max_i ½ g_i² / (w/(F q) + H_ii) < dtol`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
     context : pytree, optional
@@ -569,9 +580,7 @@ def newton_cg(
     n = f.size
     a = weight / flux
     q = flux / n if prior_level is None else float(prior_level)
-    diag = np.zeros(n) + np.ravel(
-        0.0 if hessian_diag is None else hessian_diag
-    )
+    diag = _diag_like(hessian_diag, f)
     shift = 4.0 * a
     vg, solver, hv = _kernels(  # compiled here, outside the clock
         value_and_grad,
@@ -624,7 +633,7 @@ def newton_cg(
         # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor;
         # faint pixels barely move it (share ~ f g²), so it also needs a small unit-free gradient
         sure = ok and eta <= forcing.floor
-        if dtol and decrement < dtol and sure and 0.5 * q * gmax**2 < a * dtol:
+        if dtol and decrement < dtol and sure and _gap(g, a, q, diag) < dtol:
             reason = "converged"
             break
         gdf = float(g @ df)

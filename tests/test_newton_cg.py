@@ -7,6 +7,7 @@ import pytest
 from scipy.special import xlogy
 
 from virgil.newton_cg import (
+    _gap,
     ForcingTerm,
     _armijo,
     _boundary_step,
@@ -676,7 +677,7 @@ def test_hessian_diag_may_be_an_image():
     assert onp.allclose(a.f.ravel(), flat.f, rtol=1e-8)
 
 
-@pytest.mark.parametrize("c", [1e-5, 1e7])
+@pytest.mark.parametrize("c", [1e-5, 1e7, 1e9])
 def test_dtol_stop_is_flux_unit_free(c):
     """Rescaling the image f -> c f (chi2 fixed) must not change the stop: healthy converges, faint pixel does not."""
     T, r, flux = _problem()
@@ -723,3 +724,74 @@ def test_2d_hessian_diag_in_certificate_and_cg_solve():
         **kw,
     )
     assert onp.allclose(s1[0], onp.ravel(s2[0]), rtol=1e-8)
+
+
+def test_high_snr_fit_with_bright_pixels_converges():
+    """The gate sees the data curvature: a strong, nearly noiseless data term still stops on `dtol` (entropy curvature alone never does)."""
+    rng = onp.random.default_rng(3)
+    A = rng.normal(size=(40, N)) / onp.sqrt(N) * 30.0
+    ft = onp.exp(rng.normal(size=N) * 0.3) + 0.5
+    y = A @ ft + 1e-6 * rng.normal(size=40)
+    res, _, _ = _run(
+        A.T @ A,
+        A.T @ y,
+        float(ft.sum()),
+        max_steps=30,
+        dtol=1e-13,
+        weight=1e-8,
+    )
+    assert res.reason == "converged" and res.steps <= 10
+
+
+def test_gap_value_and_certificate_threshold():
+    """Pins `_gap` by hand and the size of the certificate threshold (neither loosened nor tightened)."""
+    assert onp.isclose(
+        _gap(onp.array([2.0, 1.0]), 0.5, 2.0, onp.array([0.0, 3.0])),
+        0.5 * 4.0 / 0.25,
+    )
+    T, r, flux = _problem()
+    res, vg, Tj = _run(T, r, flux, max_steps=60, dtol=1e-13)
+    f = res.f.copy()
+    f[0] *= 1.0 + 1e-3  # gradient ~1e-3, so the per-pixel gap is ~2e-6
+    kw = dict(weight=W, flux=flux, rtol=1e-10, hessian_diag=np.diag(Tj))
+    assert newton_certificate(vg, lambda v: Tj @ v, f, dtol=1e-3, **kw)[
+        "converged"
+    ]
+    assert not newton_certificate(vg, lambda v: Tj @ v, f, dtol=1e-12, **kw)[
+        "converged"
+    ]
+
+
+def test_certificate_is_not_converged_with_a_faint_pixel():
+    """At a start with a 1e-200 pixel the Newton decrement is ~0 but the iterate is far from the optimum."""
+    T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    f = onp.full(N, flux / N)
+    f[0] = 1e-200
+    c = newton_certificate(
+        vg,
+        lambda v: Tj @ v,
+        f,
+        weight=W,
+        flux=flux,
+        rtol=1e-10,
+        hessian_diag=np.diag(Tj),
+    )
+    assert not c["converged"]
+
+
+def test_scalar_hessian_diag_everywhere():
+    """A scalar `hessian_diag` is accepted by `newton_cg`, `newton_certificate` and `cg_solve_scaled`."""
+    T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    hv = lambda v: Tj @ v  # noqa: E731
+    f = onp.full(N, flux / N)
+    kw = dict(weight=W, flux=flux)
+    assert newton_cg(vg, hv, f, hessian_diag=1.0, max_steps=3, **kw).steps == 3
+    assert "decrement" in newton_certificate(vg, hv, f, hessian_diag=1.0, **kw)
+    g = onp.asarray(vg(f)[1])
+    assert cg_solve_scaled(
+        hv, f, g, rtol=1e-6, maxit=100, hessian_diag=1.0, **kw
+    )[3]
