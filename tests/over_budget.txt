@@ -3,6 +3,7 @@
 # scripts/update_test_durations.py --over-budget 7.5, for a 15 s budget; cut
 # to --over-budget 15 (half the 30 s budget) by hand, from the Linux py3.12
 # JUnit reports of 10 runs on 2026-10-15.
+# 2026-12-09: compile-bound tests added by Ben's ruling until C10 sets measured budgets (>90% compile time, see Z2b).
 tests/test_aliases.py::test_a_fitted_diameter_is_recovered
 tests/test_aliases.py::test_random_starts_and_s_max_without_positions
 tests/test_benchmark_harness.py::test_a_tiny_case_writes_valid_rows
@@ -14,6 +15,7 @@ tests/test_epochs.py::test_a_known_orbit_is_recovered_from_multi_epoch_visibilit
 tests/test_epochs.py::test_each_chain_starts_at_its_own_values
 tests/test_evidence.py::test_the_evidence_of_two_images_is_the_joint_laplace
 tests/test_evidence.py::test_the_evidence_with_gains_matches_model_loglike
+tests/test_fitting.py::test_fit_with_hierarchical_error_scales
 tests/test_flat_coordinates.py::test_gp_image_with_a_log_uniform_flux_converges_with_lm
 tests/test_orbit_positions.py::test_weak_closure_phases_use_the_bounded_numerical_marginal
 tests/test_orbit_search.py::test_budget_refuses_before_scoring
@@ -22,18 +24,21 @@ tests/test_orbit_search.py::test_flux_and_slope_marginal_matches_quadrature
 tests/test_orbit_search.py::test_independent_of_batch_size
 tests/test_orbit_search.py::test_per_epoch_flux_decoy_loses_under_shared_flux
 tests/test_orbit_search.py::test_rv_term_adds_its_loglike
+tests/test_orbit_search.py::test_scorer_scales_wrap_penalty_and_recovers_flux_with_closure_offsets
 # Added 2026-11-08 (virgil#681), by exception: the CI call time is 31.2 s
 # (shard 3/3, main at 43bb4a2). Local: 21.0 s cold, 6.4 s while the persistent
 # JAX cache fills, 2.9 s fully warm. No regression found (the shared search
 # stage takes the same time before #665 as now); nothing to trim: the 11x11
 # grid cannot share the 13x13 run's compiles.
 tests/test_pipeline_binary.py::test_grid_is_capped_at_an_odd_number_and_the_step_reported
+tests/test_pipeline_binary.py::test_lattice_default_search_recovers_the_companion_not_an_alias
 tests/test_pipeline_binary.py::test_summary_keys_snapshot
 # Added 2026-11-08 (virgil#681), by exception: CI call times 31.4, 30.6 and
 # 32.5 s. Local: 14.2 s cold, 8.0 s filling the cache, 3.6 s fully warm. No
 # regression found; nothing to trim (n_null=15 is the minimum for
 # detection_sigma=1.5; the fit needs the search peak as its start).
 tests/test_pipeline_robust_binary.py::test_a_prior_that_excludes_the_truth_is_reported_at_the_fit[flux prior below the truth]
+tests/test_pipeline_robust_disk.py::test_a_ring_on_the_outer_bound_is_reported
 tests/test_pipeline_star.py::test_divergences_at_hard_walls_are_explained_not_hidden
 tests/test_pipeline_star.py::test_summary_keys_snapshot
 tests/test_pipeline_star.py::test_uniform_only_run_and_error_scale
@@ -57,5 +62,6 @@ tests/test_flat_coordinates.py
 tests/test_orbit_positions.py
 tests/test_orbit_search.py
 tests/test_pipeline_binary.py
+tests/test_pipeline_robust_disk.py
 tests/test_pipeline_star.py
 tests/test_svi.py
