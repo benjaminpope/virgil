@@ -351,8 +351,10 @@ class _Pipeline:
             [`ConfigMismatchError`][virgil.pipeline.ConfigMismatchError] is
             raised. ``False`` removes the previous outputs and starts over.
         progress : bool, optional
-            Show a progress bar for each stage's ``fit`` (default False). Not
-            part of the stored configuration; the orbit pipeline has none.
+            Report the progress of each stage's ``fit`` (default False). Not
+            part of the stored configuration, but Levenberg–Marquardt fits
+            run in chunks while reporting, so their values can differ
+            slightly. The orbit pipeline has none.
 
         Returns
         -------

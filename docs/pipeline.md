@@ -34,7 +34,7 @@ model = res.model()         # the best-fit model, a real virgil object
 
 A pipeline takes the data, a model template, a run folder and keyword settings. Settings resolve as the class defaults (`BinaryPipeline.defaults()`), then a JSON config file (`BinaryPipeline.from_config(path)`), then keyword arguments. `run(through="limits")` stops after a stage, which is how a non-detection skips the fit and the sampler.
 
-A run resumes by default: a completed stage whose outputs exist is skipped, and once a stage reruns every later stage reruns. A resumed run raises `ConfigMismatchError` if the settings, the data hash or the model template differ from those stored in the folder. `run(resume=False)` starts again. `run(progress=True)` shows a progress bar for each stage's `fit`; it is not a setting, so it never affects resuming.
+A run resumes by default: a completed stage whose outputs exist is skipped, and once a stage reruns every later stage reruns. A resumed run raises `ConfigMismatchError` if the settings, the data hash or the model template differ from those stored in the folder. `run(resume=False)` starts again. `run(progress=True)` reports the progress of each stage's `fit`. It is not a setting, so `run.json` and the resume check ignore it; but a Levenberg–Marquardt fit runs in chunks while it reports, so its values can differ slightly from a run without `progress`, and a resumed stage keeps the values it was computed with.
 
 ## The stages of `BinaryPipeline`
 
