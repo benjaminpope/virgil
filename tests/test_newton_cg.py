@@ -697,3 +697,29 @@ def test_dtol_stop_is_flux_unit_free(c):
         dtol=1e-13,
     )
     assert res.reason in ("stalled", "max_steps")
+
+
+def test_2d_hessian_diag_in_certificate_and_cg_solve():
+    """`newton_certificate` and `cg_solve_scaled` accept an image-shaped diagonal like the flat one."""
+    T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    d = np.diag(Tj)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    hv = lambda v: Tj @ v  # noqa: E731
+    f = onp.full(N, flux / N)
+    kw = dict(weight=W, flux=flux)
+    c1 = newton_certificate(vg, hv, f, hessian_diag=d, **kw)
+    c2 = newton_certificate(vg, hv, f, hessian_diag=d.reshape(6, 8), **kw)
+    assert onp.isclose(c1["decrement"], c2["decrement"], rtol=1e-10)
+    g = onp.asarray(vg(f)[1])
+    s1 = cg_solve_scaled(hv, f, g, rtol=1e-8, maxit=200, hessian_diag=d, **kw)
+    s2 = cg_solve_scaled(
+        lambda v: (Tj @ v.ravel()).reshape(6, 8),
+        f.reshape(6, 8),
+        g.reshape(6, 8),
+        rtol=1e-8,
+        maxit=200,
+        hessian_diag=d.reshape(6, 8),
+        **kw,
+    )
+    assert onp.allclose(s1[0], onp.ravel(s2[0]), rtol=1e-8)

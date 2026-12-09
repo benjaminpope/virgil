@@ -216,7 +216,7 @@ def cg_solve_scaled(
     diag = (
         np.zeros_like(f)
         if hessian_diag is None
-        else np.asarray(hessian_diag, float).ravel()
+        else np.asarray(hessian_diag, float).reshape(f.shape)
     )
     x, k, rel, ok = solver(
         f,
