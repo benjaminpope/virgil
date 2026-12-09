@@ -271,7 +271,8 @@ def _keep_shard(config, items):
 # fixtures (where sampler runs hide), and which test that is varies from run
 # to run. Shrink the test or fixture, or mark it slow. tests/over_budget.txt
 # lists the tests (node ids, for the call) and files (for setup) that were
-# over budget when it was introduced; it should only get shorter.
+# over budget when it was introduced; it should only get shorter
+# (see the dated 2026-12-09 exception in that file).
 _BUDGET = float(os.environ.get("VIRGIL_TEST_BUDGET") or 0)
 _EXEMPT = {
     line.strip()
