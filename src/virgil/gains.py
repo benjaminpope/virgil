@@ -801,20 +801,53 @@ class ClosureOffsets(eqx.Module):
             z * widths[self.spanning_group]
         )
 
-    def marginal_std(self, widths=None):
-        """Root-sum-square offset width (radians) on each closure phase."""
+    def marginal_std(self, widths=None, cp_noise=None, sigma=None):
+        """Root-sum-square observable offset width (radians) per closure phase.
+
+        With ``cp_noise`` and the closure-phase errors ``sigma`` the modes are
+        first projected, in the σ-whitened space the likelihood uses, onto each
+        group's observable closure-phase space (the column space of T), so the
+        unobservable null mode of four or more telescopes adds nothing.
+        Without them the modes are used as given.
+        """
         widths = np.asarray(self.widths if widths is None else widths)
         group = np.asarray(self.group)
-        scaled = np.asarray(self.values) * widths[group][..., None, None]
+        values = np.asarray(self.values, widths.dtype)
+        span = None
+        if self.spanning is not None:
+            span = np.asarray(self.spanning, widths.dtype)
+        if cp_noise is not None:
+            sigma = np.asarray(sigma, widths.dtype)
+            basis = np.asarray(cp_noise.basis, widths.dtype)
+            q = basis[np.asarray(self.groups)]  # (block, group, k, m)
+            s = sigma.at[np.asarray(self.phases)].get(
+                mode="fill", fill_value=1.0
+            )  # (block, group, m)
+            x = values / s[:, None]
+            values = s[:, None] * np.einsum("bgkm,bgkn,bjgn->bjgm", q, q, x)
+            if span is not None:
+                idx = np.asarray(cp_noise.groups)
+                mask = np.asarray(cp_noise.mask)
+                s_g = sigma[idx][..., None]
+                x = np.where(mask[..., None], span[idx] / s_g, 0.0)
+                x = s_g * np.einsum("gkm,gkn,gns->gms", basis, basis, x)
+                x = np.where(mask[..., None], x, 0.0)
+                span = (
+                    np.zeros_like(span)
+                    .at[np.where(mask, idx, span.shape[0])]
+                    .add(x, mode="drop")
+                )
+        scaled = values * widths[group][..., None, None]
         per_slot = np.sum(scaled**2, axis=1)
         var = (
             np.zeros(self.n_phase, widths.dtype)
             .at[np.asarray(self.phases)]
             .add(per_slot, mode="drop")
         )
-        if self.spanning is not None:
-            span = np.asarray(self.spanning) * widths[self.spanning_group]
-            var = var + np.sum(span**2, axis=1)
+        if span is not None:
+            var = var + np.sum(
+                (span * widths[self.spanning_group]) ** 2, axis=1
+            )
         positive = var > 0
         return np.where(positive, np.sqrt(np.where(positive, var, 1.0)), 0.0)
 
