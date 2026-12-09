@@ -320,6 +320,7 @@ def _evidence_grid(p, spec, star, draw=None):
         starts=reference_starts(data, star, (draw.start,)),
         spec=spec,
         **{k: s[k] for k in ("method", "max_steps") if s[k] is not None},
+        **p._progress_kw,
     )
 
 

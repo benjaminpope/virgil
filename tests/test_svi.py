@@ -538,3 +538,23 @@ def test_start_values_nudges_prior_and_noise_sites_inside_their_bounds():
     assert 0.1 < float(values["noise.vis_scale"]) < 0.1001
     assert float(values["flux"]) == pytest.approx(0.02)
     assert _start_values(None, BINARY_PRIORS, {}, data, "float32") is None
+
+
+def test_progress_bar_does_not_change_the_result():
+    common = dict(
+        likelihoods=[_GaussianInZ(True)],
+        start={"x": 0.3, "s": 0.1},
+        guide="mvn",
+        flat_coordinates=True,
+        steps=20,
+        num_samples=10,
+        psis=False,
+        key=jax.random.PRNGKey(1),
+    )
+    quiet = variational(_no_model, PRIORS, (), **common)
+    shown = variational(_no_model, PRIORS, (), progress=True, **common)
+    onp.testing.assert_array_equal(quiet.losses, shown.losses)
+    for name in PRIORS:
+        onp.testing.assert_array_equal(
+            quiet.samples[name], shown.samples[name]
+        )

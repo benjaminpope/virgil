@@ -755,7 +755,13 @@ def _fit_lobe(p, entry, lobe, noise):
                 template = entry.build({**start, "diam": diam})
                 with warnings.catch_warnings(record=True) as fit_caught:
                     warnings.simplefilter("always")
-                    result = fit(template, priors, data, noise=noise)
+                    result = fit(
+                        template,
+                        priors,
+                        data,
+                        noise=noise,
+                        **p._progress_kw,
+                    )
                 score = _m2loglike_64(
                     result.model, data, **_scales_of(result.values)
                 )
