@@ -626,7 +626,7 @@ def image_priors(scene):
         if _whitened_field(image.log_brightness):
             priors[prefix + "log_brightness.latent"] = dist.Normal(
                 np.zeros(shape), 1.0
-            ).to_event(2)
+            ).to_event(len(shape))
         else:
             priors[prefix + "log_brightness"] = dist.ImproperUniform(
                 dist.constraints.real, (), event_shape=shape
