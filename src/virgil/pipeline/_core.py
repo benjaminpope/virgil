@@ -352,9 +352,7 @@ class _Pipeline:
             raised. ``False`` removes the previous outputs and starts over.
         progress : bool, optional
             Report the progress of each stage's ``fit`` (default False). Not
-            part of the stored configuration, but Levenberg–Marquardt fits
-            run in chunks while reporting, so their values can differ
-            slightly. The orbit pipeline has none.
+            part of the stored configuration. The orbit pipeline has none.
 
         Returns
         -------
