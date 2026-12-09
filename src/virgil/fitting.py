@@ -1665,32 +1665,21 @@ class _DescentTrustRegion(optx.ClassicalTrustRegion):
 class _GradientStoppedLM(optx.LevenbergMarquardt):
     """Levenberg-Marquardt that stops when the gradient of the loss is small, like the
     L-BFGS path (optimistix's own tests pass at once from a warm start, or never for
-    pixels drifting to -inf).
-
-    ``limit`` is the step bound, traced rather than optimistix's static
-    ``max_steps``, so that a shorter last chunk reuses the compiled kernel.
+    pixels drifting to -inf). ``_lm_loop`` applies the step bound.
     """
 
     tolerance: jax.Array
-    limit: jax.Array
 
-    def __init__(self, tolerance, limit, linear_solver):
+    def __init__(self, tolerance, linear_solver):
         super().__init__(rtol=0.0, atol=0.0, linear_solver=linear_solver)
         self.search = _DescentTrustRegion()
         self.tolerance = tolerance
-        self.limit = limit
 
     def terminate(self, fn, y, args, options, state, tags):
         problem, scale, _ = args
         gradient = jax.grad(_scaled_loss(problem, scale))(y)
         converged = _largest(gradient) <= self.tolerance
-        spent = state.num_steps >= self.limit
-        result = optx.RESULTS.where(
-            spent & ~converged,
-            optx.RESULTS.nonlinear_max_steps_reached,
-            optx.RESULTS.successful,
-        )
-        return converged | spent, result
+        return converged, optx.RESULTS.successful
 
 
 # deliberate: optx callback and test seam
@@ -1721,7 +1710,7 @@ _DENSE_LM = 200
 # Steps per chunk when fit has a time limit or reports progress: LM steps
 # (a Jacobian and a solve each) cost far more than L-BFGS steps.
 # deliberate: the granularity of the time limit and progress reports only, not
-# swept; a smaller LM chunk resets the damping more often (see ``_lm``).
+# swept; chunks carry the solver state, so the path does not depend on it.
 _LM_CHUNK = 50
 _LBFGS_CHUNK = 200
 # L-BFGS restarts after this many steps without converging, while a round
@@ -1734,12 +1723,80 @@ _LBFGS_ROUND = 2000
 _RESTART_GAIN = 1e-7
 
 
+def _lm_fn(z, args):
+    return _lm_residuals(z, args), None
+
+
+def _lm_terminate(solver, y, args, state):
+    """``(converged, finite)`` at ``y``, the test optimistix's loop makes."""
+    converged, _ = solver.terminate(_lm_fn, y, args, {}, state, frozenset())
+    finite = jax.tree.reduce(
+        np.logical_and, jax.tree.map(lambda a: np.all(np.isfinite(a)), y)
+    )
+    return converged, finite
+
+
+def _lm_init(solver, y, args):
+    """LM's state at ``y`` before any step."""
+    f_struct, _ = eqx.filter_eval_shape(_lm_fn, y, args)
+    return solver.init(_lm_fn, y, args, {}, f_struct, None, frozenset())
+
+
+@eqx.filter_jit
+# deliberate: jit boundary; the carry ``_lm_loop`` resumes from
+def _lm_start(problem, z0, scale, masks, tolerance, linear_solver):
+    """``_lm_loop``'s carry at ``z0``, before any step."""
+    solver = _GradientStoppedLM(tolerance, linear_solver)
+    args = (problem, scale, masks)
+    state = _lm_init(solver, z0, args)
+    converged, finite = _lm_terminate(solver, z0, args, state)
+    leaves = jax.tree.leaves(eqx.filter(state, eqx.is_array))
+    return z0, np.asarray(0), leaves, converged, finite
+
+
+@eqx.filter_jit
+# deliberate: jit boundary, compiled once per problem structure
+def _lm_loop(problem, carry, scale, masks, tolerance, linear_solver, stop_at):
+    """LM steps from ``carry`` until step ``stop_at``, convergence, or a
+    non-finite point.
+
+    ``carry`` is ``(z, count, state, converged, finite)``, with the solver state
+    (its damping included) as a flat list of arrays, so that a chunked fit
+    resumes where it stopped; its static part (the Jacobian's trace) is rebuilt
+    here, which keeps one compile for every chunk. The loop is the one
+    ``optx.least_squares`` runs, with a traced step bound.
+    """
+    solver = _GradientStoppedLM(tolerance, linear_solver)
+    args = (problem, scale, masks)
+    y, count, leaves, converged, finite = carry
+    dynamic, static = eqx.partition(_lm_init(solver, y, args), eqx.is_array)
+    dynamic = jax.tree.unflatten(jax.tree.structure(dynamic), leaves)
+
+    def keep_going(carry):
+        _, count, _, converged, finite = carry
+        return ~converged & finite & (count < stop_at)
+
+    def step(carry):
+        y, count, dynamic, _, _ = carry
+        state = eqx.combine(static, dynamic)
+        new_y, state, _ = solver.step(_lm_fn, y, args, {}, state, frozenset())
+        # As optimistix does: the step's start point, with the new state.
+        converged, finite = _lm_terminate(solver, y, args, state)
+        dynamic = eqx.filter(state, eqx.is_array)
+        return new_y, count + 1, dynamic, converged, finite
+
+    y, count, dynamic, converged, finite = jax.lax.while_loop(
+        keep_going, step, (y, count, dynamic, converged, finite)
+    )
+    return y, count, jax.tree.leaves(dynamic), converged, finite
+
+
 def _lm(problem, z0, scale, max_steps, gtol, cg_steps, budget):
     """Levenberg–Marquardt, returning ``(z, steps, converged, stop)``.
 
-    With a time limit or progress report (``budget.chunked``), optimistix runs
-    ``_LM_CHUNK`` steps at a time, each restarting from the last point with its
-    damping reset, so the path can differ slightly from an unchunked run.
+    With a time limit or progress report (``budget.chunked``), the loop runs
+    ``_LM_CHUNK`` steps per call, carrying the whole solver state, so the path
+    is the unchunked one.
     """
     tolerance = _lm_tolerance(problem, z0, scale, gtol)
     # QR for a few coordinates, else CG on the normal equations, run for
@@ -1751,37 +1808,26 @@ def _lm(problem, z0, scale, max_steps, gtol, cg_steps, budget):
         linear_solver = lx.Normal(
             lx.CG(rtol=0.0, atol=0.0, max_steps=min(cg_steps, n))
         )
-    chunk = min(_LM_CHUNK, max_steps) if budget.chunked else max_steps
-    masks = _gauge_masks(problem)
-    z, steps = z0, 0
+    chunk = _LM_CHUNK if budget.chunked else max_steps
+    fixed = (scale, _gauge_masks(problem), tolerance, linear_solver)
+    carry = _lm_start(problem, z0, *fixed)
     while True:
-        limit = np.asarray(min(chunk, max_steps - steps))
-        solution = optx.least_squares(
-            _lm_residuals,
-            _GradientStoppedLM(tolerance, limit, linear_solver),
-            z,
-            args=(problem, scale, masks),
-            max_steps=None,
-            throw=False,
-        )
-        z = _recentre(problem, solution.value)
-        steps += int(solution.stats["num_steps"])
-        limited = solution.result == optx.RESULTS.nonlinear_max_steps_reached
-        done = (
-            solution.result == optx.RESULTS.successful
-            or not limited
-            or steps >= max_steps
-        )
-        if done:
-            budget.finish(steps, lambda: _loss_and_gradient(problem, z, scale))
-        if solution.result == optx.RESULTS.successful:
-            return z, steps, True, None
-        if not limited:
-            return z, steps, False, "failed"
-        if steps >= max_steps:
-            return z, steps, False, "limit"
+        stop_at = np.asarray(min(int(carry[1]) + chunk, max_steps))
+        carry = _lm_loop(problem, carry, *fixed, stop_at)
+        y, steps, _, converged, finite = carry
+        steps, converged, finite = int(steps), bool(converged), bool(finite)
+        # Recentred for the report and result only: the loop carries y.
+        z = _recentre(problem, y)
+        if not finite or converged or steps >= max_steps:
+            break
         if budget.check(steps, lambda: _loss_and_gradient(problem, z, scale)):
             return z, steps, False, "time"
+    budget.finish(steps, lambda: _loss_and_gradient(problem, z, scale))
+    if not finite:
+        return z, steps, False, "failed"
+    if converged:
+        return z, steps, True, None
+    return z, steps, False, "limit"
 
 
 # L-BFGS keeps 2 * memory vectors of the problem's size.

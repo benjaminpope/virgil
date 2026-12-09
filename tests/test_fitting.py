@@ -372,6 +372,37 @@ def test_chunked_lbfgs_takes_the_unchunked_path(monkeypatch):
     assert all(r["elapsed"] >= 0 and onp.isfinite(r["loss"]) for r in reports)
 
 
+@pytest.mark.parametrize("problem", ["binary", "image"])
+def test_chunked_lm_takes_the_unchunked_path(monkeypatch, problem):
+    # LM carries its whole solver state (the damping included) across
+    # chunks, so a progress report or time limit changes no result: the
+    # binary converges on a dense QR solve, the image (256 pixels) stops at
+    # its step limit on the CG one, with a gauge-fixed log-brightness.
+    import virgil.fitting
+
+    if problem == "binary":
+        args, options = (START, PRIORS, DATA), {}
+    else:
+        start, priors, data = _image_fit()
+        regularizers = [TSV(1e3, path="env", beam_mas=12.0)]
+        args, options = (start, priors, data, regularizers), {"max_steps": 12}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        plain = fit(*args, method="lm", **options)
+        monkeypatch.setattr(virgil.fitting, "_LM_CHUNK", 5)
+        reports = []
+        chunked = fit(*args, method="lm", progress=reports.append, **options)
+    assert plain.info["steps"] > 5
+    for key in ("steps", "converged", "stop"):
+        assert chunked.info[key] == plain.info[key]
+    for path in plain.values:
+        onp.testing.assert_array_equal(
+            chunked.values[path], plain.values[path]
+        )
+    steps = [r["steps"] for r in reports]
+    assert steps == [*range(5, plain.info["steps"], 5), plain.info["steps"]]
+
+
 @pytest.mark.parametrize("method, chunk", [("lbfgs", 2), ("lm", 1)])
 def test_a_fit_stops_at_its_time_limit(monkeypatch, method, chunk):
     # A start that runs for hours must not block the starts after it: the
@@ -1535,7 +1566,7 @@ def test_lm_rejects_a_step_that_raises_the_loss():
     # reduction is positive. optimistix then accepts any loss increase of
     # at most 1% of that prediction (here 4.5 against 0.5 at the start),
     # and a fit started beside the truth ran off to a prior bound.
-    solver = _GradientStoppedLM(1e-4, 100, lx.QR())
+    solver = _GradientStoppedLM(1e-4, lx.QR())
     y, evaluated_at = np.zeros(2), np.array([2.0, 0.0])
     now = optx.FunctionInfo.ResidualJac(
         np.array([1.0, 0.0]), lx.MatrixLinearOperator(1000.0 * np.eye(2))

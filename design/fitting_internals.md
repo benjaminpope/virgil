@@ -48,8 +48,14 @@ that should be dark (they drift towards -inf without changing the image).
 ## `_lm` chunks
 
 optimistix's LM state (its damping, the last Jacobian) holds closures that
-cannot be carried between jitted calls without recompiling, so a restart per
-chunk resets the damping.
+cannot be passed between jitted calls without recompiling. So `_lm_loop` runs
+optimistix's `init`/`step`/`terminate` loop itself and passes only the state's
+arrays, as a flat list; each call rebuilds the static part from `solver.init`
+in its own trace. A chunked fit therefore takes the unchunked path bit for bit
+(`test_chunked_lm_takes_the_unchunked_path`), on one compile for every chunk
+length. The loop mirrors `optimistix._iterate`, including its test of
+convergence at the start of each step; a change there in optimistix would not
+be picked up.
 
 ## `_covariance`
 
