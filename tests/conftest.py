@@ -264,7 +264,8 @@ def _keep_shard(config, items):
 
 
 # The per-test time budget: CI sets VIRGIL_TEST_BUDGET (seconds) on the
-# pull-request jobs, when the JAX cache is warm. A test not marked slow fails
+# pull-request gate jobs only (not the main, full or nightly tiers, where slow
+# tests run alongside and inflate timings 1.6-1.9x), when the JAX cache is warm. A test not marked slow fails
 # when its call, or its setup, takes longer, so the fast tier stays fast as
 # the suite grows. Setup is charged to the file, not the test: under xdist
 # the first test of a module on each worker pays for the module-scoped
