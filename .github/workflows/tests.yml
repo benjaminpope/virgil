@@ -81,7 +81,8 @@ jobs:
       # shard's file list and ISO week. The first push or nightly of a week saves it
       # from an empty cache; pull requests restore the latest match (falling back
       # to any cache for this job and JAX version when the shard's file list
-      # changes, keeping the 30 s per-test budget active; the nightly deletes
+      # changes, keeping the 30 s per-test budget active on the gate jobs, the only
+      # ones with a budget (matrix.budget); the nightly deletes
       # older weeks' caches).
       - name: JAX version, week and packing
         id: key

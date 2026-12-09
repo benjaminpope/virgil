@@ -31,6 +31,9 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 |         |                              | (fast tier); py3.13 and the floors in 6 |
 |         |                              | shards each (31 jobs in all)            |
 
+The per-test time budget (``VIRGIL_TEST_BUDGET``, tests/conftest.py) is on in
+the gate tier only; the tiers that run slow tests alongside have it off.
+
 The float64 gate jobs skip the dtype-independent test files, so they add
 about 0.57x the float32 suite, not 2x. The lock-upgrade PR tests the newest
 dependencies before they merge, so the nightly has no separate canary.
@@ -160,8 +163,10 @@ def choose(
 
     # Whole files per shard, packed by tests/test_durations.json (the full
     # tiers: test_durations_full.json). The
-    # per-test budget (tests/conftest.py) is enforced on these Linux py3.12
-    # jobs, whose timings it was set from. x64 exercises the float64 paths
+    # per-test budget (tests/conftest.py) is enforced on the gate's Linux
+    # py3.12 jobs only, whose timings it was set from: with slow tests running
+    # alongside (the main, full and nightly tiers) a test takes 1.6-1.9x
+    # longer, so the budget is off there. x64 exercises the float64 paths
     # on the numerical test files only.
     include = [
         {
@@ -171,7 +176,7 @@ def choose(
             "full_durations": full,
             "slow": slow,
             "orbit_slow": orbit_files,
-            "budget": True,
+            "budget": not slow,
             # A cold float32 main run with every slow test outran the
             # 45-minute limit; the `full_only` ones wait for the full tiers.
             "skip_full_only": slow and not full,
