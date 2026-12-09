@@ -59,6 +59,7 @@
  "tests/test_injection_limits.py": 13.2,
  "tests/test_kkt_report.py": 45.2,
  "tests/test_laplace_array_params.py": 27.3,
+ "tests/test_latent_field.py": 35.0,
  "tests/test_lazy_imports.py": 4.4,
  "tests/test_lbfgsb.py": 64.5,
  "tests/test_likelihood.py": 8.9,

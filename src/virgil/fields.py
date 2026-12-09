@@ -30,6 +30,7 @@ from ._utils import concrete, dtor
 from .models import _check_nu, _gp_factor, _log_azimuthal_spectrum
 
 __all__ = [
+    "LatentField",
     "GaussianField",
     "MultipoleField",
     "field_spectrum",
@@ -38,6 +39,7 @@ __all__ = [
 ]
 
 __provisional__ = (
+    "LatentField",
     "MultipoleField",
     "multipole_field_priors",
 )
@@ -245,6 +247,128 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         if self.mean is not None:
             eta = _add_template(eta, self.mean, self.mean_floor)
         return eta
+
+
+class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
+    """A learned decoder's image as the log-brightness of an `Image`.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+
+    The image is ``decoder(latent)``, from a decoder trained elsewhere on
+    images of the expected source, so a fit steps in its latent space. With
+    the standard-normal latent prior of
+    [`image_priors`][virgil.imaging.image_priors] this is MAP estimation in
+    the decoder's latent space (not the MAP image); the prior is right for a
+    decoder trained with one (a VAE), not for a plain autoencoder, whose
+    latents follow its encoder. A cube decoder
+    ``(n_channels, nrow, ncol)`` serves a multi-filter fit: give each
+    filter's `Image` its ``channel`` and the same latent (see the example).
+    The decoder fixes the image grid, so give the `Image` the pixel scale it
+    was trained at, and its arrays are in the `Image` orientation: row 0 is
+    North and column 0 is East. A decoder trained with row 0 at the bottom,
+    or in a detector frame, gives a mirrored sky that `rotation_deg` cannot
+    undo. In a function model the decoder is a closure, so its weights
+    become compile-time constants: fine for a small decoder, slow to compile
+    for millions of weights. Do not start a fit where the decoder's
+    derivative vanishes (z = 0 for a decoder that begins with a ReLU): it
+    stalls there, reported as converged. `log_evidence` and `laplace_samples`
+    accept a `LatentField`, but their Laplace step is unreliable for ReLU
+    decoders, whose Hessian sits at a kink. Source: wraps the latent-space
+    decoder models of Jonah Goldfine's frito (Goldfine et al., in prep.),
+    [references](../references.md#frito); related work: Bora et al. (2017),
+    [references](../references.md#bora2017).
+
+    Parameters
+    ----------
+    latent : array-like
+        The decoder's input; any shape.
+    decoder : callable
+        A jax-traceable ``decoder(latent)``, e.g. an ``equinox.Module``;
+        its arrays are held fixed by ``fit``.
+    channel : int, optional
+        The channel of a cube-valued decoder (default ``None``: a 2D image).
+    output : {"linear", "log"}, optional
+        Whether the decoder returns brightness (default; values at or below
+        zero carry no flux, so an output nowhere positive gives a flat
+        image) or natural-log brightness.
+
+    Examples
+    --------
+    ```python
+    def three(latent, f1, f2, f3, **_):
+        return [System(star=PointSource(),
+                       env=Image(LatentField(latent, net, channel=i), 10.0,
+                                 flux=f))
+                for i, f in enumerate((f1, f2, f3))]
+    fit(three, priors, [d380, d430, d480], init=start)
+    ```
+    """
+
+    latent: jax.Array
+    decoder: object
+    channel: int | None = eqx.field(static=True)
+    output: str = eqx.field(static=True)
+
+    def __init__(self, latent, decoder, channel=None, output="linear"):
+        if output not in ("linear", "log"):
+            raise ValueError(
+                f"output must be 'linear' or 'log', not {output!r}."
+            )
+        self.latent = np.asarray(latent, dtype=float)
+
+        # A Partial keeps every callable leaf (a plain decoder, or an
+        # equinox layer's activation) out of the array leaves, which zodiax's
+        # get converts to floats; the weights stay traced leaves.
+        # The weights follow the latent's precision: a decoder closed over
+        # by a function model is not reached by fit's dtype cast, and a
+        # float32 conv weight against a float64 latent raises.
+        def prepare(x):
+            if eqx.is_array(x):
+                if np.issubdtype(x.dtype, np.floating):
+                    return x.astype(self.latent.dtype)
+                return x
+            return jax.tree_util.Partial(x) if callable(x) else x
+
+        decoder = jax.tree_util.tree_map(prepare, decoder)
+        self.decoder = decoder
+        self.channel = None if channel is None else int(channel)
+        self.output = output
+
+        if self.channel is not None:
+            # jax clamps an out-of-range index, which would fit the wrong
+            # filter.
+            shape = jax.eval_shape(decoder, self.latent).shape
+            if not (len(shape) == 3 and -shape[0] <= self.channel < shape[0]):
+                raise ValueError(
+                    f"channel {channel} is not in a decoder output of shape "
+                    f"{shape}; it needs (n_channels, nrow, ncol)."
+                )
+
+    @property
+    def shape(self):
+        """The latent's shape."""
+        return self.latent.shape
+
+    def evaluate(self, pixel_scale_mas):
+        """The log-brightness; the decoder sets the grid, so the scale is
+        unused."""
+        out = self.decoder(self.latent)
+        if self.channel is not None:
+            out = out[self.channel]
+        if self.output == "log":
+            return out
+        # A floor whose log is finite and whose flux is nil. The double
+        # where keeps the gradient finite where the decoder is not positive
+        # (a maximum gives inf * 0 = NaN under large cotangents).
+        info = np.finfo(out.dtype)
+        floor = info.tiny / info.eps
+        # Not `out > floor`: that is False for NaN, which would hide a
+        # broken decoder as a zero-flux pixel; Image raises on NaN.
+        positive = ~(out <= floor)
+        return np.where(
+            positive, np.log(np.where(positive, out, 1.0)), np.log(floor)
+        )
 
 
 # ---------------------------------------------------------------------------
