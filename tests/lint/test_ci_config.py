@@ -475,6 +475,14 @@ def test_comment_triggered_review_never_runs_on_fork_prs():
 def test_per_test_budget_is_on_in_the_gate_tier_only():
     gate = _jobs("pull_request")
     assert gate and all(j["budget"] for j in gate)
+    # A gate PR that adds changed-file slow tests keeps the budget.
+    for kw in (
+        {"orbit_slow": True},
+        {"extra_slow": ("test_x.py",)},
+        {"pyproject": True},
+    ):
+        jobs = _jobs("pull_request", **kw)
+        assert jobs and all(j["budget"] for j in jobs)
     for jobs in (
         _jobs("push"),
         _jobs("workflow_dispatch", tier="main"),
