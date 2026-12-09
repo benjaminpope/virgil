@@ -83,7 +83,7 @@ _TINY = 1e-300
 class NewtonCGResult:
     """Outcome of [`newton_cg`][virgil.newton_cg.newton_cg].
 
-    ``f``: the final image. ``reason``: ``"converged"`` (decrement ``< dtol`` with gradient inf-norm ``< √dtol``, or gradient inf-norm ``< gtol``),
+    ``f``: the final image. ``reason``: ``"converged"`` (decrement ``< dtol`` with ``½ q max|∇J|² < dtol w/F`` (every pixel would meet ``dtol`` at the prior level ``q``; unit-free), or gradient inf-norm ``< gtol``),
     ``"max_steps"``, ``"budget"`` (wall-clock budget spent), or ``"stalled"`` (the line search failed twice in a row).
     ``value``: ``J(f)``. ``grad_inf``: ``max |∇J|``. ``decrement``: ``½ ∇Jᵀ H⁻¹ ∇J`` of the last Newton system (at the last accepted iterate
     unless ``reason == "converged"``, when it is the one that triggered the stop). ``steps``, ``hvps`` (CG iterations plus line-search products), ``value_grads``
@@ -541,7 +541,7 @@ def newton_cg(
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
     max_steps, dtol, gtol : int, float, float
-        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol`` and ``max |∇J|`` is below ``√dtol`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
+        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol`` and ``½ q max|∇J|² < dtol w/F`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
     context : pytree, optional
@@ -621,10 +621,10 @@ def newton_cg(
         )
         counts["hvps"] += k
         decrement = -0.5 * float(g @ df)
-        # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor
+        # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor;
+        # faint pixels barely move it (share ~ f g²), so it also needs a small unit-free gradient
         sure = ok and eta <= forcing.floor
-        # faint pixels barely move the decrement (share ~ f g²), so it also needs a small gradient
-        if dtol is not None and decrement < dtol and sure and gmax < dtol**0.5:
+        if dtol and decrement < dtol and sure and 0.5 * q * gmax**2 < a * dtol:
             reason = "converged"
             break
         gdf = float(g @ df)

@@ -674,3 +674,26 @@ def test_hessian_diag_may_be_an_image():
     )
     flat = _run(T, r, flux)[0]
     assert onp.allclose(a.f.ravel(), flat.f, rtol=1e-8)
+
+
+@pytest.mark.parametrize("c", [1e-5, 1e7])
+def test_dtol_stop_is_flux_unit_free(c):
+    """Rescaling the image f -> c f (chi2 fixed) must not change the stop: healthy converges, faint pixel does not."""
+    T, r, flux = _problem()
+    Tc, rc, fc = T / c**2, r / c, flux * c
+    assert _run(Tc, rc, fc, max_steps=60, dtol=1e-13)[0].reason == "converged"
+    Tj, rj = np.asarray(Tc), np.asarray(rc)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    f0 = onp.full(N, fc / N)
+    f0[0] = 1e-200
+    res = newton_cg(
+        vg,
+        lambda v: Tj @ v,
+        f0,
+        weight=W,
+        flux=fc,
+        hessian_diag=np.diag(Tj),
+        max_steps=60,
+        dtol=1e-13,
+    )
+    assert res.reason in ("stalled", "max_steps")
