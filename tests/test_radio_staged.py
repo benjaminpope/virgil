@@ -144,7 +144,7 @@ def test_a_converged_stage_three_does_not_fail():
     result = _run(_data([1.0, 1.08, 0.93]), ref_obs=0, max_steps=50000)
     assert all(s.info["converged"] for s in result.stages)
     assert not result.failed
-    # the kkt start is the staged fit's own start ({**init, **start2}), so
+    # the kkt start is the staged fit's own start (init, nominal nuisances), so
     # grad_rel is relative to the starting gradient, not the converged one
     # (start=start3 gave 2e7 here)
     assert result.kkt["nuisances"]["cal.gain"]["grad_rel"] < 1e-3
@@ -290,6 +290,7 @@ def test_stage_three_kkt_is_normalized_against_the_nominal_calibration():
     rel = float(staged.kkt["nuisances"]["cal.gain"]["grad_rel"])
     assert rel < NUISANCE_TOL, rel
     assert staged.kkt["converged"] is True
+    assert not staged.failed
 
 
 @pytest.mark.parametrize("sigma", [1e-3, 0.3])
