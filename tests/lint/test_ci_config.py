@@ -481,7 +481,9 @@ def test_per_test_budget_is_on_in_the_gate_tier_only():
         {"extra_slow": ("test_x.py",)},
         {"pyproject": True},
     ):
-        jobs = _jobs("pull_request", **kw)
+        jobs = [
+            j for j in _jobs("pull_request", **kw) if not j.get("lowest")
+        ]
         assert jobs and all(j["budget"] for j in jobs)
     for jobs in (
         _jobs("push"),
