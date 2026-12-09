@@ -630,3 +630,47 @@ def test_context_float32_inner_products_and_warmup_once():
         assert res.steps > 0
     assert seen and all(d == (np.float32, np.float32) for d in seen)
     assert traces["vg"] == 1, traces
+
+
+def test_faint_pixel_is_not_reported_converged():
+    """A pixel at 1e-200 barely moves the decrement; `dtol` alone must not certify the run."""
+    T, r, flux = _problem()
+    f0 = onp.full(N, flux / N)
+    f0[0] = 1e-200
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    res = newton_cg(
+        vg,
+        lambda v: Tj @ v,
+        f0,
+        weight=W,
+        flux=flux,
+        hessian_diag=np.diag(Tj),
+        max_steps=60,
+        dtol=1e-13,
+    )
+    assert res.reason in ("stalled", "max_steps")
+    # a healthy start still converges
+    assert _run(T, r, flux, max_steps=60, dtol=1e-13)[0].reason == "converged"
+
+
+def test_hessian_diag_may_be_an_image():
+    """A 2-D diagonal is flattened like `f0`, in the solver and the direction."""
+    T, r, flux = _problem()
+    Tj = np.asarray(T)
+    d2 = np.diag(Tj).reshape(6, 8)
+    vg = lambda f: (  # noqa: E731
+        0.5 * f.ravel() @ Tj @ f.ravel() - r @ f.ravel(),
+        (Tj @ f.ravel() - r).reshape(f.shape),
+    )
+    f0 = onp.full((6, 8), flux / N)
+    kw = dict(weight=W, flux=flux, max_steps=12)
+    a = newton_cg(
+        vg,
+        lambda v: (Tj @ v.ravel()).reshape(v.shape),
+        f0,
+        hessian_diag=d2,
+        **kw,
+    )
+    flat = _run(T, r, flux)[0]
+    assert onp.allclose(a.f.ravel(), flat.f, rtol=1e-8)

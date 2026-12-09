@@ -83,7 +83,7 @@ _TINY = 1e-300
 class NewtonCGResult:
     """Outcome of [`newton_cg`][virgil.newton_cg.newton_cg].
 
-    ``f``: the final image. ``reason``: ``"converged"`` (decrement ``< dtol`` or gradient inf-norm ``< gtol``),
+    ``f``: the final image. ``reason``: ``"converged"`` (decrement ``< dtol`` with gradient inf-norm ``< √dtol``, or gradient inf-norm ``< gtol``),
     ``"max_steps"``, ``"budget"`` (wall-clock budget spent), or ``"stalled"`` (the line search failed twice in a row).
     ``value``: ``J(f)``. ``grad_inf``: ``max |∇J|``. ``decrement``: ``½ ∇Jᵀ H⁻¹ ∇J`` of the last Newton system (at the last accepted iterate
     unless ``reason == "converged"``, when it is the one that triggered the stop). ``steps``, ``hvps`` (CG iterations plus line-search products), ``value_grads``
@@ -216,7 +216,7 @@ def cg_solve_scaled(
     diag = (
         np.zeros_like(f)
         if hessian_diag is None
-        else np.asarray(hessian_diag, float)
+        else np.asarray(hessian_diag, float).ravel()
     )
     x, k, rel, ok = solver(
         f,
@@ -364,6 +364,9 @@ def _make_solver(hvp: Callable, hvp_lowprec: Callable | None, has_ctx=False):
 
 
 def _entropy(f, a, q):
+    f = onp.maximum(
+        f, _TINY
+    )  # clamped like _entropy_grad: value and gradient agree
     return a * float(onp.sum(xlogy(f, f / q) - f + q))
 
 
@@ -538,7 +541,7 @@ def newton_cg(
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
     max_steps, dtol, gtol : int, float, float
-        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol``, or ``max |∇J|`` is below ``gtol``.
+        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol`` and ``max |∇J|`` is below ``√dtol`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
     context : pytree, optional
@@ -566,8 +569,10 @@ def newton_cg(
     n = f.size
     a = weight / flux
     q = flux / n if prior_level is None else float(prior_level)
-    diag = np.zeros(n) + np.asarray(
-        0.0 if hessian_diag is None else hessian_diag, float
+    diag = np.zeros(n) + (
+        0.0
+        if hessian_diag is None
+        else np.asarray(hessian_diag, float).ravel()
     )
     shift = 4.0 * a
     vg, solver, hv = _kernels(  # compiled here, outside the clock
@@ -620,7 +625,8 @@ def newton_cg(
         decrement = -0.5 * float(g @ df)
         # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor
         sure = ok and eta <= forcing.floor
-        if dtol is not None and decrement < dtol and sure:
+        # faint pixels barely move the decrement (share ~ f g²), so it also needs a small gradient
+        if dtol is not None and decrement < dtol and sure and gmax < dtol**0.5:
             reason = "converged"
             break
         gdf = float(g @ df)
