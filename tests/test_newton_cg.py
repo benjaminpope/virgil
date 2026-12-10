@@ -7,6 +7,7 @@ import pytest
 from scipy.special import xlogy
 
 from virgil.newton_cg import (
+    _gap,
     ForcingTerm,
     _armijo,
     _boundary_step,
@@ -630,3 +631,167 @@ def test_context_float32_inner_products_and_warmup_once():
         assert res.steps > 0
     assert seen and all(d == (np.float32, np.float32) for d in seen)
     assert traces["vg"] == 1, traces
+
+
+def test_faint_pixel_is_not_reported_converged():
+    """A pixel at 1e-200 barely moves the decrement; `dtol` alone must not certify the run."""
+    T, r, flux = _problem()
+    f0 = onp.full(N, flux / N)
+    f0[0] = 1e-200
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    res = newton_cg(
+        vg,
+        lambda v: Tj @ v,
+        f0,
+        weight=W,
+        flux=flux,
+        hessian_diag=np.diag(Tj),
+        max_steps=60,
+        dtol=1e-13,
+    )
+    assert res.reason in ("stalled", "max_steps")
+    # a healthy start still converges
+    assert _run(T, r, flux, max_steps=60, dtol=1e-13)[0].reason == "converged"
+
+
+def test_hessian_diag_may_be_an_image():
+    """A 2-D diagonal is flattened like `f0`, in the solver and the direction."""
+    T, r, flux = _problem()
+    Tj = np.asarray(T)
+    d2 = np.diag(Tj).reshape(6, 8)
+    vg = lambda f: (  # noqa: E731
+        0.5 * f.ravel() @ Tj @ f.ravel() - r @ f.ravel(),
+        (Tj @ f.ravel() - r).reshape(f.shape),
+    )
+    f0 = onp.full((6, 8), flux / N)
+    kw = dict(weight=W, flux=flux, max_steps=12)
+    a = newton_cg(
+        vg,
+        lambda v: (Tj @ v.ravel()).reshape(v.shape),
+        f0,
+        hessian_diag=d2,
+        **kw,
+    )
+    flat = _run(T, r, flux)[0]
+    assert onp.allclose(a.f.ravel(), flat.f, rtol=1e-8)
+
+
+@pytest.mark.parametrize("c", [1e-5, 1e7, 1e9])
+def test_dtol_stop_is_flux_unit_free(c):
+    """Rescaling the image f -> c f (chi2 fixed) must not change the stop: healthy converges, faint pixel does not."""
+    T, r, flux = _problem()
+    Tc, rc, fc = T / c**2, r / c, flux * c
+    assert _run(Tc, rc, fc, max_steps=60, dtol=1e-13)[0].reason == "converged"
+    Tj, rj = np.asarray(Tc), np.asarray(rc)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    f0 = onp.full(N, fc / N)
+    f0[0] = 1e-200
+    res = newton_cg(
+        vg,
+        lambda v: Tj @ v,
+        f0,
+        weight=W,
+        flux=fc,
+        hessian_diag=np.diag(Tj),
+        max_steps=60,
+        dtol=1e-13,
+    )
+    assert res.reason in ("stalled", "max_steps")
+
+
+def test_2d_hessian_diag_in_certificate_and_cg_solve():
+    """`newton_certificate` and `cg_solve_scaled` accept an image-shaped diagonal like the flat one."""
+    T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    d = np.diag(Tj)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    hv = lambda v: Tj @ v  # noqa: E731
+    f = onp.full(N, flux / N)
+    kw = dict(weight=W, flux=flux)
+    c1 = newton_certificate(vg, hv, f, hessian_diag=d, **kw)
+    c2 = newton_certificate(vg, hv, f, hessian_diag=d.reshape(6, 8), **kw)
+    assert onp.isclose(c1["decrement"], c2["decrement"], rtol=1e-10)
+    g = onp.asarray(vg(f)[1])
+    s1 = cg_solve_scaled(hv, f, g, rtol=1e-8, maxit=200, hessian_diag=d, **kw)
+    s2 = cg_solve_scaled(
+        lambda v: (Tj @ v.ravel()).reshape(6, 8),
+        f.reshape(6, 8),
+        g.reshape(6, 8),
+        rtol=1e-8,
+        maxit=200,
+        hessian_diag=d.reshape(6, 8),
+        **kw,
+    )
+    assert onp.allclose(s1[0], onp.ravel(s2[0]), rtol=1e-8)
+
+
+def test_high_snr_fit_with_bright_pixels_converges():
+    """The gate sees the data curvature: a strong, nearly noiseless data term still stops on `dtol` (entropy curvature alone never does)."""
+    rng = onp.random.default_rng(3)
+    A = rng.normal(size=(40, N)) / onp.sqrt(N) * 30.0
+    ft = onp.exp(rng.normal(size=N) * 0.3) + 0.5
+    y = A @ ft + 1e-6 * rng.normal(size=40)
+    res, _, _ = _run(
+        A.T @ A,
+        A.T @ y,
+        float(ft.sum()),
+        max_steps=30,
+        dtol=1e-13,
+        weight=1e-8,
+    )
+    assert res.reason == "converged" and res.steps <= 10
+
+
+def test_gap_value_and_certificate_threshold():
+    """Pins `_gap` by hand and the size of the certificate threshold (neither loosened nor tightened)."""
+    assert onp.isclose(
+        _gap(onp.array([2.0, 1.0]), 0.5, 2.0, onp.array([0.0, 3.0])),
+        0.5 * 4.0 / 0.25,
+    )
+    T, r, flux = _problem()
+    res, vg, Tj = _run(T, r, flux, max_steps=60, dtol=1e-13)
+    f = res.f.copy()
+    f[0] *= 1.0 + 1e-3  # gradient ~1e-3, so the per-pixel gap is ~2e-6
+    kw = dict(weight=W, flux=flux, rtol=1e-10, hessian_diag=np.diag(Tj))
+    assert newton_certificate(vg, lambda v: Tj @ v, f, dtol=1e-3, **kw)[
+        "converged"
+    ]
+    assert not newton_certificate(vg, lambda v: Tj @ v, f, dtol=1e-12, **kw)[
+        "converged"
+    ]
+
+
+def test_certificate_is_not_converged_with_a_faint_pixel():
+    """At a start with a 1e-200 pixel the Newton decrement is ~0 but the iterate is far from the optimum."""
+    T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    f = onp.full(N, flux / N)
+    f[0] = 1e-200
+    c = newton_certificate(
+        vg,
+        lambda v: Tj @ v,
+        f,
+        weight=W,
+        flux=flux,
+        rtol=1e-10,
+        hessian_diag=np.diag(Tj),
+    )
+    assert not c["converged"]
+
+
+def test_scalar_hessian_diag_everywhere():
+    """A scalar `hessian_diag` is accepted by `newton_cg`, `newton_certificate` and `cg_solve_scaled`."""
+    T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    hv = lambda v: Tj @ v  # noqa: E731
+    f = onp.full(N, flux / N)
+    kw = dict(weight=W, flux=flux)
+    assert newton_cg(vg, hv, f, hessian_diag=1.0, max_steps=3, **kw).steps == 3
+    assert "decrement" in newton_certificate(vg, hv, f, hessian_diag=1.0, **kw)
+    g = onp.asarray(vg(f)[1])
+    assert cg_solve_scaled(
+        hv, f, g, rtol=1e-6, maxit=100, hessian_diag=1.0, **kw
+    )[3]

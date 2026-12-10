@@ -54,6 +54,6 @@ Within the provisional radio imaging, four pieces are **experimental**: the pre-
 
 - `radio_clean` (`clean`, `RadioCleanResult`, `fit_beam`, `restore`);
 - `ComplexVisData` and `ComplexVisData.read_ms`;
-- `fit_staged_nuisances` (a staged fit can report success with an unconverged stage 3; fix planned for 0.4.3);
+- `fit_staged_nuisances` (an unconverged stage 3 now makes `StagedFit.failed` true);
 - the radio path that sets the regularization weight λ by the degrees-of-freedom discrepancy (`DofDiscrepancy`, `LCurve.dof_discrepancy`).
 

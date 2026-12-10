@@ -114,7 +114,7 @@ builds the wheel and sdist, checks them with `twine check --strict`, and imports
 a clean environment.
 
 Each test not marked `slow` has a budget of 30 s for its call, and its setup has the same
-budget (with a warm JAX cache); CI fails a test that exceeds either. Setup is charged to the
+budget (with a warm JAX cache); the pull-request gate fails a test that exceeds either (the main and nightly tiers, which run slow tests alongside, have no budget). Setup is charged to the
 file, since the first test of a module on each worker pays for the module's fixtures. Shrink
 the test or fixture (a smaller problem, fewer draws, a stub run) or mark it `slow`.
 `tests/over_budget.txt` lists the tests and files that were already over budget; remove

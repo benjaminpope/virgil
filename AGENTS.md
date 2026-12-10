@@ -242,6 +242,9 @@ and writing history into docstrings. So:
   when it has more than four fields or any boolean field.
 - No new `# fmt: skip` outside module-level constant tables. Existing uses in `smc.py` and
   `mode_search.py` are being removed (orbit-redesign session); do not copy them.
+- Name array-axis letters in vectorized code once, in the class or public function that owns the
+  arrays (for example `B` batch, `N` data, `K` components); its helpers use that naming and do
+  not redefine it.
 
 ## Docstring style
 

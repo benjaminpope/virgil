@@ -472,6 +472,27 @@ def test_comment_triggered_review_never_runs_on_fork_prs():
     )
 
 
+def test_per_test_budget_is_on_in_the_gate_tier_only():
+    gate = _jobs("pull_request")
+    assert gate and all(j["budget"] for j in gate)
+    # A gate PR that adds changed-file slow tests keeps the budget.
+    for kw in (
+        {"orbit_slow": True},
+        {"extra_slow": ("test_x.py",)},
+        {"pyproject": True},
+    ):
+        jobs = [j for j in _jobs("pull_request", **kw) if not j.get("lowest")]
+        assert jobs and all(j["budget"] for j in jobs)
+    for jobs in (
+        _jobs("push"),
+        _jobs("workflow_dispatch", tier="main"),
+        _jobs("pull_request", full_label=True),
+        _jobs("workflow_dispatch"),
+        _jobs("schedule"),
+    ):
+        assert not any(j.get("budget") for j in jobs)
+
+
 def test_test_budget_stays_active_when_shard_packing_changes():
     """Adding or renaming a test file must not disable VIRGIL_TEST_BUDGET."""
     tests = (ROOT / ".github/workflows/tests.yml").read_text()
