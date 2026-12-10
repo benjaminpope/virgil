@@ -43,16 +43,16 @@ def test_single_use_above_the_threshold_passes():
 
 
 def test_threshold_counts_nested_statements():
-    five = (
-        "def _h(x):\n    if x:\n        a = 1\n        b = 2\n"
-        "    return x\n\n\ndef f(x):\n    return _h(x)\n"
-    )
-    assert _found(five) == [
-        "m.py:1 _h"
-    ]  # if, 2 assignments, return = 4... plus
-    six = five.replace("        b = 2\n", "        b = 2\n        c = 3\n")
-    seven = six.replace("        c = 3\n", "        c = 3\n        d = 4\n")
-    assert _found(seven) == []
+    def nested(n_inner):
+        inner = "".join(f"        a{i} = {i}\n" for i in range(n_inner))
+        return (
+            f"def _h(x):\n    if x:\n{inner}    return x\n\n\n"
+            "def f(x):\n    return _h(x)\n"
+        )
+
+    # the ``if`` and the ``return`` count too: 3 inner = 5 statements, 4 = 6
+    assert _found(nested(3)) == ["m.py:1 _h"]
+    assert _found(nested(4)) == []
 
 
 def test_docstring_is_not_a_statement():
@@ -108,7 +108,7 @@ def test_test_reference_no_longer_exempts():
 # ---- structural exemptions ----------------------------------------------------
 
 
-def test_decorated_def_passes():
+def test_structural_decorators_pass():
     for deco in (
         "@jax.jit\n",
         "@partial(jax.jit, static_argnums=0)\n",
@@ -118,8 +118,20 @@ def test_decorated_def_passes():
         "@disp.register\n",
         "@disp.register(int)\n",
         "@functools.cache\n",
+        "@functools.lru_cache(maxsize=None)\n",
     ):
         assert _found(_helper(2, deco=deco)) == [], deco
+
+
+def test_incidental_decorators_do_not_exempt():
+    for deco in (
+        "@staticmethod\n",
+        "@classmethod\n",
+        "@property\n",
+        "@functools.wraps(g)\n",
+        "@typing.overload\n",
+    ):
+        assert _found(_helper(2, deco=deco)) == ["m.py:2 _h"], deco
 
 
 def test_custom_derivative_rules_pass():
@@ -148,9 +160,29 @@ def test_override_of_a_package_base_method_passes():
     # uses are pooled by name within a module, so the subclass lives in its own
     head = {"a.py": _BASE, "b.py": _SUB}
     assert shape.find_single_use(head, {"a.py": _BASE, "b.py": ""}) == []
-    other = {"a.py": _BASE, "b.py": _SUB.replace("class B(A):", "class B(Z):")}
-    got = shape.find_single_use(other, {"a.py": _BASE, "b.py": ""})
-    assert got == ["b.py:2 B._m"]
+    # the subclass of an unknown base, alone in the package, is a plain helper
+    alone = {"b.py": _SUB.replace("class B(A):", "class B(Z):")}
+    assert shape.find_single_use(alone, {"b.py": ""}) == ["b.py:2 B._m"]
+
+
+def test_base_hook_with_an_override_passes():
+    # the base method is called once (``self._m()``) but dispatches to overrides
+    base = "class A:\n    def _m(self):\n        raise NotImplementedError\n\n    def g(self):\n        return self._m()\n"
+    alone = {"a.py": base}
+    assert shape.find_single_use(alone, {"a.py": ""}) == ["a.py:2 A._m"]
+    head = {"a.py": base, "b.py": _SUB.replace("self._m()", "1")}
+    assert shape.find_single_use(head, {"a.py": "", "b.py": ""}) == []
+
+
+def test_same_method_name_on_unrelated_classes_passes():
+    one = "class P:\n    def _m(self):\n        return 1\n"
+    two = "class Q:\n    def _m(self):\n        return 2\n"
+    use = "def f(o):\n    return o._m()\n"
+    base = {"a.py": "", "b.py": "", "c.py": ""}
+    got = shape.find_single_use({"a.py": one, "b.py": two, "c.py": use}, base)
+    assert got == []
+    got = shape.find_single_use({"a.py": one, "c.py": use}, base)
+    assert got == ["a.py:2 P._m"]
 
 
 def test_override_through_an_intermediate_class_passes():

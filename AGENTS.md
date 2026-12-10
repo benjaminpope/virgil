@@ -226,10 +226,13 @@ and writing history into docstrings. So:
    in `scripts/code_shape.py`): inline it or share it across callers. Larger
    single-use defs pass. No comment and no test exempts a def: a name that only
    a test references still counts as used once. Exempt by structure, decided
-   from the AST: a decorated def (`jit`/`filter_jit`, `custom_jvp`/`custom_vjp`
-   and their `.defjvp`/`.defvjp` rules, `singledispatch` `.register`); a def used
-   as a value (a `lax.scan`/`while_loop` body, a callback, a registry value); and
-   an override of a method of a base class defined in the package. `# deliberate:
+   from the AST: a def decorated with `jit`/`filter_jit`, `custom_jvp`/
+   `custom_vjp`, `.defjvp`/`.defvjp`, `singledispatch` `.register` or
+   `cache`/`lru_cache` (`staticmethod`, `classmethod`, `property` and `wraps` do
+   not exempt); a def used as a value (a `lax.scan`/`while_loop` body, a
+   callback, a registry value); and a polymorphic method: an override of a
+   method of a base class defined in the package, that base method, or a method
+   name defined by two or more classes in the package. `# deliberate:
    <specific reason>` is not an exemption: it marks a surprising constant or
    argument, and a vacuous reason (one that matches `_VACUOUS_STEMS` or
    `_VACUOUS_PATTERNS` in `scripts/code_shape.py`) is reported by

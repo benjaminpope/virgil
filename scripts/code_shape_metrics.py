@@ -42,6 +42,21 @@ def _logical(lines, node):
         return sum(bool(x.strip()) for x in seg.splitlines())
 
 
+def _outermost_defs(tree):
+    """``id`` of every def not nested inside another def (a nested def's lines are already in its outer def)."""
+    out = set()
+
+    def walk(node, inside):
+        for c in ast.iter_child_nodes(node):
+            is_def = isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef))
+            if is_def and not inside:
+                out.add(id(c))
+            walk(c, inside or is_def)
+
+    walk(tree, False)
+    return out
+
+
 def _fmt_skips(text, tree):
     """``# fmt: skip`` lines outside the span of a module-level assignment."""
     table = {
@@ -65,8 +80,9 @@ def stats(root):
         tree = ast.parse(text)
         skips += _fmt_skips(text, tree)
         lines = text.splitlines()
+        outer = _outermost_defs(tree)
         uses.update(re.findall(r"\b_\w+", text))
-        for n in ast.walk(ast.parse(text)):
+        for n in ast.walk(tree):
             if isinstance(
                 n,
                 (
@@ -86,13 +102,10 @@ def stats(root):
             ):
                 private.append(n.name)
                 a = n.args
-                wide += (
-                    len(a.posonlyargs + a.args + a.kwonlyargs)
-                    + bool(a.vararg)
-                    + bool(a.kwarg)
-                    >= 8
-                )
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names = [x.arg for x in a.posonlyargs + a.args + a.kwonlyargs]
+                names = [x for x in names if x not in ("self", "cls")]
+                wide += len(names) + bool(a.vararg) + bool(a.kwarg) >= 8
+            if id(n) in outer:
                 k = _logical(lines, n)
                 monolith += k * (k > 120)
     return dict(

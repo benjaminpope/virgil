@@ -15,9 +15,10 @@ exits 1 if it finds:
 - a new private def (module-level, nested or method) called exactly once in the
   package whose body has at most ``MAX_SINGLE_USE_STMTS`` statements. Longer
   ones pass. No comment and no test reference exempts it. Exempt by structure:
-  a decorated def, a def used as a value (a ``lax.scan`` body, a callback, a
-  registry value) and an override of a method of a base class defined in the
-  package. Dunders are never private defs;
+  a ``jit``/``custom_jvp``/``custom_vjp``/``register``/``cache`` def, a def
+  used as a value (a ``lax.scan`` body, a callback, a registry value) and a
+  polymorphic method (an override, its base, or a method name defined by two or
+  more classes in the package). Dunders are never private defs;
 - a new function over ``MAX_FUNC_LINES`` logical lines, or one already over it
   that grows by more than ``MAX_GROWTH`` logical lines.
 
@@ -211,6 +212,11 @@ def _shingles(body):
 MAX_FUNC_LINES = 120
 MAX_GROWTH = 10
 MAX_SINGLE_USE_STMTS = 5
+# Decorators that make a def a structural part of the design. ``staticmethod``,
+# ``classmethod``, ``property`` and ``wraps`` do not: any helper could carry them.
+_EXEMPT_DECORATOR = re.compile(
+    r"jit|custom_(jvp|vjp)|\.def(jvp|vjp)(\(.*\))?$|\.register(\(.*\))?$|(^|\.)(lru_)?cache(\(.*\))?$"
+)
 
 
 # A ``# deliberate:`` reason must be specific to the constant or argument it
@@ -385,9 +391,12 @@ def _reach(table, name, own, imported):
 
 
 def _overridden(head):
-    """``{(path, lineno)}`` of methods that override one of a base class defined in the package.
+    """``{(path, lineno)}`` of polymorphic methods: overrides, their bases, and same-named methods of unrelated classes.
 
-    Bases are matched by simple name, transitively, across the package.
+    A method is polymorphic when a base class in the package (matched by simple
+    name, transitively) defines it, or when two or more classes in the package
+    define a method of that name: a call site may dispatch to any of them, so
+    none can be inlined.
     """
     classes = collections.defaultdict(list)
     for path, text in head.items():
@@ -412,6 +421,9 @@ def _overridden(head):
                     out |= names(base) | inherited(base, seen)
         return out
 
+    owners = collections.Counter(
+        m for cs in classes.values() for c in cs for m in names(c)
+    )
     found = set()
     for path, text in head.items():
         for c in ast.walk(ast.parse(text)):
@@ -421,7 +433,7 @@ def _overridden(head):
                     (path, m.lineno)
                     for m in c.body
                     if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and m.name in above
+                    and (m.name in above or owners[m.name] > 1)
                 }
     return found
 
@@ -451,7 +463,10 @@ def find_single_use(head, base):
                 continue
             if path not in base and q in moved:  # a moved module
                 continue
-            if node.decorator_list:
+            if any(
+                _EXEMPT_DECORATOR.search(ast.unparse(d))
+                for d in node.decorator_list
+            ):
                 continue
             counts = [
                 (
