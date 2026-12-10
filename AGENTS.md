@@ -121,8 +121,8 @@ why; never adjust the code or the check until it passes.
 5. **Never game code-shape or docstring gates.** Do not inline multi-step logic
    into a monolith (over 120 logical lines fails `scripts/code_shape.py`) to avoid
    a helper, and do not delete parameter contracts (spaces, units,
-   incompatibilities) or cram more than four parameters onto one numpydoc
-   header line to meet the docstring limit.
+   incompatibilities) or name several parameters in one numpydoc entry (outside
+   the declared groups) to meet the docstring limit.
 6. **A PR must not change the gates it is judged by.** The base branch's copy of
    `scripts/code_shape.py` decides in CI; changes to gate limits, `tests/lint/`
    or the CI workflow are reviewed as governance, apart from other work.
@@ -299,19 +299,20 @@ Ben is surprised how long some docstrings are. Keep them short.
   it is checked on the arXiv abstract page (`scripts/fetch_references.py`
   resolves entries against ADS). `scripts/sync_references_page.py --by-module`
   and `--unverified` give the census.
-- **The gate:** prose is every section except the numpydoc `Parameters`,
-  `Returns` and `Raises` (the summary, description, Notes and Examples all
-  count). `scripts/code_shape.py --since origin/main` fails a new or grown
-  docstring with more than 30 non-blank lines of prose (2 for a private name, module
-  docstrings of private modules included), and one numpydoc entry that names
-  several parameters unless they are a declared group (`u, v`; `dra, ddec`;
-  `lo, hi`; `x, y`; `ra, dec`, in `DECLARED_GROUPS`). A docstring that already
-  breaks a cap is grandfathered by the base branch's copy and may not grow;
-  `--all` lists them. `tests/lint/test_docstring_length.py` fails, with no
-  allowlist, any docstring with more than 60 lines of prose or 100 lines in
-  all, and (outside a legacy set that only shrinks) more than four parameter
-  names on one header line. Shorten the prose, give each parameter its own
-  entry, put derivations in `docs/` and design history in `design/`.
+- **The gate:** `scripts/code_shape.py --since origin/main` fails a new or
+  grown docstring with more than 30 non-blank lines of prose (2 for a private
+  name; module docstrings of private modules included). Prose is the summary,
+  description and Notes; `Parameters`, `Other Parameters`, `Returns`, `Raises`,
+  `Attributes` and `Examples` are not capped. It also fails a numpydoc entry
+  that names several parameters unless they are a declared group (`u, v`;
+  `dra, ddec`; `lo, hi`; `x, y`; `ra, dec`, in `DECLARED_GROUPS`). A docstring
+  that already breaks a cap is grandfathered by the base branch's copy and may
+  not grow; `--all` lists them. `tests/lint/test_docstring_length.py` fails,
+  with no allowlist, any docstring with more than 60 lines outside
+  `Parameters`, `Returns` and `Raises`, or 100 lines in all, and (outside a
+  legacy set that only shrinks) more than four parameter names on one header
+  line. Shorten the prose, give each parameter its own entry, put derivations
+  in `docs/` and design history in `design/`.
 - **Comprehension check:** every docstring-rewrite PR runs one. Give a fresh
   subagent only the signature and the new docstring of each rewritten public
   function. It writes a correct call for a stated task and lists anything it

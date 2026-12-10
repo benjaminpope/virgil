@@ -28,8 +28,8 @@ exits 1 if it finds:
   stem or matches ``_VACUOUS_PATTERNS``. Existing ones are grandfathered per
   ``(file, reason)``; ``--audit-stamps`` lists them all.
 
-- a new or grown docstring whose prose (summary, description, Notes and
-  Examples; not Parameters, Returns or Raises) is over ``MAX_PROSE_PUBLIC``
+- a new or grown docstring whose prose (summary, description and Notes; not
+  Parameters, Returns, Raises, Attributes or Examples) is over ``MAX_PROSE_PUBLIC``
   non-blank lines, or ``MAX_PROSE_PRIVATE`` for a private name; a numpydoc entry that
   names several parameters unless they are a group in ``DECLARED_GROUPS``; any
   docstring over 100 lines in total.
@@ -626,7 +626,11 @@ def find_oversized_functions(head, base, max_lines=MAX_FUNC_LINES):
 
 MAX_PROSE_PUBLIC = 30
 MAX_PROSE_PRIVATE = 2
-UNCAPPED_SECTIONS = {"Parameters", "Returns", "Raises"}
+# Sections that document the signature; the 60-line test counts everything else.
+SIGNATURE_SECTIONS = {"Parameters", "Returns", "Raises"}
+# The gate's prose cap also leaves out field lists and examples.
+UNCAPPED_SECTIONS = SIGNATURE_SECTIONS | {"Attributes", "Examples"}
+PARAMETER_SECTIONS = {"Parameters", "Other Parameters"}
 # Parameters that may share one numpydoc entry: a declared pair or triple that
 # is read as one quantity. Any other entry names one parameter.
 DECLARED_GROUPS = {
@@ -639,28 +643,28 @@ DECLARED_GROUPS = {
 _PARAM_HEADER = re.compile(r"^([A-Za-z_*][\w*,\s]*?)(?:\s*:.*)?$")
 
 
-def prose_lines(doc, blanks=True):
-    """Lines of ``doc`` outside its Parameters, Returns and Raises sections (summary, description, Notes, Examples); blank lines count only if ``blanks``."""
+def prose_lines(doc, blanks=True, uncapped=SIGNATURE_SECTIONS):
+    """Lines of ``doc`` outside the ``uncapped`` sections (by default Parameters, Returns and Raises); blank lines count only if ``blanks``."""
     lines = doc.splitlines()
     skipping = False
     n = 0
     for i, line in enumerate(lines):
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         if nxt and set(nxt) == {"-"} and line.strip():
-            skipping = line.strip() in UNCAPPED_SECTIONS
+            skipping = line.strip() in uncapped
         if not skipping and (blanks or line.strip()):
             n += 1
     return n
 
 
 def param_headers(doc):
-    """Lists of parameter names on each numpydoc ``Parameters`` header line."""
+    """Lists of parameter names on each numpydoc ``Parameters`` or ``Other Parameters`` header line."""
     lines = doc.splitlines()
     in_params, indent0, headers = False, 0, []
     for i, line in enumerate(lines):
         s = line.strip()
         under = lines[i + 1].strip() if i + 1 < len(lines) else ""
-        if s == "Parameters" and under and set(under) == {"-"}:
+        if s in PARAMETER_SECTIONS and under and set(under) == {"-"}:
             in_params, indent0 = True, len(line) - len(line.lstrip())
             continue
         if not in_params or (s and set(s) == {"-"}):
@@ -682,7 +686,11 @@ def _docstring_stats(doc):
         len(h) > 1 and tuple(h) not in DECLARED_GROUPS
         for h in param_headers(doc)
     )
-    return prose_lines(doc, blanks=False), len(doc.splitlines()), crammed
+    return (
+        prose_lines(doc, blanks=False, uncapped=UNCAPPED_SECTIONS),
+        len(doc.splitlines()),
+        crammed,
+    )
 
 
 def _docstrings(src):
@@ -712,27 +720,33 @@ def _docstrings(src):
     return out
 
 
-def _moved(candidates, qualname, path):
+def _moved(candidates, added, qualname, path):
     """Stats of the one base docstring ``qualname`` moved from, or ``None``.
 
-    A module docstring matches only a base module with the same stem; any
-    other qualname matches only when exactly one base path dropped it.
+    ``candidates`` maps the base paths that dropped ``qualname`` to its stats
+    and ``added`` lists the head paths that gained it. A module docstring
+    matches only paths with the same stem. A match needs exactly one dropped
+    and one added path, so one original grandfathers one copy.
     """
     if qualname == "<module>":
+        stem = pathlib.PurePosixPath(path).stem
         candidates = {
             p: s
             for p, s in candidates.items()
-            if pathlib.PurePosixPath(p).stem
-            == pathlib.PurePosixPath(path).stem
+            if pathlib.PurePosixPath(p).stem == stem
         }
-    return next(iter(candidates.values())) if len(candidates) == 1 else None
+        added = [p for p in added if pathlib.PurePosixPath(p).stem == stem]
+    if len(candidates) == 1 and len(added) == 1:
+        return next(iter(candidates.values()))
+    return None
 
 
 def find_docstring_violations(head, base, hard=100):
     """Docstrings in ``head`` that break a cap and are new or grew over ``base``.
 
     - the whole docstring is over ``hard`` lines (no grandfathering);
-    - its prose (summary, description, Notes, Examples) is over
+    - its prose (summary, description, Notes; not Parameters, Returns,
+      Raises, Attributes or Examples) is over
       ``MAX_PROSE_PUBLIC`` lines, or ``MAX_PROSE_PRIVATE`` for a private name,
       and it is new or longer than before;
     - it has more entries that name several undeclared parameters than before.
@@ -747,6 +761,10 @@ def find_docstring_violations(head, base, hard=100):
     for (p, q), v in stats.items():
         if (p, q) not in new:
             dropped[q][p] = [max(col) for col in zip(*v)]
+    added = collections.defaultdict(list)  # qualname -> paths that gained it
+    for p, q in new:
+        if (p, q) not in stats:
+            added[q].append(p)
     out = []
     for (path, q), items in sorted(new.items()):
         for i, (line, private, doc) in enumerate(items):
@@ -754,7 +772,7 @@ def find_docstring_violations(head, base, hard=100):
             if (path, q) in stats and i < len(stats[path, q]):
                 before = stats[path, q][i]
             else:
-                before = _moved(dropped.get(q, {}), q, path)
+                before = _moved(dropped.get(q, {}), added[q], q, path)
             cap = MAX_PROSE_PRIVATE if private else MAX_PROSE_PUBLIC
             why = []
             if total > hard:

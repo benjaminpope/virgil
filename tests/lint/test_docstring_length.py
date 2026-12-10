@@ -183,3 +183,9 @@ def test_returns_and_raises_are_excluded_and_boundary_is_exact():
     doc = "\n".join(prose + tail)
     assert prose_lines(doc) == MAX_LINES
     assert prose_lines("\n".join(prose + ["one more"] + tail)) > MAX_LINES
+
+
+def test_attributes_and_examples_still_count_toward_the_60_line_cap():
+    for name in ("Attributes", "Examples"):
+        doc = f"Summary.\n\n{name}\n{'-' * len(name)}\n" + "x\n" * 70
+        assert prose_lines(doc) > MAX_LINES, name

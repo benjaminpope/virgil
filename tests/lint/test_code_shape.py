@@ -731,3 +731,138 @@ def test_all_mode_lists_docstring_violations(monkeypatch, capsys):
     assert (
         _run_main(monkeypatch, {"m.py": _doc_src("f", prose=5)}, "--all") == 0
     )
+
+
+# ---- docstring caps: sections, scope, pairing, splits ----------------------------
+
+
+def _sec(name, n, entry="x : float"):
+    body = "\n".join(f"    {entry}\n        Field {i}." for i in range(n))
+    return f"\n    {name}\n    {'-' * len(name)}\n{body}\n"
+
+
+def test_attributes_are_not_capped_prose():
+    src = f'class Result:\n    """Summary.\n{_sec("Attributes", 16)}    """\n'
+    assert _docs(src) == []
+    assert len(src.splitlines()) > 30
+
+
+def test_examples_are_not_capped_prose():
+    ex = "\n".join(f"    >>> f({i})" for i in range(45))
+    src = f'def f():\n    """Summary.\n\n    Examples\n    --------\n{ex}\n    """\n'
+    assert _docs(src) == []
+
+
+def test_prose_resumes_after_attributes():
+    notes = "\n".join(f"    Note {i}." for i in range(40))
+    src = f'class C:\n    """Summary.\n{_sec("Attributes", 2)}\n    Notes\n    -----\n{notes}\n    """\n'
+    assert len(_docs(src)) == 1
+
+
+def test_method_docstrings_are_checked_with_their_qualname():
+    long = "\n".join(f"        Line {i}." for i in range(35))
+    src = f'class C:\n    def m(self):\n        """Summary.\n{long}\n        """\n'
+    got = _docs(src)
+    assert len(got) == 1 and " C.m " in got[0]
+
+
+def test_class_docstrings_are_checked():
+    long = "\n".join(f"    Line {i}." for i in range(35))
+    got = _docs(f'class C:\n    """Summary.\n{long}\n    """\n')
+    assert len(got) == 1 and " C (" in got[0]
+
+
+def test_nested_def_docstrings_are_checked():
+    long = "\n".join(f"        Line {i}." for i in range(35))
+    src = f'def outer():\n    def inner():\n        """Summary.\n{long}\n        """\n    return inner\n'
+    got = _docs(src)
+    assert len(got) == 1 and "outer.inner" in got[0]
+
+
+def test_private_method_gets_the_private_cap():
+    src = 'class C:\n    def _m(self):\n        """Summary.\n\n        One.\n        Two.\n        """\n'
+    assert len(_docs(src)) == 1
+
+
+def test_dunders_are_not_private():
+    src = 'class C:\n    def __init__(self):\n        """Summary.\n\n        One.\n        Two.\n        Three.\n        """\n'
+    assert _docs(src) == []
+
+
+def test_other_parameters_entries_are_checked():
+    doc = (
+        "Summary.\n\nOther Parameters\n----------------\nb, c : int\n    Both."
+    )
+    got = _docs(
+        _doc_src("f", params="").replace(
+            "Summary.", doc.replace("\n", "\n    ")
+        )
+    )
+    assert len(got) == 1 and "several parameters" in got[0]
+
+
+def test_parameter_check_stops_at_the_next_section():
+    src = (
+        'def f(a, b):\n    """Summary.\n\n    Parameters\n    ----------\n'
+        "    a : int\n        A.\n\n    Returns\n    -------\n"
+        '    a, b : float\n        Pair.\n    """\n'
+    )
+    assert _docs(src) == []
+    # the same pair under Parameters is flagged
+    assert (
+        len(
+            _docs(
+                src.replace(
+                    "Returns\n    -------", "Parameters\n    ----------"
+                )
+            )
+        )
+        == 1
+    )
+
+
+def test_parameter_check_ignores_indented_description_lines():
+    p = "a : int\n    Use a, b: both."
+    assert _docs(_doc_src("f", params=p)) == []
+
+
+def test_second_same_name_docstring_pairs_with_its_own_base():
+    def src(getter, setter):
+        def d(n):
+            return "\n".join(f"        Line {i}." for i in range(n))
+
+        return (
+            "class C:\n    @property\n    def v(self):\n"
+            f'        """Summary.\n{d(getter)}\n        """\n'
+            "    @v.setter\n    def v(self, x):\n"
+            f'        """Summary.\n{d(setter)}\n        """\n'
+        )
+
+    old = src(40, 5)
+    assert _docs(old, base=old) == []
+    got = _docs(src(40, 35), base=old)
+    assert len(got) == 1 and " C.v (" in got[0]
+
+
+def test_a_surviving_base_docstring_is_not_a_moved_original():
+    long = _doc_src("f", prose=40)
+    got = shape.find_docstring_violations(
+        {"a.py": long, "b.py": _doc_src("f", prose=30)}, {"a.py": long}
+    )
+    assert len(got) == 1 and got[0].startswith("b.py")
+
+
+def test_one_dropped_docstring_split_into_two_files_grandfathers_neither():
+    old = _doc_src("_r", prose=40)
+    got = shape.find_docstring_violations(
+        {"c.py": _doc_src("_r", prose=30), "d.py": _doc_src("_r", prose=30)},
+        {"a.py": old},
+    )
+    assert len(got) == 2
+    # a single copy is still a move
+    assert (
+        shape.find_docstring_violations(
+            {"c.py": _doc_src("_r", prose=30)}, {"a.py": old}
+        )
+        == []
+    )
