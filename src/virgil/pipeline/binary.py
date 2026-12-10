@@ -662,7 +662,14 @@ def _fit(p):
     priors = p._priors(p._grid_axis().max_sep)
     angular = _is_angular(p)
     template, init = _fit_start(p, p._report("search"), priors, angular)
-    result = fit(template, priors, data, noise=p._noise(), init=init)
+    result = fit(
+        template,
+        priors,
+        data,
+        noise=p._noise(),
+        init=init,
+        **p._progress_kw,
+    )
     values = {k: onp.asarray(v) for k, v in result.values.items()}
     if angular:  # the angular model's own sep, pa
         values.update(

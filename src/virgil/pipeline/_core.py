@@ -139,6 +139,7 @@ class _Pipeline:
     _DEFAULTS: dict = {}
     # Folders a run of this pipeline owns besides ``_OWNED``.
     _OWNED_EXTRA: tuple = ()
+    _progress = False  # set by run(); not a setting, so never resumed
     # The config key that fills the second argument of ``from_oifits`` when
     # that is not the model (the orbit pipeline's ``metadata``).
     _SECOND_KEY = None
@@ -332,7 +333,12 @@ class _Pipeline:
         record["updated"] = _now()
         _io.write_json(self.output / "run.json", record)
 
-    def run(self, through=None, *, resume=True):
+    @property
+    def _progress_kw(self):
+        """The ``progress`` keyword for a stage's ``fit`` (empty when off)."""
+        return {"progress": True} if self._progress else {}
+
+    def run(self, through=None, *, resume=True, progress=False):
         """Run the stages in order, up to and including ``through``.
 
         Parameters
@@ -344,6 +350,9 @@ class _Pipeline:
             stored configuration, data and model must match, otherwise
             [`ConfigMismatchError`][virgil.pipeline.ConfigMismatchError] is
             raised. ``False`` removes the previous outputs and starts over.
+        progress : bool, optional
+            Report the progress of each stage's ``fit`` (default False). Not
+            part of the stored configuration. The orbit pipeline has none.
 
         Returns
         -------
@@ -396,21 +405,28 @@ class _Pipeline:
         self._write_record(record)
         stages = {stage.name: stage for stage in self._stages()}
         rerun = False
-        for name in selected:
-            entry = record["stages"].get(name, {})
-            if (
-                not rerun
-                and entry.get("status") == "complete"
-                and all(
-                    (self.output / p).exists() for p in stages[name].outputs
+        self._progress = bool(progress)
+        try:
+            for name in selected:
+                entry = record["stages"].get(name, {})
+                if (
+                    not rerun
+                    and entry.get("status") == "complete"
+                    and all(
+                        (self.output / p).exists()
+                        for p in stages[name].outputs
+                    )
+                ):
+                    continue
+                rerun = True  # later stages depend on this one
+                for later in names[names.index(name) :]:
+                    record["stages"].pop(later, None)
+                    self._discard(stages[later])
+                self._run_stage(
+                    record, stages[name], versions, name == names[-1]
                 )
-            ):
-                continue
-            rerun = True  # later stages depend on this one
-            for later in names[names.index(name) :]:
-                record["stages"].pop(later, None)
-                self._discard(stages[later])
-            self._run_stage(record, stages[name], versions, name == names[-1])
+        finally:
+            self._progress = False
         complete = all(
             record["stages"].get(n, {}).get("status") == "complete"
             for n in names

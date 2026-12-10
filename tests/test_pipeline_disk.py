@@ -105,7 +105,7 @@ def rings_run(data, tmp_path_factory):
 
 API = {
     "DiskPipeline": "(data, model=None, *, output='run', **settings)",
-    "DiskPipeline.run": "(self, through=None, *, resume=True)",
+    "DiskPipeline.run": "(self, through=None, *, resume=True, progress=False)",
     "DiskPipeline.from_oifits": "(paths, model=None, *, output='run', **settings)",
     "DiskPipeline.from_config": "(path, model=None, **overrides)",
     "DiskPipeline.defaults": "()",
