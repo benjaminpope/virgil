@@ -302,7 +302,7 @@ Ben is surprised how long some docstrings are. Keep them short.
 - **The gate:** prose is every section except the numpydoc `Parameters`,
   `Returns` and `Raises` (the summary, description, Notes and Examples all
   count). `scripts/code_shape.py --since origin/main` fails a new or grown
-  docstring with more than 30 lines of prose (2 for a private name, module
+  docstring with more than 30 non-blank lines of prose (2 for a private name, module
   docstrings of private modules included), and one numpydoc entry that names
   several parameters unless they are a declared group (`u, v`; `dra, ddec`;
   `lo, hi`; `x, y`; `ra, dec`, in `DECLARED_GROUPS`). A docstring that already

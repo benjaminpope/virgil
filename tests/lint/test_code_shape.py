@@ -591,20 +591,34 @@ def test_literal_docstring_caps():
 
 
 def test_public_prose_cap_is_30_lines():
-    # the summary, a blank line and the description lines: 2 + prose
-    assert _docs(_doc_src("f", prose=28)) == []
-    got = _docs(_doc_src("f", prose=29))
+    # the summary plus the description lines; blank lines do not count
+    assert _docs(_doc_src("f", prose=29)) == []
+    got = _docs(_doc_src("f", prose=30))
     assert len(got) == 1 and "31 prose lines > 30" in got[0]
+
+
+def test_blank_lines_and_closing_quote_line_do_not_count():
+    # summary + one sentence is 2 lines whatever the layout
+    layouts = [
+        '"""Summary.\n\nOne sentence."""',
+        '"""Summary.\n\nOne sentence.\n"""',
+        '"""Summary.\nOne sentence.\n\n\n"""',
+    ]
+    for doc in layouts:
+        assert _docs(f"def _f():\n    {doc}\n") == [], doc
+    three = '"""Summary.\n\nOne.\nTwo."""'
+    assert len(_docs(f"def _f():\n    {three}\n")) == 1
 
 
 def test_private_prose_cap_is_2_lines():
     assert _docs(_doc_src("_f", prose=0)) == []
     assert _docs(_doc_src("_f", prose=0, params="a : int\n    A.")) == []
-    got = _docs(_doc_src("_f", prose=1))
+    assert _docs(_doc_src("_f", prose=1)) == []  # summary + one sentence
+    got = _docs(_doc_src("_f", prose=2))
     assert len(got) == 1 and "3 prose lines > 2" in got[0]
     # a private module is private too
     mod = shape.find_docstring_violations(
-        {"_m.py": '"""Summary.\n\nMore.\n"""\n'}, {"_m.py": ""}
+        {"_m.py": '"""Summary.\n\nMore.\nAnd more.\n"""\n'}, {"_m.py": ""}
     )
     assert len(mod) == 1
 
@@ -633,7 +647,6 @@ def test_whole_docstring_is_hard_capped_at_100_even_if_grandfathered():
     assert len(_docs(src, base=src)) == 1  # no grandfathering
     assert _docs(_doc_src("f", params=many(40))) == []
     # the boundary: 4 + 2n lines in all is 100 for n = 48, and one more line is 101
-    assert len(_doc_src("f", params=many(48)).splitlines()) > 0
     assert _docs(_doc_src("f", params=many(48))) == []
     got = _docs(_doc_src("f", params=many(48) + "\nlone : float"))
     assert len(got) == 1 and "101 lines > 100" in got[0]
@@ -655,6 +668,34 @@ def test_moved_docstring_is_judged_against_its_old_self():
         {"new.py": _doc_src("f", prose=41)}, {"old.py": old}
     )
     assert len(got) == 1
+
+
+def test_a_deleted_module_docstring_does_not_excuse_a_new_module():
+    long = '"""' + "\n".join(f"Line {i}." for i in range(50)) + '\n"""\n'
+    # a renamed module is judged as new: no stem match
+    got = shape.find_docstring_violations({"new.py": long}, {"old.py": long})
+    assert len(got) == 1
+    # an unrelated new module cannot borrow a deleted module's docstring
+    got = shape.find_docstring_violations(
+        {"keep.py": "", "fresh.py": long}, {"keep.py": "", "gone.py": long}
+    )
+    assert len(got) == 1
+    # the same stem in another directory is the same module
+    got = shape.find_docstring_violations({"b/m.py": long}, {"a/m.py": long})
+    assert got == []
+
+
+def test_moved_function_needs_exactly_one_dropped_original():
+    old = _doc_src("_refine", prose=40)
+    two_gone = {"a.py": old, "b.py": old}
+    got = shape.find_docstring_violations(
+        {"c.py": _doc_src("_refine", prose=30)}, two_gone
+    )
+    assert len(got) == 1  # ambiguous: judged as new
+    got = shape.find_docstring_violations(
+        {"c.py": _doc_src("_refine", prose=30)}, {"a.py": old}
+    )
+    assert got == []
 
 
 def test_one_parameter_per_entry():

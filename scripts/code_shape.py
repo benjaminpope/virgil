@@ -30,7 +30,7 @@ exits 1 if it finds:
 
 - a new or grown docstring whose prose (summary, description, Notes and
   Examples; not Parameters, Returns or Raises) is over ``MAX_PROSE_PUBLIC``
-  lines, or ``MAX_PROSE_PRIVATE`` for a private name; a numpydoc entry that
+  non-blank lines, or ``MAX_PROSE_PRIVATE`` for a private name; a numpydoc entry that
   names several parameters unless they are a group in ``DECLARED_GROUPS``; any
   docstring over 100 lines in total.
 
@@ -639,8 +639,8 @@ DECLARED_GROUPS = {
 _PARAM_HEADER = re.compile(r"^([A-Za-z_*][\w*,\s]*?)(?:\s*:.*)?$")
 
 
-def prose_lines(doc):
-    """Lines of ``doc`` outside its Parameters, Returns and Raises sections (summary, description, Notes, Examples)."""
+def prose_lines(doc, blanks=True):
+    """Lines of ``doc`` outside its Parameters, Returns and Raises sections (summary, description, Notes, Examples); blank lines count only if ``blanks``."""
     lines = doc.splitlines()
     skipping = False
     n = 0
@@ -648,7 +648,7 @@ def prose_lines(doc):
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         if nxt and set(nxt) == {"-"} and line.strip():
             skipping = line.strip() in UNCAPPED_SECTIONS
-        if not skipping:
+        if not skipping and (blanks or line.strip()):
             n += 1
     return n
 
@@ -682,7 +682,7 @@ def _docstring_stats(doc):
         len(h) > 1 and tuple(h) not in DECLARED_GROUPS
         for h in param_headers(doc)
     )
-    return prose_lines(doc), len(doc.splitlines()), crammed
+    return prose_lines(doc, blanks=False), len(doc.splitlines()), crammed
 
 
 def _docstrings(src):
@@ -712,6 +712,22 @@ def _docstrings(src):
     return out
 
 
+def _moved(candidates, qualname, path):
+    """Stats of the one base docstring ``qualname`` moved from, or ``None``.
+
+    A module docstring matches only a base module with the same stem; any
+    other qualname matches only when exactly one base path dropped it.
+    """
+    if qualname == "<module>":
+        candidates = {
+            p: s
+            for p, s in candidates.items()
+            if pathlib.PurePosixPath(p).stem
+            == pathlib.PurePosixPath(path).stem
+        }
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
 def find_docstring_violations(head, base, hard=100):
     """Docstrings in ``head`` that break a cap and are new or grew over ``base``.
 
@@ -721,17 +737,16 @@ def find_docstring_violations(head, base, hard=100):
       and it is new or longer than before;
     - it has more entries that name several undeclared parameters than before.
 
-    Docstrings pair up with the base by ``(path, qualname)`` and order; one in
-    a moved module is judged against the same qualname elsewhere.
+    Prose counts non-blank lines. Docstrings pair up with the base by
+    ``(path, qualname)`` and order; one in a moved module is judged against
+    the one base docstring of that qualname that disappeared (see ``_moved``).
     """
     new, old = _docstrings(head), _docstrings(base)
     stats = {k: [_docstring_stats(d) for _, _, d in v] for k, v in old.items()}
-    moved = {}
+    dropped = collections.defaultdict(dict)  # qualname -> {path: max stats}
     for (p, q), v in stats.items():
         if (p, q) not in new:
-            m = moved.setdefault(q, [0, 0, 0])
-            for s in v:
-                m[:] = [max(a, b) for a, b in zip(m, s)]
+            dropped[q][p] = [max(col) for col in zip(*v)]
     out = []
     for (path, q), items in sorted(new.items()):
         for i, (line, private, doc) in enumerate(items):
@@ -739,7 +754,7 @@ def find_docstring_violations(head, base, hard=100):
             if (path, q) in stats and i < len(stats[path, q]):
                 before = stats[path, q][i]
             else:
-                before = moved.get(q)
+                before = _moved(dropped.get(q, {}), q, path)
             cap = MAX_PROSE_PRIVATE if private else MAX_PROSE_PUBLIC
             why = []
             if total > hard:

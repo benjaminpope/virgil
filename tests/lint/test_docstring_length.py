@@ -100,18 +100,24 @@ def test_no_docstring_is_over_the_limit():
     )
 
 
+def _over_total(doc):
+    return len(doc.splitlines()) > MAX_TOTAL_LINES
+
+
 def test_no_docstring_is_over_the_total_limit():
     over = sorted(
         f"{key} ({len(doc.splitlines())} lines)"
         for key, doc in _docstrings().items()
-        if len(doc.splitlines()) > MAX_TOTAL_LINES
+        if _over_total(doc)
     )
     assert not over, f"docstrings over {MAX_TOTAL_LINES} lines in all: {over}"
 
 
 def test_total_limit_counts_every_section():
-    assert len(_doc(prose=0, params=60).splitlines()) > MAX_TOTAL_LINES
-    assert len(_doc(prose=0, params=2).splitlines()) <= MAX_TOTAL_LINES
+    assert _over_total(_doc(prose=0, params=60))
+    assert not _over_total(_doc(prose=0, params=2))
+    # a long prose section alone does not trip the total check below 100 lines
+    assert not _over_total(_doc(prose=50, params=0))
 
 
 def test_no_crammed_parameter_headers():
