@@ -1,36 +1,40 @@
 """Measure the shape of ``src/virgil``: private helpers, wrappers, duplicates.
 
 Usage: ``python scripts/code_shape.py [--json out.json] [--extra DIR ...]
-[--max-stmts 3] [--since REF]``;
-``--audit-stamps src/virgil`` lists every existing stamp as vacuous or kept.
+[--max-stmts 3]``; ``--audit-stamps src/virgil`` lists every ``# deliberate:``
+stamp as vacuous or kept (report only).
 
-Reads only. Prints a per-module table and the candidate lists of
-``design/code_shape_audit.md``:
+With no gate flag it reads only. It prints a per-module table and the candidate
+lists of ``design/code_shape_audit.md``: (a) inline candidates, (b) duplicates,
+(d) private functions with no use.
 
-- (a) inline candidates (one call site, at most ``--max-stmts`` statements,
-  undecorated, not mentioned in tests/docs/examples), and the keepers
-  (decorated, or mentioned there);
-- (b) identical normalized bodies, same-named helpers with their body
-  similarity, and near-duplicates by line-shingle overlap;
-- (d) private functions with no use.
+The CI gate (rule 8 in AGENTS.md) is ``--since REF`` (what the tree adds
+relative to ``REF``) or ``--all`` (everything, as if ``REF`` were empty). It
+exits 1 if it finds:
 
-Call sites are counted per module: the module's own ``Name`` uses, plus
-``from x import _name`` and ``mod._name`` in other modules. A decorator that
-registers the function (``@f.defjvp``, ``@x.register``) counts as a use.
-``--extra`` adds directories (default tests, docs, examples) grepped for each
-private name.
+- a new private def (module-level, nested or method) called exactly once in the
+  package whose body has at most ``MAX_SINGLE_USE_STMTS`` statements. Longer
+  ones pass. No comment and no test reference exempts it. Exempt by structure:
+  a ``jit``/``custom_jvp``/``custom_vjp``/``register`` def, a def
+  used as a value (a ``lax.scan`` body, a callback, a registry value) and a
+  polymorphic method (it overrides, or is overridden by, a method of a base
+  class or subclass in the package, or its body calls ``super().<own name>``).
+  Classes that merely share a method name do not count. Dunders are never
+  private defs;
+- a new function over ``MAX_FUNC_LINES`` logical lines, or one already over it
+  that grows by more than ``MAX_GROWTH`` logical lines;
+- a new vacuous ``# deliberate:`` stamp, wherever it sits (a def, a constant or
+  an argument): an empty reason, or one that starts with a ``_VACUOUS_STEMS``
+  stem or matches ``_VACUOUS_PATTERNS``. Existing ones are grandfathered per
+  ``(file, reason)``; ``--audit-stamps`` lists them all.
 
-``--since REF`` is the CI gate (rule 8 in AGENTS.md): it prints each private
-def (module-level, nested or method) that the tree adds relative to ``REF``
-and that is called exactly once in the package, and exits 1 if there is any.
-Exempt: a ``# deliberate: <reason>`` comment anywhere from the line above the def (or its first
-decorator) through the line ending its signature
-(a reason that starts with a ``_VACUOUS_STEMS`` stem is rejected; existing vacuous stamps live in
-``tests/lint/stamp_allowlist.txt``, which may only shrink);
-jit / custom_jvp / custom_vjp / ``.defjvp`` / ``.defvjp`` / ``.register``
-decorators; a def referenced as a value (a callback); a name tests import or take as an attribute
-(``tests/lint`` excluded). Calls count in the defining module plus other modules
-that import the name or call it as ``mod._name``.
+Logical lines are Python's own: blank lines, comment-only lines and the
+docstring do not count, and a call or literal spread over several lines counts
+once.
+
+Calls are counted per module: the module's own uses, plus ``from x import
+_name`` and ``mod._name`` in other modules. The base's copy of this script
+decides in CI, so a PR cannot weaken it.
 """
 
 import argparse
@@ -212,14 +216,19 @@ def _shingles(body):
 
 
 MAX_FUNC_LINES = 120
+MAX_GROWTH = 10
+MAX_SINGLE_USE_STMTS = 5
+# Decorators that make a def a structural part of the design. ``staticmethod``,
+# ``classmethod``, ``property`` and ``wraps`` do not: any helper could carry them.
 _EXEMPT_DECORATOR = re.compile(
     r"jit|custom_(jvp|vjp)|\.def(jvp|vjp)(\(.*\))?$|\.register(\(.*\))?$"
 )
 
 
-# A stamp must give a reason specific to the def. These start-of-reason stems
-# (normalized: case, hyphens, underscores, articles) name the vacuous kinds:
-# restating the decorator or the call pattern, or pointing at a test.
+# A ``# deliberate:`` reason must be specific to the constant or argument it
+# marks. These start-of-reason stems (normalized: case, hyphens, underscores,
+# articles) name the vacuous kinds: restating the decorator or the call
+# pattern, or pointing at a test. ``--audit-stamps`` reports them.
 _VACUOUS_STEMS = (
     "jit boundary",
     "jit/vmap boundary",
@@ -263,7 +272,6 @@ _VACUOUS_PATTERNS = (
         r"\d+ lines?( and (tests?|patched)\b.*|, (tests?|called by tests|tested)\b.*)?$"
     ),
 )
-STAMP_ALLOWLIST = ROOT / "tests" / "lint" / "stamp_allowlist.txt"
 
 
 def _reason(line):
@@ -305,12 +313,6 @@ def _stamp_lines(lines, node):
     return [i for i in idx if 0 <= i < len(lines)]
 
 
-def _valid_deliberate(line):
-    """A ``# deliberate:`` comment with a non-empty, non-vacuous reason."""
-    reason = _reason(line)
-    return bool(reason) and not _vacuous(reason)
-
-
 def _all_defs(tree):
     """``(qualname, node)`` of every def: module-level, nested, method."""
     out = []
@@ -335,12 +337,19 @@ def _private_defs(tree):
     return [(q, n) for q, n in _all_defs(tree) if _private(n.name)]
 
 
-def _func_body_lines(node):
-    """Line span of a function's body excluding its docstring."""
+def _logical_lines(lines, node):
+    """Logical lines in a function body: no docstring, blank or comment-only lines; a bracketed call counts once."""
     body = _strip_doc(node.body)
     if not body:
         return 0
-    return node.end_lineno - body[0].lineno + 1
+    seg = "\n".join(lines[body[0].lineno - 1 : node.end_lineno]) + "\n"
+    try:
+        return sum(
+            t.type == tokenize.NEWLINE
+            for t in tokenize.generate_tokens(io.StringIO(seg).readline)
+        )
+    except (tokenize.TokenError, IndentationError):
+        return sum(bool(x.strip()) for x in seg.splitlines())
 
 
 def _module_uses(tree):
@@ -387,71 +396,93 @@ def _reach(table, name, own, imported):
     return table["ext"][name] + (table["name"][name] if imported else 0)
 
 
-def _attr_chain(node):
-    """Dotted identifier chain ``['a', 'b', 'c']`` for ``a.b.c``, else ``None``."""
-    parts = []
-    cur = node
-    while isinstance(cur, ast.Attribute):
-        parts.append(cur.attr)
-        cur = cur.value
-    if isinstance(cur, ast.Name):
-        parts.append(cur.id)
-        return parts[::-1]
-    return None
+def _polymorphic(head):
+    """``{(path, lineno)}`` of methods that override, or are overridden by, a method of a related class.
+
+    A method is polymorphic when a base class or a subclass in the package
+    (related by inheritance, bases matched by simple name, transitively) defines
+    a method of the same name: a call site may dispatch to any of them, so none
+    can be inlined. Unrelated classes that happen to share a name do not count.
+    A method whose body calls ``super().<its own name>`` is also an override,
+    whether or not its base lives in the package (numpyro's, for example).
+    """
+    classes = [
+        (path, c)
+        for path, text in head.items()
+        for c in ast.walk(ast.parse(text))
+        if isinstance(c, ast.ClassDef)
+    ]
+    by_name = collections.defaultdict(list)
+    for _, c in classes:
+        by_name[c.name].append(c)
+
+    def methods(c):
+        return [
+            m
+            for m in c.body
+            if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+
+    parents = {
+        id(c): [
+            base
+            for b in c.bases
+            for base in by_name.get(
+                b.id if isinstance(b, ast.Name) else getattr(b, "attr", None),
+                [],
+            )
+        ]
+        for _, c in classes
+    }
+    children = collections.defaultdict(list)
+    for _, c in classes:
+        for base in parents[id(c)]:
+            children[id(base)].append(c)
+
+    def reach(c, edges):
+        seen, todo = set(), list(edges[id(c)])
+        while todo:
+            x = todo.pop()
+            if id(x) not in seen:
+                seen.add(id(x))
+                todo += edges[id(x)]
+        return [x for _, x in classes if id(x) in seen and x is not c]
+
+    def calls_super(m):
+        return any(
+            isinstance(x, ast.Call)
+            and isinstance(x.func, ast.Attribute)
+            and x.func.attr == m.name
+            and isinstance(x.func.value, ast.Call)
+            and isinstance(x.func.value.func, ast.Name)
+            and x.func.value.func.id == "super"
+            for x in ast.walk(m)
+        )
+
+    found = set()
+    for path, c in classes:
+        related = {
+            m.name
+            for r in reach(c, parents) + reach(c, children)
+            for m in methods(r)
+        }
+        found |= {
+            (path, m.lineno)
+            for m in methods(c)
+            if m.name in related or calls_super(m)
+        }
+    return found
 
 
-def _add_qualified(names, rel_prefix, attr):
-    names.add((f"{rel_prefix}.py", attr))
-    names.add((f"{rel_prefix}/__init__.py", attr))
-
-
-def _test_names(tests_text):
-    """Names tests import or take as attributes (``mod._name``), qualified by module when known."""
-    tree = ast.parse(tests_text)
-    names = set()
-    mod_aliases = {}
-    for n in ast.walk(tree):
-        if isinstance(n, ast.ImportFrom):
-            if n.module == "virgil":
-                for al in n.names:
-                    mod_aliases[al.asname or al.name] = al.name
-                    names.add(("__init__.py", al.name))
-            elif n.module and n.module.startswith("virgil."):
-                rel = n.module.removeprefix("virgil.").replace(".", "/")
-                for al in n.names:
-                    _add_qualified(names, rel, al.name)
-                    mod_aliases[al.asname or al.name] = f"{rel}/{al.name}"
-            else:
-                names.update(al.name for al in n.names)
-        elif isinstance(n, ast.Import):
-            for al in n.names:
-                if al.name.startswith("virgil."):
-                    rel = al.name.removeprefix("virgil.").replace(".", "/")
-                    key = al.asname or al.name.split(".")[-1]
-                    mod_aliases[key] = rel
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Attribute):
-            chain = _attr_chain(n)
-            if not chain:
-                continue
-            if chain[0] == "virgil" and len(chain) >= 3:
-                _add_qualified(names, "/".join(chain[1:-1]), chain[-1])
-            elif chain[0] in mod_aliases:
-                prefix = "/".join([mod_aliases[chain[0]], *chain[1:-1]])
-                _add_qualified(names, prefix, chain[-1])
-            elif len(chain) == 2:
-                _add_qualified(names, chain[0], chain[1])
-    return names
-
-
-def find_single_use(head, base, tests_text=""):
-    """Private defs in ``head`` (``{path: source}``) absent from ``base``, called once.
+def find_single_use(head, base):
+    """Private defs in ``head`` (``{path: source}``) absent from ``base``, called once, with at most ``MAX_SINGLE_USE_STMTS`` statements.
 
     Calls are counted in the defining module plus those that can reach it from
     other modules (an import of the name, or ``mod.name``). A def is new when
     its qualified name is not in the same module of ``base`` (nor, for a module
-    absent from ``base``, in any), so moving a module is not an addition. Returns ``["path:line qualname", ...]``; see the module docstring
-    for the exemptions.
+    absent from ``base``, in any), so moving a module is not an addition.
+    Returns ``["path:line qualname", ...]``; see the module docstring for the
+    exemptions.
     """
     trees = {p: ast.parse(t) for p, t in head.items()}
     old = {
@@ -459,15 +490,19 @@ def find_single_use(head, base, tests_text=""):
     }
     moved = {q for _, q in old}
     uses = {p: _module_uses(t) for p, t in trees.items()}
-    tested = _test_names(tests_text)
+    polymorphic = _polymorphic(head)
     found = []
     for path, tree in trees.items():
-        lines = head[path].splitlines()
         for q, node in _private_defs(tree):
             name = node.name
-            if (path, q) in old or (path, name) in tested or name in tested:
+            if (path, q) in old or (path, node.lineno) in polymorphic:
                 continue
             if path not in base and q in moved:  # a moved module
+                continue
+            if any(
+                _EXEMPT_DECORATOR.search(ast.unparse(d))
+                for d in node.decorator_list
+            ):
                 continue
             counts = [
                 (
@@ -478,123 +513,108 @@ def find_single_use(head, base, tests_text=""):
             ]
             if sum(c for c, _ in counts) != 1 or sum(v for _, v in counts):
                 continue
-            if any(
-                _EXEMPT_DECORATOR.search(ast.unparse(d))
-                for d in node.decorator_list
-            ):
-                continue
-            if any(
-                _valid_deliberate(lines[i]) for i in _stamp_lines(lines, node)
-            ):
+            if _count(_strip_doc(node.body)) > MAX_SINGLE_USE_STMTS:
                 continue
             found.append(f"{path}:{node.lineno} {q}")
     return found
 
 
 def _stamps(head):
-    """``[(path, line, reason, qualname)]`` of every ``# deliberate:`` stamp on a def (its line or the one above)."""
+    """``[(path, line, reason, where)]`` of every ``# deliberate:`` comment in ``head``.
+
+    ``where`` is the qualname of the def the stamp is on (its line, a line of
+    its signature, or the one above it), else ``"<constant or argument>"``.
+    """
     out = []
     for path, text in head.items():
         lines = text.splitlines()
+        on_def = {}
         for q, node in _all_defs(ast.parse(text)):
             for i in _stamp_lines(lines, node):
-                reason = _reason(lines[i])
+                on_def.setdefault(i + 1, q)
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.COMMENT:
+                reason = _reason(tok.string)
                 if reason is not None:
-                    out.append((path, i + 1, reason, q))
+                    n = tok.start[0]
+                    out.append(
+                        (
+                            path,
+                            n,
+                            reason,
+                            on_def.get(n, "<constant or argument>"),
+                        )
+                    )
     return sorted(set(out))
 
 
-def _vacuous_keys(head):
-    """``(path, qualname, reason)`` of every empty or vacuous stamp in ``head``, one per stamp."""
-    return sorted(
-        (path, q, reason)
-        for path, _, reason, q in _stamps(head)
-        if not reason or _vacuous(reason)
-    )
+def _is_vacuous_stamp(reason):
+    """An empty reason, or one that starts with a ``_VACUOUS_STEMS`` stem."""
+    return not reason or _vacuous(reason)
 
 
-def read_allowlist(text):
-    """Entries of an allow-list file: ``path :: qualname :: reason`` lines under a ``count: N`` header."""
-    rows = [
-        tuple(x.strip() for x in ln.split(" :: ", 2))
-        for ln in text.splitlines()
-        if ln.strip()
-        and not ln.startswith("#")
-        and not ln.startswith("count:")
-    ]
-    n = [ln for ln in text.splitlines() if ln.startswith("count:")]
-    if len(n) != 1 or int(n[0].split(":")[1]) != len(rows):
-        raise ValueError(
-            "allow-list needs one 'count: N' line equal to its entries"
-        )
-    return sorted(rows)
+def find_vacuous_stamps(head, base):
+    """Vacuous ``# deliberate:`` stamps (on a def, constant or argument) that ``head`` has more of than ``base``.
 
-
-def format_allowlist(keys):
-    """The allow-list file text for ``keys`` (see ``read_allowlist``)."""
-    head = (
-        "# Vacuous '# deliberate:' stamps that predate the stamp lint. This list may only\n"
-        "# shrink: the lint fails if a PR adds an entry (WP-18 empties it).\n"
-        "# Regenerate after fixing stamps: python scripts/code_shape.py --write-allowlist\n"
-        f"count: {len(keys)}\n"
-    )
-    return head + "".join(f"{p} :: {q} :: {r}\n" for p, q, r in sorted(keys))
-
-
-def find_vacuous_stamps(head, allowed, base_allowed=None):
-    """Problems with vacuous stamps in ``head`` given its allow-list ``allowed`` (a list of keys).
-
-    A vacuous stamp must be listed; a listed entry with no stamp left must be removed (the list
-    shrinks); and when ``base_allowed`` is given, ``allowed`` may hold no entry that it lacks.
+    Counted per ``(path, reason)``, so a new vacuous stamp fails and an old one
+    stays; moving a stamp to another file counts as adding it. With an empty
+    ``base`` every vacuous stamp is listed.
     """
-    have = collections.Counter(_vacuous_keys(head))
-    listed = collections.Counter(allowed)
-    out = [
-        f"{p} {q} # deliberate: {r}  (vacuous, not on the allow-list)"
-        for (p, q, r), n in sorted(have.items())
-        for _ in range(n - listed[p, q, r])
-    ]
-    out += [
-        f"{p} {q} # deliberate: {r}  (allow-list entry without a stamp: remove it)"
-        for (p, q, r), n in sorted(listed.items())
-        for _ in range(n - have[p, q, r])
-    ]
-    if base_allowed is not None:
-        old = collections.Counter(base_allowed)
-        out += [
-            f"{p} {q} # deliberate: {r}  (allow-list entry added: the list may only shrink)"
-            for (p, q, r), n in sorted(listed.items())
-            for _ in range(n - old[p, q, r])
-        ]
+    old = collections.Counter(
+        (p, r) for p, _, r, _ in _stamps(base) if _is_vacuous_stamp(r)
+    )
+    out, seen = [], collections.Counter()
+    for path, line, reason, where in _stamps(head):
+        key = (path, reason)
+        if _is_vacuous_stamp(reason):
+            seen[key] += 1
+            if seen[key] > old[key]:  # the later stamps are the new ones
+                out.append(f"{path}:{line} {where}: # deliberate: {reason}")
     return out
 
 
 def find_oversized_functions(head, base, max_lines=MAX_FUNC_LINES):
-    """Functions in ``head`` that are new or grew vs ``base`` and exceed ``max_lines`` body lines."""
-    trees = {p: ast.parse(t) for p, t in head.items()}
-    base_trees = {p: ast.parse(t) for p, t in base.items()}
-    head_defs = {(p, q): n for p, t in trees.items() for q, n in _all_defs(t)}
-    old_sizes = {
-        (p, q): _func_body_lines(n)
-        for p, t in base_trees.items()
-        for q, n in _all_defs(t)
-    }
-    moved_sizes = {}
-    for (old_p, q), sz in old_sizes.items():
-        if (old_p, q) not in head_defs:
-            moved_sizes[q] = max(moved_sizes.get(q, 0), sz)
+    """New functions over ``max_lines`` logical lines, and functions already over it that grew by more than ``MAX_GROWTH``.
+
+    Each def is measured on its own: defs that share a qualified name (a
+    property getter and setter, a redefinition) pair up by order in the file.
+    """
+
+    def measure(src):
+        out = collections.defaultdict(list)
+        for p, text in src.items():
+            lines = text.splitlines()
+            for q, n in _all_defs(ast.parse(text)):
+                out[p, q].append((n.lineno, _logical_lines(lines, n)))
+        return out
+
+    new, old = measure(head), measure(base)
+    moved = {}
+    for (p, q), entries in old.items():
+        if (p, q) not in new:
+            moved[q] = max([moved.get(q, 0)] + [s for _, s in entries])
     found = []
-    for path, tree in trees.items():
-        for q, node in _all_defs(tree):
-            n_lines = _func_body_lines(node)
-            if n_lines <= max_lines:
+    for (path, q), entries in sorted(new.items()):
+        for i, (line, n) in enumerate(entries):
+            if n <= max_lines:
                 continue
-            old_lines = old_sizes.get((path, q), moved_sizes.get(q))
-            if old_lines is not None and n_lines <= old_lines:
+            if (path, q) in old:
+                prior = old[path, q]
+                before = prior[i][1] if i < len(prior) else None
+            else:
+                before = moved.get(q)
+            if (
+                before is not None
+                and before > max_lines
+                and n - before <= MAX_GROWTH
+            ):
                 continue
-            found.append(
-                f"{path}:{node.lineno} {q} ({n_lines} lines > {max_lines})"
+            why = (
+                f"{n} logical lines > {max_lines}"
+                if before is None or before <= max_lines
+                else f"{n} logical lines, up {n - before} from {before}; at most +{MAX_GROWTH}"
             )
+            found.append(f"{path}:{line} {q} ({why})")
     return found
 
 
@@ -631,7 +651,7 @@ def main():
     ap.add_argument("--max-stmts", type=int, default=3)
     ap.add_argument("--since")
     ap.add_argument("--audit-stamps", metavar="DIR")
-    ap.add_argument("--write-allowlist", action="store_true")
+    ap.add_argument("--all", action="store_true")
     a = ap.parse_args()
     if a.audit_stamps:
         root = pathlib.Path(a.audit_stamps)
@@ -652,48 +672,29 @@ def main():
             for path, line, reason, _ in group:
                 print(f"{tag:8s} {a.audit_stamps}/{path}:{line} {reason}")
         return
-    if a.write_allowlist:
-        STAMP_ALLOWLIST.write_text(
-            format_allowlist(_vacuous_keys(_read_tree()))
-        )
-        return
-    if a.since:
-        tests = "\n".join(
-            p.read_text()
-            for p in (ROOT / "tests").rglob("*.py")
-            if "lint" not in p.parts
-        )
-        head, base = _read_tree(), _read_tree(a.since)
-        found = find_single_use(head, base, tests)
+    if a.since or a.all:
+        head = _read_tree()
+        base = {} if a.all else _read_tree(a.since)
+        where = "at HEAD" if a.all else f"since {a.since}"
+        found = find_single_use(head, base)
         oversized = find_oversized_functions(head, base)
-        rel = STAMP_ALLOWLIST.relative_to(ROOT).as_posix()
-        shown = subprocess.run(
-            ["git", "show", f"{a.since}:{rel}"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
+        vacuous = find_vacuous_stamps(head, base)
+        print(
+            f"single-use private defs (at most {MAX_SINGLE_USE_STMTS} statements) {where}: {len(found)}"
         )
-        stamps = find_vacuous_stamps(
-            head,
-            read_allowlist(STAMP_ALLOWLIST.read_text()),
-            read_allowlist(shown.stdout) if shown.returncode == 0 else None,
-        )
-        print(f"single-use private defs added since {a.since}: {len(found)}")
         for f in found:
             print(f"  {f}")
-        if oversized:
-            print(
-                f"functions over {MAX_FUNC_LINES} body lines added/grown since {a.since}: {len(oversized)}"
-            )
-            for f in oversized:
-                print(f"  {f}")
-        if stamps:
-            print(
-                f"vacuous # deliberate: stamps off the allow-list or allow-list grown: {len(stamps)}"
-            )
-            for f in stamps:
-                print(f"  {f}")
-        raise SystemExit(bool(found or oversized or stamps))
+        print(
+            f"functions over {MAX_FUNC_LINES} logical lines, or grown by more than {MAX_GROWTH}, {where}: {len(oversized)}"
+        )
+        for f in oversized:
+            print(f"  {f}")
+        print(
+            f"vacuous # deliberate: stamps (on a def, constant or argument) {where}: {len(vacuous)}"
+        )
+        for f in vacuous:
+            print(f"  {f}")
+        raise SystemExit(bool(found or oversized or vacuous))
     defs, modules = collect()
     extra = grep_extra(
         {d["name"] for d in defs},
