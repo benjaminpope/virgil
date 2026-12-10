@@ -566,3 +566,127 @@ def test_metrics_logical_lines_agree_with_the_gate():
         == shape._logical_lines(src.splitlines(), node)
         == 2
     )
+
+
+# ---- docstring caps -----------------------------------------------------------
+
+
+def _doc_src(name, prose=0, params=""):
+    """A function ``name``; its docstring is a summary, ``prose`` more lines, then a Parameters section."""
+    lines = ["Summary."]
+    if prose:
+        lines += [""] + [f"Line {i}." for i in range(prose)]
+    if params:
+        lines += ["", "Parameters", "----------"] + params.splitlines()
+    body = "\n".join(("    " + x) if x else "" for x in lines)
+    return f'def {name}(a, b):\n    """{body.lstrip()}"""\n    return a\n'
+
+
+def _docs(head, base=""):
+    return shape.find_docstring_violations({"m.py": head}, {"m.py": base})
+
+
+def test_literal_docstring_caps():
+    assert (shape.MAX_PROSE_PUBLIC, shape.MAX_PROSE_PRIVATE) == (30, 2)
+
+
+def test_public_prose_cap_is_30_lines():
+    # the summary, a blank line and the description lines: 2 + prose
+    assert _docs(_doc_src("f", prose=28)) == []
+    got = _docs(_doc_src("f", prose=29))
+    assert len(got) == 1 and "31 prose lines > 30" in got[0]
+
+
+def test_private_prose_cap_is_2_lines():
+    assert _docs(_doc_src("_f", prose=0)) == []
+    assert _docs(_doc_src("_f", prose=0, params="a : int\n    A.")) == []
+    got = _docs(_doc_src("_f", prose=1))
+    assert len(got) == 1 and "3 prose lines > 2" in got[0]
+    # a private module is private too
+    mod = shape.find_docstring_violations(
+        {"_m.py": '"""Summary.\n\nMore.\n"""\n'}, {"_m.py": ""}
+    )
+    assert len(mod) == 1
+
+
+def test_parameters_returns_raises_do_not_count_as_prose():
+    params = "\n".join(f"p{i} : float\n    Entry." for i in range(40))
+    assert _docs(_doc_src("f", prose=5, params=params)) == []
+    assert _docs(_doc_src("_f", prose=0, params=params)) == []
+
+
+def test_notes_count_as_prose():
+    src = (
+        'def f():\n    """Summary.\n\n    Notes\n    -----\n'
+        + "    x\n" * 40
+        + '    """\n'
+    )
+    assert len(_docs(src)) == 1
+
+
+def test_whole_docstring_is_hard_capped_at_100_even_if_grandfathered():
+    def many(n):
+        return "\n".join(f"p{i} : float\n    Entry." for i in range(n))
+
+    src = _doc_src("f", params=many(50))
+    assert len(_docs(src)) == 1 and "lines > 100" in _docs(src)[0]
+    assert len(_docs(src, base=src)) == 1  # no grandfathering
+    assert _docs(_doc_src("f", params=many(40))) == []
+    # the boundary: 4 + 2n lines in all is 100 for n = 48, and one more line is 101
+    assert len(_doc_src("f", params=many(48)).splitlines()) > 0
+    assert _docs(_doc_src("f", params=many(48))) == []
+    got = _docs(_doc_src("f", params=many(48) + "\nlone : float"))
+    assert len(got) == 1 and "101 lines > 100" in got[0]
+
+
+def test_grandfathered_docstring_may_not_grow_but_may_stay():
+    old = _doc_src("f", prose=40)
+    assert _docs(old, base=old) == []
+    assert _docs(_doc_src("f", prose=30), base=old) == []  # shrinking
+    got = _docs(_doc_src("f", prose=41), base=old)
+    assert len(got) == 1
+
+
+def test_moved_docstring_is_judged_against_its_old_self():
+    old = _doc_src("f", prose=40)
+    got = shape.find_docstring_violations({"new.py": old}, {"old.py": old})
+    assert got == []
+    got = shape.find_docstring_violations(
+        {"new.py": _doc_src("f", prose=41)}, {"old.py": old}
+    )
+    assert len(got) == 1
+
+
+def test_one_parameter_per_entry():
+    one = "a : float\n    A.\nb : float\n    B."
+    two = "a, b : float\n    Both."
+    assert _docs(_doc_src("f", params=one)) == []
+    got = _docs(_doc_src("f", params=two))
+    assert len(got) == 1 and "several parameters" in got[0]
+
+
+def test_declared_groups_may_share_an_entry():
+    for names in ("u, v", "dra, ddec", "lo, hi", "x, y", "ra, dec"):
+        src = _doc_src("f", params=f"{names} : float\n    Both.")
+        assert _docs(src) == [], names
+    # a group is the exact set, in order: a third name or another pair is not declared
+    for names in ("u, v, w", "v, u", "x, ra", "dec, ra"):
+        src = _doc_src("f", params=f"{names} : float\n    Both.")
+        assert len(_docs(src)) == 1, names
+
+
+def test_grandfathered_crammed_entry_may_not_gain_another():
+    two = "a, b : float\n    Both."
+    old = _doc_src("f", params=two)
+    assert _docs(old, base=old) == []
+    more = two + "\nc, d : float\n    Both."
+    assert len(_docs(_doc_src("f", params=more), base=old)) == 1
+
+
+def test_all_mode_lists_docstring_violations(monkeypatch, capsys):
+    tree = {"m.py": _doc_src("f", prose=40)}
+    assert _run_main(monkeypatch, tree, "--all") == 1
+    assert "prose lines > 30" in capsys.readouterr().out
+    assert (
+        _run_main(monkeypatch, {"m.py": _doc_src("f", prose=5)}, "--all") == 0
+    )

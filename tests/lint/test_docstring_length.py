@@ -1,4 +1,8 @@
-"""No docstring in ``src/virgil`` may have more than 60 lines of prose.
+"""No docstring in ``src/virgil`` may have more than 60 lines of prose or 100 lines in all.
+
+The tighter caps (30 prose lines, 2 for a private name, one parameter per
+numpydoc entry) are enforced for new and grown docstrings by
+``scripts/code_shape.py``, with the base branch's copy deciding.
 
 Prose is everything except the numpydoc ``Parameters``, ``Returns`` and
 ``Raises`` sections, which document the signature and grow with it. Derivations belong in ``docs/`` and design history in ``design/``. See
@@ -8,7 +12,7 @@ Prose is everything except the numpydoc ``Parameters``, ``Returns`` and
 from __future__ import annotations
 
 import ast
-import re
+import importlib.util
 from pathlib import Path
 
 MAX_LINES = 60
@@ -16,7 +20,14 @@ MAX_PARAMS_PER_HEADER = 4
 UNCAPPED_SECTIONS = {"Parameters", "Returns", "Raises"}
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
-_PARAM_HEADER = re.compile(r"^([A-Za-z_*][\w*,\s]*?)(?:\s*:.*)?$")
+_spec = importlib.util.spec_from_file_location(
+    "code_shape", ROOT / "scripts" / "code_shape.py"
+)
+_shape = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_shape)
+prose_lines = _shape.prose_lines
+_param_headers = _shape.param_headers
+MAX_TOTAL_LINES = 100
 
 # Existing docstrings with > 4 parameters on one numpydoc header line.
 # No new entries may be added: shrink this set, never grow it.
@@ -42,43 +53,6 @@ def _module_name(path: Path) -> str:
     if parts[-1] == "__init__":
         parts.pop()
     return ".".join(parts)
-
-
-def _param_headers(doc: str) -> list[list[str]]:
-    """Lists of parameter names on each numpydoc ``Parameters`` header line."""
-    lines = doc.splitlines()
-    in_params = False
-    param_indent = 0
-    headers: list[list[str]] = []
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if (
-            stripped == "Parameters"
-            and i + 1 < len(lines)
-            and set(lines[i + 1].strip()) == {"-"}
-        ):
-            in_params = True
-            param_indent = len(line) - len(line.lstrip())
-            continue
-        if not in_params:
-            continue
-        if stripped and set(stripped) == {"-"}:
-            continue
-        if (
-            i + 1 < len(lines)
-            and lines[i + 1].strip()
-            and set(lines[i + 1].strip()) == {"-"}
-            and len(lines[i + 1].strip()) == len(stripped)
-        ):
-            in_params = False
-            continue
-        indent = len(line) - len(line.lstrip())
-        if stripped and indent == param_indent:
-            m = _PARAM_HEADER.match(stripped)
-            if m:
-                names = [n.strip() for n in m.group(1).split(",") if n.strip()]
-                headers.append(names)
-    return headers
 
 
 def _docstrings() -> dict[str, str]:
@@ -109,20 +83,6 @@ def _docstrings() -> dict[str, str]:
     return docs
 
 
-def prose_lines(doc: str) -> int:
-    """Lines of ``doc`` outside its Parameters, Returns and Raises sections."""
-    lines = doc.splitlines()
-    skipping = False
-    n = 0
-    for i, line in enumerate(lines):
-        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
-        if nxt and set(nxt) == {"-"} and line.strip():
-            skipping = line.strip() in UNCAPPED_SECTIONS
-        if not skipping:
-            n += 1
-    return n
-
-
 def docstring_lengths() -> dict[str, int]:
     """Prose line count of every module, class and function docstring."""
     return {key: prose_lines(doc) for key, doc in _docstrings().items()}
@@ -138,6 +98,20 @@ def test_no_docstring_is_over_the_limit():
         f"docstrings over {MAX_LINES} prose lines: {over}. Shorten them (derivations "
         "go in docs/, history in design/)."
     )
+
+
+def test_no_docstring_is_over_the_total_limit():
+    over = sorted(
+        f"{key} ({len(doc.splitlines())} lines)"
+        for key, doc in _docstrings().items()
+        if len(doc.splitlines()) > MAX_TOTAL_LINES
+    )
+    assert not over, f"docstrings over {MAX_TOTAL_LINES} lines in all: {over}"
+
+
+def test_total_limit_counts_every_section():
+    assert len(_doc(prose=0, params=60).splitlines()) > MAX_TOTAL_LINES
+    assert len(_doc(prose=0, params=2).splitlines()) <= MAX_TOTAL_LINES
 
 
 def test_no_crammed_parameter_headers():
