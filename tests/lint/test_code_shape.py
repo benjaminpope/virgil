@@ -181,15 +181,42 @@ def test_base_hook_with_an_override_passes():
     assert shape.find_single_use(head, {"a.py": "", "b.py": ""}) == []
 
 
-def test_same_method_name_on_unrelated_classes_passes():
+def test_same_method_name_on_unrelated_classes_fails():
     one = "class P:\n    def _m(self):\n        return 1\n"
     two = "class Q:\n    def _m(self):\n        return 2\n"
     use = "def f(o):\n    return o._m()\n"
     base = {"a.py": "", "b.py": "", "c.py": ""}
     got = shape.find_single_use({"a.py": one, "b.py": two, "c.py": use}, base)
+    assert got == ["a.py:2 P._m", "b.py:2 Q._m"]
+    # a trivial single-use ``_validate`` on a new class is not excused by another class's
+    got = shape.find_single_use(
+        {
+            "a.py": one.replace("_m", "_validate").replace("P", "New"),
+            "b.py": two.replace("_m", "_validate"),
+            "c.py": use.replace("_m", "_validate"),
+        },
+        base,
+    )
+    assert got == ["a.py:2 New._validate", "b.py:2 Q._validate"]
+
+
+def test_methods_of_classes_related_by_inheritance_pass():
+    base = "class A:\n    def _m(self):\n        raise NotImplementedError\n"
+    sub = "class B(A):\n    def _m(self):\n        return 1\n"
+    use = "def f(o):\n    return o._m()\n"
+    z = {"a.py": "", "b.py": "", "c.py": ""}
+    got = shape.find_single_use({"a.py": base, "b.py": sub, "c.py": use}, z)
+    assert got == []  # the base hook and its override
+    # the same names with no inheritance between the classes
+    unrelated = sub.replace("class B(A):", "class B:")
+    got = shape.find_single_use(
+        {"a.py": base, "b.py": unrelated, "c.py": use}, z
+    )
+    assert got == ["a.py:2 A._m", "b.py:2 B._m"]
+    # a subclass of a class two levels up is related to it
+    deep = "class Mid(A):\n    pass\n\n\nclass B(Mid):\n    def _m(self):\n        return 1\n"
+    got = shape.find_single_use({"a.py": base, "b.py": deep, "c.py": use}, z)
     assert got == []
-    got = shape.find_single_use({"a.py": one, "c.py": use}, base)
-    assert got == ["a.py:2 P._m"]
 
 
 def test_override_through_an_intermediate_class_passes():

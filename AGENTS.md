@@ -230,10 +230,11 @@ and writing history into docstrings. So:
    `custom_vjp`, `.defjvp`/`.defvjp` or `singledispatch` `.register`
    (`staticmethod`, `classmethod`, `property`, `wraps`, `cache` and `in_float64`
    do not exempt); a def used as a value (a `lax.scan`/`while_loop` body, a
-   callback, a registry value); and a polymorphic method: an override of a
-   method of a base class defined in the package, that base method, a method
-   name defined by two or more classes in the package, or a method whose body
-   calls `super().<its own name>` (an override of an external base). `# deliberate:
+   callback, a registry value); and a polymorphic method: one that
+   overrides, or is overridden by, a method of a base class or subclass defined in
+   the package, or whose body calls `super().<its own name>` (an override of a
+   base outside the package). Unrelated classes that share a private name are
+   not exempt. `# deliberate:
    <specific reason>` is not an exemption: it marks a surprising constant or
    argument. A new vacuous reason (empty, or one that matches `_VACUOUS_STEMS` or
    `_VACUOUS_PATTERNS` in `scripts/code_shape.py`) fails the gate wherever the

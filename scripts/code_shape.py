@@ -17,9 +17,10 @@ exits 1 if it finds:
   ones pass. No comment and no test reference exempts it. Exempt by structure:
   a ``jit``/``custom_jvp``/``custom_vjp``/``register`` def, a def
   used as a value (a ``lax.scan`` body, a callback, a registry value) and a
-  polymorphic method (an override, its base, a method name defined by two or
-  more package classes, or a body that calls ``super().<own name>``). Dunders
-  are never private defs;
+  polymorphic method (it overrides, or is overridden by, a method of a base
+  class or subclass in the package, or its body calls ``super().<own name>``).
+  Classes that merely share a method name do not count. Dunders are never
+  private defs;
 - a new function over ``MAX_FUNC_LINES`` logical lines, or one already over it
   that grows by more than ``MAX_GROWTH`` logical lines;
 - a new vacuous ``# deliberate:`` stamp, wherever it sits (a def, a constant or
@@ -396,26 +397,56 @@ def _reach(table, name, own, imported):
 
 
 def _polymorphic(head):
-    """``{(path, lineno)}`` of polymorphic methods: overrides, their bases, and same-named methods of unrelated classes.
+    """``{(path, lineno)}`` of methods that override, or are overridden by, a method of a related class.
 
-    A method is polymorphic when two or more classes in the package define a
-    method of that name (a call site may dispatch to any of them, so none can
-    be inlined; this covers an override and its package base), or when its body
-    calls ``super().<its own name>`` (an override of a base that may live
-    outside the package, such as numpyro's).
+    A method is polymorphic when a base class or a subclass in the package
+    (related by inheritance, bases matched by simple name, transitively) defines
+    a method of the same name: a call site may dispatch to any of them, so none
+    can be inlined. Unrelated classes that happen to share a name do not count.
+    A method whose body calls ``super().<its own name>`` is also an override,
+    whether or not its base lives in the package (numpyro's, for example).
     """
     classes = [
-        c
-        for text in head.values()
+        (path, c)
+        for path, text in head.items()
         for c in ast.walk(ast.parse(text))
         if isinstance(c, ast.ClassDef)
     ]
-    methods = lambda c: [
-        m
-        for m in c.body
-        if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
-    ]
-    owners = collections.Counter(m.name for c in classes for m in methods(c))
+    by_name = collections.defaultdict(list)
+    for _, c in classes:
+        by_name[c.name].append(c)
+
+    def methods(c):
+        return [
+            m
+            for m in c.body
+            if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+
+    parents = {
+        id(c): [
+            base
+            for b in c.bases
+            for base in by_name.get(
+                b.id if isinstance(b, ast.Name) else getattr(b, "attr", None),
+                [],
+            )
+        ]
+        for _, c in classes
+    }
+    children = collections.defaultdict(list)
+    for _, c in classes:
+        for base in parents[id(c)]:
+            children[id(base)].append(c)
+
+    def reach(c, edges):
+        seen, todo = set(), list(edges[id(c)])
+        while todo:
+            x = todo.pop()
+            if id(x) not in seen:
+                seen.add(id(x))
+                todo += edges[id(x)]
+        return [x for _, x in classes if id(x) in seen and x is not c]
 
     def calls_super(m):
         return any(
@@ -429,14 +460,17 @@ def _polymorphic(head):
         )
 
     found = set()
-    for path, text in head.items():
-        for c in ast.walk(ast.parse(text)):
-            if isinstance(c, ast.ClassDef):
-                found |= {
-                    (path, m.lineno)
-                    for m in methods(c)
-                    if owners[m.name] > 1 or calls_super(m)
-                }
+    for path, c in classes:
+        related = {
+            m.name
+            for r in reach(c, parents) + reach(c, children)
+            for m in methods(r)
+        }
+        found |= {
+            (path, m.lineno)
+            for m in methods(c)
+            if m.name in related or calls_super(m)
+        }
     return found
 
 
