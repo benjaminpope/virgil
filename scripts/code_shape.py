@@ -15,12 +15,17 @@ exits 1 if it finds:
 - a new private def (module-level, nested or method) called exactly once in the
   package whose body has at most ``MAX_SINGLE_USE_STMTS`` statements. Longer
   ones pass. No comment and no test reference exempts it. Exempt by structure:
-  a ``jit``/``custom_jvp``/``custom_vjp``/``register``/``cache`` def, a def
+  a ``jit``/``custom_jvp``/``custom_vjp``/``register`` def, a def
   used as a value (a ``lax.scan`` body, a callback, a registry value) and a
-  polymorphic method (an override, its base, or a method name defined by two or
-  more classes in the package). Dunders are never private defs;
+  polymorphic method (an override, its base, a method name defined by two or
+  more package classes, or a body that calls ``super().<own name>``). Dunders
+  are never private defs;
 - a new function over ``MAX_FUNC_LINES`` logical lines, or one already over it
-  that grows by more than ``MAX_GROWTH`` logical lines.
+  that grows by more than ``MAX_GROWTH`` logical lines;
+- a new vacuous ``# deliberate:`` stamp, wherever it sits (a def, a constant or
+  an argument): an empty reason, or one that starts with a ``_VACUOUS_STEMS``
+  stem or matches ``_VACUOUS_PATTERNS``. Existing ones are grandfathered per
+  ``(file, reason)``; ``--audit-stamps`` lists them all.
 
 Logical lines are Python's own: blank lines, comment-only lines and the
 docstring do not count, and a call or literal spread over several lines counts
@@ -215,7 +220,7 @@ MAX_SINGLE_USE_STMTS = 5
 # Decorators that make a def a structural part of the design. ``staticmethod``,
 # ``classmethod``, ``property`` and ``wraps`` do not: any helper could carry them.
 _EXEMPT_DECORATOR = re.compile(
-    r"jit|custom_(jvp|vjp)|\.def(jvp|vjp)(\(.*\))?$|\.register(\(.*\))?$|(^|\.)(lru_)?cache(\(.*\))?$"
+    r"jit|custom_(jvp|vjp)|\.def(jvp|vjp)(\(.*\))?$|\.register(\(.*\))?$"
 )
 
 
@@ -390,50 +395,47 @@ def _reach(table, name, own, imported):
     return table["ext"][name] + (table["name"][name] if imported else 0)
 
 
-def _overridden(head):
+def _polymorphic(head):
     """``{(path, lineno)}`` of polymorphic methods: overrides, their bases, and same-named methods of unrelated classes.
 
-    A method is polymorphic when a base class in the package (matched by simple
-    name, transitively) defines it, or when two or more classes in the package
-    define a method of that name: a call site may dispatch to any of them, so
-    none can be inlined.
+    A method is polymorphic when two or more classes in the package define a
+    method of that name (a call site may dispatch to any of them, so none can
+    be inlined; this covers an override and its package base), or when its body
+    calls ``super().<its own name>`` (an override of a base that may live
+    outside the package, such as numpyro's).
     """
-    classes = collections.defaultdict(list)
-    for path, text in head.items():
-        for c in ast.walk(ast.parse(text)):
-            if isinstance(c, ast.ClassDef):
-                classes[c.name].append(c)
+    classes = [
+        c
+        for text in head.values()
+        for c in ast.walk(ast.parse(text))
+        if isinstance(c, ast.ClassDef)
+    ]
+    methods = lambda c: [
+        m
+        for m in c.body
+        if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    owners = collections.Counter(m.name for c in classes for m in methods(c))
 
-    def names(c):
-        return {
-            m.name
-            for m in c.body
-            if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
-        }
+    def calls_super(m):
+        return any(
+            isinstance(x, ast.Call)
+            and isinstance(x.func, ast.Attribute)
+            and x.func.attr == m.name
+            and isinstance(x.func.value, ast.Call)
+            and isinstance(x.func.value.func, ast.Name)
+            and x.func.value.func.id == "super"
+            for x in ast.walk(m)
+        )
 
-    def inherited(c, seen):
-        out = set()
-        for b in c.bases:
-            n = b.id if isinstance(b, ast.Name) else getattr(b, "attr", None)
-            for base in classes.get(n, []):
-                if id(base) not in seen:
-                    seen.add(id(base))
-                    out |= names(base) | inherited(base, seen)
-        return out
-
-    owners = collections.Counter(
-        m for cs in classes.values() for c in cs for m in names(c)
-    )
     found = set()
     for path, text in head.items():
         for c in ast.walk(ast.parse(text)):
             if isinstance(c, ast.ClassDef):
-                above = inherited(c, {id(c)})
                 found |= {
                     (path, m.lineno)
-                    for m in c.body
-                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and (m.name in above or owners[m.name] > 1)
+                    for m in methods(c)
+                    if owners[m.name] > 1 or calls_super(m)
                 }
     return found
 
@@ -454,12 +456,12 @@ def find_single_use(head, base):
     }
     moved = {q for _, q in old}
     uses = {p: _module_uses(t) for p, t in trees.items()}
-    overrides = _overridden(head)
+    polymorphic = _polymorphic(head)
     found = []
     for path, tree in trees.items():
         for q, node in _private_defs(tree):
             name = node.name
-            if (path, q) in old or (path, node.lineno) in overrides:
+            if (path, q) in old or (path, node.lineno) in polymorphic:
                 continue
             if path not in base and q in moved:  # a moved module
                 continue
@@ -484,54 +486,101 @@ def find_single_use(head, base):
 
 
 def _stamps(head):
-    """``[(path, line, reason, qualname)]`` of every ``# deliberate:`` stamp on a def (its line or the one above)."""
+    """``[(path, line, reason, where)]`` of every ``# deliberate:`` comment in ``head``.
+
+    ``where`` is the qualname of the def the stamp is on (its line, a line of
+    its signature, or the one above it), else ``"<constant or argument>"``.
+    """
     out = []
     for path, text in head.items():
         lines = text.splitlines()
+        on_def = {}
         for q, node in _all_defs(ast.parse(text)):
             for i in _stamp_lines(lines, node):
-                reason = _reason(lines[i])
+                on_def.setdefault(i + 1, q)
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.COMMENT:
+                reason = _reason(tok.string)
                 if reason is not None:
-                    out.append((path, i + 1, reason, q))
+                    n = tok.start[0]
+                    out.append(
+                        (
+                            path,
+                            n,
+                            reason,
+                            on_def.get(n, "<constant or argument>"),
+                        )
+                    )
     return sorted(set(out))
 
 
+def _is_vacuous_stamp(reason):
+    """An empty reason, or one that starts with a ``_VACUOUS_STEMS`` stem."""
+    return not reason or _vacuous(reason)
+
+
+def find_vacuous_stamps(head, base):
+    """Vacuous ``# deliberate:`` stamps (on a def, constant or argument) that ``head`` has more of than ``base``.
+
+    Counted per ``(path, reason)``, so a new vacuous stamp fails and an old one
+    stays; moving a stamp to another file counts as adding it. With an empty
+    ``base`` every vacuous stamp is listed.
+    """
+    old = collections.Counter(
+        (p, r) for p, _, r, _ in _stamps(base) if _is_vacuous_stamp(r)
+    )
+    out, seen = [], collections.Counter()
+    for path, line, reason, where in _stamps(head):
+        key = (path, reason)
+        if _is_vacuous_stamp(reason):
+            seen[key] += 1
+            if seen[key] > old[key]:  # the later stamps are the new ones
+                out.append(f"{path}:{line} {where}: # deliberate: {reason}")
+    return out
+
+
 def find_oversized_functions(head, base, max_lines=MAX_FUNC_LINES):
-    """New functions over ``max_lines`` logical lines, and functions already over it that grew by more than ``MAX_GROWTH``."""
-    sizes = {}
-    for src in (head, base):
-        sizes[id(src)] = {
-            (p, q): _logical_lines(t.splitlines(), n)
-            for p, t in src.items()
-            for q, n in _all_defs(ast.parse(t))
-        }
-    new, old = sizes[id(head)], sizes[id(base)]
+    """New functions over ``max_lines`` logical lines, and functions already over it that grew by more than ``MAX_GROWTH``.
+
+    Each def is measured on its own: defs that share a qualified name (a
+    property getter and setter, a redefinition) pair up by order in the file.
+    """
+
+    def measure(src):
+        out = collections.defaultdict(list)
+        for p, text in src.items():
+            lines = text.splitlines()
+            for q, n in _all_defs(ast.parse(text)):
+                out[p, q].append((n.lineno, _logical_lines(lines, n)))
+        return out
+
+    new, old = measure(head), measure(base)
     moved = {}
-    for (p, q), sz in old.items():
+    for (p, q), entries in old.items():
         if (p, q) not in new:
-            moved[q] = max(moved.get(q, 0), sz)
+            moved[q] = max([moved.get(q, 0)] + [s for _, s in entries])
     found = []
-    for (path, q), n in sorted(new.items()):
-        if n <= max_lines:
-            continue
-        before = old[path, q] if (path, q) in old else moved.get(q)
-        if (
-            before is not None
-            and before > max_lines
-            and n - before <= MAX_GROWTH
-        ):
-            continue
-        line = next(
-            node.lineno
-            for qq, node in _all_defs(ast.parse(head[path]))
-            if qq == q
-        )
-        why = (
-            f"{n} logical lines > {max_lines}"
-            if before is None or before <= max_lines
-            else f"{n} logical lines, up {n - before} from {before}; at most +{MAX_GROWTH}"
-        )
-        found.append(f"{path}:{line} {q} ({why})")
+    for (path, q), entries in sorted(new.items()):
+        for i, (line, n) in enumerate(entries):
+            if n <= max_lines:
+                continue
+            if (path, q) in old:
+                prior = old[path, q]
+                before = prior[i][1] if i < len(prior) else None
+            else:
+                before = moved.get(q)
+            if (
+                before is not None
+                and before > max_lines
+                and n - before <= MAX_GROWTH
+            ):
+                continue
+            why = (
+                f"{n} logical lines > {max_lines}"
+                if before is None or before <= max_lines
+                else f"{n} logical lines, up {n - before} from {before}; at most +{MAX_GROWTH}"
+            )
+            found.append(f"{path}:{line} {q} ({why})")
     return found
 
 
@@ -595,6 +644,7 @@ def main():
         where = "at HEAD" if a.all else f"since {a.since}"
         found = find_single_use(head, base)
         oversized = find_oversized_functions(head, base)
+        vacuous = find_vacuous_stamps(head, base)
         print(
             f"single-use private defs (at most {MAX_SINGLE_USE_STMTS} statements) {where}: {len(found)}"
         )
@@ -605,7 +655,12 @@ def main():
         )
         for f in oversized:
             print(f"  {f}")
-        raise SystemExit(bool(found or oversized))
+        print(
+            f"vacuous # deliberate: stamps (on a def, constant or argument) {where}: {len(vacuous)}"
+        )
+        for f in vacuous:
+            print(f"  {f}")
+        raise SystemExit(bool(found or oversized or vacuous))
     defs, modules = collect()
     extra = grep_extra(
         {d["name"] for d in defs},

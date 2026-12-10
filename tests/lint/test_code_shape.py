@@ -31,15 +31,24 @@ def _helper(n_stmts, deco="", comment=""):
     )
 
 
+def test_thresholds_are_the_documented_ones():
+    assert (shape.MAX_SINGLE_USE_STMTS, shape.MAX_FUNC_LINES) == (5, 120)
+    assert shape.MAX_GROWTH == 10
+
+
 # ---- single-use rule: the statement threshold --------------------------------
 
 
+def test_uncalled_private_def_is_not_flagged():
+    assert _found("def _h():\n    return 1\n") == []
+
+
 def test_single_use_at_the_threshold_fails():
-    assert _found(_helper(shape.MAX_SINGLE_USE_STMTS)) == ["m.py:1 _h"]
+    assert _found(_helper(5)) == ["m.py:1 _h"]
 
 
 def test_single_use_above_the_threshold_passes():
-    assert _found(_helper(shape.MAX_SINGLE_USE_STMTS + 1)) == []
+    assert _found(_helper(6)) == []
 
 
 def test_threshold_counts_nested_statements():
@@ -56,9 +65,7 @@ def test_threshold_counts_nested_statements():
 
 
 def test_docstring_is_not_a_statement():
-    src = _helper(shape.MAX_SINGLE_USE_STMTS).replace(
-        "def _h(x):\n", 'def _h(x):\n    """Doc."""\n'
-    )
+    src = _helper(5).replace("def _h(x):\n", 'def _h(x):\n    """Doc."""\n')
     assert _found(src) == ["m.py:1 _h"]
 
 
@@ -117,8 +124,6 @@ def test_structural_decorators_pass():
         "@jax.custom_vjp\n",
         "@disp.register\n",
         "@disp.register(int)\n",
-        "@functools.cache\n",
-        "@functools.lru_cache(maxsize=None)\n",
     ):
         assert _found(_helper(2, deco=deco)) == [], deco
 
@@ -130,6 +135,8 @@ def test_incidental_decorators_do_not_exempt():
         "@property\n",
         "@functools.wraps(g)\n",
         "@typing.overload\n",
+        "@functools.cache\n",
+        "@in_float64\n",
     ):
         assert _found(_helper(2, deco=deco)) == ["m.py:2 _h"], deco
 
@@ -233,25 +240,23 @@ def _over(head, base=""):
 
 
 def test_new_function_at_the_limit_passes_and_one_over_fails():
-    assert _over(_fn(shape.MAX_FUNC_LINES)) == []
-    got = _over(_fn(shape.MAX_FUNC_LINES + 1))
+    assert _over(_fn(120)) == []
+    got = _over(_fn(121))
     assert got == ["m.py:1 f (121 logical lines > 120)"]
 
 
 def test_blank_comment_and_docstring_lines_do_not_count():
     doc = 'def f():\n    """Doc\n\n    more\n    """\n\n    # comment\n'
-    src = _fn(shape.MAX_FUNC_LINES).replace("def f():\n", doc, 1)
+    src = _fn(120).replace("def f():\n", doc, 1)
     assert _over(src) == []
-    over = _fn(shape.MAX_FUNC_LINES + 1).replace("def f():\n", doc, 1)
+    over = _fn(121).replace("def f():\n", doc, 1)
     assert len(_over(over)) == 1
-    padded = _fn(shape.MAX_FUNC_LINES).replace("\n    x", "\n\n    # c\n    x")
+    padded = _fn(120).replace("\n    x", "\n\n    # c\n    x")
     assert _over(padded) == []
 
 
 def test_multiline_call_or_literal_counts_once():
-    body = "".join(
-        f"    x{i} = {i}\n" for i in range(shape.MAX_FUNC_LINES - 2)
-    )
+    body = "".join(f"    x{i} = {i}\n" for i in range(118))
     src = (
         f"def f():\n{body}    y = g(\n        1,\n        2,\n        3,\n    )\n"
         "    z = [\n        1,\n        2,\n    ]\n    return y\n"
@@ -263,14 +268,14 @@ def test_multiline_call_or_literal_counts_once():
 
 def test_grandfathered_function_may_grow_by_ten_only():
     old = _fn(150)
-    assert _over(_fn(150 + shape.MAX_GROWTH), old) == []
-    got = _over(_fn(150 + shape.MAX_GROWTH + 1), old)
+    assert _over(_fn(160), old) == []
+    got = _over(_fn(161), old)
     assert len(got) == 1 and "up 11 from 150" in got[0]
     assert _over(_fn(140), old) == []  # shrinking passes
 
 
 def test_function_not_over_the_limit_before_may_not_cross_it():
-    got = _over(_fn(shape.MAX_FUNC_LINES + 1), _fn(shape.MAX_FUNC_LINES - 3))
+    got = _over(_fn(121), _fn(117))
     assert len(got) == 1
 
 
@@ -381,4 +386,156 @@ def test_stamp_on_any_line_of_a_multiline_signature_is_found():
     ):
         assert len(shape._stamps({"m.py": text})) == 1, where
     body = "def _h(\n    a,\n):\n    # deliberate: x\n    return 1\n"
-    assert shape._stamps({"m.py": body}) == []
+    # a comment in the body is a stamp, but not the def's
+    assert shape._stamps({"m.py": body})[0][3] == "<constant or argument>"
+
+
+def test_getter_and_setter_with_one_qualname_are_both_measured():
+    big = _fn(131, "v").replace("def v():", "def v(self):")
+    src = (
+        "class C:\n    @property\n"
+        + "".join("    " + ln + "\n" for ln in big.splitlines())
+        + "\n    @v.setter\n    def v(self, x):\n        self._v = x\n"
+    )
+    got = _over(src)
+    assert len(got) == 1 and "C.v (131 logical lines > 120)" in got[0]
+    # the small setter listed last must not hide the big getter, and vice versa
+    swapped = (
+        "class C:\n    @v.setter\n    def v(self, x):\n        self._v = x\n\n    @property\n"
+        + "".join("    " + ln + "\n" for ln in big.splitlines())
+    )
+    assert len(_over(swapped)) == 1
+    # a grandfathered getter is judged against its own old size, not the setter's
+    old = src
+    grown = src.replace(
+        "def v(self):\n", "def v(self):\n" + "        z = 0\n" * 12, 1
+    )
+    got = _over(grown, base=old)
+    assert len(got) == 1 and "up 12 from 131" in got[0]
+    assert _over(src, base=old) == []
+
+
+def test_override_calling_super_passes():
+    # the super() call is the method's only use (the framework calls it)
+    own = "class C(Ext):\n    def _setup(self):\n        super()._setup()\n        return 1\n"
+    assert _found(own) == []
+    not_super = own.replace("super()._setup()", "helper._setup()")
+    assert _found(not_super) == ["m.py:2 C._setup"]
+
+
+# ---- stamps of every kind: vacuous ones fail ------------------------------------
+
+_KINDS = {
+    "def": "# deliberate: {r}\ndef _h():\n    return 1\n",
+    "signature": "def f(\n    a,  # deliberate: {r}\n):\n    return a\n",
+    "constant": "X = 3  # deliberate: {r}\n",
+    "argument": "def f(y):\n    return y\n\n\nf(1, mixed=False)  # deliberate: {r}\n",
+}
+
+
+def test_vacuous_stamp_of_every_kind_fails_and_a_specific_one_passes():
+    for kind, tmpl in _KINDS.items():
+        bad = {"m.py": tmpl.format(r="speed")}
+        assert len(shape.find_vacuous_stamps(bad, {"m.py": ""})) == 1, kind
+        empty = {"m.py": tmpl.format(r="")}
+        assert len(shape.find_vacuous_stamps(empty, {"m.py": ""})) == 1, kind
+        good = {
+            "m.py": tmpl.format(r="the null must not get the broad companion")
+        }
+        assert shape.find_vacuous_stamps(good, {"m.py": ""}) == [], kind
+
+
+def test_existing_vacuous_stamp_is_grandfathered_but_a_second_is_not():
+    one = {"m.py": _KINDS["constant"].format(r="speed")}
+    assert shape.find_vacuous_stamps(one, one) == []
+    two = {"m.py": one["m.py"] + "Y = 4  # deliberate: speed\n"}
+    assert len(shape.find_vacuous_stamps(two, one)) == 1
+    moved = {"n.py": one["m.py"]}
+    assert len(shape.find_vacuous_stamps(moved, one)) == 1
+
+
+def test_stamp_inside_a_string_is_not_a_stamp():
+    src = {"m.py": 'X = "# deliberate: speed"\n'}
+    assert shape.find_vacuous_stamps(src, {}) == []
+
+
+def test_all_mode_fails_on_a_vacuous_stamp(monkeypatch, capsys):
+    tree = {"m.py": _KINDS["constant"].format(r="named step")}
+    assert _run_main(monkeypatch, tree, "--all") == 1
+    assert "vacuous" in capsys.readouterr().out
+
+
+def test_annotated_signature_ends_at_its_own_colon():
+    src = (
+        "def _h(a: dict[str, int],\n       b: int = 1) -> dict:  # deliberate: a lax.scan body\n"
+        "    return a\n"
+    )
+    assert len(shape._stamps({"m.py": src})) == 1
+    body = "def _h(a: dict[str, int]) -> dict:\n    x = {1: 2}  # deliberate: speed\n    return a\n"
+    assert shape._stamps({"m.py": body})[0][3] == "<constant or argument>"
+
+
+# ---- report-only signals (scripts/code_shape_metrics.py) ----------------------
+
+mspec = importlib.util.spec_from_file_location(
+    "code_shape_metrics", ROOT / "scripts" / "code_shape_metrics.py"
+)
+metrics = importlib.util.module_from_spec(mspec)
+mspec.loader.exec_module(metrics)
+
+
+def _stats(tmp_path, src):
+    (tmp_path / "m.py").write_text(src)
+    return metrics.stats(tmp_path)
+
+
+def test_signal_private_defs_with_eight_parameters(tmp_path):
+    def sig(n, extra=""):
+        return f"def _h({extra}{', '.join(f'a{i}' for i in range(n))}):\n    return 1\n"
+
+    assert _stats(tmp_path, sig(8))["private_defs_8_params"] == 1
+    assert _stats(tmp_path, sig(7))["private_defs_8_params"] == 0
+    # self does not count: a method with 7 real parameters is under the line
+    meth = (
+        "class C:\n    def _h(self, "
+        + ", ".join(f"a{i}" for i in range(7))
+        + "):\n        return 1\n"
+    )
+    assert _stats(tmp_path, meth)["private_defs_8_params"] == 0
+    assert (
+        _stats(tmp_path, sig(8).replace("def _h", "def h"))[
+            "private_defs_8_params"
+        ]
+        == 0
+    )
+
+
+def test_signal_fmt_skip_outside_constant_tables(tmp_path):
+    table = "_T = (\n    1,  # fmt: skip\n)\n"
+    assert _stats(tmp_path, table)["fmt_skip_outside_tables"] == 0
+    code = "def f():\n    x = 1  # fmt: skip\n    return x\n"
+    assert _stats(tmp_path, code)["fmt_skip_outside_tables"] == 1
+
+
+def test_signal_monolith_lines_count_nested_defs_once(tmp_path):
+    inner = (
+        "    def g():\n"
+        + "".join(f"        y{i} = {i}\n" for i in range(130))
+        + "        return y0\n"
+    )
+    src = "def f():\n" + inner + "    return g\n"
+    # f holds 1 (def g) + 131 + 1 = 133 logical lines; g's 131 are not added again
+    assert _stats(tmp_path, src)["monolith_logical_lines"] == 133
+    assert _stats(tmp_path, _fn(120))["monolith_logical_lines"] == 0
+
+
+def test_metrics_logical_lines_agree_with_the_gate():
+    src = 'def f(x):\n    """Doc."""\n\n    # c\n    y = g(\n        1,\n        2,\n    )\n    return y\n'
+    import ast
+
+    node = ast.parse(src).body[0]
+    assert (
+        metrics._logical(src.splitlines(), node)
+        == shape._logical_lines(src.splitlines(), node)
+        == 2
+    )

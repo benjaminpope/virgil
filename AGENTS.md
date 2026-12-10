@@ -227,16 +227,18 @@ and writing history into docstrings. So:
    single-use defs pass. No comment and no test exempts a def: a name that only
    a test references still counts as used once. Exempt by structure, decided
    from the AST: a def decorated with `jit`/`filter_jit`, `custom_jvp`/
-   `custom_vjp`, `.defjvp`/`.defvjp`, `singledispatch` `.register` or
-   `cache`/`lru_cache` (`staticmethod`, `classmethod`, `property` and `wraps` do
-   not exempt); a def used as a value (a `lax.scan`/`while_loop` body, a
+   `custom_vjp`, `.defjvp`/`.defvjp` or `singledispatch` `.register`
+   (`staticmethod`, `classmethod`, `property`, `wraps`, `cache` and `in_float64`
+   do not exempt); a def used as a value (a `lax.scan`/`while_loop` body, a
    callback, a registry value); and a polymorphic method: an override of a
-   method of a base class defined in the package, that base method, or a method
-   name defined by two or more classes in the package. `# deliberate:
+   method of a base class defined in the package, that base method, a method
+   name defined by two or more classes in the package, or a method whose body
+   calls `super().<its own name>` (an override of an external base). `# deliberate:
    <specific reason>` is not an exemption: it marks a surprising constant or
-   argument, and a vacuous reason (one that matches `_VACUOUS_STEMS` or
-   `_VACUOUS_PATTERNS` in `scripts/code_shape.py`) is reported by
-   `--audit-stamps`. Function size counts logical lines: blank lines,
+   argument. A new vacuous reason (empty, or one that matches `_VACUOUS_STEMS` or
+   `_VACUOUS_PATTERNS` in `scripts/code_shape.py`) fails the gate wherever the
+   stamp sits (a def, a constant or an argument); existing ones are
+   grandfathered per file and reason, and `--audit-stamps` lists them. Function size counts logical lines: blank lines,
    comment-only lines, the docstring and the continuation lines of a bracketed
    call or literal do not count. A new function over `MAX_FUNC_LINES = 120`
    logical lines fails, and so does one already over it that grows by more than
