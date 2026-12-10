@@ -189,3 +189,14 @@ def test_attributes_and_examples_still_count_toward_the_60_line_cap():
     for name in ("Attributes", "Examples"):
         doc = f"Summary.\n\n{name}\n{'-' * len(name)}\n" + "x\n" * 70
         assert prose_lines(doc) > MAX_LINES, name
+
+
+def test_the_60_line_count_includes_blank_lines():
+    doc = "Summary.\n" + "\n" * 3 + "Text."
+    assert prose_lines(doc) == 5
+    assert prose_lines(doc, blanks=False) == 2
+
+
+def test_other_parameters_count_toward_the_60_line_cap():
+    doc = "Summary.\n\nOther Parameters\n----------------\n" + "x\n" * 70
+    assert prose_lines(doc) > MAX_LINES

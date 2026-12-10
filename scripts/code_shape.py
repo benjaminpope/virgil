@@ -629,7 +629,11 @@ MAX_PROSE_PRIVATE = 2
 # Sections that document the signature; the 60-line test counts everything else.
 SIGNATURE_SECTIONS = {"Parameters", "Returns", "Raises"}
 # The gate's prose cap also leaves out field lists and examples.
-UNCAPPED_SECTIONS = SIGNATURE_SECTIONS | {"Attributes", "Examples"}
+UNCAPPED_SECTIONS = SIGNATURE_SECTIONS | {
+    "Other Parameters",
+    "Attributes",
+    "Examples",
+}
 PARAMETER_SECTIONS = {"Parameters", "Other Parameters"}
 # Parameters that may share one numpydoc entry: a declared pair or triple that
 # is read as one quantity. Any other entry names one parameter.

@@ -866,3 +866,9 @@ def test_one_dropped_docstring_split_into_two_files_grandfathers_neither():
         )
         == []
     )
+
+
+def test_other_parameters_are_not_capped_prose():
+    # 20 entries of two lines: 40 lines, over the prose cap if they counted
+    src = f'def f():\n    """Summary.\n{_sec("Other Parameters", 20)}    """\n'
+    assert _docs(src) == []
