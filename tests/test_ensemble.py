@@ -1,4 +1,5 @@
 import dataclasses
+import platform
 
 import equinox as eqx
 import warnings
@@ -64,7 +65,10 @@ def _group(index, models):
         chi2 = _chi2(model, DATASETS)
         ndata = [d.n_independent for d in DATASETS]
         results.append(FitResult(model, {}, {"chi2": chi2, "ndata": ndata}))
-    chi2 = onp.array([sum(r.info["chi2"]) for r in results])
+    # A stand-in L-curve (chi2 falls as w falls, then flattens; the corner is
+    # the middle point): the fits' own chi2 is not monotone, so the curve would
+    # have no clockwise turn. The selection tests read chi2 from the results.
+    chi2 = onp.array([1000.0, 100.0, 50.0][: len(models)])
     curve = LCurve(
         weights,
         chi2,
@@ -334,8 +338,8 @@ def test_default_weight_ranges_hold_the_corner_with_room_below(family):
         float(w) for w in onp.geomspace(high * n_data, low * n_data, 11)
     )
     starts = reference_starts(data, True, ("flat",))
-    # Converged fits: the corner of a 200-step L-BFGS curve depends on where
-    # the fits were cut off (starlet: 3e-4 at 200 steps, 0.3 converged).
+    # Converged fits (see virgil#802: a fit stopping at a non-optimal point
+    # makes the penalty non-monotone; corner() leaves such fits out).
     method, steps = ("lm", 200) if family == "tsv" else ("lbfgs", 20_000)
     group = run_group(
         data,
@@ -348,8 +352,23 @@ def test_default_weight_ranges_hold_the_corner_with_room_below(family):
     )
     corner = group.curve.corner() / n_data
     # The whole window below the corner lies inside the range.
-    assert low * 10**spec.window_dex <= corner * (1 + 1e-9)
-    assert corner < high
+    curve = group.curve
+    try:  # the model name, as /proc/cpuinfo gives it on Linux runners
+        with open("/proc/cpuinfo") as cpuinfo:
+            cpu = next(
+                line.split(":", 1)[1].strip()
+                for line in cpuinfo
+                if line.startswith("model name")
+            )
+    except (OSError, StopIteration):
+        cpu = platform.processor() or platform.machine()
+    where = (
+        f"{family}: corner {corner:.4g}; chi2 {onp.asarray(curve.chi2)}, "
+        f"penalty {onp.asarray(curve.penalty)}; "
+        f"cpu {cpu}"
+    )
+    assert low * 10**spec.window_dex <= corner * (1 + 1e-9), where
+    assert corner < high, where
 
 
 SMALL = EnsembleSpec(
@@ -445,7 +464,9 @@ def test_v2_only_combine_registers_point_inverted_members():
     ]
     curve = LCurve(
         weights,
-        onp.array([sum(r.info["chi2"]) for r in results]),
+        # A stand-in L-curve with a clockwise corner at the middle point (the
+        # fits' own chi2 is not monotone); combine reads chi2 from the results.
+        onp.array([1000.0, 100.0, 50.0]),
         onp.array([[r.info["chi2"][0] / 18] for r in results]),
         onp.array([1.0, 2.0, 4.0]),
         results,

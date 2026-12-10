@@ -1874,6 +1874,9 @@ class LCurve:
         step of :meth:`dof_discrepancy` needs it.
     others : tuple, optional
         The fixed regularizers of the sweep, set by :func:`l_curve`.
+    ndata : int, optional
+        The total data count, set by :func:`l_curve`; :meth:`corner` merges fits
+        closer than ``1/ndata``.
     """
 
     weights: object
@@ -1883,28 +1886,90 @@ class LCurve:
     results: list
     refit: object = dataclasses.field(default=None, repr=False, compare=False)
     others: tuple = ()
+    ndata: object = None
 
     def corner(self):
-        """The weight at the L-curve's corner, where it bends most sharply.
+        """The weight at the L-curve's corner, where it turns most sharply.
 
-        The curve is ``(log χ², log penalty)`` parametrized by ``log w``; the corner
-        is the interior point of largest curvature (Hansen & O'Leary 1993). Check
-        it by eye: a sparse or noisy sweep has a noisy curvature. A fit with a
-        non-finite χ² or penalty is left out.
+        The curve is ``(ln χ², ln penalty)`` ordered from strong to weak weight.
+        The corner is the interior fit with the largest clockwise turning angle
+        between consecutive segments (Hansen, Jensen & Rodriguez 2007). Check it
+        by eye: a sparse or noisy sweep has a noisy corner.
+
+        Before the turns are measured:
+
+        - A fit with a non-finite χ² or penalty is left out.
+        - The minimizers of ``½χ² + w·P + R`` have a penalty that never falls as
+          ``w`` falls (Hansen 1992), so a fit out of that order was not optimal
+          at its weight. Only the fits in every longest non-decreasing run of
+          the penalty are kept; an ambiguous pair is dropped whole.
+        - Walking from the strong end, a fit within ``1/N`` of the last kept fit
+          in the ``(ln χ², ln penalty)`` plane (one χ² unit of N data) is merged
+          into it, so stalled fits at the weak end cannot make a corner. ``N`` is
+          ``ndata``, or the smallest χ² if that is not set.
+
+        Raises
+        ------
+        ValueError
+            If fewer than three distinct fits remain, or no turn is clockwise.
         """
         weights = onp.asarray(self.weights)
-        chi2, penalty = onp.asarray(self.chi2), onp.asarray(self.penalty)
-        ok = onp.isfinite(chi2) & onp.isfinite(penalty)
+        chi2 = onp.asarray(self.chi2, dtype=float)
+        penalty = onp.asarray(self.penalty)
+        eps = (
+            float(onp.finfo(penalty.dtype).eps)
+            if penalty.dtype.kind == "f"
+            else 0.0
+        )
+        penalty = penalty.astype(float)
+        ok = (
+            onp.isfinite(chi2)
+            & onp.isfinite(penalty)
+            & (chi2 > 0)
+            & (penalty > 0)
+        )
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
-        t = np.log(weights)
-        x, y = np.log(chi2), np.log(penalty)
-        if t.size < 3:
-            raise ValueError("The sweep needs at least three weights.")
-        dx, dy = np.gradient(x, t), np.gradient(y, t)
-        ddx, ddy = np.gradient(dx, t), np.gradient(dy, t)
-        curvature = (dx * ddy - ddx * dy) / (dx**2 + dy**2) ** 1.5
-        # The end points have one-sided derivatives; leave them out.
-        return float(weights[1 + int(np.argmax(np.abs(curvature[1:-1])))])
+        order = onp.argsort(-weights, kind="stable")  # strong to weak
+        weights, chi2, penalty = weights[order], chi2[order], penalty[order]
+        # Longest non-decreasing runs (ties within rounding count as equal): f
+        # and g are the run lengths ending and starting at each fit.
+        n = penalty.size
+        le = penalty[:, None] <= penalty[None, :] * (1.0 + 4.0 * eps)
+        f, g = onp.ones(n, dtype=int), onp.ones(n, dtype=int)
+        for k in range(n):
+            for j in range(k):
+                if le[j, k]:
+                    f[k] = max(f[k], f[j] + 1)
+        for j in range(n - 1, -1, -1):
+            for k in range(j + 1, n):
+                if le[j, k]:
+                    g[j] = max(g[j], g[k] + 1)
+        on_run = (f + g - 1) == (f.max() if n else 0)
+        keep = on_run & (onp.bincount(f[on_run], minlength=n + 2)[f] == 1)
+        if keep.sum() < 3:
+            raise ValueError(
+                "The sweep needs at least three weights in penalty order; "
+                f"the order filter left {int(keep.sum())} of {n} fits."
+            )
+        weights, chi2, penalty = weights[keep], chi2[keep], penalty[keep]
+        points = onp.stack([onp.log(chi2), onp.log(penalty)], axis=1)
+        # One χ² unit of N data; without ndata, min χ² stands in for N.
+        scale = 1.0 / (self.ndata or chi2.min())
+        kept = [0]
+        for i in range(1, len(points)):
+            if onp.hypot(*(points[i] - points[kept[-1]])) >= scale:
+                kept.append(i)
+        if len(kept) < 3:
+            raise ValueError(
+                "The sweep needs at least three distinct fits; merging fits "
+                f"closer than 1/N left {len(kept)} of {len(points)}."
+            )
+        steps = onp.diff(points[kept], axis=0)
+        angle = onp.arctan2(steps[:, 1], steps[:, 0])
+        clockwise = -onp.angle(onp.exp(1j * (angle[1:] - angle[:-1])))
+        if clockwise.max() <= 0.0:
+            raise ValueError("The L-curve has no clockwise turn.")
+        return float(weights[kept[1 + int(onp.argmax(clockwise))]])
 
     def discrepancy(self, target=1.0):
         """The weight at which χ² per data point reaches ``target``.
@@ -3294,6 +3359,7 @@ def l_curve(
         results,
         refit,
         tuple(others),
+        int(sum(results[0].info["ndata"])) if results else None,
     )
 
 
