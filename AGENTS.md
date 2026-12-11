@@ -119,7 +119,7 @@ why; never adjust the code or the check until it passes.
 4. **Never silence sampler or optimizer failures.** Do not downgrade
    divergences, non-convergence or high R-hat from `"fail"` to `"warn"`.
 5. **Never game code-shape or docstring gates.** Do not inline multi-step logic
-   into a monolith (over 120 body lines fails `scripts/code_shape.py`) to avoid
+   into a monolith (over 120 logical lines fails `scripts/code_shape.py`) to avoid
    a helper, and do not delete parameter contracts (spaces, units,
    incompatibilities) or cram more than four parameters onto one numpydoc
    header line to meet the docstring limit.
@@ -222,17 +222,34 @@ and writing history into docstrings. So:
    it supersedes.
 8. **No single-use private helpers or oversized monoliths.** CI fails a PR that
    adds a private def (module-level, nested or method) called exactly once in
-   the package, at any size: inline it or share it across callers. Exempt: a
-   `# deliberate: <specific reason>` comment anywhere from the line above the def (or its first decorator) through the line ending its signature
-   (the reason must be non-empty and specific; see the integrity section). A vacuous reason (one that matches `_VACUOUS_STEMS` or `_VACUOUS_PATTERNS` in `scripts/code_shape.py`: restating a jit/float64 boundary, a callable or callback, a named step, speed or clarity, a bare line count, or pointing at a test or an importer) is rejected. Existing vacuous stamps are listed in `tests/lint/stamp_allowlist.txt`, which may only shrink: fixing a stamp means removing its entry (`python scripts/code_shape.py --write-allowlist` regenerates the list; CI fails a PR that adds an entry). A real reason says why the code is better as a separate def (a custom_jvp, a `lax.scan` body, a public-API seam with a named external caller, a measured compile-time effect);
-   `jit`/`filter_jit` kernels; `custom_jvp`/`custom_vjp` functions and their
-   `.defjvp`/`.defvjp` rules; `singledispatch` `.register` functions; callbacks
-   (a def passed as a value, e.g. to `lax.scan`, `vmap`, `grad`, `map`); and
-   names imported from that module in `tests/`. Newly added or grown functions
-   over `MAX_FUNC_LINES = 120` body lines (excluding the docstring) also fail
-   `python scripts/code_shape.py --since origin/main`, preventing destructive
-   inlining into monoliths. The base branch's copy of the script decides, so a
-   PR cannot weaken the gate.
+   the package whose body has five or fewer statements (`MAX_SINGLE_USE_STMTS`
+   in `scripts/code_shape.py`): inline it or share it across callers. Larger
+   single-use defs pass. No comment and no test exempts a def: a name that only
+   a test references still counts as used once. Exempt by structure, decided
+   from the AST: a def decorated with `jit`/`filter_jit`, `custom_jvp`/
+   `custom_vjp`, `.defjvp`/`.defvjp` or `singledispatch` `.register`
+   (`staticmethod`, `classmethod`, `property`, `wraps`, `cache` and `in_float64`
+   do not exempt); a def used as a value (a `lax.scan`/`while_loop` body, a
+   callback, a registry value); and a polymorphic method: one that
+   overrides, or is overridden by, a method of a base class or subclass defined in
+   the package, or whose body calls `super().<its own name>` (an override of a
+   base outside the package). Unrelated classes that share a private name are
+   not exempt. `# deliberate:
+   <specific reason>` is not an exemption: it marks a surprising constant or
+   argument. A new vacuous reason (empty, or one that matches `_VACUOUS_STEMS` or
+   `_VACUOUS_PATTERNS` in `scripts/code_shape.py`) fails the gate wherever the
+   stamp sits (a def, a constant or an argument); existing ones are
+   grandfathered per file and reason, and `--audit-stamps` lists them. Function size counts logical lines: blank lines,
+   comment-only lines, the docstring and the continuation lines of a bracketed
+   call or literal do not count. A new function over `MAX_FUNC_LINES = 120`
+   logical lines fails, and so does one already over it that grows by more than
+   `MAX_GROWTH = 10` logical lines in one PR. Both checks run as
+   `python scripts/code_shape.py --since origin/main`; `--all` runs them on the
+   whole tree and lists what the gate would fail on if every def were new. The
+   base branch's copy of the script decides, so a PR cannot weaken the gate. The
+   size comment on each PR also reports, without failing, private defs with
+   eight or more parameters, `# fmt: skip` outside module-level constant tables,
+   and the logical lines held by functions over 120.
 
 ## Code layout
 
