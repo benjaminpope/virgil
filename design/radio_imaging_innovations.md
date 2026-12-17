@@ -591,6 +591,7 @@ Every keyword default and auto-selection rule on a radio path, against the regis
 | `conjugate=None`, `u_sign=None` → `MS_CONJUGATE=True`, `MS_U_SIGN=1.0` | `ComplexVisData.read_ms` | convention; vv checks it against CASA | n/a |
 | `weighting="natural"`, `robust=0.5`, `uvtaper=None`, `use_sigma=False` | `dirty_beam`, `dirty_image` | Briggs 1995; CASA practice (F4) | n/a |
 | `deconvolver="hogbom"`, `weighting="natural"`, `robust=0.5`, `niter=1000`, `gain=0.1`, `threshold=0.0`, `nsigma=0.0`, `smallscalebias=0.6`, `psfcutoff=0.35`, `usemask="user"`, `chunk_size=1e6`, NUFFT model visibilities | `radio_clean.clean` | B4 (Cotton–Schwab CLEAN), established; names and defaults after `tclean` | n/a |
+| `usemask="auto-multithresh"` seed: Eq. 2 sidelobe level, 0.5 cap (#551), warning on an empty seed; `seedfallback=False` | `radio_clean.clean` | Kepley et al. 2020 Eqs. 1-4 (Eq. 2 level restored, #763); the cap is a recorded departure; `seedfallback` (seed above ½ the peak while nothing has seeded) is a virgil departure, not in CASA | `seedfallback` opt-in |
 | `k=5`, `n_q=12`, `n_phi=16`, `seed=0` | `dartboard_folds` | none (F4) | n/a |
 
 **Findings (not fixed here).**
