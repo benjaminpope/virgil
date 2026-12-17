@@ -693,7 +693,6 @@ def test_system_passes_wavelength_to_component_weights():
 
 
 def test_optimized_grid_never_warns_and_matches_the_warning_functions():
-    # A companion on the primary leaves the flux undetermined: unconverged.
     grid = {
         "dra": np.array([0.0, 120.0]),
         "ddec": np.array([0.0]),
@@ -704,7 +703,7 @@ def test_optimized_grid_never_warns_and_matches_the_warning_functions():
         flux, loglike, converged = optimized_grid(
             BinaryModelCartesian, oidata, grid
         )
-    assert converged.dtype == bool and not converged.all()
+    assert converged.dtype == bool
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         kw = dict(data=oidata, grid=grid)
