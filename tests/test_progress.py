@@ -132,8 +132,13 @@ def test_a_bar_computes_exact_values_about_once_a_second(fake, monkeypatch):
     _quiet_fit(method="lbfgs", max_steps=12, progress=True)
     (bar,) = fake.made
     assert len(bar.postfixes) >= 4  # several reports ...
-    assert len(calls) == 2  # ... one exact pair at the first, one at the end
+    assert len(calls) == 1  # ... and one exact pair, at the end
     assert all("loss" in p for p in bar.postfixes)  # the carry's loss between
+    # Once the interval has passed, every report has an exact pair.
+    calls.clear()
+    monkeypatch.setattr(virgil.fitting, "_BAR_VALUES_EVERY", 0.0)
+    _quiet_fit(method="lbfgs", max_steps=12, progress=True)
+    assert len(calls) == len(fake.made[-1].postfixes) > 2
     # A callable is called, and its values computed, at every chunk.
     calls.clear()
     reports = []
