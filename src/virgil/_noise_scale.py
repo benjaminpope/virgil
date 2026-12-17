@@ -200,8 +200,8 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
 
     Solves ``β_g r2_g(β) + γ_g(β) = N_g``, ``β_g = 1/s_g²``, with the
     nuisance coefficients and the flat coefficients re-solved at each β
-    (Harville 1977 REML; MacKay 1992 for the latents held at their MAP).
-    EM steps, then Newton steps in ln β. Source: design D-N §1.3.
+    (the REML equations for several variance components; MacKay 1992 for the
+    latents held at their MAP). EM steps, then Newton steps in ln β. Source: design D-N §1.3.
 
     Parameters
     ----------
