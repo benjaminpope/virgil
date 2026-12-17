@@ -184,6 +184,7 @@ def test_fit_chi2_reports_quoted_and_total_errors():
 
 _SEED0_XFAIL = pytest.mark.xfail(
     strict=False,
+    raises=AssertionError,
     reason="seed 0: alias cell 6 (P 11.37-11.72 d, beside the true cell) has "
     "importance-sampling ESS 5.06 and a likelihood-peak bound too loose to "
     "prove it negligible, so position_cells marks the system failed and p_pos "
@@ -195,7 +196,7 @@ _SEED0_XFAIL = pytest.mark.xfail(
 @pytest.mark.full_only
 @pytest.mark.parametrize("seed", [pytest.param(0, marks=_SEED0_XFAIL), 1, 2])
 @x64
-@pytest.mark.timeout(6000)
+@pytest.mark.timeout(1800)
 def test_the_period_is_calibrated_with_injected_jitter_end_to_end(seed):
     """Two seasons, jitter 5 sigma, one seed per case (about 20 min each on a
     laptop): no cell is flagged, the true ln P lies in the central 99 % of the
@@ -210,9 +211,13 @@ def test_the_period_is_calibrated_with_injected_jitter_end_to_end(seed):
     s = _jittery(orbit, times, j_true, seed=seed)
     domain = oc_cells.period_domain(s, p_range=(9.0, 14.0))
     out = oc_cells.position_cells(
-        s, domain, jax.random.key(seed), a_range=(1.0, 30.0), e_max=0.9,
+        s,
+        domain,
+        jax.random.key(seed),
+        a_range=(1.0, 30.0),
+        e_max=0.9,
         log_outlier=onp.full(len(times), LOG_B),
-    )  # fmt: skip
+    )
     assert not out.failed.any()
     assert j_true / 3 < out.jitter < 3 * j_true
     ln_p, w = [], []
