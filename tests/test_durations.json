@@ -38,6 +38,7 @@
  "tests/test_fields.py": 48.0,
  "tests/test_fit_precondition.py": 219.2,
  "tests/test_fitting.py": 333.4,
+ "tests/test_fitting_hooks.py": 3.0,
  "tests/test_flared_disk_grid.py": 23.3,
  "tests/test_flared_disk_phase.py": 79.8,
  "tests/test_flared_vs_multipole_disk.py": 8.6,

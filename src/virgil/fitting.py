@@ -36,7 +36,6 @@ from ._precision import cast_tree, run_in
 from ._progress import bar
 from ._utils import _per_dataset, _reference, is_flux_param
 from .angles import is_angle_vector, vector_angle, vector_site
-from .fields import GaussianField, MultipoleField
 from .likelihood import (
     _check_positive_flux_prior,
     _curvature_rows,
@@ -48,11 +47,6 @@ from .likelihood import (
     tied_log_prior,
 )
 from .models import (
-    Image,
-    LinearImage,
-    MultipoleKernel,
-    RadialGP,
-    RadialGPFunction,
     SourceModel,
     _scene_images,
 )
@@ -66,6 +60,13 @@ def _bijection(distribution):
     from numpyro.distributions.transforms import biject_to
 
     return biject_to(distribution.support)
+
+
+def _box_bounds(component, name):
+    """``(lower, upper)`` the component declares for its free array ``name``
+    (``component.box_bounds(name)``), or ``None``."""
+    hook = getattr(component, "box_bounds", None)
+    return None if hook is None else hook(name)
 
 
 class NoLeastSquaresForm(TypeError):
@@ -203,13 +204,8 @@ class _Objective(eqx.Module):
             for path in self.priors:
                 parent, _, name = path.rpartition(".")
                 image = model.get(parent) if parent else model
-                if (
-                    name == "pixels"
-                    and isinstance(image, LinearImage)
-                    and image.bounds() is not None
-                    and isinstance(
-                        _base(self.priors[path]), dist.ImproperUniform
-                    )
+                if _box_bounds(image, name) is not None and isinstance(
+                    _base(self.priors[path]), dist.ImproperUniform
                 ):
                     raise TypeError(
                         f"{path!r}: linear pixels must stay non-negative, "
@@ -220,28 +216,8 @@ class _Objective(eqx.Module):
             if isinstance(model, SourceModel):
                 model.get(path)  # raises for an unknown path
                 parent, _, name = path.rpartition(".")
-                hyper = (
-                    "sigma",
-                    "length_mas",
-                    "ell",
-                    "ell_r",
-                    "ell_theta",
-                    "length_r",
-                    "length_theta",
-                )
-                if (
-                    name in hyper
-                    and parent
-                    and isinstance(
-                        model.get(parent),
-                        (
-                            GaussianField,
-                            RadialGP,
-                            RadialGPFunction,
-                            MultipoleKernel,
-                            MultipoleField,
-                        ),
-                    )
+                if parent and name in getattr(
+                    model.get(parent), "hyperparameters", ()
                 ):
                     warnings.warn(
                         f"Fitting {path!r} by MAP: the hyperparameters of a "
@@ -2608,9 +2584,9 @@ def _box(problem, z, strict=True):
                 UserWarning,
                 stacklevel=external_stacklevel(),
             )
-        if isinstance(problem.model, SourceModel) and name == "pixels":
+        if isinstance(problem.model, SourceModel):
             image = problem.model.get(parent) if parent else problem.model
-            box = image.bounds() if isinstance(image, LinearImage) else None
+            box = _box_bounds(image, name)
             if box is not None:
                 lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
         lower.append(onp.ravel(lo))
@@ -3144,6 +3120,8 @@ def _pixel_gradient(problem, z, grads, key, parent):
     the multiplier, ``b`` the pixel fluxes, ``live`` the pixels whose gradient is
     defined and ``scale`` the rms gradient over the active pixels.
     """
+    from .models import Image  # CS-E2 moves kkt_report to imaging
+
     image = problem.build(z)
     image = image.get(parent) if parent else image
     g, gp = (onp.asarray(t[key], float).ravel() for t in grads)
@@ -3316,7 +3294,9 @@ def kkt_report(
 
     Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7.
     """
-    from .imaging import MaxEntropy  # deliberate: imaging imports fitting
+    # deliberate: imaging imports fitting; CS-E2 moves kkt_report to imaging
+    from .imaging import MaxEntropy
+    from .models import Image, LinearImage
 
     with run_in("float64"):
         problem = cast_tree(
