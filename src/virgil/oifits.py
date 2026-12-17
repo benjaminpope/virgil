@@ -20,7 +20,13 @@ from astropy.io import fits
 from ._closure import _merge
 from ._deprecate import external_stacklevel, renamed
 
-__all__ = ["build_hdulist", "read_oifits", "write_oifits"]
+__all__ = [
+    "build_hdulist",
+    "oidata_tables",
+    "read_oifits",
+    "write_oifits",
+]
+__provisional__ = ("oidata_tables",)
 
 
 # A closure-phase row is matched to the nearest-MJD visibility row of the same
@@ -1318,7 +1324,7 @@ def write_oifits(data, filename, overwrite=True):
                 "write_oifits needs an OIData or a mapping of tables, not "
                 f"{type(data).__name__}."
             )
-        tables, reason = _oidata_tables(data)
+        tables, reason = oidata_tables(data)
         if tables is None:
             raise ValueError(
                 f"These data cannot be written as OIFITS: {reason}."
@@ -1584,7 +1590,7 @@ _IRREGULAR_CP = "irregular closure-phase layout"
 _IRREGULAR_WAVEL = "irregular wavelength layout"
 
 
-def _oidata_tables(data):
+def oidata_tables(data):
     """OIFITS tables for [`write_oifits`][virgil.oifits.write_oifits] from an `OIData`.
 
     Squared visibilities with closure phases or absolute phases, one or more
@@ -1592,6 +1598,9 @@ def _oidata_tables(data):
     projection and no extra observables. Returns ``(tables, None)`` with
     phases in degrees, or ``(None, reason)`` when the data cannot be written
     faithfully.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
     """
     if data.vis_mat is not None or data.phi_mat is not None:
         return None, "projected observables (vis_mat/phi_mat)"

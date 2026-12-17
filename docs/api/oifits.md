@@ -30,4 +30,5 @@ sample, with one warning per file giving the number of such legs.
       members:
         - read_oifits
         - write_oifits
+        - oidata_tables
         - build_hdulist

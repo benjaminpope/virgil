@@ -60,9 +60,9 @@ def _geometry(data):
     Only the unflagged samples count (``OIData.unflagged``): a flagged
     sample keeps its baseline in the data but measures nothing.
     """
-    from .._geometry import _unflagged_samples, fringe_scales
+    from .._geometry import unflagged_samples, fringe_scales
 
-    baseline, wavel, _ = _unflagged_samples(data)
+    baseline, wavel, _ = unflagged_samples(data)
     finest, coarsest = fringe_scales(data)
     return {
         "baseline_min_m": float(baseline.min()),
@@ -84,12 +84,12 @@ def _load_report(p, **extra):
 
     ``extra`` entries are added to the report after the geometry. A stale
     ``processed.oifits`` of an earlier run is removed when the data cannot
-    be written (``_oidata_tables`` returns no tables).
+    be written (``oidata_tables`` returns no tables).
     """
-    from ..oifits import _oidata_tables, write_oifits
+    from ..oifits import oidata_tables, write_oifits
 
     data = p.processed
-    tables, reason = _oidata_tables(data)
+    tables, reason = oidata_tables(data)
     report = {
         "n_vis": int(onp.asarray(data.vis).size),
         "n_phi": int(onp.asarray(data.phi).size),

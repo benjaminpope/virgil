@@ -342,7 +342,7 @@ def separation_pa(dra, ddec):
     return np.where(origin, 0.0, sep), position_angle(dra, ddec)
 
 
-def _unflagged_samples(data):
+def unflagged_samples(data):
     """Baseline, wavelength and channel width (flat arrays, metres) of the unflagged samples.
 
     ``data`` is an ``OIData`` or a sequence. Samples that no observable uses
@@ -399,7 +399,7 @@ def fringe_scales(data):
     tuple[float, float]
         ``(finest, coarsest)``.
     """
-    baseline, wavel, _ = _unflagged_samples(data)
+    baseline, wavel, _ = unflagged_samples(data)
     rho = baseline / wavel
     return 1.0 / (rho.max() * mas2rad), 1.0 / (rho.min() * mas2rad)
 
@@ -474,7 +474,7 @@ def smearing_scale(data):
     (the visibility is down 36% at half this offset). Infinite when the
     data carry no channel widths (``OIData.with_bandwidth``).
     """
-    baseline, wavel, width = _unflagged_samples(data)
+    baseline, wavel, width = unflagged_samples(data)
     known = onp.isfinite(width) & (width > 0)
     if not known.any():
         return onp.inf
