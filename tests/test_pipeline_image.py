@@ -92,7 +92,7 @@ def pipe(data, tmp_path_factory):
 
 API = {
     "ImagingPipeline": "(data, model=None, *, output='run', **settings)",
-    "ImagingPipeline.run": "(self, through=None, *, resume=True)",
+    "ImagingPipeline.run": "(self, through=None, *, resume=True, progress=False)",
     "ImagingPipeline.from_oifits": "(paths, model=None, *, output='run', **settings)",
     "ImagingPipeline.from_config": "(path, model=None, **overrides)",
     "ImagingPipeline.defaults": "()",
