@@ -17,7 +17,6 @@ from pathlib import Path
 
 MAX_LINES = 60
 MAX_PARAMS_PER_HEADER = 4
-UNCAPPED_SECTIONS = {"Parameters", "Returns", "Raises"}
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 _spec = importlib.util.spec_from_file_location(
@@ -27,7 +26,7 @@ _shape = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_shape)
 prose_lines = _shape.prose_lines
 _param_headers = _shape.param_headers
-MAX_TOTAL_LINES = 100
+MAX_TOTAL_LINES = _shape.MAX_TOTAL_LINES
 
 # Existing docstrings with > 4 parameters on one numpydoc header line.
 # No new entries may be added: shrink this set, never grow it.
@@ -200,3 +199,22 @@ def test_the_60_line_count_includes_blank_lines():
 def test_other_parameters_count_toward_the_60_line_cap():
     doc = "Summary.\n\nOther Parameters\n----------------\n" + "x\n" * 70
     assert prose_lines(doc) > MAX_LINES
+
+
+def test_param_headers_see_every_header_form():
+    doc = (
+        "Summary.\n\nParameters\n----------\n"
+        "`a`, `b` : float\n    One.\nc / d : float\n    Two.\n"
+        "e and f\n    Three.\ng h : float\n    Four.\n"
+    )
+    assert _param_headers(doc) == [
+        ["a", "b"],
+        ["c", "d"],
+        ["e", "f"],
+        ["g", "h"],
+    ]
+
+
+def test_param_headers_drop_conjunction_words():
+    doc = "Summary.\n\nParameters\n----------\na and b : float\n    One.\nc or d : float\n    Two.\n"
+    assert _param_headers(doc) == [["a", "b"], ["c", "d"]]

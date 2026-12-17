@@ -872,3 +872,124 @@ def test_other_parameters_are_not_capped_prose():
     # 20 entries of two lines: 40 lines, over the prose cap if they counted
     src = f'def f():\n    """Summary.\n{_sec("Other Parameters", 20)}    """\n'
     assert _docs(src) == []
+
+
+# ---- docstring caps: grandfathered pairs, header forms, section titles -----------
+
+
+def _p(*entries):
+    return _doc_src("f", params="\n".join(entries))
+
+
+def test_widening_a_grandfathered_entry_fails():
+    old = _p("a, b : float\n    Both.")
+    assert _docs(old, base=old) == []
+    got = _docs(_p("a, b, c, d : float\n    All."), base=old)
+    assert len(got) == 1 and "a+c" in got[0]
+
+
+def test_swapping_a_grandfathered_pair_for_a_new_one_fails():
+    # one pair before, one pair after: only a pair-by-pair comparison sees it
+    old = _p("a, b : float\n    Both.")
+    new = _p("a : float\n    A.\nb : float\n    B.\nx, z : float\n    New.")
+    got = _docs(new, base=old)
+    assert len(got) == 1 and "x+z" in got[0]
+
+
+def test_splitting_a_grandfathered_entry_passes():
+    old = _p("a, b, c : float\n    All.")
+    assert (
+        _docs(_p("a, b : float\n    Two.\nc : float\n    One."), base=old)
+        == []
+    )
+    assert (
+        _docs(
+            _p("a : float\n    A.\nb : float\n    B.\nc : float\n    C."),
+            base=old,
+        )
+        == []
+    )
+
+
+def test_header_forms_that_dodge_a_comma_split():
+    forms = [
+        "`a`, `b` : float\n    Both.",
+        "a / b : float\n    Both.",
+        "a and b : float\n    Both.",
+        "a or b : float\n    Both.",
+        "a b : float\n    Both.",
+        "a / b\n    Untyped.",
+        "a and b\n    Untyped.",
+    ]
+    for entry in forms:
+        got = _docs(_p(entry))
+        assert len(got) == 1 and "several parameters" in got[0], entry
+    for ok in (
+        "`a` : float\n    One.",
+        "*args : int\n    Rest.",
+        "a\n    Untyped one.",
+    ):
+        assert _docs(_p(ok)) == [], ok
+
+
+def test_prose_at_entry_indent_is_not_a_header():
+    src = (
+        'def f(a, b):\n    """Summary.\n\n    Parameters\n    ----------\n'
+        "    a : int\n        A.\n\n"
+        "    Calls with data at both positions or at neither are passed through\n"
+        '    unchanged.\n    """\n'
+    )
+    assert _docs(src) == []
+
+
+def test_section_titles_need_no_exact_underline_length():
+    src = (
+        'def f(a, b):\n    """Summary.\n\n    Parameters\n    ----------\n'
+        "    a : int\n        A.\n\n    Returns\n    --------\n"
+        '    fig, ax : tuple\n        Pair.\n    """\n'
+    )
+    assert _docs(src) == []
+    short = src.replace("--------", "---")
+    assert _docs(short) == []
+
+
+def test_dashes_after_a_doctest_line_do_not_open_a_section():
+    ex = "\n".join(f"    >>> f({i})" for i in range(5))
+    src = (
+        'def f():\n    """Summary.\n\n    Examples\n    --------\n'
+        f"{ex}\n    -----\n"
+        + "\n".join(f"    >>> g({i})" for i in range(40))
+        + '\n    """\n'
+    )
+    assert _docs(src) == []
+
+
+def test_total_cap_constant_is_shared():
+    assert shape.MAX_TOTAL_LINES == 100
+
+
+def test_untyped_backticked_and_typed_conjunction_headers():
+    for entry in ("`a`, `b`\n    Untyped.", "a and b : float\n    Typed."):
+        got = _docs(_p(entry))
+        assert len(got) == 1 and "a+b" in got[0], entry
+
+
+def test_moved_docstring_pairs_are_the_most_permissive_of_its_originals():
+    def src(n):
+        return _doc_src("f", params="\n".join(["a, b : float\n    Pair."] * n))
+
+    # two same-name docstrings in one dropped file each pair a, b once
+    base = {"old.py": src(1) + "\n" + src(1).replace("def f", "def f", 1)}
+    head = {"new.py": src(2)}
+    got = shape.find_docstring_violations(head, base)
+    assert len(got) == 1 and "a+b" in got[0]
+
+
+def test_a_title_needs_three_dashes_and_a_matching_indent():
+    body = "\n".join(f"    Line {i}." for i in range(40))
+    head = 'def f(a):\n    """Summary.\n\n    Parameters\n    ----------\n    a : int\n        A.\n\n'
+    for title in ("    Notes\n    --", "    Notes\n       -----"):
+        src = f'{head}{title}\n{body}\n    """\n'
+        assert _docs(src) == [], title
+    real = f'{head}    Notes\n    -----\n{body}\n    """\n'
+    assert len(_docs(real)) == 1
