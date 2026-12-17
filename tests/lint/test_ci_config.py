@@ -700,3 +700,30 @@ def test_main_report_counts_a_timed_out_shard_as_failure():
         "RESULT: ${{ (contains(needs.*.result, 'failure') || "
         "contains(needs.*.result, 'cancelled')) && 'failure'"
     ) in tests
+
+
+def test_xdist_floor_avoids_the_loadgroup_hang_after_a_worker_dies():
+    """pytest-xdist 3.5-3.8 hang forever under ``--dist loadgroup`` once a
+    per-test timeout kills a worker (the nightly sat idle to its 90 min
+    cap). 3.9.0 ends the run and names the test. The lock must pin >= 3.9.0
+    too, since the floors job installs the lowest allowed version."""
+    pyproject = (ROOT / "pyproject.toml").read_text()
+    m = re.search(r'"pytest-xdist>=(\d+)\.(\d+)(?:\.(\d+))?"', pyproject)
+    assert m, "pytest-xdist needs a lower bound"
+    floor = tuple(int(g or 0) for g in m.groups())
+    assert floor >= (3, 9, 0)
+    lock = (ROOT / "uv.lock").read_text()
+    v = re.search(
+        r'name = "pytest-xdist"\nversion = "(\d+)\.(\d+)\.(\d+)"', lock
+    )
+    assert v and tuple(map(int, v.groups())) >= (3, 9, 0)
+
+
+def test_linux_jobs_allow_one_worker_restart_and_macos_none():
+    """With the default 8 restarts, a test that overruns every time would
+    run to the job cap; one restart caps it at two attempts."""
+    tests = (ROOT / ".github/workflows/tests.yml").read_text()
+    assert (
+        "--max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }}"
+        in tests
+    )
