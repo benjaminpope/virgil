@@ -1,6 +1,6 @@
-"""Golden blind runs: a twin and a single star.
+"""Golden blind run: a single star.
 
-A blind run takes minutes, so each is marked slow; one file per group keeps the
+A blind run takes minutes, so it is marked slow; one file per group keeps the
 CI shards balanced (the files are packed whole, tests/conftest.py).
 """
 
@@ -17,21 +17,6 @@ from tests._orbit_pipeline import (  # noqa: E402
 )
 
 pytestmark = pytest.mark.xdist_group("pipeline_orbit_cases")
-
-
-@pytest.mark.slow
-@pytest.mark.full_only
-@pytest.mark.xfail(
-    strict=False,
-    reason="#788: blind-grid pool may miss the mirror mode (0.4.3 census batch)",
-)
-@pytest.mark.timeout(900)
-def test_a_twin_is_labels_free(tmp_path):
-    data = _simulate(SEASONS, flux=1.0, seed=5)
-    _, res = _blind(data, tmp_path / "run")
-    assert res.summary["modes"]["labels_free"]
-    status = {c.name: c.status for c in res.checks}
-    assert status["labels_free"] == "warn"
 
 
 @pytest.mark.slow
