@@ -70,7 +70,7 @@ def full_run(data, tmp_path_factory):
 
 API = {
     "BinaryPipeline": "(data, model=None, *, output='run', **settings)",
-    "BinaryPipeline.run": "(self, through=None, *, resume=True)",
+    "BinaryPipeline.run": "(self, through=None, *, resume=True, progress=False)",
     "BinaryPipeline.from_oifits": "(paths, model=None, *, output='run', **settings)",
     "BinaryPipeline.from_config": "(path, model=None, **overrides)",
     "BinaryPipeline.defaults": "()",
@@ -1083,3 +1083,50 @@ def test_lattice_alias_limit_uses_only_the_unflagged_samples():
     assert limit([False, True, True]) == pytest.approx(
         0.5 * 2e-6 / 20.0 / mas2rad
     )
+
+
+def test_run_progress_reaches_fit_and_is_not_a_setting(
+    data, tmp_path, monkeypatch
+):
+    import virgil.fitting as fitting
+
+    out = tmp_path / "run"
+    settings = dict(TINY, quicklook_execute=False)
+    pipe = BinaryPipeline(data, output=out, **settings)
+    pipe.run(through="search")
+    before = json.loads((out / "run.json").read_text())["config"]
+    shutil.copytree(out, tmp_path / "plain")
+
+    seen, steps = [], []
+    real = fitting.fit
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("progress"))
+        result = real(*args, **kwargs)
+        steps.append(result.info["steps"])
+        return result
+
+    monkeypatch.setattr(fitting, "fit", spy)
+    monkeypatch.setattr(fitting, "_LM_CHUNK", 2)  # the LM fit really chunks
+    pipe.run(through="fit", progress=True)
+    assert seen and all(seen)
+    assert max(steps) > 2  # more than one chunk of the forced size
+    assert json.loads((out / "run.json").read_text())["config"] == before
+    assert "progress" not in pipe.settings and not pipe._progress
+
+    # Resuming with a fresh pipeline and no progress still matches.
+    seen.clear()
+    BinaryPipeline(data, output=out, **settings).run(through="fit")
+    assert seen == []  # the fit stage was resumed, not rerun
+
+    # The chunked LM fit gives the same values as an unchunked one.
+    BinaryPipeline(data, output=tmp_path / "plain", **settings).run(
+        through="fit"
+    )
+    with (
+        onp.load(out / "models/best/values.npz") as a,
+        onp.load(tmp_path / "plain/models/best/values.npz") as b,
+    ):
+        assert sorted(a.files) == sorted(b.files)
+        for key in a.files:
+            onp.testing.assert_array_equal(a[key], b[key])

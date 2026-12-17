@@ -859,6 +859,7 @@ def _fit_rings(p, shape, init):
         data,
         noise=p._noise(),
         init=_inside_priors(priors, init),
+        **p._progress_kw,
     )
     model, values = _fold_fit(ctx, shape, priors, result.model, result.values)
     return _finish(model, values, result.info, priors, data)
@@ -1651,7 +1652,7 @@ def _gp_fit(p, ell, planet, geo, degree=None, release=False, max_steps=None):
     frozen = eqx.tree_at(
         lambda m: m.parts[1], template, template.disk.freeze_geometry(data)
     )
-    result = fit(frozen, priors, data, max_steps=max_steps)
+    result = fit(frozen, priors, data, max_steps=max_steps, **p._progress_kw)
     values, info = result.values, result.info
     if release:
         priors = {
@@ -1660,7 +1661,7 @@ def _gp_fit(p, ell, planet, geo, degree=None, release=False, max_steps=None):
         }
         start = {k: v for k, v in values.items() if k in priors}
         start["disk.inc"] = max(float(geo["inc"]), 5.0)
-        result = fit(template, priors, data, init=start)
+        result = fit(template, priors, data, init=start, **p._progress_kw)
         values = _fold_gp_values(ctx, result.values, degree)
         info = result.info
     model = _apply(template, values, priors)
