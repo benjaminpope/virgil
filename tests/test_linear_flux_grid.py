@@ -421,19 +421,58 @@ def test_optimized_flux_grid_converges_everywhere_in_float32():
 
 
 def test_flux_convergence_allows_for_the_rounding_of_the_residuals():
-    """Near a perfect fit (ℓ = -4.6) the sum's bound is 5e-6 nats, but each
-    residual is a difference of terms ~10³σ, so ℓ carries
-    ε sqrt(2|ℓ|) rms(s) = 1.2e-7 · 3.05 · 3000 ≈ 1e-3 nats in float32. A
-    decrement of 1e-5 nats is then rounding; a real gain still fails."""
+    """Near a perfect fit the sum's bound is 5e-6 nats, but each residual is a
+    difference of terms ~10³σ, so ℓ carries ε sqrt(2|ℓ|) rms(s) in float32.
+    A decrement just inside that is rounding; just outside it, and a real
+    gain, still fail: the boundary is the formula, not a tuned number."""
     from virgil.grid_fit import _flux_converged
 
     f32 = np.float32
     c, ll, scale = f32(-7e8), f32(-4.6), f32(3000.0)
+    noise = float(np.finfo(f32).eps) * np.sqrt(2 * 4.6) * 3000.0
 
     def gain(nats):
         return f32(np.sqrt(2 * 7e8 * nats))
 
     assert not bool(_flux_converged(gain(1e-5), c, ll))  # sum's bound alone
-    assert bool(_flux_converged(gain(1e-5), c, ll, scale))
+    assert bool(_flux_converged(gain(0.9 * noise), c, ll, scale))
+    assert not bool(_flux_converged(gain(1.1 * noise), c, ll, scale))
     assert not bool(_flux_converged(gain(1e-1), c, ll, scale))  # a real gain
     assert not bool(_flux_converged(f32(0.0), f32(1.0), ll, scale))  # no max
+
+
+def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
+    monkeypatch,
+):
+    """The scale the optimizer hands to the gate is rms((|m| + |d|)/σ) of the
+    model at the returned flux and the data (not a constant)."""
+    from virgil import grid_fit
+    from virgil.models import BinaryModelCartesian as Model
+
+    seen = []
+    real = grid_fit._flux_converged
+
+    def spy(grad, curvature, loglike, scale=0.0):
+        jax.debug.callback(lambda x: seen.append(onp.asarray(x)), scale)
+        return real(grad, curvature, loglike, scale)
+
+    data = _simulate(0.05, noise_scale=1.0)
+    grid = _grid()
+    jax.clear_caches()  # a program compiled earlier would bypass the spy
+    monkeypatch.setattr(grid_fit, "_flux_converged", spy)
+    try:
+        flux = optimized_flux_grid(Model, data, grid)
+        jax.effects_barrier()
+    finally:
+        jax.clear_caches()
+    observed, errors = data.flatten_data()
+    expected = []
+    for i, dra in enumerate(onp.asarray(grid["dra"])):
+        for j, ddec in enumerate(onp.asarray(grid["ddec"])):
+            m = data.model(Model(dra, ddec, flux[i, j]))
+            expected.append(
+                onp.sqrt(onp.mean(((abs(m) + abs(observed)) / errors) ** 2))
+            )
+    got = onp.sort(onp.concatenate([onp.ravel(x) for x in seen]))
+    onp.testing.assert_allclose(got, onp.sort(expected), rtol=2e-3)
+    assert onp.all(got > 10.0)  # ~10³ here: the scale is not left at zero

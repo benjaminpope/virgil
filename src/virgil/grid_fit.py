@@ -70,6 +70,14 @@ def _flux_converged(grad, curvature, loglike, scale=0.0):
     taking r_i uncorrelated with s_i. It exceeds the sum's bound only near a
     perfect fit, where |ℓ| is a few nats and rms(s) ~ 10³ to 10⁴. The resolution
     is the larger of the two.
+
+    The unfactorized norm sqrt(Σ r_i² s_i²) is not used because the residuals
+    do not align with the data rows (closure phases are whitened into
+    combinations plus penalty rows), so s_i has no partner r_i. This is an
+    estimate, not an upper bound. Against the true float32 error of ℓ on mixed
+    V² + closure-phase data at 30 (position, flux) points it ran 0.5 to 100
+    times the error, a single draw at a time: no systematic over-allowance
+    (virgil#780).
     """
     noise = (
         np.finfo(loglike.dtype).eps * np.sqrt(2.0 * np.abs(loglike)) * scale
