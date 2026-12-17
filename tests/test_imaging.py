@@ -328,6 +328,7 @@ def test_l_curve_trades_chi2_against_the_penalty():
     assert list(curve.weights) == [1e5, 1e3, 1e1]
     assert np.all(np.diff(curve.chi2) <= 1e-3 * curve.chi2[:-1])  # falls
     assert np.all(np.diff(curve.penalty) >= 0.0)  # rises
+    assert curve.ndata == data.n_independent  # the merge scale of corner()
 
 
 def _starlet_like_curve(scale_at_1e4=1.0):
@@ -485,6 +486,19 @@ def test_corner_merges_stuck_fits():
     )
     curve = LCurve(wide, chi2_all, chi2_all / 100, penalty_all, [], ndata=100)
     assert curve.corner() == reference
+
+
+def test_corner_merges_fits_closer_than_one_data_point():
+    # Errors too small by 10: chi2 is about 100 N, so the tail fits sit
+    # 1e-3 apart in ln chi2, far inside 1/N for N = 100. The corner is at 1e-2
+    # when ndata is given; with min chi2 standing in for N, the merge radius is
+    # 1e-4 and the stalled end makes the corner (1e-5).
+    w = onp.logspace(0, -7, 8)
+    chi2 = 1e4 * onp.array([4, 2, 1.2, 1.05, 1.0, 0.9985, 0.9984, 0.9970])
+    penalty = onp.array([1, 1.05, 1.15, 1.6, 3.0, 3.0003, 3.006, 3.0062])
+    with_n = LCurve(w, chi2, chi2 / 100, penalty, [], ndata=100)
+    assert with_n.corner() == w[2]
+    assert LCurve(w, chi2, chi2 / 100, penalty, []).corner() == w[5]
 
 
 def test_corner_and_discrepancy_on_a_known_curve():

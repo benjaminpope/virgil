@@ -342,6 +342,7 @@ def variational(
     window=None,
     psis=True,
     dtype="float64",
+    progress=False,
     **options,
 ):
     """Approximate the posterior with a guide fitted by numpyro's SVI.
@@ -399,6 +400,8 @@ def variational(
         Whether to compute the Pareto k̂.
     dtype : {"float64", "float32"}, optional
         The precision (default ``"float64"``, as for ``fit``).
+    progress : bool, optional
+        Show numpyro's progress bar over the steps (default ``False``).
     **options
         Fixed error terms and ``reject_unphysical``, as for ``numpyro_model``.
 
@@ -490,7 +493,7 @@ def variational(
                 flat_coordinates,
                 init_scale,
             )
-        run = svi.run(k_run, steps, progress_bar=False)
+        run = svi.run(k_run, steps, progress_bar=bool(progress))
         params = run.params
         samples = guide_obj.sample_posterior(
             k_draw, params, sample_shape=(num_samples,)
