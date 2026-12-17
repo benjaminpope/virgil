@@ -1,9 +1,6 @@
-"""Progress bars: ``bar(total, desc)`` for ``fit`` and ``injection_recovery`` (private).
+"""Progress bars for ``fit`` and ``injection_recovery`` (private).
 
-In a terminal or Jupyter the bar is ``tqdm.auto``'s (the notebook widget needs
-``ipywidgets``; without it tqdm draws a text bar). Elsewhere (a batch log, a pipe)
-tqdm would write a refresh every 0.1 s, so a plain line is printed about every
-``_PLAIN_INTERVAL`` seconds instead.
+``tqdm.auto`` in a terminal or notebook (the widget needs ``ipywidgets``), else a plain line about every 30 s.
 """
 
 import sys

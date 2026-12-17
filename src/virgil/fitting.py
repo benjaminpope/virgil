@@ -1071,10 +1071,7 @@ _BAR_VALUES_EVERY = 1.0
 class _Budget:
     """The time limit and progress report of a fit (see ``fit``).
 
-    The clock starts when the budget is made, at the start of ``fit``, so
-    the time to set up and compile the fit counts. ``progress=True`` shows a
-    bar: ``start`` opens it once the step limit is known (so setup is not in
-    its time per step) and ``close`` ends it, also on leaving a ``with`` block.
+    The clock starts at the budget's creation. ``start`` opens the bar and ``close`` ends it.
     """
 
     def __init__(self, time_limit=None, progress=None):
