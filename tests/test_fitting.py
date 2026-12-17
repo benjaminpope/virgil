@@ -11,7 +11,12 @@ import pytest
 
 from virgil._precision import cast_tree, run_in
 from virgil.coverage import ami_grid_record, vlti_oidata
-from virgil.fitting import _GradientStoppedLM, _Objective, fit
+from virgil.fitting import (
+    _GradientStoppedLM,
+    _lm_residuals,
+    _Objective,
+    fit,
+)
 from virgil.imaging import TSV, TV, Centroid, MaxEntropy, image_priors
 from virgil.likelihood import numpyro_model, whitened_residuals
 from virgil.models import (
@@ -370,6 +375,72 @@ def test_chunked_lbfgs_takes_the_unchunked_path(monkeypatch):
     steps = [r["steps"] for r in reports]
     assert steps == [*range(3, plain.info["steps"], 3), plain.info["steps"]]
     assert all(r["elapsed"] >= 0 and onp.isfinite(r["loss"]) for r in reports)
+
+
+@pytest.mark.parametrize("problem", ["binary", "image"])
+def test_chunked_lm_takes_the_unchunked_path(monkeypatch, problem):
+    # LM carries its whole solver state (the damping included) across
+    # chunks, so a progress report or time limit changes no result: the
+    # binary converges on a dense QR solve, the image (256 pixels) stops at
+    # its step limit on the CG one, with a gauge-fixed log-brightness. The
+    # reference is optimistix's own loop, which ``_lm_loop`` mirrors, so a
+    # change to that loop upstream fails here.
+    import virgil.fitting
+
+    lm, start_lm = virgil.fitting._lm, virgil.fitting._lm_start
+    inputs, outputs, references = [], [], []
+
+    def spy_start(*args):
+        inputs.append(args)
+        return start_lm(*args)
+
+    def spy_lm(problem, z0, scale, max_steps, *rest):
+        outputs.append(lm(problem, z0, scale, max_steps, *rest))
+        _, _, _, masks, tolerance, linear_solver = inputs[-1]
+        # Here, not after the fit, so that it runs in the fit's precision.
+        solution = optx.least_squares(
+            _lm_residuals,
+            _GradientStoppedLM(tolerance, linear_solver),
+            z0,
+            args=(problem, scale, masks),
+            max_steps=max_steps,
+            throw=False,
+        )
+        z = virgil.fitting._recentre(problem, solution.value)
+        references.append((z, int(solution.stats["num_steps"])))
+        return outputs[-1]
+
+    monkeypatch.setattr(virgil.fitting, "_lm_start", spy_start)
+    monkeypatch.setattr(virgil.fitting, "_lm", spy_lm)
+    if problem == "binary":
+        args, options = (START, PRIORS, DATA), {}
+    else:
+        start, priors, data = _image_fit()
+        regularizers = [TSV(1e3, path="env", beam_mas=12.0)]
+        args, options = (start, priors, data, regularizers), {"max_steps": 12}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        plain = fit(*args, method="lm", **options)
+        monkeypatch.setattr(virgil.fitting, "_LM_CHUNK", 5)
+        reports = []
+        chunked = fit(*args, method="lm", progress=reports.append, **options)
+    assert plain.info["steps"] > 5
+    for key in ("steps", "converged", "stop"):
+        assert chunked.info[key] == plain.info[key]
+    for path in plain.values:
+        onp.testing.assert_array_equal(
+            chunked.values[path], plain.values[path]
+        )
+    assert len(outputs) == len(references) == 2
+    # A separately compiled kernel may round differently, hence the tolerance.
+    for (z, count, *_), (expected, steps) in zip(outputs, references):
+        assert count == steps
+        for key in expected:
+            onp.testing.assert_allclose(
+                z[key], expected[key], rtol=1e-9, atol=1e-9
+            )
+    steps = [r["steps"] for r in reports]
+    assert steps == [*range(5, plain.info["steps"], 5), plain.info["steps"]]
 
 
 @pytest.mark.parametrize("method, chunk", [("lbfgs", 2), ("lm", 1)])
@@ -1535,7 +1606,7 @@ def test_lm_rejects_a_step_that_raises_the_loss():
     # reduction is positive. optimistix then accepts any loss increase of
     # at most 1% of that prediction (here 4.5 against 0.5 at the start),
     # and a fit started beside the truth ran off to a prior bound.
-    solver = _GradientStoppedLM(1e-4, 100, lx.QR())
+    solver = _GradientStoppedLM(1e-4, lx.QR())
     y, evaluated_at = np.zeros(2), np.array([2.0, 0.0])
     now = optx.FunctionInfo.ResidualJac(
         np.array([1.0, 0.0]), lx.MatrixLinearOperator(1000.0 * np.eye(2))
