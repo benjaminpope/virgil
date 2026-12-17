@@ -1,9 +1,11 @@
-"""The single-use private helper gate (scripts/code_shape.py, rule 8 in AGENTS.md).
+"""The code-shape gate (scripts/code_shape.py, rule 8 in AGENTS.md).
 
-Pure stdlib: parses fixture snippets only.
+Pure stdlib: parses fixture snippets only. Each rule has a failing and a
+passing fixture, placed so that a wrong implementation of that rule fails one.
 """
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,23 +18,64 @@ shape = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(shape)
 
 
-def _found(src, base="", tests=""):
-    return shape.find_single_use({"m.py": src}, {"m.py": base}, tests)
+def _found(src, base=""):
+    return shape.find_single_use({"m.py": src}, {"m.py": base})
 
 
-def test_single_call_fails_at_any_size():
-    src = "def _h(x):\n    a = x\n    b = a\n    c = b\n    d = c\n    return d\n\n\ndef f(x):\n    return _h(x)\n"
+def _helper(n_stmts, deco="", comment=""):
+    """A private helper with ``n_stmts`` statements, called once by ``f``."""
+    body = "".join(f"    a{i} = {i}\n" for i in range(n_stmts - 1))
+    return (
+        f"{comment}{deco}def _h(x):\n{body}    return x\n\n\n"
+        "def f(x):\n    return _h(x)\n"
+    )
+
+
+def test_thresholds_are_the_documented_ones():
+    assert (shape.MAX_SINGLE_USE_STMTS, shape.MAX_FUNC_LINES) == (5, 120)
+    assert shape.MAX_GROWTH == 10
+
+
+# ---- single-use rule: the statement threshold --------------------------------
+
+
+def test_uncalled_private_def_is_not_flagged():
+    assert _found("def _h():\n    return 1\n") == []
+
+
+def test_single_use_at_the_threshold_fails():
+    assert _found(_helper(5)) == ["m.py:1 _h"]
+
+
+def test_single_use_above_the_threshold_passes():
+    assert _found(_helper(6)) == []
+
+
+def test_threshold_counts_nested_statements():
+    def nested(n_inner):
+        inner = "".join(f"        a{i} = {i}\n" for i in range(n_inner))
+        return (
+            f"def _h(x):\n    if x:\n{inner}    return x\n\n\n"
+            "def f(x):\n    return _h(x)\n"
+        )
+
+    # the ``if`` and the ``return`` count too: 3 inner = 5 statements, 4 = 6
+    assert _found(nested(3)) == ["m.py:1 _h"]
+    assert _found(nested(4)) == []
+
+
+def test_docstring_is_not_a_statement():
+    src = _helper(5).replace("def _h(x):\n", 'def _h(x):\n    """Doc."""\n')
     assert _found(src) == ["m.py:1 _h"]
 
 
-def test_nested_single_call_fails():
-    src = "def f(x):\n    def _g(y):\n        return y\n\n    return _g(x)\n"
-    assert _found(src) == ["m.py:2 f._g"]
-
-
-def test_method_fails():
-    src = "class C:\n    def _m(self):\n        return 1\n\n    def f(self):\n        return self._m()\n"
-    assert _found(src) == ["m.py:2 C._m"]
+def test_nested_and_method_helpers_fail():
+    nested = (
+        "def f(x):\n    def _g(y):\n        return y\n\n    return _g(x)\n"
+    )
+    assert _found(nested) == ["m.py:2 f._g"]
+    method = "class C:\n    def _m(self):\n        return 1\n\n    def f(self):\n        return self._m()\n"
+    assert _found(method) == ["m.py:2 C._m"]
 
 
 def test_two_calls_pass():
@@ -41,256 +84,274 @@ def test_two_calls_pass():
 
 
 def test_existing_helper_passes():
-    src = "def _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
+    src = _helper(2)
     assert _found(src, base=src) == []
 
 
-def test_deliberate_comment_on_line_or_above_passes():
-    call = "\n\ndef f():\n    return _h()\n"
-    above = "# deliberate: custom JVP helper\ndef _h():\n    return 1\n" + call
-    same = "def _h():  # deliberate: custom JVP helper\n    return 1\n" + call
-    assert _found(above) == [] and _found(same) == []
-    assert _found(
-        "# deliberate\ndef _h():\n    return 1\n" + call
-    )  # no reason
-    assert _found(
-        "# deliberate:   \ndef _h():\n    return 1\n" + call
-    )  # empty reason
+# ---- no free-text exemption ---------------------------------------------------
 
 
-def test_jit_kernels_pass():
-    for deco in (
-        "jax.jit",
-        "partial(jax.jit, static_argnums=0)",
-        "eqx.filter_jit",
+def test_deliberate_comment_no_longer_exempts():
+    for comment in (
+        "# deliberate: a custom JVP helper that is needed\n",
+        "# deliberate: lax.scan body\n",
     ):
-        src = f"@{deco}\ndef _k(x):\n    return x\n\n\ndef f(x):\n    return _k(x)\n"
-        assert _found(src) == [], deco
+        assert _found(_helper(2, comment=comment)) == ["m.py:2 _h"], comment
+    same = _helper(2).replace(
+        "def _h(x):", "def _h(x):  # deliberate: a real, specific reason"
+    )
+    assert _found(same) == ["m.py:1 _h"]
 
 
-def test_custom_derivative_functions_and_rules_pass():
+def test_test_reference_no_longer_exempts():
+    # find_single_use takes no tests argument: a test cannot count as a use.
+    with pytest.raises(TypeError):
+        shape.find_single_use(
+            {"m.py": _helper(2)}, {"m.py": ""}, "from virgil.m import _h"
+        )
+    assert _found(_helper(2)) == ["m.py:1 _h"]
+
+
+# ---- structural exemptions ----------------------------------------------------
+
+
+def test_structural_decorators_pass():
+    for deco in (
+        "@jax.jit\n",
+        "@partial(jax.jit, static_argnums=0)\n",
+        "@eqx.filter_jit\n",
+        "@jax.custom_jvp\n",
+        "@jax.custom_vjp\n",
+        "@disp.register\n",
+        "@disp.register(int)\n",
+    ):
+        assert _found(_helper(2, deco=deco)) == [], deco
+
+
+def test_incidental_decorators_do_not_exempt():
+    for deco in (
+        "@staticmethod\n",
+        "@classmethod\n",
+        "@property\n",
+        "@functools.wraps(g)\n",
+        "@typing.overload\n",
+        "@functools.cache\n",
+        "@in_float64\n",
+    ):
+        assert _found(_helper(2, deco=deco)) == ["m.py:2 _h"], deco
+
+
+def test_custom_derivative_rules_pass():
     src = (
         "@jax.custom_jvp\ndef _f(x):\n    return x\n\n\n"
         "@_f.defjvp\ndef _f_jvp(p, t):\n    return p, t\n\n\n"
         "def g(x):\n    return _f(x)\n"
     )
     assert _found(src) == []
-    vjp = "@jax.custom_vjp\ndef _f(x):\n    return x\n\n\ndef g(x):\n    return _f(x)\n"
-    assert _found(vjp) == []
 
 
-def test_singledispatch_register_passes():
-    src = "@disp.register\ndef _h(x: int):\n    return x\n\n\ndef f():\n    return _h(1)\n"
-    assert _found(src) == []
+def test_def_passed_as_a_value_passes():
+    scan = "def f(xs):\n    def _step(c, x):\n        return c, x\n\n    return lax.scan(_step, 0, xs)\n"
+    assert _found(scan) == []
+    value = "def _h(x):\n    return x\n\n\ndef f(xs):\n    _h(0)\n    return map(_h, xs)\n"
+    assert _found(value) == []
+    registry = "def _h(x):\n    return x\n\n\n_TABLE = {'a': _h}\n\n\ndef f():\n    return _h(1)\n"
+    assert _found(registry) == []
 
 
-def test_callback_passes():
-    src = "def f(xs):\n    def _step(c, x):\n        return c, x\n\n    return lax.scan(_step, 0, xs)\n"
-    assert _found(src) == []
-    src = "def _h(x):\n    return x\n\n\ndef f(xs):\n    _h(0)\n    return map(_h, xs)\n"
-    assert _found(src) == []
+_BASE = "class A:\n    def _m(self):\n        return 0\n\n    def g(self):\n        return self._m() + self._m()\n"
+_SUB = "class B(A):\n    def _m(self):\n        return 1\n\n    def h(self):\n        return self._m()\n"
 
 
-def test_name_used_in_tests_passes():
-    src = "def _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
-    assert _found(src, tests="from virgil.m import _h") == []
+def test_override_of_a_package_base_method_passes():
+    # uses are pooled by name within a module, so the subclass lives in its own
+    head = {"a.py": _BASE, "b.py": _SUB}
+    assert shape.find_single_use(head, {"a.py": _BASE, "b.py": ""}) == []
+    # the subclass of an unknown base, alone in the package, is a plain helper
+    alone = {"b.py": _SUB.replace("class B(A):", "class B(Z):")}
+    assert shape.find_single_use(alone, {"b.py": ""}) == ["b.py:2 B._m"]
 
 
-def test_register_with_arguments_passes():
-    src = "@disp.register(int)\ndef _h(x):\n    return x\n\n\ndef f():\n    return _h(1)\n"
-    assert _found(src) == []
+def test_base_hook_with_an_override_passes():
+    # the base method is called once (``self._m()``) but dispatches to overrides
+    base = "class A:\n    def _m(self):\n        raise NotImplementedError\n\n    def g(self):\n        return self._m()\n"
+    alone = {"a.py": base}
+    assert shape.find_single_use(alone, {"a.py": ""}) == ["a.py:2 A._m"]
+    head = {"a.py": base, "b.py": _SUB.replace("self._m()", "1")}
+    assert shape.find_single_use(head, {"a.py": "", "b.py": ""}) == []
 
 
-def test_comment_above_decorator_passes():
-    src = "# deliberate: cached\n@functools.cache\ndef _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
-    assert _found(src) == []
+def test_same_method_name_on_unrelated_classes_fails():
+    one = "class P:\n    def _m(self):\n        return 1\n"
+    two = "class Q:\n    def _m(self):\n        return 2\n"
+    use = "def f(o):\n    return o._m()\n"
+    base = {"a.py": "", "b.py": "", "c.py": ""}
+    got = shape.find_single_use({"a.py": one, "b.py": two, "c.py": use}, base)
+    assert got == ["a.py:2 P._m", "b.py:2 Q._m"]
+    # a trivial single-use ``_validate`` on a new class is not excused by another class's
+    got = shape.find_single_use(
+        {
+            "a.py": one.replace("_m", "_validate").replace("P", "New"),
+            "b.py": two.replace("_m", "_validate"),
+            "c.py": use.replace("_m", "_validate"),
+        },
+        base,
+    )
+    assert got == ["a.py:2 New._validate", "b.py:2 Q._validate"]
 
 
-def test_move_to_another_module_is_not_an_addition():
-    src = "def _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
-    got = shape.find_single_use({"new.py": src}, {"old.py": src})
+def test_methods_of_classes_related_by_inheritance_pass():
+    base = "class A:\n    def _m(self):\n        raise NotImplementedError\n"
+    sub = "class B(A):\n    def _m(self):\n        return 1\n"
+    use = "def f(o):\n    return o._m()\n"
+    z = {"a.py": "", "b.py": "", "c.py": ""}
+    got = shape.find_single_use({"a.py": base, "b.py": sub, "c.py": use}, z)
+    assert got == []  # the base hook and its override
+    # the same names with no inheritance between the classes
+    unrelated = sub.replace("class B(A):", "class B:")
+    got = shape.find_single_use(
+        {"a.py": base, "b.py": unrelated, "c.py": use}, z
+    )
+    assert got == ["a.py:2 A._m", "b.py:2 B._m"]
+    # a subclass of a class two levels up is related to it
+    deep = "class Mid(A):\n    pass\n\n\nclass B(Mid):\n    def _m(self):\n        return 1\n"
+    got = shape.find_single_use({"a.py": base, "b.py": deep, "c.py": use}, z)
     assert got == []
 
 
+def test_override_through_an_intermediate_class_passes():
+    mid = "class Mid(A):\n    pass\n\n\n" + _SUB.replace("(A)", "(Mid)")
+    head = {"a.py": _BASE, "b.py": mid}
+    assert shape.find_single_use(head, {"a.py": _BASE, "b.py": ""}) == []
+
+
+def test_dunders_are_not_private_defs():
+    src = "class C:\n    def __init__(self):\n        self.a = 1\n\n\ndef f():\n    return C()\n"
+    assert _found(src) == []
+
+
+# ---- new vs moved vs existing -------------------------------------------------
+
+
+def test_move_to_another_module_is_not_an_addition():
+    src = _helper(2)
+    assert shape.find_single_use({"new.py": src}, {"old.py": src}) == []
+
+
 def test_same_name_in_another_module_does_not_hide_a_new_helper():
-    new = "def _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
+    new = _helper(2)
     other = "def _h():\n    return 2\n\n\ndef g():\n    return _h() + _h()\n"
     got = shape.find_single_use(
-        {"a.py": new, "b.py": other}, {"a.py": "", "b.py": other}, ""
+        {"a.py": new, "b.py": other}, {"a.py": "", "b.py": other}
     )
     assert got == ["a.py:1 _h"]
 
 
 def test_cross_module_import_counts_as_a_second_call():
-    a = "def _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
+    a = _helper(2)
     b = "from a import _h\n\n\ndef g():\n    return _h()\n"
     assert shape.find_single_use({"a.py": a, "b.py": b}, {"b.py": b}) == []
 
 
-def test_test_local_name_does_not_exempt():
-    src = "def _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
-    assert _found(src, tests="def _h():\n    return 0\n") == ["m.py:1 _h"]
+# ---- size rule: logical lines -------------------------------------------------
 
 
-def test_qualified_test_import_only_exempts_that_module():
-    src = "def _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
-    got = shape.find_single_use(
-        {"a.py": src, "b.py": src},
-        {"a.py": "", "b.py": ""},
-        "from virgil.a import _h\n",
-    )
-    assert got == ["b.py:1 _h"]
-    # Package __init__.py and submodule attribute accesses via package import are also module-qualified.
-    got_pkg = shape.find_single_use(
-        {
-            "pipeline/__init__.py": src,
-            "pipeline/_checks.py": src,
-            "other.py": src,
-        },
-        {},
-        "from virgil.pipeline import _h, _checks\n_checks._h()\nsome_obj._h()\n",
-    )
-    assert got_pkg == ["other.py:1 _h"]
+def _fn(n, name="f"):
+    """A function with exactly ``n`` logical lines."""
+    body = "".join(f"    x{i} = {i}\n" for i in range(n - 1))
+    return f"def {name}():\n{body}    return x0\n"
 
 
-def test_find_oversized_functions():
-    body = "".join(f"    x{i} = {i}\n" for i in range(125))
-    big = f'def f():\n    """Docstring."""\n{body}    return x0\n'
-    small = "def f():\n    return 1\n"
-    assert shape.find_oversized_functions({"m.py": big}, {"m.py": small}) == [
-        "m.py:1 f (126 lines > 120)"
-    ]
-    # Unchanged oversized function in base does not fail, nor one with a long docstring only.
-    assert shape.find_oversized_functions({"m.py": big}, {"m.py": big}) == []
-    long_doc = 'def f():\n    """' + "line\n" * 130 + '"""\n    return 1\n'
-    assert (
-        shape.find_oversized_functions({"m.py": long_doc}, {"m.py": ""}) == []
-    )
-    # A new function in a new module sharing a name with a base function that still exists is flagged.
-    big_other = f"def f():\n{body}    return x0 + 1\n"
-    assert shape.find_oversized_functions(
-        {"old.py": big, "new.py": big_other}, {"old.py": big}
-    ) == ["new.py:1 f (126 lines > 120)"]
-    # Moving an oversized function from old.py to existing.py passes.
-    assert (
-        shape.find_oversized_functions(
-            {"old.py": "", "existing.py": big_other},
-            {"old.py": big, "existing.py": ""},
-        )
-        == []
-    )
+def _over(head, base=""):
+    return shape.find_oversized_functions({"m.py": head}, {"m.py": base})
 
 
-_STAMPED = "# deliberate: {}\ndef _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
+def test_new_function_at_the_limit_passes_and_one_over_fails():
+    assert _over(_fn(120)) == []
+    got = _over(_fn(121))
+    assert got == ["m.py:1 f (121 logical lines > 120)"]
 
 
-def test_each_vacuous_stem_is_rejected():
-    for stem in shape._VACUOUS_STEMS:
-        for reason in (
-            stem,
-            f"{stem.upper()}: unit-tested directly",
-            f"the {stem}",
-            f"A {stem}",
-            stem.replace(" ", "-"),
-            stem.replace(" ", "  "),
-        ):
-            assert _found(_STAMPED.format(reason)) == ["m.py:2 _h"], reason
+def test_blank_comment_and_docstring_lines_do_not_count():
+    doc = 'def f():\n    """Doc\n\n    more\n    """\n\n    # comment\n'
+    src = _fn(120).replace("def f():\n", doc, 1)
+    assert _over(src) == []
+    over = _fn(121).replace("def f():\n", doc, 1)
+    assert len(_over(over)) == 1
+    padded = _fn(120).replace("\n    x", "\n\n    # c\n    x")
+    assert _over(padded) == []
 
 
-def test_genuine_reason_passes():
-    reason = "custom_jvp rule: the primal is reused by the tangent"
-    assert _found(_STAMPED.format(reason)) == []
-    assert (
-        shape.find_vacuous_stamps({"m.py": _STAMPED.format(reason)}, []) == []
-    )
-
-
-def _key(reason, q="_h"):
-    return ("m.py", q, reason)
-
-
-def test_vacuous_stamp_off_the_allowlist_fails_and_on_it_passes():
-    src = _STAMPED.format("named step")
-    assert len(shape.find_vacuous_stamps({"m.py": src}, [])) == 1
-    assert shape.find_vacuous_stamps({"m.py": src}, [_key("named step")]) == []
-
-
-def test_changed_listed_stamp_is_judged_again():
-    new = _STAMPED.format("test seam")
-    got = shape.find_vacuous_stamps({"m.py": new}, [_key("named step")])
-    assert len(got) == 2  # the new one is unlisted; the old entry has no stamp
-
-
-def test_allowlist_may_only_shrink():
-    src = _STAMPED.format("named step")
-    k = _key("named step")
-    assert shape.find_vacuous_stamps({"m.py": src}, [k], [k]) == []
-    got = shape.find_vacuous_stamps({"m.py": src}, [k], [])
-    assert len(got) == 1 and "may only shrink" in got[0]
-    stale = shape.find_vacuous_stamps({"m.py": ""}, [k], [k])
-    assert len(stale) == 1 and "remove it" in stale[0]
-
-
-def test_duplicate_stamps_need_duplicate_entries():
-    src = _STAMPED.format("named step") + _STAMPED.format("named step")
-    assert (
-        len(shape.find_vacuous_stamps({"m.py": src}, [_key("named step")]))
-        == 1
-    )
-
-
-def test_allowlist_file_round_trips_and_checks_its_count():
-    keys = [_key("named step"), _key("a :: b", "f")]
-    text = shape.format_allowlist(keys)
-    assert shape.read_allowlist(text) == sorted(keys)
-    for bad in (text.replace("count: 2", "count: 1"), text + "x :: y :: z\n"):
-        with pytest.raises(ValueError):
-            shape.read_allowlist(bad)
-
-
-def test_committed_allowlist_matches_the_tree():
-    tree = shape._read_tree()
-    listed = shape.read_allowlist(shape.STAMP_ALLOWLIST.read_text())
-    assert shape.find_vacuous_stamps(tree, listed) == []
-
-
-_MULTI = "{above}def _h({defl}\n    a,{mid}\n    b,\n):{close}\n    return 1\n\n\ndef f():\n    return _h(1, 2)\n"
-
-
-def _multi(where, reason):
-    parts = dict(above="", defl="", mid="", close="")
-    mark = f"# deliberate: {reason}"
-    parts[where] = mark + "\n" if where == "above" else "  " + mark
-    return _MULTI.format(**parts)
-
-
-def test_stamp_on_any_line_of_a_multiline_signature_counts():
-    for where in ("above", "defl", "mid", "close"):
-        good, bad = (
-            _multi(where, "a lax.scan body"),
-            _multi(where, "jit boundary"),
-        )
-        line = 2 if where == "above" else 1
-        assert _found(good) == [], where
-        assert _found(bad) == [f"m.py:{line} _h"], where
-        assert len(shape._stamps({"m.py": bad})) == 1, where
-        assert len(shape.find_vacuous_stamps({"m.py": bad}, [])) == 1, where
-
-
-def test_body_comment_does_not_stamp_a_multiline_def():
-    src = _MULTI.format(above="", defl="", mid="", close="").replace(
-        "    return 1", "    # deliberate: a lax.scan body\n    return 1"
-    )
-    assert _found(src) == ["m.py:1 _h"]
-    assert shape._stamps({"m.py": src}) == []
-
-
-def test_annotated_signature_ends_at_its_own_colon():
+def test_multiline_call_or_literal_counts_once():
+    body = "".join(f"    x{i} = {i}\n" for i in range(118))
     src = (
-        "def _h(a: dict[str, int],\n       b: int = 1) -> dict:  # deliberate: a lax.scan body\n"
-        "    return a\n\n\ndef f():\n    return _h({})\n"
+        f"def f():\n{body}    y = g(\n        1,\n        2,\n        3,\n    )\n"
+        "    z = [\n        1,\n        2,\n    ]\n    return y\n"
     )
-    assert _found(src) == []
+    # 118 + y + z + return = 121 logical lines (129 physical)
+    assert _over(src) == ["m.py:1 f (121 logical lines > 120)"]
+    assert _over(src.replace("    return y\n", "")) == []
+
+
+def test_grandfathered_function_may_grow_by_ten_only():
+    old = _fn(150)
+    assert _over(_fn(160), old) == []
+    got = _over(_fn(161), old)
+    assert len(got) == 1 and "up 11 from 150" in got[0]
+    assert _over(_fn(140), old) == []  # shrinking passes
+
+
+def test_function_not_over_the_limit_before_may_not_cross_it():
+    got = _over(_fn(121), _fn(117))
+    assert len(got) == 1
+
+
+def test_moved_oversized_function_keeps_its_old_size():
+    big = _fn(150)
+    moved = {"old.py": ""}, {"old.py": big, "new.py": ""}
+    ok = shape.find_oversized_functions(
+        {**moved[0], "new.py": _fn(155)}, moved[1]
+    )
+    assert ok == []
+    bad = shape.find_oversized_functions(
+        {**moved[0], "new.py": _fn(161)}, moved[1]
+    )
+    assert len(bad) == 1
+
+
+def test_new_function_sharing_a_name_with_an_existing_one_is_new():
+    big = _fn(150)
+    got = shape.find_oversized_functions(
+        {"old.py": big, "new.py": _fn(150)}, {"old.py": big}
+    )
+    assert got == ["new.py:1 f (150 logical lines > 120)"]
+
+
+# ---- --all mode ---------------------------------------------------------------
+
+
+def _run_main(monkeypatch, tree, *argv):
+    monkeypatch.setattr(
+        shape, "_read_tree", lambda ref=None: tree if ref is None else {}
+    )
+    monkeypatch.setattr(sys, "argv", ["code_shape.py", *argv])
+    with pytest.raises(SystemExit) as e:
+        shape.main()
+    return e.value.code
+
+
+def test_all_mode_fails_on_existing_violations(monkeypatch, capsys):
+    tree = {"m.py": _helper(2) + "\n\n" + _fn(130, "g")}
+    assert _run_main(monkeypatch, tree, "--all") == 1
+    out = capsys.readouterr().out
+    assert "m.py:1 _h" in out and "130 logical lines" in out
+
+
+def test_all_mode_passes_a_clean_tree(monkeypatch):
+    assert _run_main(monkeypatch, {"m.py": _fn(5)}, "--all") == 0
+
+
+# ---- the vacuity checks that remain (constants and arguments) -----------------
 
 
 def test_audited_vacuous_reasons_are_rejected():
@@ -300,35 +361,208 @@ def test_audited_vacuous_reasons_are_rejected():
         "one named step per part",
         "dispatch-table callable (_SECTIONS)",
         "argparse callback",
-        "registry callback",
         "float64 boundary (in_float64) around the NUTS run",
         "jit/vmap boundary, 59 lines",
         "speed",
         "readability",
         "60 lines",
         "85 lines, tested directly",
-        "tests call it directly",
         "imported by aliases.py; unit-tested",
         "named check, keeps numpyro_model short",
+        "named pipeline step",
     ):
         assert shape._vacuous(reason), reason
+
+
+def test_each_vacuous_stem_is_rejected():
+    for stem in shape._VACUOUS_STEMS:
+        for reason in (stem, f"{stem.upper()}: unit-tested", f"the {stem}"):
+            assert shape._vacuous(reason), reason
 
 
 def test_specific_reasons_are_not_vacuous():
     for reason in (
         "custom_jvp rule, an implicit-function derivative",
         "lax.while_loop body, jitted with its solve",
-        "70 lines; inlined it would bury score_orbits",
         "Gauss-Legendre quadrature in ln f, anchored at the bound nearest the peak",
     ):
         assert not shape._vacuous(reason), reason
 
 
 def test_audit_counts_vacuous_and_kept():
-    src = _STAMPED.format("test seam") + _STAMPED.format("a lax.scan body")
-    got = shape._stamps({"m.py": src})
+    src = "# deliberate: {}\ndef _h():\n    return 1\n\n\ndef f():\n    return _h()\n"
+    both = src.format("test seam") + src.format("a lax.scan body")
+    got = shape._stamps({"m.py": both})
     assert [bool(shape._vacuous(r)) for _, _, r, _ in got] == [True, False]
 
 
-def test_named_word_step_is_rejected():
-    assert shape._vacuous("named pipeline step")
+def test_stamp_on_any_line_of_a_multiline_signature_is_found():
+    for where, text in (
+        (
+            "above",
+            "# deliberate: x\ndef _h(\n    a,\n    b,\n):\n    return 1\n",
+        ),
+        (
+            "close",
+            "def _h(\n    a,\n    b,\n):  # deliberate: x\n    return 1\n",
+        ),
+        (
+            "mid",
+            "def _h(\n    a,  # deliberate: x\n    b,\n):\n    return 1\n",
+        ),
+    ):
+        assert len(shape._stamps({"m.py": text})) == 1, where
+    body = "def _h(\n    a,\n):\n    # deliberate: x\n    return 1\n"
+    # a comment in the body is a stamp, but not the def's
+    assert shape._stamps({"m.py": body})[0][3] == "<constant or argument>"
+
+
+def test_getter_and_setter_with_one_qualname_are_both_measured():
+    big = _fn(131, "v").replace("def v():", "def v(self):")
+    src = (
+        "class C:\n    @property\n"
+        + "".join("    " + ln + "\n" for ln in big.splitlines())
+        + "\n    @v.setter\n    def v(self, x):\n        self._v = x\n"
+    )
+    got = _over(src)
+    assert len(got) == 1 and "C.v (131 logical lines > 120)" in got[0]
+    # the small setter listed last must not hide the big getter, and vice versa
+    swapped = (
+        "class C:\n    @v.setter\n    def v(self, x):\n        self._v = x\n\n    @property\n"
+        + "".join("    " + ln + "\n" for ln in big.splitlines())
+    )
+    assert len(_over(swapped)) == 1
+    # a grandfathered getter is judged against its own old size, not the setter's
+    old = src
+    grown = src.replace(
+        "def v(self):\n", "def v(self):\n" + "        z = 0\n" * 12, 1
+    )
+    got = _over(grown, base=old)
+    assert len(got) == 1 and "up 12 from 131" in got[0]
+    assert _over(src, base=old) == []
+
+
+def test_override_calling_super_passes():
+    # the super() call is the method's only use (the framework calls it)
+    own = "class C(Ext):\n    def _setup(self):\n        super()._setup()\n        return 1\n"
+    assert _found(own) == []
+    not_super = own.replace("super()._setup()", "helper._setup()")
+    assert _found(not_super) == ["m.py:2 C._setup"]
+
+
+# ---- stamps of every kind: vacuous ones fail ------------------------------------
+
+_KINDS = {
+    "def": "# deliberate: {r}\ndef _h():\n    return 1\n",
+    "signature": "def f(\n    a,  # deliberate: {r}\n):\n    return a\n",
+    "constant": "X = 3  # deliberate: {r}\n",
+    "argument": "def f(y):\n    return y\n\n\nf(1, mixed=False)  # deliberate: {r}\n",
+}
+
+
+def test_vacuous_stamp_of_every_kind_fails_and_a_specific_one_passes():
+    for kind, tmpl in _KINDS.items():
+        bad = {"m.py": tmpl.format(r="speed")}
+        assert len(shape.find_vacuous_stamps(bad, {"m.py": ""})) == 1, kind
+        empty = {"m.py": tmpl.format(r="")}
+        assert len(shape.find_vacuous_stamps(empty, {"m.py": ""})) == 1, kind
+        good = {
+            "m.py": tmpl.format(r="the null must not get the broad companion")
+        }
+        assert shape.find_vacuous_stamps(good, {"m.py": ""}) == [], kind
+
+
+def test_existing_vacuous_stamp_is_grandfathered_but_a_second_is_not():
+    one = {"m.py": _KINDS["constant"].format(r="speed")}
+    assert shape.find_vacuous_stamps(one, one) == []
+    two = {"m.py": one["m.py"] + "Y = 4  # deliberate: speed\n"}
+    assert len(shape.find_vacuous_stamps(two, one)) == 1
+    moved = {"n.py": one["m.py"]}
+    assert len(shape.find_vacuous_stamps(moved, one)) == 1
+
+
+def test_stamp_inside_a_string_is_not_a_stamp():
+    src = {"m.py": 'X = "# deliberate: speed"\n'}
+    assert shape.find_vacuous_stamps(src, {}) == []
+
+
+def test_all_mode_fails_on_a_vacuous_stamp(monkeypatch, capsys):
+    tree = {"m.py": _KINDS["constant"].format(r="named step")}
+    assert _run_main(monkeypatch, tree, "--all") == 1
+    assert "vacuous" in capsys.readouterr().out
+
+
+def test_annotated_signature_ends_at_its_own_colon():
+    src = (
+        "def _h(a: dict[str, int],\n       b: int = 1) -> dict:  # deliberate: a lax.scan body\n"
+        "    return a\n"
+    )
+    assert len(shape._stamps({"m.py": src})) == 1
+    body = "def _h(a: dict[str, int]) -> dict:\n    x = {1: 2}  # deliberate: speed\n    return a\n"
+    assert shape._stamps({"m.py": body})[0][3] == "<constant or argument>"
+
+
+# ---- report-only signals (scripts/code_shape_metrics.py) ----------------------
+
+mspec = importlib.util.spec_from_file_location(
+    "code_shape_metrics", ROOT / "scripts" / "code_shape_metrics.py"
+)
+metrics = importlib.util.module_from_spec(mspec)
+mspec.loader.exec_module(metrics)
+
+
+def _stats(tmp_path, src):
+    (tmp_path / "m.py").write_text(src)
+    return metrics.stats(tmp_path)
+
+
+def test_signal_private_defs_with_eight_parameters(tmp_path):
+    def sig(n, extra=""):
+        return f"def _h({extra}{', '.join(f'a{i}' for i in range(n))}):\n    return 1\n"
+
+    assert _stats(tmp_path, sig(8))["private_defs_8_params"] == 1
+    assert _stats(tmp_path, sig(7))["private_defs_8_params"] == 0
+    # self does not count: a method with 7 real parameters is under the line
+    meth = (
+        "class C:\n    def _h(self, "
+        + ", ".join(f"a{i}" for i in range(7))
+        + "):\n        return 1\n"
+    )
+    assert _stats(tmp_path, meth)["private_defs_8_params"] == 0
+    assert (
+        _stats(tmp_path, sig(8).replace("def _h", "def h"))[
+            "private_defs_8_params"
+        ]
+        == 0
+    )
+
+
+def test_signal_fmt_skip_outside_constant_tables(tmp_path):
+    table = "_T = (\n    1,  # fmt: skip\n)\n"
+    assert _stats(tmp_path, table)["fmt_skip_outside_tables"] == 0
+    code = "def f():\n    x = 1  # fmt: skip\n    return x\n"
+    assert _stats(tmp_path, code)["fmt_skip_outside_tables"] == 1
+
+
+def test_signal_monolith_lines_count_nested_defs_once(tmp_path):
+    inner = (
+        "    def g():\n"
+        + "".join(f"        y{i} = {i}\n" for i in range(130))
+        + "        return y0\n"
+    )
+    src = "def f():\n" + inner + "    return g\n"
+    # f holds 1 (def g) + 131 + 1 = 133 logical lines; g's 131 are not added again
+    assert _stats(tmp_path, src)["monolith_logical_lines"] == 133
+    assert _stats(tmp_path, _fn(120))["monolith_logical_lines"] == 0
+
+
+def test_metrics_logical_lines_agree_with_the_gate():
+    src = 'def f(x):\n    """Doc."""\n\n    # c\n    y = g(\n        1,\n        2,\n    )\n    return y\n'
+    import ast
+
+    node = ast.parse(src).body[0]
+    assert (
+        metrics._logical(src.splitlines(), node)
+        == shape._logical_lines(src.splitlines(), node)
+        == 2
+    )
