@@ -1156,12 +1156,15 @@ def test_cross_module_move_passes():
 
 
 def test_def_defined_twice_in_a_module_is_not_a_move():
-    twice = "if X:\n    def _h(x):\n        return 1\nelse:\n    def _h(x):\n        return x + 1\n"
-    # the base defines _h twice (the gate sees it as shared by name): not a move
-    assert _move("", _ELSE + "\n\n" + _H + _USE_A, twice + _USE_A) != []
-    # the head defines it twice in the new module
-    head_b = _ELSE + "\n\n" + twice + _USE_A
-    assert _move("", head_b, _H + _USE_A) != []
+    # both branches match _H, so only the "defined once" checks can reject
+    twice = "if X:\n    def _h(x):\n        return x + 1\nelse:\n    def _h(x):\n        return x + 1\n"
+    # _single_use_defs flags both base defs (one call site); _is_move rejects
+    # on before[gone][q] != 1
+    got = _move("", _ELSE + "\n\n" + _H + _USE_A, twice + _USE_A)
+    assert got == ["b.py:5 _h"]
+    # the head defines it twice in the new module: rejected on after[path][q] != 1
+    got = _move("", _ELSE + "\n\n" + twice + _USE_A, _H + _USE_A)
+    assert got == ["b.py:6 _h", "b.py:9 _h"]
 
 
 def test_name_lost_by_two_modules_fails():
