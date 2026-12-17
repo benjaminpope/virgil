@@ -88,8 +88,8 @@ EXPECTED = {
         "GPFit",
         "EvidenceGrid",
     },
-    "virgil.imaging": {"clean", "CleanResult", "DofDiscrepancy"},
-    "virgil.fitting": {"gauss_newton_diag", "kkt_report"},
+    "virgil.imaging": {"clean", "CleanResult", "DofDiscrepancy", "kkt_report"},
+    "virgil.fitting": {"gauss_newton_diag"},
     "virgil.plotting": {"plot_field_draws"},
     "virgil.likelihood": {
         "group_outlier_mixture",

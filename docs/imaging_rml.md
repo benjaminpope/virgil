@@ -259,8 +259,8 @@ A small simulated image on a coarse AMI grid (0.7 m pitch): a smooth Gaussian tr
 
     from virgil import CalibrationNuisance, ComplexVisData
     from virgil.coverage import ami_grid_record
-    from virgil.fitting import fit, kkt_report
-    from virgil.imaging import MaxEntropy, image_priors, l_curve
+    from virgil.fitting import fit
+    from virgil.imaging import MaxEntropy, image_priors, kkt_report, l_curve
     from virgil.models import LinearImage
     from virgil.oidata import OIData
     from virgil.radio import fit_staged_nuisances

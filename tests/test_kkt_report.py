@@ -6,17 +6,18 @@ import numpyro.distributions as dist
 import pytest
 
 from virgil.coverage import ami_grid_record
-from virgil.fitting import (
+from virgil.fitting import FitResult, fit
+from virgil.imaging import (
     KKT_TOL,
     KKT_W_TOL,
-    FitResult,
+    TSV,
+    MaxEntropy,
     _band_limit,
-    _smooth,
     _linear_certificate,
-    fit,
+    _smooth,
+    image_priors,
     kkt_report,
 )
-from virgil.imaging import TSV, MaxEntropy, image_priors
 from virgil.models import Image, LinearImage, PointSource, System
 from virgil.oidata import OIData
 
@@ -381,3 +382,29 @@ def test_unboxed_fit_with_a_uniform_prior_has_no_box_in_the_certificate(
     for entry in report["nuisances"].values():
         assert entry["grad_rel"] < 1e-3, report
     assert report["converged"], report
+
+
+def test_old_fitting_names_still_resolve():
+    from virgil import fitting, imaging
+
+    for name in (
+        "kkt_report",
+        "KKT_TOL",
+        "KKT_W_TOL",
+        "BAND_TOL",
+        "NUISANCE_TOL",
+    ):
+        assert getattr(fitting, name) is getattr(imaging, name)
+    from virgil.fitting import kkt_report as old
+
+    assert old is kkt_report
+    with pytest.raises(AttributeError):
+        fitting.no_such_name
+
+
+def test_threshold_is_patched_in_its_new_home(monkeypatch):
+    from virgil import imaging
+
+    assert _report(8, 40.0, TSV_)["converged"]
+    monkeypatch.setattr(imaging, "KKT_W_TOL", 0.0)
+    assert not _report(8, 40.0, TSV_)["converged"]

@@ -1,0 +1,1 @@
+`kkt_report` and its thresholds (`KKT_TOL`, `KKT_W_TOL`, `BAND_TOL`, `NUISANCE_TOL`) moved from `virgil.fitting` to `virgil.imaging`; no numerical change. The old `virgil.fitting` names still work, without a warning, until 0.5. Patching a threshold on `virgil.fitting` no longer has any effect: patch `virgil.imaging`.
