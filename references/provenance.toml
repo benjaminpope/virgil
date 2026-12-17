@@ -630,8 +630,28 @@ title = "Bayesian Interpolation"
 doi = "10.1162/neco.1992.4.3.415"
 verified = true
 verified_via = "crossref"
-used_in = ["virgil.imaging:log_evidence", "virgil.imaging:error_scale", "virgil.imaging:laplace_samples", "virgil.epochs:marginal_loglike", "virgil.aliases"]
+used_in = ["virgil.imaging:log_evidence", "virgil.imaging:error_scale", "virgil.imaging:laplace_samples", "virgil.epochs:marginal_loglike", "virgil.aliases", "virgil._noise_scale:group_scales"]
 note = "Neural Comput. 4, 415"
+
+[ref.harville1977]
+authors = "Harville"
+year = 1977
+title = "Maximum Likelihood Approaches to Variance Component Estimation and to Related Problems"
+doi = "10.1080/01621459.1977.10480998"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil._noise_scale:group_scales"]
+note = "J. Am. Stat. Assoc. 72, 320; ML and REML equations for several variance components"
+
+[ref.patterson1971]
+authors = "Patterson & Thompson"
+year = 1971
+title = "Recovery of inter-block information when block sizes are unequal"
+doi = "10.1093/biomet/58.3.545"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil._noise_scale:group_scales"]
+note = "Biometrika 58, 545; REML"
 
 [ref.hansen1993]
 authors = "Hansen & O'Leary"

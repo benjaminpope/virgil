@@ -89,6 +89,14 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 |---|---|---|
 | `(module)` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
 
+### `virgil._noise_scale`
+
+| Symbol | Source | Relation |
+|---|---|---|
+| `group_scales` | [Harville (1977)](#harville1977), [doi:10.1080/01621459.1977.10480998](https://doi.org/10.1080/01621459.1977.10480998) | after |
+| `group_scales` | [MacKay (1992)](#mackay1992), [doi:10.1162/neco.1992.4.3.415](https://doi.org/10.1162/neco.1992.4.3.415) | after |
+| `group_scales` | [Patterson & Thompson (1971)](#patterson1971), [doi:10.1093/biomet/58.3.545](https://doi.org/10.1093/biomet/58.3.545) | after |
+
 ### `virgil._nufft_spread`
 
 | Symbol | Source | Relation |
@@ -726,6 +734,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="hansen1993"></a>**Hansen & O'Leary (1993)**. The Use of the L-Curve in the Regularization of Discrete Ill-Posed Problems. [ADS](https://ui.adsabs.harvard.edu/abs/1993SJSC...14.1487H/abstract), [doi:10.1137/0914086](https://doi.org/10.1137/0914086).
 - <a id="hansen2007"></a>**Hansen, Jensen & Rodriguez (2007)**. An adaptive pruning algorithm for the discrete L-curve criterion. [doi:10.1016/j.cam.2005.09.026](https://doi.org/10.1016/j.cam.2005.09.026). J. Comput. Appl. Math. 198, 483; the corner of a discrete L-curve from the angles between consecutive segments. virgil takes the largest clockwise turn after merging fits closer than 1/N; the multi-level pruning is not adopted.
 - <a id="hartkopf1989"></a>**Hartkopf, McAlister & Franz (1989)**. Binary star orbits from speckle interferometry. II. Combined visual-spectroscopic orbits of 31 close binaries. [ADS](https://ui.adsabs.harvard.edu/abs/1989AJ.....98.1014H/abstract), [doi:10.1086/115193](https://doi.org/10.1086/115193). AJ 98, 1014; bibcode 1989AJ.....98.1014H.
+- <a id="harville1977"></a>**Harville (1977)**. Maximum Likelihood Approaches to Variance Component Estimation and to Related Problems. [doi:10.1080/01621459.1977.10480998](https://doi.org/10.1080/01621459.1977.10480998). J. Am. Stat. Assoc. 72, 320; ML and REML equations for several variance components.
 - <a id="jaxoplanet"></a>**Hattori et al. (2024)**. jaxoplanet. [ADS](https://ui.adsabs.harvard.edu/abs/2024zndo..10736936H/abstract), [doi:10.5281/zenodo.10736936](https://doi.org/10.5281/zenodo.10736936), [GitHub](https://github.com/exoplanet-dev/jaxoplanet). Zenodo; https://github.com/exoplanet-dev/jaxoplanet.
 - <a id="hesterberg1995"></a>**Hesterberg (1995)**. Weighted average importance sampling and defensive mixture distributions. [doi:10.1080/00401706.1995.10484303](https://doi.org/10.1080/00401706.1995.10484303). Technometrics 37, 185; a prior share in the proposal bounds the importance weights by the likelihood maximum over the share.
 - <a id="higham2002"></a>**Higham (2002)**. Accuracy and Stability of Numerical Algorithms. [doi:10.1137/1.9780898718027](https://doi.org/10.1137/1.9780898718027). SIAM, 2nd ed., section 4.2: the rounding error of a sum of n terms is at most about log2(n) eps sum|x_i| for tree-wise summation; the bound used by rounding_dtol where the terms share a sign.
@@ -797,6 +806,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="offringa2014"></a>**Offringa et al. (2014)**. WSCLEAN: an implementation of a fast, generic wide-field imager for radio astronomy. [arXiv:1407.1943](https://arxiv.org/abs/1407.1943), [ADS](https://ui.adsabs.harvard.edu/abs/2014MNRAS.444..606O/abstract). MNRAS 444, 606; bibcode 2014MNRAS.444..606O; the WSClean argument conventions radio_clean follows.
 - <a id="nufftax"></a>**Oudoumanessah & Iollo**. nufftax. [GitHub](https://github.com/GragasLab/nufftax). no paper; its spreader and kernel parameters (private API, nufftax >= 0.6.1). *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="papaspiliopoulos2007"></a>**Papaspiliopoulos, Roberts & Sköld (2007)**. A General Framework for the Parametrization of Hierarchical Models. [ADS](https://ui.adsabs.harvard.edu/abs/2007StaSc..2200014P/abstract), [doi:10.1214/088342307000000014](https://doi.org/10.1214/088342307000000014). Statistical Science 22, 59; centred and non-centred parameterizations.
+- <a id="patterson1971"></a>**Patterson & Thompson (1971)**. Recovery of inter-block information when block sizes are unequal. [doi:10.1093/biomet/58.3.545](https://doi.org/10.1093/biomet/58.3.545). Biometrika 58, 545; REML.
 - <a id="pauls2005"></a>**Pauls et al. (2005)**. A Data Exchange Standard for Optical (Visible/IR) Interferometry. [arXiv:astro-ph/0508185](https://arxiv.org/abs/astro-ph/0508185), [ADS](https://ui.adsabs.harvard.edu/abs/2005PASP..117.1255P/abstract), [doi:10.1086/444523](https://doi.org/10.1086/444523). OIFITS 1; PASP 117, 1255.
 - <a id="pawitan2001"></a>**Pawitan (2001)**. In All Likelihood: Statistical Modelling and Inference Using Likelihood. [doi:10.1093/oso/9780198507659.001.0001](https://doi.org/10.1093/oso/9780198507659.001.0001). Oxford University Press (book); the profile likelihood of the noise scale, sigma_hat = sqrt(chi2 / 2N). Not on ADS: checked on Crossref.
 - <a id="phipson2010"></a>**Phipson & Smyth (2010)**. Permutation P-values Should Never Be Zero: Calculating Exact P-values When Permutations Are Randomly Drawn. [doi:10.2202/1544-6115.1585](https://doi.org/10.2202/1544-6115.1585). Stat. Appl. Genet. Mol. Biol. 9, 39; (1 + #)/(1 + n) permutation p-value.

@@ -196,14 +196,19 @@ def _flat_basis(flat, weight):
 
 
 def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
-    """Noise scale ŝ_g of each group of a `WhiteProblem` (REML, MacKay for latents).
+    """Noise scale ŝ_g of each group of a `WhiteProblem`.
 
     Solves ``β_g r2_g(β) + γ_g(β) = N_g``, ``β_g = 1/s_g²``, with the
-    nuisance coefficients and the flat coefficients re-solved at each β
-    (the REML equations for several variance components; MacKay 1992 for the
-    latents). The latents ``dense`` stay at the MAP they were fitted at, as in
-    MacKay's update: the caller's refit loop closes the evidence maximum.
-    EM steps, then Newton steps in ln β. Source: design D-N §1.3.
+    nuisance and flat coefficients re-solved at each β (REML for several
+    variance components). EM steps, then Newton steps in ln β.
+    Source: Harville (1977), [references](../references.md#harville1977);
+    Patterson & Thompson (1971), [references](../references.md#patterson1971);
+    MacKay (1992), [references](../references.md#mackay1992).
+
+    The latents ``dense`` stay at the MAP they were fitted at, as in MacKay's
+    update, so one call is not the evidence maximum (it can be 2-45% off):
+    refit at ŝ and call again until ŝ settles. Do not apply the scales when
+    ``converged`` is False.
 
     Parameters
     ----------
@@ -228,7 +233,8 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         A group's ``chi2`` is ``r2_g`` at s = 1 (nuisances and flat columns
         fitted out), so it need not sum to ``chi2_total``. ``s_se =
         s/√(2(N−γ))`` ignores the β-dependence of γ and the coupling between
-        groups.
+        groups, so it is too small when nuisances or flat columns take much
+        of a group (0.8-1.0 of the exact value).
     """
     groups = (problem.groups if groups is None else groups).check()
     with jax.enable_x64(True):
@@ -322,27 +328,45 @@ def _group_scales(problem, groups, dense, flat, prior):
     def em(beta, r2, gam):
         return n_g / (r2 + gam / beta)
 
+    def attempt(beta):
+        """``state(beta)``, or None where it is singular or not finite."""
+        try:
+            out = state(beta)
+        except (ValueError, onp.linalg.LinAlgError):
+            return None
+        return out if onp.isfinite(out[3]) else None
+
     beta = n_g / r2_1
     r2, gam, h, res = state(beta)
     n_em = n_newton = 0
-    while res > _EM_TOL and n_em < 1000:
-        beta, n_em = em(beta, r2, gam), n_em + 1
-        r2, gam, h, res = state(beta)
+    stuck = False  # an EM step failed too: the maximum is at s = 0
+    while res > _EM_TOL and n_em < 1000 and not stuck:
+        trial = em(beta, r2, gam)
+        new = attempt(trial)
+        stuck = new is None
+        if not stuck:
+            beta, (r2, gam, h, res), n_em = trial, new, n_em + 1
     eps = 1e-6
-    while res > _NEWTON_TOL and n_newton < 50:
+    while res > _NEWTON_TOL and n_newton < 50 and not stuck:
         n_newton += 1
-        jac = onp.empty((k, k))
-        for j in range(k):
-            up, dn = beta.copy(), beta.copy()
-            up[j] *= onp.exp(eps)
-            dn[j] *= onp.exp(-eps)
-            jac[:, j] = (state(up)[2] - state(dn)[2]) / (2 * eps)
-        step = onp.linalg.solve(jac, -h)
-        trial = beta * onp.exp(step)
-        new = state(trial)
-        if new[3] >= res:  # Newton raised max|h|: take an EM step instead
+        new = None
+        try:
+            jac = onp.empty((k, k))
+            for j in range(k):
+                up, dn = beta.copy(), beta.copy()
+                up[j] *= onp.exp(eps)
+                dn[j] *= onp.exp(-eps)
+                jac[:, j] = (state(up)[2] - state(dn)[2]) / (2 * eps)
+            trial = beta * onp.exp(onp.linalg.solve(jac, -h))
+            new = attempt(trial)
+        except (ValueError, onp.linalg.LinAlgError):
+            pass
+        if new is None or not new[3] < res:
+            # Newton failed or raised max|h|: take an EM step instead
             trial = em(beta, r2, gam)
-            new = state(trial)
+            new = attempt(trial)
+            if new is None:
+                break
         beta, (r2, gam, h, res) = trial, new
     converged = bool(res <= _NEWTON_TOL)
     if not converged:
@@ -354,7 +378,8 @@ def _group_scales(problem, groups, dense, flat, prior):
     s = 1.0 / onp.sqrt(beta)
     dof = n_g - gam
     if not (onp.all(onp.isfinite(s)) and onp.all(s > 0)):
-        raise ValueError(f"Non-positive or non-finite noise scales {s}.")
+        bad = [lab for lab, v in zip(groups.labels, s) if not v > 0]
+        raise ValueError(f"Non-positive or non-finite noise scale in {bad}.")
     report = {
         "chi2_total": chi2_raw,
         "n_total": int(sum(groups.n)),

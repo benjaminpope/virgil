@@ -828,3 +828,141 @@ def test_a5_spanning_columns_across_blocks_and_groups():
         onp.testing.assert_allclose(
             _s(rep), _oracle(x, u, gidx, near=_s(rep)), rtol=1e-9
         )
+
+
+def _one_gain_per_row(x, width):
+    rows = onp.arange(x.size)[:, None]
+    return arrow_problem(x, rows, width * onp.ones((x.size, 1, 1)))
+
+
+def test_the_maximum_at_zero_scale_inside_the_gain_width_is_exact():
+    """One row, one gain: s = sqrt(x² − t²) while x² > t²."""
+    with jax.enable_x64(True):
+        x = onp.array([0.7])
+        groups = NoiseGroups(("g",), (onp.arange(1),), (1,))
+        nuis = _one_gain_per_row(x, 0.69)
+        wp = _plain(x, groups, {"n": nuis}, {"n": onp.arange(1)})
+        rep = group_scales(wp)
+        assert rep["converged"]
+        onp.testing.assert_allclose(
+            rep["groups"]["g"]["s"], onp.sqrt(0.7**2 - 0.69**2), rtol=1e-9
+        )
+
+
+def test_a_boundary_group_beside_a_plain_group_warns_instead_of_crashing():
+    """Twelve gains, one row each, scatter 0.3 of the width: the maximum is
+    at s = 0. Seeds 1-4 raised a LinAlgError before; now one warning,
+    ``converged`` False, finite scales, and the plain group still fitted."""
+    with jax.enable_x64(True):
+        rng, gidx, groups, x = _synthetic([12, 30], 1)
+        x[:12] *= 0.3
+        nuis = _one_gain_per_row(x[:12], 1.0)
+        wp = _plain(x, groups, {"n": nuis}, {"n": onp.arange(12)})
+        with pytest.warns(UserWarning, match="did not converge"):
+            rep = group_scales(wp)
+        assert not rep["converged"]
+        s = _s(rep)
+        assert onp.all(onp.isfinite(s)) and s[0] < 0.3
+        assert 0.5 < s[1] < 2  # the plain group: s² near χ²/N
+
+
+def test_a_non_finite_newton_step_falls_back_to_em(monkeypatch):
+    with jax.enable_x64(True):
+        x, gidx, groups, nuis, _ = _gains_problem(0.7)
+        wp = _plain(x, groups, {"gains": nuis}, {"gains": onp.arange(x.size)})
+        want = _s(group_scales(wp))
+        real, calls = onp.linalg.solve, []
+
+        def nan_once(a, b):
+            calls.append(1)
+            return real(a, b) * onp.nan if len(calls) == 1 else real(a, b)
+
+        monkeypatch.setattr(onp.linalg, "solve", nan_once)
+        rep = group_scales(wp)
+        monkeypatch.undo()
+        assert calls and rep["converged"]
+        onp.testing.assert_allclose(_s(rep), want, rtol=1e-12)
+
+
+def _latent_case(kind):
+    """d = J z + F θ + Ũ w + noise in two interleaved groups, and its pieces."""
+    rng = onp.random.default_rng(12)
+    n = 36
+    gidx = (onp.arange(n) % 3 == 0).astype(int)
+    j = 0.9 * rng.standard_normal((n, 4))
+    f = rng.standard_normal((n, 3)) if "flat" in kind else None
+    reg = 0.5 * rng.standard_normal((3, 4)) if "reg" in kind else None
+    rows = onp.arange(n).reshape(9, 4)
+    local = 0.6 * rng.standard_normal((9, 4, 1)) if "nuis" in kind else None
+    span = 0.4 * rng.standard_normal((n, 1)) if "nuis" in kind else None
+    d = (
+        j @ rng.standard_normal(4)
+        + (0 if f is None else f @ rng.standard_normal(3))
+        + onp.where(gidx == 0, 0.5, 1.3) * rng.standard_normal(n)
+    )
+    if local is not None:
+        d = d + _dense_columns_of(
+            arrow_problem(d, rows, local, jax.numpy.asarray(span)), n
+        ) @ (rng.standard_normal(10))
+    return n, gidx, d, j, f, reg, rows, local, span
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["dense", "dense+reg", "dense+flat", "dense+nuis", "dense+flat+nuis+reg"],
+)
+def test_a2_a6b_the_refit_loop_reaches_the_dense_maximum(kind):
+    """Latents stay at their MAP in one call (2-45% off the evidence maximum);
+    refitting at ŝ until it settles reaches the dense ML/REML of
+    ``diag(s²) + J Π⁻¹ Jᵀ + ŨŨᵀ`` (REML on null(Fᵀ) with flat columns)."""
+    with jax.enable_x64(True):
+        n, gidx, d, j, f, reg, rows, local, span = _latent_case(kind)
+        groups = NoiseGroups(
+            ("a", "b"),
+            tuple(onp.flatnonzero(gidx == g) for g in range(2)),
+            (int((gidx == 0).sum()), int((gidx == 1).sum())),
+        )
+        pi = onp.eye(4) + (0 if reg is None else reg.T @ reg)
+        design = j if f is None else onp.hstack([j, f])
+        prior_prec = onp.zeros((design.shape[1],) * 2)
+        prior_prec[:4, :4] = pi
+        nuis = (
+            None
+            if local is None
+            else arrow_problem(d, rows, local, jax.numpy.asarray(span))
+        )
+        u = onp.zeros((n, 0)) if nuis is None else _dense_columns_of(nuis, n)
+        s = onp.ones(2)
+        for _ in range(300):
+            b = (1 / s**2)[gidx]
+            m = onp.diag(b) - (b[:, None] * u) @ onp.linalg.solve(
+                onp.eye(u.shape[1]) + u.T @ (b[:, None] * u),
+                (b[:, None] * u).T,
+            )
+            coef = onp.linalg.solve(
+                design.T @ m @ design + prior_prec, design.T @ m @ d
+            )
+            x = d - design @ coef
+            problem = (
+                {}
+                if nuis is None
+                else {
+                    "n": arrow_problem(x, rows, local, jax.numpy.asarray(span))
+                }
+            )
+            wp = _plain(
+                x, groups, problem, {"n": onp.arange(n)} if problem else {}
+            )
+            rep = group_scales(wp, dense=j, flat=f, prior=reg)
+            new = _s(rep)
+            done = onp.abs(new / s - 1).max() < 1e-12
+            s = new
+            if done:
+                break
+        assert done
+        l_chol = onp.linalg.cholesky(pi)
+        u_all = onp.hstack([u, j @ onp.linalg.inv(l_chol).T])
+        q = None if f is None else null_space(f.T)
+        onp.testing.assert_allclose(
+            s, _oracle(d, u_all, gidx, q, near=s), rtol=1e-8
+        )
