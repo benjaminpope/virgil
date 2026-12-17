@@ -1298,6 +1298,45 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             n += int(np.asarray(self.phi).size)
         return n
 
+    def noise_groups(self, by="kind"):
+        """The noise groups of the data rows (the white residual, without the
+        periodic penalty rows): one group (``by=None``) or one per observable
+        kind (``"vis"``, ``"phi"`` and the kinds of ``extras``).
+
+        Raises
+        ------
+        RuntimeError
+            If the groups do not partition the ``n_independent`` data rows.
+        """
+        from ._noise_scale import NoiseGroups
+
+        if by not in (None, "kind"):
+            raise ValueError(f"Group by None or 'kind', not {by!r}.")
+        n_vis = int(np.asarray(self.vis).size)
+        n_phi = int(np.asarray(self.phi).size)
+        if self.cp_noise is not None:
+            n_phi = int(self.cp_noise.size)
+        sizes = [("vis", n_vis), ("phi", n_phi)]
+        sizes += [(b.kind, int(b.n_independent)) for b in self.extras]
+        rows, start = {}, 0
+        for kind, n in sizes:
+            if n:
+                rows.setdefault(kind, []).append(onp.arange(start, start + n))
+            start += n
+        if start != self.n_independent:
+            raise RuntimeError(
+                f"The noise groups have {start} rows, but the data have "
+                f"{self.n_independent} independent observables."
+            )
+        if by is None:
+            rows = {"all": [onp.arange(start)]} if start else {}
+        merged = {k: onp.concatenate(v) for k, v in rows.items()}
+        return NoiseGroups(
+            tuple(merged),
+            tuple(merged.values()),
+            tuple(len(r) for r in merged.values()),
+        ).check()
+
     def flatten_data(self):
         """
         Return the data vector and its uncertainties.
