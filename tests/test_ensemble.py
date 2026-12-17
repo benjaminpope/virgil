@@ -350,8 +350,6 @@ def test_default_weight_ranges_hold_the_corner_with_room_below(family):
         # a long history keeps the converged fits within the fast-test budget
         lbfgs_memory=100,
     )
-    corner = group.curve.corner() / n_data
-    # The whole window below the corner lies inside the range.
     curve = group.curve
     try:  # the model name, as /proc/cpuinfo gives it on Linux runners
         with open("/proc/cpuinfo") as cpuinfo:
@@ -362,11 +360,16 @@ def test_default_weight_ranges_hold_the_corner_with_room_below(family):
             )
     except (OSError, StopIteration):
         cpu = platform.processor() or platform.machine()
-    where = (
-        f"{family}: corner {corner:.4g}; chi2 {onp.asarray(curve.chi2)}, "
-        f"penalty {onp.asarray(curve.penalty)}; "
-        f"cpu {cpu}"
+    detail = (
+        f"chi2 {onp.asarray(curve.chi2)}, "
+        f"penalty {onp.asarray(curve.penalty)}; cpu {cpu}"
     )
+    try:
+        corner = curve.corner() / n_data
+    except ValueError as error:
+        raise AssertionError(f"{family}: {error} {detail}") from error
+    where = f"{family}: corner {corner:.4g}; {detail}"
+    # The whole window below the corner lies inside the range.
     assert low * 10**spec.window_dex <= corner * (1 + 1e-9), where
     assert corner < high, where
 
