@@ -485,7 +485,7 @@ def _polymorphic(head):
 
 
 def _single_use_defs(srcs):
-    """``{(path, qualname): node}`` of the private defs the single-use gate flags in ``srcs`` (``{path: source}``), new or not.
+    """``[(path, qualname, node)]`` of the private defs the single-use gate flags in ``srcs`` (``{path: source}``), new or not.
 
     Called exactly once (see ``_reach``), at most ``MAX_SINGLE_USE_STMTS``
     statements, not exempt by structure.
@@ -493,7 +493,7 @@ def _single_use_defs(srcs):
     trees = {p: ast.parse(t) for p, t in srcs.items()}
     uses = {p: _module_uses(t) for p, t in trees.items()}
     polymorphic = _polymorphic(srcs)
-    found = {}
+    found = []
     for path, tree in trees.items():
         for q, node in _private_defs(tree):
             name = node.name
@@ -515,7 +515,7 @@ def _single_use_defs(srcs):
                 continue
             if _count(_strip_doc(node.body)) > MAX_SINGLE_USE_STMTS:
                 continue
-            found[path, q] = node
+            found.append((path, q, node))
     return found
 
 
@@ -531,15 +531,14 @@ def _private_qualnames(src):
     return collections.Counter(q for q, _ in _private_defs(ast.parse(src)))
 
 
-def _is_move(path, q, node, head, base, base_cands):
+def _is_move(path, q, node, before, after, base_cands):
     """Whether private def ``q`` in head module ``path`` moved verbatim from one base module.
 
-    ``q`` must have left exactly one base module and entered exactly one head
+    ``before`` and ``after`` map each base and head path to its
+    ``_private_qualnames``. ``q`` must have left exactly one base module and entered exactly one head
     module (defined once in each), have been flagged by the gate in the base
     and have the same body in AST terms (docstring aside).
     """
-    before = {p: _private_qualnames(t) for p, t in base.items()}
-    after = {p: _private_qualnames(t) for p, t in head.items()}
     gone = [
         p
         for p, c in before.items()
@@ -573,14 +572,16 @@ def find_single_use(head, base):
         (p, q) for p, t in base.items() for q, _ in _private_defs(ast.parse(t))
     }
     moved = {q for _, q in old}
-    base_cands = _single_use_defs(base)
+    base_cands = {(p, q): n for p, q, n in _single_use_defs(base)}
+    before = {p: _private_qualnames(t) for p, t in base.items()}
+    after = {p: _private_qualnames(t) for p, t in head.items()}
     found = []
-    for (path, q), node in _single_use_defs(head).items():
+    for path, q, node in _single_use_defs(head):
         if (path, q) in old:
             continue
         if path not in base and q in moved:  # a moved module
             continue
-        if _is_move(path, q, node, head, base, base_cands):
+        if q in moved and _is_move(path, q, node, before, after, base_cands):
             continue
         found.append(f"{path}:{node.lineno} {q}")
     return found

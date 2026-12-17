@@ -1116,7 +1116,6 @@ def test_since_mode_fails_on_a_grown_docstring_and_reads_the_base(
 
 _H = "def _h(x):\n    return x + 1\n"
 _USE_A = "\n\ndef f(x):\n    return _h(x)\n"
-_USE_B = "from a import _h\n\n\ndef f(x):\n    return _h(x)\n"
 _ELSE = "def other():\n    return 0\n"
 
 
@@ -1141,16 +1140,28 @@ def test_copy_with_the_original_left_fails():
 
 
 def test_name_gained_by_two_modules_fails():
-    base = _H + _USE_A
-    got = _move(_H + "\n\ndef g(x):\n    return _h(x)\n", _ELSE + _H + _USE_A, base)
-    assert got != []
-    # no module keeps it, two gain it: one original, two copies
-    base2 = _H + _USE_A
+    # one original leaves a.py; b.py and c.py both gain a copy
     got = shape.find_single_use(
         {"a.py": "", "b.py": _ELSE + _H + _USE_A, "c.py": _H + _USE_A},
-        {"a.py": base2, "b.py": _ELSE, "c.py": _ELSE},
+        {"a.py": _H + _USE_A, "b.py": _ELSE, "c.py": _ELSE},
     )
     assert sorted(got) == ["b.py:3 _h", "c.py:1 _h"]
+
+
+def test_cross_module_move_passes():
+    # the helper moves to b.py; its caller stays in a.py and imports it
+    base = _H + _USE_A
+    head_a = "from b import _h\n\n\ndef f(x):\n    return _h(x)\n"
+    assert _move(head_a, _ELSE + "\n\n" + _H, base) == []
+
+
+def test_def_defined_twice_in_a_module_is_not_a_move():
+    twice = "if X:\n    def _h(x):\n        return 1\nelse:\n    def _h(x):\n        return x + 1\n"
+    # the base defines _h twice (the gate sees it as shared by name): not a move
+    assert _move("", _ELSE + "\n\n" + _H + _USE_A, twice + _USE_A) != []
+    # the head defines it twice in the new module
+    head_b = _ELSE + "\n\n" + twice + _USE_A
+    assert _move("", head_b, _H + _USE_A) != []
 
 
 def test_name_lost_by_two_modules_fails():
@@ -1169,13 +1180,20 @@ def test_moved_def_with_a_changed_body_fails():
 
 def test_moved_def_that_was_long_before_fails():
     # six statements in the base (not a candidate), trimmed to one in the move
-    long_base = "def _h(x):\n" + "".join(f"    a{i} = x\n" for i in range(5)) + "    return x\n" + _USE_A
+    long_base = (
+        "def _h(x):\n"
+        + "".join(f"    a{i} = x\n" for i in range(5))
+        + "    return x\n"
+        + _USE_A
+    )
     shorter = "def _h(x):\n    return x\n" + _USE_A
     assert _move("", _ELSE + "\n\n" + shorter, long_base) == ["b.py:5 _h"]
 
 
 def test_moved_def_that_was_shared_before_fails():
-    base = _H + _USE_A + "\n\ndef g(x):\n    return _h(x)\n"  # two calls in the base
+    base = (
+        _H + _USE_A + "\n\ndef g(x):\n    return _h(x)\n"
+    )  # two calls in the base
     head_b = _ELSE + "\n\n" + _H + _USE_A
     assert _move("", head_b, base) == ["b.py:5 _h"]
 
