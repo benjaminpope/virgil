@@ -12,6 +12,11 @@ import jax
 import jax.numpy as np
 import numpy as onp
 
+from .likelihood import (
+    _gain_inputs,
+    _prediction_and_errors,
+    _whiten_phases,
+)
 from .observables import FluxSpectrum
 
 
@@ -93,13 +98,6 @@ def white_problem(model, data, **noise):
     ``**noise`` are the error terms of
     [`whitened_residuals`][virgil.likelihood.whitened_residuals].
     """
-    # likelihood imports oidata, which imports this module
-    from .likelihood import (
-        _gain_inputs,
-        _prediction_and_errors,
-        _whiten_phases,
-    )
-
     prediction, errors, values, gain_terms, offset_terms = (
         _prediction_and_errors(model, data, noise)
     )
@@ -172,6 +170,10 @@ def white_problem(model, data, **noise):
         start = stop
     if "gains" in nuisance:
         rows["gains"] = onp.concatenate(gain_rows)
-    return WhiteProblem(
-        np.concatenate(parts), nuisance, rows, data.noise_groups("kind")
-    )
+    x, groups = np.concatenate(parts), data.noise_groups("kind")
+    if x.shape[0] != groups.total:
+        raise RuntimeError(
+            f"The white residual has {x.shape[0]} rows, but the noise groups "
+            f"cover {groups.total}."
+        )
+    return WhiteProblem(x, nuisance, rows, groups)

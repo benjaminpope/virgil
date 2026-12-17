@@ -34,12 +34,20 @@ def _extras_data():
     )
 
 
+def _diffphase_prior():
+    return _extras_data().with_continuum(
+        lines=[LINE], order=1, prior_width=(0.2, 0.1)
+    )
+
+
 FIXTURES = {
     "3T": lambda: _vlti(3),
     "4T": lambda: _vlti(4),
     "gains": lambda: _vlti(3).with_gains(telescope=0.01),
     "offsets": lambda: _vlti(4).with_closure_offsets(triangle=0.01),
     "extras": _extras_data,
+    "extras+gains": lambda: _extras_data().with_gains(telescope=0.03),
+    "diffphase prior": _diffphase_prior,
 }
 
 
@@ -59,6 +67,20 @@ def test_noise_groups_match_the_observable_blocks(name):
     pooled = NoiseGroups.pooled([groups, groups])
     _, counts2 = _observable_blocks([data, data])
     assert dict(zip(pooled.labels, pooled.n)) == counts2
+    # the rows, not only the counts: the data rows are the residual rows
+    # without the periodic penalty rows, which `_observable_blocks` lists
+    dr = _data_rows(data)
+    for g_rows, label in zip(groups.rows, groups.labels):
+        listed = onp.intersect1d(rows[label], dr)
+        onp.testing.assert_array_equal(onp.sort(dr[g_rows]), listed)
+    shift = data.n_residuals
+    dr2 = onp.concatenate([dr, shift + dr])
+    rows2, _ = _observable_blocks([data, data])
+    for g_rows, label in zip(pooled.rows, pooled.labels):
+        listed = onp.intersect1d(rows2[label], dr2)
+        onp.testing.assert_array_equal(onp.sort(dr2[g_rows]), listed)
+        # dataset 1's rows come first within a pooled group
+        assert onp.all(onp.diff(g_rows) > 0)
     one = data.noise_groups(None)
     assert one.labels == ("all",) and one.n == (data.n_independent,)
 
@@ -78,17 +100,29 @@ def _corrflux_gains():
     return data.with_gains(telescope=0.04)
 
 
+def _disk(dra):
+    return System(star=PointSource(), env=GaussianDisk(3.0, flux=0.4, dra=dra))
+
+
+# name -> (data, the truth the data are simulated from, the model evaluated)
 WHITE_FIXTURES = {
-    "3T": (FIXTURES["3T"], None),
-    "gains": (FIXTURES["gains"], None),
-    "offsets": (FIXTURES["offsets"], None),
-    "extras": (FIXTURES["extras"], _scene),
-    "corrflux+gains": (_corrflux_gains, _scene),
+    "3T": (FIXTURES["3T"], _disk(0.0), _disk(1.0)),
+    "gains": (FIXTURES["gains"], _disk(0.0), _disk(1.0)),
+    "offsets": (FIXTURES["offsets"], _disk(0.0), _disk(1.0)),
+    "extras": (FIXTURES["extras"], _scene(), _scene(0.9, 0.4)),
+    "extras+gains": (FIXTURES["extras+gains"], _scene(), _scene(0.9, 0.4)),
+    "diffphase prior": (
+        FIXTURES["diffphase prior"],
+        _scene(),
+        _scene(0.9, 0.4),
+    ),
+    "corrflux+gains": (_corrflux_gains, _scene(), _scene(0.9, 0.4)),
     "corrflux+gains, vis only": (
         lambda: _corrflux_gains().with_gains(
             telescope=0.04, include_extras=False
         ),
-        _scene,
+        _scene(),
+        _scene(0.9, 0.4),
     ),
 }
 
@@ -105,40 +139,89 @@ def _data_rows(data):
     )
 
 
+def _check_white_residual(wp, data, model):
+    """wp.x against (model - data)/sigma written out here, by row."""
+    from virgil.observables import DifferentialPhase
+
+    pred = onp.asarray(data.model(model), float)
+    values, errors = (onp.asarray(a, float) for a in data.flatten_data())
+    r = pred - values
+    n_vis, n_phi = int(data.vis.size), int(data.phi.size)
+    phase = r[n_vis : n_vis + n_phi]
+    err = errors[n_vis : n_vis + n_phi]
+    if not data._phases_wrap:
+        x_phi = phase / err
+    elif data.cp_noise is None:
+        x_phi = 2 * onp.sin(phase / 2) / err
+    else:
+        x_phi = onp.asarray(data.cp_noise.whiten(onp.sin(phase), err)[0])
+    expected = onp.concatenate(
+        [
+            r[:n_vis] / errors[:n_vis],
+            x_phi,
+            r[n_vis + n_phi :] / errors[n_vis + n_phi :],
+        ]
+    )
+    skip = onp.zeros(expected.size, bool)
+    for label, g_rows in zip(wp.groups.labels, wp.groups.rows):
+        kinds = {b.kind: b for b in data.extras}
+        if isinstance(kinds.get(label), DifferentialPhase):
+            skip[g_rows] = True  # a projection: checked through its problem
+    # the white residual is in data-row order (no penalty rows)
+    r_full_rows = onp.concatenate(
+        [
+            onp.arange(n_vis + x_phi.size),
+            n_vis + n_phi + onp.arange(r.size - n_vis - n_phi),
+        ]
+    )
+    got = onp.asarray(wp.x, float)
+    onp.testing.assert_allclose(
+        got[~skip], expected[~skip], rtol=1e-9, atol=1e-12
+    )
+    assert r_full_rows.size == got.size
+
+
 @pytest.mark.parametrize("name", WHITE_FIXTURES)
 def test_white_problem_reproduces_the_likelihood_covariance(name):
     """At s = 1 the white residual plus each nuisance's marginal χ² is the
     likelihood's Σ r² over the data rows, so no nuisance is counted twice."""
     from virgil.likelihood import whitened_residuals
 
-    make, scene = WHITE_FIXTURES[name]
+    from virgil.likelihood import _whitened_errors_and_log_norm
+
+    make, truth, model = WHITE_FIXTURES[name]
     with jax.enable_x64(True):
-        data = make()
-        model = (
-            scene
-            or (
-                lambda: System(
-                    star=PointSource(), env=GaussianDisk(3.0, flux=0.4)
-                )
-            )
-        )()
+        data = make().with_model(truth, key=jax.random.PRNGKey(5))
         wp = white_problem(model, data)
         assert wp.x.shape == (data.n_independent,)
         assert wp.groups.total == wp.x.shape[0]
+        _check_white_residual(wp, data, model)
         r = onp.asarray(whitened_residuals(model, data))
         expected = float(onp.sum(r[_data_rows(data)] ** 2))
         x = onp.asarray(wp.x, float)
         covered = onp.zeros(x.size, bool)
-        total = 0.0
+        total, log_norm = 0.0, 0.0
         for key, problem in wp.nuisance.items():
-            total += float(arrow_at(problem, 1.0)[0])
+            chi2_k, norm_k, _ = arrow_at(problem, 1.0)
+            total += float(chi2_k)
+            log_norm += float(norm_k)
             onp.testing.assert_allclose(x[wp.rows[key]], problem.x, atol=1e-12)
             assert not covered[wp.rows[key]].any()
             covered[wp.rows[key]] = True
         total += float(onp.sum(x[~covered] ** 2))
         onp.testing.assert_allclose(total, expected, rtol=1e-8)
+        # the marginalized part of the log normalizer is the nuisances' ½ log det
+        onp.testing.assert_allclose(
+            log_norm,
+            float(_whitened_errors_and_log_norm(model, data, {})[2]),
+            rtol=1e-8,
+            atol=1e-10,
+        )
+        assert onp.abs(x).max() > 0.5  # generic residuals, not all zero
     assert ("gains" in wp.nuisance) == (data.gains is not None)
     assert ("phi" in wp.nuisance) == (data.phase_offsets is not None)
+    if name == "diffphase prior":
+        assert "visphi" in wp.nuisance
     if name.startswith("corrflux+gains,"):
         assert "corrflux" in wp.nuisance
     elif name.startswith("corrflux"):
@@ -267,3 +350,46 @@ def test_noise_groups_refuse_duplicate_labels_and_ragged_fields():
         NoiseGroups(("a", "a"), rows, (2, 2)).check()
     with pytest.raises(RuntimeError, match="differ"):
         NoiseGroups(("a", "b"), rows, (2,)).check()
+
+
+def test_gain_rows_map_onto_the_data_rows():
+    """The gain problem holds V², then each amplitude extra: its rows in x
+    skip phi and the flux block."""
+    data = FIXTURES["extras+gains"]()
+    wp = white_problem(_scene(0.9, 0.4), data.with_model(_scene()))
+    by = dict(zip(wp.groups.labels, wp.groups.rows))
+    expected = onp.concatenate(
+        [by["vis"]] + [by[b.kind] for b in data.extras if b.gain_legs()]
+    )
+    onp.testing.assert_array_equal(wp.rows["gains"], expected)
+    assert wp.rows["gains"].size == wp.nuisance["gains"].x.shape[0]
+    skipped = {b.kind for b in data.extras if not b.gain_legs()} | {"phi"}
+    assert not set(wp.rows["gains"]) & {i for k in skipped for i in by[k]}
+
+
+def test_a_block_that_misreports_its_rows_raises():
+    """A block whose n_independent is below its data size misassigns every
+    later row; noise_groups and white_problem refuse it, as the observable
+    blocks do."""
+    import dataclasses
+
+    import equinox as eqx
+
+    data = FIXTURES["extras"]()
+    k = next(i for i, b in enumerate(data.extras) if b.kind == "visamp")
+    block = data.extras[k]
+
+    class Short(type(block)):
+        @property
+        def n_independent(self):
+            return int(self.values.size) - 4
+
+    bad = Short(
+        **{f.name: getattr(block, f.name) for f in dataclasses.fields(block)}
+    )
+    extras = tuple(bad if i == k else b for i, b in enumerate(data.extras))
+    broken = eqx.tree_at(lambda d: d.extras, data, extras)
+    with pytest.raises(RuntimeError, match="noise groups have"):
+        broken.noise_groups("kind")
+    with pytest.raises(RuntimeError):
+        _observable_blocks([broken])

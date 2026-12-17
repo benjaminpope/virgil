@@ -1304,6 +1304,9 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         periodic penalty rows): one group (``by=None``) or one per observable
         kind (``"vis"``, ``"phi"`` and the kinds of ``extras``).
 
+        !!! warning "Provisional"
+            May change in any 0.4.x release without a deprecation cycle.
+
         Parameters
         ----------
         by : None or "kind"
@@ -1327,13 +1330,21 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         n_phi = int(np.asarray(self.phi).size)
         if self.cp_noise is not None:
             n_phi = int(self.cp_noise.size)
-        sizes = [("vis", n_vis), ("phi", n_phi)]
-        sizes += [(b.kind, int(b.n_independent)) for b in self.extras]
-        rows, start = {}, 0
-        for kind, n in sizes:
-            if n:
-                rows.setdefault(kind, []).append(onp.arange(start, start + n))
-            start += n
+        # rows from the data's own sizes (as `_observable_blocks` does), n from
+        # the blocks' count of independent data
+        sizes = [("vis", n_vis, n_vis), ("phi", n_phi, n_phi)]
+        sizes += [
+            (b.kind, int(onp.size(b.data())), int(b.n_independent))
+            for b in self.extras
+        ]
+        rows, count, start = {}, {}, 0
+        for kind, n_rows, n in sizes:
+            if n_rows:
+                rows.setdefault(kind, []).append(
+                    onp.arange(start, start + n_rows)
+                )
+                count[kind] = count.get(kind, 0) + n
+            start += n_rows
         if start != self.n_independent:
             raise RuntimeError(
                 f"The noise groups have {start} rows, but the data have "
@@ -1345,7 +1356,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         return NoiseGroups(
             tuple(merged),
             tuple(merged.values()),
-            tuple(len(r) for r in merged.values()),
+            tuple(count.get(k, len(r)) for k, r in merged.items()),
         ).check()
 
     def flatten_data(self):
