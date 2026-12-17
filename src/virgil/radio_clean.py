@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import time
+import warnings
 
 import jax
 import jax.numpy as np
@@ -177,6 +178,47 @@ def _area(sigma_pix):
     return 1.0 if sigma_pix == 0 else 2.0 * onp.pi * sigma_pix**2
 
 
+def _sidelobe_level(psf, beam, pixel_scale_mas):
+    """``max(|min PSF|, |max(PSF - cleanBeam)|)``, with the fitted beam as the
+    clean beam.
+
+    Source: Kepley et al. (2020, PASP 132, 024505), Eq. 2.
+    """
+    peak = onp.unravel_index(onp.argmax(psf), psf.shape)
+    clean_beam = _gaussian(
+        psf.shape,
+        peak,
+        beam[0] / pixel_scale_mas,
+        beam[1] / pixel_scale_mas,
+        beam[2],
+    )
+    return float(max(abs(psf.min()), abs((psf - clean_beam).max())))
+
+
+def _thermal_sigma(w, weight):
+    """Thermal rms of a dirty image of peak-1 PSF: ``sqrt(Σ w² / weight) / Σ w``
+    for imaging weights ``w`` and data weights ``weight`` = 1/σ² (real and
+    imaginary parts each).
+
+    Source: Briggs (1995), the image noise of a weighted sum.
+    """
+    w = onp.asarray(w, float)
+    return float(
+        onp.sqrt(onp.sum(w**2 / onp.asarray(weight, float))) / w.sum()
+    )
+
+
+def _grow(residual, seed, beam_pix, low):
+    """``seed`` plus the connected regions of the beam-smoothed residual above
+    ``low`` × rms + median that contain a seed pixel."""
+    smooth = _Smoother(residual.shape)(residual, beam_pix * FWHM_TO_SIGMA)
+    lab, _ = ndimage.label(
+        smooth > low * _mad_rms(smooth) + onp.median(smooth)
+    )
+    keep = onp.unique(lab[seed])
+    return seed | onp.isin(lab, keep[keep > 0])
+
+
 def _auto_mask(residual, beam_pix, psf_sidelobe, sidelobe, noise, low):
     """A simplified ``auto-multithresh``: the residual pixels above ``median +
     max(noise × rms, sidelobe × sidelobe level × |peak|)`` plus the connected
@@ -187,21 +229,26 @@ def _auto_mask(residual, beam_pix, psf_sidelobe, sidelobe, noise, low):
     Source: Kepley et al. (2020, PASP 132, 024505), Eqs. 1-4 and Appendix A
     (MAD rms; median added as the location). Departures: the sidelobe term is
     capped at half the peak, so a poor PSF cannot hide the brightest region
-    (virgil#551); the sidelobe level is the lobe-exterior peak of the PSF, not
-    Eq. 2; |peak| is taken from the median; the growth regions come from the
-    beam-smoothed residual, with no sidelobe term.
+    (virgil#551); |peak| is taken from the median; the growth regions come from
+    the beam-smoothed residual, with no sidelobe term.
     """
     med = onp.median(residual)
     seed = residual > med + max(
         noise * _mad_rms(residual),
         min(sidelobe * psf_sidelobe, 0.5) * onp.abs(residual - med).max(),
     )
-    smooth = _Smoother(residual.shape)(residual, beam_pix * FWHM_TO_SIGMA)
-    lab, _ = ndimage.label(
-        smooth > low * _mad_rms(smooth) + onp.median(smooth)
-    )
-    keep = onp.unique(lab[seed])
-    return seed | onp.isin(lab, keep[keep > 0])
+    return _grow(residual, seed, beam_pix, low)
+
+
+def _fallback_seed(residual, beam_pix, low):
+    """The ``seedfallback`` mask: seed ``residual > median + ½|peak - median|``
+    (the virgil#551 level), then grow as ``_auto_mask`` does.
+
+    Source: not in CASA or Kepley et al. (2020); a virgil departure, opt-in.
+    """
+    med = onp.median(residual)
+    dev = onp.abs(residual - med).max()
+    return _grow(residual, residual > med + 0.5 * dev, beam_pix, low)
 
 
 # ----------------------------------------------------------------------
@@ -481,6 +528,7 @@ def clean(
     sidelobethreshold=3.0,
     noisethreshold=5.0,
     lownoisethreshold=1.5,
+    seedfallback=False,
     restoringbeam=None,
     psfcutoff=0.35,
     uv_cell=None,
@@ -532,7 +580,13 @@ def clean(
     usemask : {"user", "auto-multithresh"}, sidelobethreshold, noisethreshold,
         lownoisethreshold
         ``"auto-multithresh"`` adds regions of the beam-smoothed residual
-        (a simplified CASA version, see the guide).
+        (a simplified CASA version, see the guide). A source that fills the
+        field seeds nothing, as in CASA: a `UserWarning` says so, and
+        ``usemask="user"`` cleans it.
+    seedfallback : bool
+        With ``"auto-multithresh"``, while nothing has seeded and the residual
+        peak exceeds ``noisethreshold`` × the thermal rms, seed above half the
+        peak and grow as usual. Not a CASA option; it trusts the weights.
     restoringbeam : (bmaj_mas, bmin_mas, pa_deg), optional
         Default: fitted to the PSF above ``psfcutoff``. A given beam changes
         only the restoring kernel: the residual stays in dirty-beam Jy/beam,
@@ -602,6 +656,8 @@ def clean(
         )  # the main lobe, down to its first null
         peak = onp.unravel_index(onp.argmax(psf), psf.shape)
         side = float(onp.where(lab == lab[peak], 0.0, onp.abs(psf)).max())
+        side_seed = _sidelobe_level(psf, beam, pixel_scale_mas)  # Kepley Eq. 2
+        sigma_th = _thermal_sigma(w, data.weight)
         beam_pix = onp.sqrt(beam[0] * beam[1]) / pixel_scale_mas
         psf_frac = min(max(cyclefactor * side, minpsffraction), maxpsffraction)
         comps = onp.zeros((len(scales),) + shape)
@@ -623,11 +679,28 @@ def clean(
                 use |= mask & _auto_mask(
                     resid,
                     beam_pix,
-                    side,
+                    side_seed,
                     sidelobethreshold,
                     noisethreshold,
                     lownoisethreshold,
                 )
+                dev = onp.abs(resid - onp.median(resid)).max()
+                if not use.any() and dev > noisethreshold * sigma_th:
+                    if seedfallback:
+                        use |= mask & _fallback_seed(
+                            resid, beam_pix, lownoisethreshold
+                        )
+                    else:
+                        warnings.warn(
+                            "auto-multithresh seeded nothing although the "
+                            f"residual peak ({dev:.3g}) exceeds "
+                            f"{noisethreshold:g} x the thermal rms "
+                            f"({sigma_th:.3g}): a source filling the field "
+                            "inflates the MAD rms. Use usemask='user' or "
+                            "seedfallback=True.",
+                            UserWarning,
+                            stacklevel=2,
+                        )
             rms = _mad_rms(resid)
             peak = float(onp.abs(resid[use] if use.any() else resid).max())
             history.append(

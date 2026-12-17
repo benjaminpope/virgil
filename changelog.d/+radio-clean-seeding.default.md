@@ -1,0 +1,1 @@
+Radio `clean(usemask="auto-multithresh")` warns when a source filling the field seeds nothing (#809) and takes its seed sidelobe level from Kepley et al. (2020) Eq. 2 (#763); the new opt-in `seedfallback=True` seeds such fields, and `usemask="user"` runs are unchanged

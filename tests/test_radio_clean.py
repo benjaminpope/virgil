@@ -1,5 +1,7 @@
 """CLEAN of complex visibilities: point source, Gaussians, beam, weighting."""
 
+import warnings
+
 import numpy as onp
 import pytest
 
@@ -530,3 +532,192 @@ def test_the_returned_psf_and_beam_match_stored_reference_values():
     assert (res.psf**2).sum() == pytest.approx(137.9294823556553, rel=1e-7)
     assert res.psf[32, 32] == pytest.approx(0.9999999550513774, abs=1e-7)
     assert res.psf[10, 50] == pytest.approx(0.11298123905795, abs=1e-7)
+
+
+# ----------------------------------------------------------------------
+# R1: seeding on a field-filling source (virgil#809), Kepley et al. Eq. 2
+# ----------------------------------------------------------------------
+
+
+def _field_filling_data(sig=0.01):
+    """The sparse-track coverage and two Gaussians (14 and 8 pixels FWHM, 1 Jy
+    in all) that fill the 65-pixel field: the MAD rms of the dirty image
+    exceeds its own peak deviation, so nothing seeds."""
+    d0 = _sparse_track_data()
+    u, v = onp.asarray(d0.u), onp.asarray(d0.v)
+    c, scale = 32, 4.0
+    vis = onp.zeros(len(u), complex)
+    for flux, row, col, fwhm in [(0.5, c, c, 14), (0.5, c - 6, c + 8, 8)]:
+        t = fwhm * scale * mas2rad
+        taper = onp.exp(
+            -((onp.pi * t) ** 2) * (u**2 + v**2) / (4 * onp.log(2))
+        )
+        phase = (u * (c - col) + v * (c - row)) * scale * mas2rad
+        vis += flux * taper * onp.exp(-2j * onp.pi * phase)
+    rng = onp.random.default_rng(2)
+    vis += sig * (rng.normal(size=u.size) + 1j * rng.normal(size=u.size))
+    return ComplexVisData.from_arrays(u, v, vis, 1 / sig**2, 230e9)
+
+
+def test_auto_mask_on_a_field_filling_source_warns_and_seeds_nothing():
+    with pytest.warns(UserWarning, match="usemask='user'"):
+        res = clean(
+            _field_filling_data(),
+            65,
+            4.0,
+            niter=3000,
+            threshold=1e-3,
+            usemask="auto-multithresh",
+        )
+    assert not res.mask.any() and res.stop == "no_progress"
+
+
+def test_seed_fallback_cleans_a_field_filling_source():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = clean(
+            _field_filling_data(),
+            65,
+            4.0,
+            niter=3000,
+            threshold=1e-3,
+            usemask="auto-multithresh",
+            seedfallback=True,
+        )
+    assert res.stop == "threshold"
+    assert abs(res.model.sum() - 1.0) < 0.05
+
+
+def test_seeded_fields_never_warn_or_fall_back_in_later_cycles():
+    data = _sparse_track_data()
+    out = []
+    for fallback in (False, True):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            out.append(
+                clean(
+                    data,
+                    65,
+                    4.0,
+                    niter=300,
+                    usemask="auto-multithresh",
+                    seedfallback=fallback,
+                )
+            )
+    assert len(out[0].history) > 1 and out[0].mask.any()
+    assert onp.array_equal(out[0].mask, out[1].mask)
+    assert onp.array_equal(out[0].model, out[1].model)
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_seed_fallback_and_warning_stay_silent_on_noise(fallback):
+    u, v = _uv(seed=0)
+    rng = onp.random.default_rng(1)
+    sig = 0.02
+    vis = sig * (rng.normal(size=u.size) + 1j * rng.normal(size=u.size))
+    data = ComplexVisData.from_arrays(u, v, vis, 1 / sig**2, 230e9)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = clean(
+            data,
+            N,
+            S,
+            niter=100,
+            usemask="auto-multithresh",
+            seedfallback=fallback,
+        )
+    assert not res.mask.any() and res.iterations == 0
+
+
+@pytest.mark.parametrize(
+    "weighting, robust", [("natural", 0.0), ("uniform", 0.0), ("briggs", 0.5)]
+)
+def test_thermal_noise_matches_monte_carlo(weighting, robust):
+    from virgil.radio_clean import _thermal_sigma
+
+    u, v = _uv(n=800, seed=0)
+    n, scale, sig = 33, 40.0, 0.05
+    rng = onp.random.default_rng(5)
+    weight = onp.exp(rng.normal(size=u.size) * 0.5) / sig**2  # unequal
+    maps = []
+    for _ in range(400):
+        noise = rng.normal(size=u.size) + 1j * rng.normal(size=u.size)
+        d = ComplexVisData.from_arrays(
+            u, v, noise / onp.sqrt(weight), weight, 230e9
+        )
+        maps.append(
+            onp.asarray(
+                d.dirty_image(n, scale, weighting=weighting, robust=robust)
+            )
+        )
+    measured = onp.mean(onp.std(onp.array(maps), axis=0))
+    d = ComplexVisData.from_arrays(u, v, 0 * u + 0j, weight, 230e9)
+    uv_cell = 1.0 / (n * scale * mas2rad)
+    w = d._imaging_weights(weighting, robust, uv_cell, None, None)
+    assert _thermal_sigma(w, weight) == pytest.approx(measured, rel=0.1)
+
+
+def _eq2_independent(psf, beam, scale):
+    """Eq. 2 written out pixel by pixel, with the beam as a plain Gaussian."""
+    n = psf.shape[0]
+    c = onp.unravel_index(onp.argmax(psf), psf.shape)
+    pa = onp.deg2rad(beam[2])
+    lobe = onp.zeros_like(psf)
+    for i in range(n):
+        for j in range(n):
+            east, north = -(j - c[1]), -(i - c[0])
+            a = east * onp.sin(pa) + north * onp.cos(pa)
+            b = east * onp.cos(pa) - north * onp.sin(pa)
+            lobe[i, j] = onp.exp(
+                -4
+                * onp.log(2)
+                * ((a / (beam[0] / scale)) ** 2 + (b / (beam[1] / scale)) ** 2)
+            )
+    return max(abs(psf.min()), abs((psf - lobe).max()))
+
+
+def test_eq2_sidelobe_level_matches_independent_computation():
+    from virgil.radio_clean import _sidelobe_level
+
+    # a constructed PSF: a beam, a -0.10 dip and a +0.20 bump off the lobe
+    beam = (160.0, 120.0, 30.0)
+    psf = _gaussian((41, 41), (20, 20), 4.0, 3.0, 30.0)
+    psf[5, 8] -= 0.10
+    psf[30, 33] += 0.20
+    assert _sidelobe_level(psf, beam, 40.0) == pytest.approx(0.20)
+    assert _eq2_independent(psf, beam, 40.0) == pytest.approx(0.20)
+    # the three virgil#762 PSFs: sparse track, a Y-snapshot, an E-W line
+    rng = onp.random.default_rng(0)
+    sparse = _sparse_track_data()
+    arms = onp.deg2rad([90.0, 210.0, 330.0])
+    r = rng.uniform(100, 3000, (3, 40))
+    snap = (
+        (r * onp.cos(arms)[:, None]).ravel(),
+        (r * onp.sin(arms)[:, None]).ravel(),
+    )
+    ew = (
+        rng.uniform(100, 5000, 200) * rng.choice([-1, 1], 200),
+        onp.zeros(200),
+    )
+    for u, v in [(sparse.u, sparse.v), snap, ew]:
+        data = ComplexVisData.from_arrays(
+            onp.asarray(u),
+            onp.asarray(v),
+            onp.ones(len(u), complex),
+            1.0,
+            230e9,
+        )
+        res = clean(data, 65, 4.0, niter=0)
+        got = _sidelobe_level(onp.asarray(res.psf), res.beam, 4.0)
+        want = _eq2_independent(onp.asarray(res.psf), res.beam, 4.0)
+        assert got == pytest.approx(want, rel=1e-9)
+
+
+def test_user_mask_runs_are_unchanged():
+    # values recorded on main (bf7a4e9), before the seeding change
+    res = clean(_sparse_track_data(), 65, 4.0, niter=300, usemask="user")
+    assert (res.stop, res.iterations, len(res.history)) == ("niter", 300, 4)
+    assert res.model.sum() == pytest.approx(0.9997877234201556, rel=1e-9)
+    assert res.history[-1]["peak_residual"] == pytest.approx(
+        8.363230590129239e-05, rel=1e-6
+    )
