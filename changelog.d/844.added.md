@@ -1,0 +1,1 @@
+`virgil.grid_fit.optimized_grid` (provisional): the best flux, its log likelihood and a convergence flag at every grid position, without the warning of `optimized_flux_grid`; the pipelines use it in place of a private helper.
