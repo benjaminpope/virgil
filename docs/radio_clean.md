@@ -150,13 +150,15 @@ otherwise (source-free noise peaks at 3-5 rms, so `nsigma=3` gives
 threshold can exceed the peak and nothing seeds (as in CASA, which also stops on an empty
 mask; #809). `clean` then warns, once, when the residual peak is still above `noisethreshold ×
 σ_th`, with σ_th the thermal rms of the dirty image from the visibility weights
-(Briggs 1995), and names the two remedies. `usemask="user"` cleans the whole field.
+(Briggs 1995), and names the remedies and the other possible causes: a dominant negative
+source, a mask excluding the peak, or weights that are too large. `usemask="user"` cleans the whole field.
 `seedfallback=True` (not in CASA) instead seeds above half the peak while nothing has seeded,
-then grows as usual; it trusts the weights to be absolute, so it is off by default.
+then grows as usual, and warns if that seeds nothing; it trusts the weights to be absolute, so
+it is off by default.
 The seed's sidelobe level is Eq. 2 of Kepley et al. (2020), `max(|min PSF|,
-|max(PSF − cleanBeam)|)`; it is larger than the old lobe-exterior level, so with
-`sidelobethreshold=3` the seed term usually reaches the half-peak cap. The minor-cycle
-stopping fraction `psf_frac` keeps its own lobe-exterior level until a later release.
+|max(PSF − cleanBeam)|)`. It is larger than the old lobe-exterior level; at 1/6 or more
+(0.27 on the sparse-track test PSF) the seed term, with `sidelobethreshold=3`, reaches the
+half-peak cap. The minor-cycle stopping fraction `psf_frac` keeps its own lobe-exterior level until a later release.
 
 ![The dirty image of a field-filling source, the empty default model and the seedfallback model](figures/radio_clean_seedfallback.png)
 

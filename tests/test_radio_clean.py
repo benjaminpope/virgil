@@ -729,24 +729,79 @@ def test_user_mask_run_recovers_the_flux_and_converges():
     assert res.history[-1]["peak_residual"] < 1e-3
 
 
-def test_empty_seed_ignores_a_negative_trough_and_seeds_a_positive_peak():
+def test_psf_frac_keeps_the_lobe_exterior_level_not_eq2(monkeypatch):
+    # the Eq. 2 level is for the seed only; psf_frac moves to N4 with its own
+    # census. Sparse track: lobe exterior 0.015 -> psf_frac = minpsffraction
+    # 0.05, whereas the Eq. 2 level 0.267 would give 0.267.
+    thresholds = _spy(monkeypatch, "_minor_cycle", 6)
+    res = clean(_sparse_track_data(), 65, 4.0, niter=300, usemask="user")
+    from scipy import ndimage
+
+    psf = onp.asarray(res.psf)
+    lab, _ = ndimage.label(psf > 0)
+    peak_pix = onp.unravel_index(onp.argmax(psf), psf.shape)
+    exterior = onp.where(lab == lab[peak_pix], 0.0, onp.abs(psf)).max()
+    psf_frac = min(max(exterior, 0.05), 0.8)
+    assert psf_frac == 0.05
+    assert thresholds[0] == pytest.approx(
+        psf_frac * res.history[0]["peak_residual"], rel=1e-9
+    )
+
+
+def _noisy(sources, sig=0.02, seed=1):
+    data = _data(sources)
+    rng = onp.random.default_rng(seed)
+    noise = sig * (
+        rng.normal(size=data.vis.shape) + 1j * rng.normal(size=data.vis.shape)
+    )
+    return ComplexVisData.from_arrays(
+        data.u, data.v, onp.asarray(data.vis) + noise, 1 / sig**2, 230e9
+    )
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_a_dominant_negative_source_warns_and_is_never_seeded(fallback):
+    # the largest positive pixel is a PSF sidelobe of the -1 Jy source: the
+    # fallback must not clean it (Kepley Eq. 1 uses |peak| for this reason)
+    data = _noisy([(-1.0, C - 6, C + 8)])
+    with pytest.warns(UserWarning, match="negative source"):
+        res = clean(
+            data,
+            N,
+            S,
+            niter=3000,
+            threshold=2e-3,
+            usemask="auto-multithresh",
+            seedfallback=fallback,
+        )
+    assert not res.mask.any() and res.model.sum() == 0.0
+
+
+def test_seed_fallback_warns_when_the_user_mask_excludes_the_peak():
+    data = _noisy([(1.0, C - 20, C - 20), (0.05, C + 20, C + 20)])
+    mask = onp.zeros((N, N), bool)
+    mask[int(C) + 10 :, int(C) + 10 :] = True  # only the faint source
+    with pytest.warns(UserWarning, match="inside the mask"):
+        res = clean(
+            data,
+            N,
+            S,
+            niter=500,
+            threshold=2e-3,
+            mask=mask,
+            usemask="auto-multithresh",
+            seedfallback=True,
+        )
+    assert not res.mask.any() and res.stop == "no_progress"
+
+
+def test_empty_seed_on_a_positive_peak_seeds_it():
     from virgil.radio_clean import _seed_when_empty
 
     rng = onp.random.default_rng(0)
-    base = 0.01 * rng.normal(size=(65, 65))
-    trough = base - _gaussian((65, 65), (32, 32), 8, 8, 0.0)
-    peak = base + _gaussian((65, 65), (32, 32), 8, 8, 0.0)
-    mask = onp.ones((65, 65), bool)
-    for fallback in (False, True):
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            seed = _seed_when_empty(
-                trough, mask, 3.0, 1.5, 5.0, 0.01, fallback
-            )
-        assert not seed.any()
-    with pytest.warns(UserWarning, match="seedfallback=True"):
-        assert not _seed_when_empty(
-            peak, mask, 3.0, 1.5, 5.0, 0.01, False
-        ).any()
-    seed = _seed_when_empty(peak, mask, 3.0, 1.5, 5.0, 0.01, True)
+    resid = 0.01 * rng.normal(size=(65, 65)) + _gaussian(
+        (65, 65), (32, 32), 8, 8, 0.0
+    )
+    mask = onp.ones(resid.shape, bool)
+    seed = _seed_when_empty(resid, mask, 3.0, 1.5, 5.0, 0.01, True)
     assert seed[32, 32] and seed.sum() < 0.2 * seed.size

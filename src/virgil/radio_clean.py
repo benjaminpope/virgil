@@ -211,31 +211,39 @@ def _auto_mask(residual, beam_pix, psf_sidelobe, sidelobe, noise, low):
 
 
 def _seed_when_empty(resid, mask, beam_pix, low, noise, sigma_th, fallback):
-    """Seed an empty first-cycle mask from a significant positive peak.
+    """Seed an empty first-cycle mask from a significant peak, or warn.
 
-    Nothing seeded while ``max(resid) - median`` exceeds ``noise`` × the
-    thermal rms ``sigma_th`` means a source fills the field and inflates the
+    Nothing seeded while ``|peak - median|`` exceeds ``noise`` × the thermal
+    rms ``sigma_th`` suggests a source filling the field, which inflates the
     MAD rms. By default warn; with ``fallback`` seed ``resid > median + ½
-    (peak - median)`` (the virgil#551 level), within ``mask``, then grow as
-    ``_auto_mask`` does.
+    |peak - median|`` (the virgil#551 level) within ``mask``, grow as
+    ``_auto_mask`` does, and warn if that seeds nothing.
 
     Source: not in CASA or Kepley et al. (2020); a virgil departure, opt-in.
     """
     med = onp.median(resid)
-    dev = resid.max() - med
+    dev = onp.abs(resid - med).max()
     if dev <= noise * sigma_th:
         return onp.zeros(resid.shape, bool)
-    if not fallback:
-        warnings.warn(
-            "auto-multithresh seeded nothing although the residual peak "
-            f"({dev:.3g} above the median) exceeds {noise:g} x the thermal "
-            f"rms ({sigma_th:.3g}): a source filling the field inflates the "
-            "MAD rms. Use usemask='user' or seedfallback=True.",
-            UserWarning,
-            stacklevel=3,
-        )
-        return onp.zeros(resid.shape, bool)
-    return mask & _grow(resid, resid > med + 0.5 * dev, beam_pix, low)
+    seed = mask & _grow(resid, resid > med + 0.5 * dev, beam_pix, low)
+    if fallback and seed.any():
+        return seed
+    warnings.warn(
+        "auto-multithresh seeded nothing although the residual peak "
+        f"({dev:.3g} from the median) exceeds {noise:g} x the thermal rms "
+        f"({sigma_th:.3g}). Possible causes: a source filling the field "
+        "inflates the MAD rms (use usemask='user' or seedfallback=True); a "
+        "dominant negative source; a mask excluding the peak; weights too "
+        "large (sigma_th is too small)."
+        + (
+            " seedfallback found no positive peak inside the mask."
+            if fallback
+            else ""
+        ),
+        UserWarning,
+        stacklevel=3,
+    )
+    return onp.zeros(resid.shape, bool)
 
 
 # ----------------------------------------------------------------------
@@ -535,7 +543,9 @@ def clean(
     with a Cotton–Schwab major cycle on the visibilities (Schwab 1984).
     Provisional (new in 0.4.1).
 
-    Source: Högbom (1974), Clark (1980), Schwab (1984), Cornwell (2008), CASA.
+    Source: Högbom (1974), Clark (1980), Schwab (1984), Cornwell (2008), CASA;
+    auto-multithresh seeding after Kepley et al. (2020), thermal rms after
+    Briggs (1995).
 
     Parameters
     ----------

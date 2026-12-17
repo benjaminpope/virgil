@@ -294,6 +294,8 @@ def main():
         "default: empty model",
         "Jy/pixel",
         cmap="magma",
+        vmin=0,
+        vmax=float(seeded.model.max()),
     )
     sky(
         ax[2],
@@ -302,6 +304,8 @@ def main():
         f"seedfallback: {seeded.model.sum():.2f} Jy",
         "Jy/pixel",
         cmap="magma",
+        vmin=0,
+        vmax=float(seeded.model.max()),
     )
     fig.tight_layout()
     fig.savefig(OUT / "radio_clean_seedfallback.png", dpi=110)
