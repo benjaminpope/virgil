@@ -1208,3 +1208,25 @@ def test_new_helper_reusing_a_deleted_name_fails():
     # same body, but the deleted original was exempt (a used value): not a candidate
     base_val = _H + "\n\nREG = {'h': _h}\n"
     assert _move("", _ELSE + "\n\n" + _H + _USE_A, base_val) == ["b.py:5 _h"]
+
+
+def test_moved_def_with_a_changed_signature_or_decorator_fails():
+    base = _H + _USE_A
+    for changed in (
+        _H.replace("(x)", "(x=1)"),
+        _H.replace("(x)", "(x: int)"),
+        _H.replace("(x)", "(x) -> int"),
+        "@deco\n" + _H,
+    ):
+        assert _move("", _ELSE + "\n\n" + changed + _USE_A, base) != []
+    # and the unchanged def moves (the loop's only difference is the change)
+    assert _move("", _ELSE + "\n\n" + _H + _USE_A, base) == []
+
+
+def test_new_module_with_a_changed_body_passes_only_by_the_module_exemption():
+    # not a verbatim move (body changed), so ``_is_move`` rejects it: only the
+    # whole-module exemption lets a def of a known name into a new module
+    moved = _H.replace("x + 1", "x + 2") + _USE_A
+    assert (
+        shape.find_single_use({"new.py": moved}, {"old.py": _H + _USE_A}) == []
+    )
