@@ -1128,6 +1128,16 @@ used_in = ["virgil.grid_fit:linear_flux_grid"]
 note = "comparison only: compare linear_flux_grid with its lincmap (closure/kernel phases only); no paper found"
 role = "compared"
 
+[ref.pyralysis]
+authors = "Cárcamo et al."
+title = "Pyralysis"
+url = "https://gitlab.com/clirai/pyralysis"
+verified = false
+verified_via = "none"
+used_in = []
+note = "comparison only: docs/comparison.md column, checked against commit f1029d4 (4.0.0); GPL-3.0, no code copied; software doi:10.5281/zenodo.23541172, overview paper doi:10.46620/ursigass26/wezy7960"
+role = "compared"
+
 [ref.amical]
 authors = "Soulain et al."
 title = "AMICAL: aperture masking interferometry calibration and analysis"
