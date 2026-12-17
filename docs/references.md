@@ -459,13 +459,13 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 | Symbol | Source | Relation |
 |---|---|---|
 | `_auto_mask` | [Kepley et al. (2020)](#kepley2020), [arXiv:1912.04970](https://arxiv.org/abs/1912.04970), [ADS](https://ui.adsabs.harvard.edu/abs/2020PASP..132b4505K/abstract), [doi:10.1088/1538-3873/ab5e14](https://doi.org/10.1088/1538-3873/ab5e14) | after |
-| `_fallback_seed` | [Kepley et al. (2020)](#kepley2020), [arXiv:1912.04970](https://arxiv.org/abs/1912.04970), [ADS](https://ui.adsabs.harvard.edu/abs/2020PASP..132b4505K/abstract), [doi:10.1088/1538-3873/ab5e14](https://doi.org/10.1088/1538-3873/ab5e14) | after |
 | `_minor_cycle` | [Clark (1980)](#clark1980), [ADS](https://ui.adsabs.harvard.edu/abs/1980A&A....89..377C/abstract) | after |
 | `_minor_cycle` | [Cornwell (2008)](#cornwell2008), [arXiv:0806.2228](https://arxiv.org/abs/0806.2228), [ADS](https://ui.adsabs.harvard.edu/abs/2008ISTSP...2..793C/abstract), [doi:10.1109/jstsp.2008.2006388](https://doi.org/10.1109/jstsp.2008.2006388) | after |
-| `_sidelobe_level` | [Kepley et al. (2020)](#kepley2020), [arXiv:1912.04970](https://arxiv.org/abs/1912.04970), [ADS](https://ui.adsabs.harvard.edu/abs/2020PASP..132b4505K/abstract), [doi:10.1088/1538-3873/ab5e14](https://doi.org/10.1088/1538-3873/ab5e14) | after |
-| `_thermal_sigma` | [Briggs (1995)](#briggs1995), [ADS](https://ui.adsabs.harvard.edu/abs/1995PhDT.......238B/abstract) | after |
+| `_seed_when_empty` | [Kepley et al. (2020)](#kepley2020), [arXiv:1912.04970](https://arxiv.org/abs/1912.04970), [ADS](https://ui.adsabs.harvard.edu/abs/2020PASP..132b4505K/abstract), [doi:10.1088/1538-3873/ab5e14](https://doi.org/10.1088/1538-3873/ab5e14) | after |
+| `clean` | [Briggs (1995)](#briggs1995), [ADS](https://ui.adsabs.harvard.edu/abs/1995PhDT.......238B/abstract) | after |
 | `clean` | [Clark (1980)](#clark1980), [ADS](https://ui.adsabs.harvard.edu/abs/1980A&A....89..377C/abstract) | after |
 | `clean` | [Högbom (1974)](#hogbom1974), [ADS](https://ui.adsabs.harvard.edu/abs/1974A&AS...15..417H/abstract) | after |
+| `clean` | [Kepley et al. (2020)](#kepley2020), [arXiv:1912.04970](https://arxiv.org/abs/1912.04970), [ADS](https://ui.adsabs.harvard.edu/abs/2020PASP..132b4505K/abstract), [doi:10.1088/1538-3873/ab5e14](https://doi.org/10.1088/1538-3873/ab5e14) | after |
 | `clean` | [Offringa et al. (2014)](#offringa2014), [arXiv:1407.1943](https://arxiv.org/abs/1407.1943), [ADS](https://ui.adsabs.harvard.edu/abs/2014MNRAS.444..606O/abstract) | after |
 | `clean` | [Schwab (1984)](#schwab1984), [ADS](https://ui.adsabs.harvard.edu/abs/1984AJ.....89.1076S/abstract) | after |
 

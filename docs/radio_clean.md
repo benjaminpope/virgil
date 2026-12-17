@@ -154,8 +154,9 @@ mask; #809). `clean` then warns, once, when the residual peak is still above `no
 `seedfallback=True` (not in CASA) instead seeds above half the peak while nothing has seeded,
 then grows as usual; it trusts the weights to be absolute, so it is off by default.
 The seed's sidelobe level is Eq. 2 of Kepley et al. (2020), `max(|min PSF|,
-|max(PSF − cleanBeam)|)`; the minor-cycle stopping fraction `psf_frac` keeps its own
-lobe-exterior level until a later release.
+|max(PSF − cleanBeam)|)`; it is larger than the old lobe-exterior level, so with
+`sidelobethreshold=3` the seed term usually reaches the half-peak cap. The minor-cycle
+stopping fraction `psf_frac` keeps its own lobe-exterior level until a later release.
 
 ![The dirty image of a field-filling source, the empty default model and the seedfallback model](figures/radio_clean_seedfallback.png)
 

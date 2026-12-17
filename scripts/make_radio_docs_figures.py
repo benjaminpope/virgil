@@ -279,7 +279,14 @@ def main():
     assert not empty.mask.any() and caught
     assert abs(seeded.model.sum() - 1.0) < 0.05, seeded.model.sum()
     fig, ax = plt.subplots(1, 3, figsize=(14, 4.6))
-    sky(ax[0], dirty, beam, "dirty image", cmap="magma", marker=True)
+    sky(  # nothing was cleaned, so the residual is the natural dirty image
+        ax[0],
+        empty.residual,
+        empty.beam,
+        "dirty image",
+        cmap="magma",
+        marker=True,
+    )
     sky(
         ax[1],
         empty.model,
