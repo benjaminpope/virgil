@@ -720,8 +720,9 @@ def test_xdist_floor_avoids_the_loadgroup_hang_after_a_worker_dies():
 
 
 def test_linux_jobs_allow_one_worker_restart_and_macos_none():
-    """With the default 8 restarts, a test that overruns every time would
-    run to the job cap; one restart caps it at two attempts."""
+    """With the default restarts (4 x workers), a test that overruns every
+    time would run to
+    the job cap; one restart caps it at two attempts."""
     tests = (ROOT / ".github/workflows/tests.yml").read_text()
     assert (
         "--max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }}"

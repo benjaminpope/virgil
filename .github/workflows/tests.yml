@@ -169,6 +169,10 @@ jobs:
           # default signal method (the macOS job sat 35 minutes at 99% until
           # the job cap). The thread method dumps every thread's stack, which
           # names the hung test, and ends that worker.
+          # --max-worker-restart: xdist >= 3.9 plus one restart makes an overrun
+          # fail by name; the default (4 x workers) could rerun it to the job cap
+          # and 3.5-3.8 hang under loadgroup. macOS keeps 0 (a hung worker there
+          # is native code, not worth a retry).
           .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -rs --durations=30 \
             --timeout-method=thread --max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }} \
             --ignore=tests/lint \
