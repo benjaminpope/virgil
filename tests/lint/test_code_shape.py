@@ -1110,3 +1110,80 @@ def test_since_mode_fails_on_a_grown_docstring_and_reads_the_base(
     assert run(same, base) == 0
     # a new long docstring fails when the base lacks it
     assert run(grown, {}) == 1
+
+
+# ---- a def moved verbatim between existing modules ----------------------------
+
+_H = "def _h(x):\n    return x + 1\n"
+_USE_A = "\n\ndef f(x):\n    return _h(x)\n"
+_USE_B = "from a import _h\n\n\ndef f(x):\n    return _h(x)\n"
+_ELSE = "def other():\n    return 0\n"
+
+
+def _move(head_a, head_b, base_a, base_b=_ELSE):
+    return shape.find_single_use(
+        {"a.py": head_a, "b.py": head_b}, {"a.py": base_a, "b.py": base_b}
+    )
+
+
+def test_verbatim_move_between_existing_modules_passes():
+    base = _H + _USE_A
+    # reformatted, commented and re-documented, same AST
+    moved = 'def _h(x):\n    """Doc."""\n    # note\n    return (x + 1)\n'
+    head_b = _ELSE + "\n\n" + moved + "\n\ndef f(x):\n    return _h(x)\n"
+    assert _move("", head_b, base) == []
+    assert _move("", head_b.replace("# note\n    ", ""), base) == []
+
+
+def test_copy_with_the_original_left_fails():
+    base = _H + _USE_A
+    assert _move(base, _ELSE + _H + _USE_A, base) == ["b.py:3 _h"]
+
+
+def test_name_gained_by_two_modules_fails():
+    base = _H + _USE_A
+    got = _move(_H + "\n\ndef g(x):\n    return _h(x)\n", _ELSE + _H + _USE_A, base)
+    assert got != []
+    # no module keeps it, two gain it: one original, two copies
+    base2 = _H + _USE_A
+    got = shape.find_single_use(
+        {"a.py": "", "b.py": _ELSE + _H + _USE_A, "c.py": _H + _USE_A},
+        {"a.py": base2, "b.py": _ELSE, "c.py": _ELSE},
+    )
+    assert sorted(got) == ["b.py:3 _h", "c.py:1 _h"]
+
+
+def test_name_lost_by_two_modules_fails():
+    got = shape.find_single_use(
+        {"a.py": "", "b.py": "", "c.py": _H + _USE_A},
+        {"a.py": _H + _USE_A, "b.py": _H + _USE_A, "c.py": _ELSE},
+    )
+    assert got == ["c.py:1 _h"]
+
+
+def test_moved_def_with_a_changed_body_fails():
+    base = _H + _USE_A
+    head_b = _ELSE + "\n\n" + _H.replace("x + 1", "x + 2") + _USE_A
+    assert _move("", head_b, base) == ["b.py:5 _h"]
+
+
+def test_moved_def_that_was_long_before_fails():
+    # six statements in the base (not a candidate), trimmed to one in the move
+    long_base = "def _h(x):\n" + "".join(f"    a{i} = x\n" for i in range(5)) + "    return x\n" + _USE_A
+    shorter = "def _h(x):\n    return x\n" + _USE_A
+    assert _move("", _ELSE + "\n\n" + shorter, long_base) == ["b.py:5 _h"]
+
+
+def test_moved_def_that_was_shared_before_fails():
+    base = _H + _USE_A + "\n\ndef g(x):\n    return _h(x)\n"  # two calls in the base
+    head_b = _ELSE + "\n\n" + _H + _USE_A
+    assert _move("", head_b, base) == ["b.py:5 _h"]
+
+
+def test_new_helper_reusing_a_deleted_name_fails():
+    base = _H + _USE_A
+    head_b = _ELSE + "\n\n" + _H.replace("x + 1", "x * 3") + _USE_A
+    assert _move("", head_b, base) == ["b.py:5 _h"]
+    # same body, but the deleted original was exempt (a used value): not a candidate
+    base_val = _H + "\n\nREG = {'h': _h}\n"
+    assert _move("", _ELSE + "\n\n" + _H + _USE_A, base_val) == ["b.py:5 _h"]
