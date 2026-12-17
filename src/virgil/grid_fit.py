@@ -76,7 +76,7 @@ def _flux_converged(grad, curvature, loglike, scale=0.0):
     combinations plus penalty rows), so s_i has no partner r_i. This is an
     estimate, not an upper bound. Against the true float32 error of ℓ on mixed
     V² + closure-phase data at 30 (position, flux) points it ran 0.5 to 100
-    times the error, a single draw at a time: no systematic over-allowance
+    times the error over single draws, so its upper tail over-allows
     (virgil#780).
     """
     noise = (

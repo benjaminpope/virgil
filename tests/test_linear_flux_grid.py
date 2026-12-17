@@ -444,16 +444,24 @@ def test_flux_convergence_allows_for_the_rounding_of_the_residuals():
 def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
     monkeypatch,
 ):
-    """The scale the optimizer hands to the gate is rms((|m| + |d|)/σ) of the
-    model at the returned flux and the data (not a constant)."""
+    """Wiring test: the gate gets, for each grid point, the scale
+    rms((|m| + |d|)/σ) of the model at the returned flux and the data, not a
+    constant or another point's. The formula is the code's own; it is not
+    checked against an independent float64 reference of the rounding error.
+    Each scale is matched to its point by that point's log likelihood."""
     from virgil import grid_fit
+    from virgil.grid_fit import whitened_residuals
     from virgil.models import BinaryModelCartesian as Model
 
     seen = []
     real = grid_fit._flux_converged
 
     def spy(grad, curvature, loglike, scale=0.0):
-        jax.debug.callback(lambda x: seen.append(onp.asarray(x)), scale)
+        jax.debug.callback(
+            lambda ll, x: seen.append((onp.ravel(ll), onp.ravel(x))),
+            loglike,
+            scale,
+        )
         return real(grad, curvature, loglike, scale)
 
     data = _simulate(0.05, noise_scale=1.0)
@@ -469,10 +477,28 @@ def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
     expected = []
     for i, dra in enumerate(onp.asarray(grid["dra"])):
         for j, ddec in enumerate(onp.asarray(grid["ddec"])):
-            m = data.model(Model(dra, ddec, flux[i, j]))
+            inst = Model(dra, ddec, flux[i, j])
+            m = data.model(inst)
+            resid = whitened_residuals(inst, data)
             expected.append(
-                onp.sqrt(onp.mean(((abs(m) + abs(observed)) / errors) ** 2))
+                (
+                    -0.5 * onp.sum(onp.asarray(resid) ** 2),
+                    onp.sqrt(
+                        onp.mean(((abs(m) + abs(observed)) / errors) ** 2)
+                    ),
+                )
             )
-    got = onp.sort(onp.concatenate([onp.ravel(x) for x in seen]))
-    onp.testing.assert_allclose(got, onp.sort(expected), rtol=2e-3)
-    assert onp.all(got > 10.0)  # ~10³ here: the scale is not left at zero
+    got = onp.array(
+        sorted(
+            (float(ll), float(sc))
+            for lls, scs in seen
+            for ll, sc in zip(lls, scs)
+        )
+    )
+    want = onp.array(sorted(expected))
+    assert got.shape == want.shape
+    onp.testing.assert_allclose(got[:, 0], want[:, 0], rtol=2e-3)
+    onp.testing.assert_allclose(got[:, 1], want[:, 1], rtol=2e-3)
+    assert onp.all(
+        got[:, 1] > 10.0
+    )  # ~10³ here: the scale is not left at zero
