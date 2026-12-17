@@ -556,7 +556,20 @@ def _fixture_problem(name):
     return data, model, white_problem(model, data)
 
 
+def _chi2_by_group_from_wp(wp):
+    """``‖(C⁻¹x)_g‖²`` with ``C = I + ŨŨᵀ``, written out densely."""
+    u, _ = _dense_u(wp)
+    x = onp.asarray(wp.x, float)
+    px = onp.linalg.solve(onp.eye(x.size) + u @ u.T, x)
+    return onp.array([(px[onp.asarray(r)] ** 2).sum() for r in wp.groups.rows])
+
+
 def _oracle_from_wp(wp, near):
+    u, gidx = _dense_u(wp)
+    return _oracle(onp.asarray(wp.x, float), u, gidx, near=near)
+
+
+def _dense_u(wp):
     n = int(wp.x.shape[0])
     u = onp.zeros((n, 0))
     for key, p in wp.nuisance.items():
@@ -567,7 +580,7 @@ def _oracle_from_wp(wp, near):
     gidx = onp.empty(n, int)
     for j, r in enumerate(wp.groups.rows):
         gidx[onp.asarray(r)] = j
-    return _oracle(onp.asarray(wp.x, float), u, gidx, near=near)
+    return u, gidx
 
 
 def test_a4_closure_offsets_on_four_telescopes():
@@ -593,6 +606,11 @@ def test_a5_gains_coupling_two_groups(name):
         assert rep["converged"]
         onp.testing.assert_allclose(
             _s(rep), _oracle_from_wp(wp, _s(rep)), rtol=1e-8
+        )
+        # a group's chi2 is ‖(C⁻¹x)_g‖² at s = 1 (nuisances fitted out)
+        chi2 = [g["chi2"] for g in rep["groups"].values()]
+        onp.testing.assert_allclose(
+            chi2, _chi2_by_group_from_wp(wp), rtol=1e-9
         )
 
 

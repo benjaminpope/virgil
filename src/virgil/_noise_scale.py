@@ -196,12 +196,14 @@ def _flat_basis(flat, weight):
 
 
 def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
-    """Evidence-maximizing noise scale ŝ_g of each group of a `WhiteProblem`.
+    """Noise scale ŝ_g of each group of a `WhiteProblem` (REML, MacKay for latents).
 
     Solves ``β_g r2_g(β) + γ_g(β) = N_g``, ``β_g = 1/s_g²``, with the
     nuisance coefficients and the flat coefficients re-solved at each β
     (the REML equations for several variance components; MacKay 1992 for the
-    latents held at their MAP). EM steps, then Newton steps in ln β. Source: design D-N §1.3.
+    latents). The latents ``dense`` stay at the MAP they were fitted at, as in
+    MacKay's update: the caller's refit loop closes the evidence maximum.
+    EM steps, then Newton steps in ln β. Source: design D-N §1.3.
 
     Parameters
     ----------
@@ -223,6 +225,10 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         ``chi2_total`` and ``n_total`` (raw, at the quoted errors), ``groups``
         (per label ``chi2``, ``n``, ``gamma``, ``n_minus_gamma``, ``s``,
         ``s_se``), ``n_flat``, ``converged``, ``iterations``, ``residual``.
+        A group's ``chi2`` is ``r2_g`` at s = 1 (nuisances and flat columns
+        fitted out), so it need not sum to ``chi2_total``. ``s_se =
+        s/√(2(N−γ))`` ignores the β-dependence of γ and the coupling between
+        groups.
     """
     groups = (problem.groups if groups is None else groups).check()
     with jax.enable_x64(True):
