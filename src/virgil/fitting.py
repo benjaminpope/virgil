@@ -2656,6 +2656,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         )
     x0 = onp.clip(x0, lower, upper)
     scale, gtol = np.asarray(scale), float(gtol)
+    constant = float(problem.loss_constant)
 
     def evaluate(x):
         value, grad = _value_and_gradient(problem, z0, scale, np.asarray(x))
@@ -2682,8 +2683,9 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             value, grad = evaluate(x)
             return value * float(scale), float(projected(x, grad))
 
-        # A bar shows the iterate's loss and leaves the gradient to the end.
-        fun = intermediate_result.fun * float(scale)
+        # A bar shows the iterate's loss, as ``fit`` reports it (with the
+        # constants of its terms), and leaves the gradient to the end.
+        fun = intermediate_result.fun * float(scale) + constant
         if budget.check(len(trace), report, fun, gradient=False):
             out_of_time.append(True)
             raise StopIteration
@@ -2731,7 +2733,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         restarts += 1
     pg = float(projected(x, grad))
     if budget.wants_bar:  # callables keep their cadence
-        budget.finish(nit, lambda: (value * float(scale), pg))
+        budget.finish(nit, lambda: (value * float(scale) + constant, pg))
     finite = onp.isfinite(value) and onp.all(onp.isfinite(grad))
     converged = bool(finite and pg <= tolerance)
     steps = nit

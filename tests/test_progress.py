@@ -158,19 +158,59 @@ def test_a_batch_log_gets_a_plain_line(fake, monkeypatch, capsys):
     monkeypatch.setattr(virgil._progress, "_interactive", lambda: False)
     monkeypatch.setattr(virgil._progress, "_PLAIN_INTERVAL", 0.0)
     _quiet_fit(method="lbfgs", max_steps=6, progress=True)
-    out = capsys.readouterr().out
+    captured = capsys.readouterr()
     assert not fake.made  # no tqdm
-    lines = out.splitlines()
+    assert captured.out == ""  # stdout stays results only
+    lines = captured.err.splitlines()
     assert lines
     assert all(line.startswith("fit: ") and "/6" in line for line in lines)
-    assert "\r" not in out and "loss" in lines[-1]
+    assert "\r" not in captured.err and "loss" in lines[-1]
 
 
-def test_a_batch_log_is_quiet_between_intervals(fake, monkeypatch, capsys):
+def test_a_batch_log_is_quiet_between_intervals_but_ends_with_the_final_state(
+    fake, monkeypatch, capsys
+):
     monkeypatch.setattr(virgil._progress, "_interactive", lambda: False)
     monkeypatch.setattr(virgil._progress, "_PLAIN_INTERVAL", 1e6)
-    _quiet_fit(method="lbfgs", max_steps=6, progress=True)
-    assert capsys.readouterr().out == ""
+    result = _quiet_fit(method="lbfgs", max_steps=6, progress=True)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    (line,) = captured.err.splitlines()  # the closing line only
+    assert f"{result.info['steps']}/6" in line and "|g|" in line
+
+
+def test_a_colab_shell_counts_as_a_notebook(monkeypatch):
+    class ZMQInteractiveShell:
+        pass
+
+    class Shell(ZMQInteractiveShell):  # google.colab._shell.Shell
+        pass
+
+    class FakeIPython:
+        @staticmethod
+        def get_ipython():
+            return Shell()
+
+    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: False)
+    monkeypatch.setitem(virgil._progress.sys.modules, "IPython", FakeIPython)
+    assert virgil._progress._interactive()
+    monkeypatch.setitem(virgil._progress.sys.modules, "IPython", None)
+    assert not virgil._progress._interactive()
+
+
+def test_the_lbfgsb_bar_loss_includes_the_loss_constant(fake, monkeypatch):
+    # FitResult's loss and the other methods' bars include the constants of
+    # scalar-chi-squared terms (``loss_constant``); the L-BFGS-B bar must too.
+    result = _quiet_fit(method="lbfgsb", max_steps=5, progress=True)
+    plain = float(fake.made[-1].postfixes[-1]["loss"])
+    assert plain == pytest.approx(result.info["loss"], rel=1e-5)
+    monkeypatch.setattr(
+        virgil.fitting._Objective, "loss_constant", property(lambda s: 7.0)
+    )
+    _quiet_fit(method="lbfgsb", max_steps=5, progress=True)
+    bar = fake.made[-1]
+    assert float(bar.postfixes[-1]["loss"]) == pytest.approx(plain + 7.0, rel=1e-5)
+    assert float(bar.postfixes[0]["loss"]) > 7.0  # also in flight
 
 
 def test_a_callable_keeps_its_report(fake):

@@ -21,7 +21,8 @@ def _interactive():
         return True
     ipython = sys.modules.get("IPython")
     shell = ipython.get_ipython() if ipython is not None else None
-    return type(shell).__name__ == "ZMQInteractiveShell"
+    # Colab's shell subclasses the ZMQ one
+    return any(c.__name__ == "ZMQInteractiveShell" for c in type(shell).__mro__)
 
 
 class _Plain:
@@ -29,7 +30,7 @@ class _Plain:
 
     def __init__(self, total, desc):
         self.total, self.desc = total, desc
-        self.n, self.postfix = 0, {}
+        self.n, self.postfix, self.printed = 0, {}, 0
         self.start = self.last = time.monotonic()
 
     def update(self, k=1):
@@ -38,20 +39,25 @@ class _Plain:
     def update_to(self, n, **postfix):
         self.n = n
         self.postfix.update(postfix)
+        if time.monotonic() - self.last >= _PLAIN_INTERVAL:
+            self._print()
+
+    def _print(self):
         now = time.monotonic()
-        if now - self.last < _PLAIN_INTERVAL:
-            return
-        self.last = now
+        self.last, self.printed = now, self.n
         elapsed = now - self.start
-        rate = f", {elapsed / n:.3g} s/it" if n else ""
+        rate = f", {elapsed / self.n:.3g} s/it" if self.n else ""
         extra = "".join(f", {k} {v:.6g}" for k, v in self.postfix.items())
+        # stderr, like tqdm: a redirected stdout stays results only
         print(
-            f"{self.desc}: {n}/{self.total}, {elapsed:.1f} s{rate}{extra}",
+            f"{self.desc}: {self.n}/{self.total}, {elapsed:.1f} s{rate}{extra}",
+            file=sys.stderr,
             flush=True,
         )
 
     def close(self):
-        pass
+        if self.n != self.printed:  # the end state, whatever the interval
+            self._print()
 
 
 class _Tqdm:
