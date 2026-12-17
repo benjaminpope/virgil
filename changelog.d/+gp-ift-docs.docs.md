@@ -1,0 +1,1 @@
+GP and IFT page: where virgil sits among IFT spectrum-inference methods (critical filter, correlated field), NIFTy.re's Matérn model, identifiability of σ and ℓ, PC priors and INLA, with the new references; the Imaging part 3 tutorial's evidence grid now passes `priors=` so the flux is marginalized, as in `evidence_grid`.

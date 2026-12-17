@@ -147,6 +147,10 @@ up to a constant shared by every σ and ℓ. At the MAP:
 
 The approximation is exact for a linear model with Gaussian noise. Maximizing Z over σ and ℓ is type-II maximum likelihood, empirical Bayes, or MacKay's evidence framework. [`error_scale`][virgil.imaging.error_scale] applies the same framework to the noise level, to check whether the error bars are too large or too small; with `by_observable=True` it gives one scale per kind of observable (V², closure phases, fluxes), for blocks mis-calibrated by different factors. You can instead give σ and ℓ priors and sample them with z.
 
+**Identifiability.** For a Matérn field of fixed smoothness ν, dense data constrain the combination σ²/ℓ^(2ν) far better than σ and ℓ separately. Under fixed-domain (infill) asymptotics, Matérn measures with the same ν are equivalent when σ²ℓ^(−2ν) agrees, so σ and ℓ have no consistent estimators of their own while σ²ℓ^(−2ν) does (Zhang 2004, JASA 99, 250, for d ≤ 3). This is the ridge that [Imaging, part 3](imaging_gp.md) sees in the evidence: a larger σ trades against a longer ℓ. Zhang's result is for the continuum field; virgil's σ is the pixel-averaged normalization described above, so its ridge is only approximately this combination. Spatial statistics handles the weak identifiability of the pair with **penalized-complexity priors** on the range and marginal standard deviation of a Matérn field, which shrink towards an infinite range and zero variance (Fuglstad, Simpson, Lindgren & Rue 2019, JASA 114, 445). They are an alternative to log-uniform hyperpriors; virgil's stated default, log-uniform priors on scales, is unchanged, and PC priors are not implemented.
+
+**Marginalizing the hyperparameters.** Weighting the grid points by their prior times their Laplace evidence, to average over σ and ℓ instead of picking one, is the scheme of integrated nested Laplace approximations (INLA; Rue, Martino & Chopin 2009). virgil does not do this today. The tutorial takes the best grid point, and [`evidence_grid`][virgil.ensemble.evidence_grid] in `virgil.ensemble` keeps every fit within `gp_window_nats` (2 by default) of the best log evidence, unweighted.
+
 **Several field images.** A compact and an extended component can each be a GP image in one `System`, so their brightnesses add (a bright knot on a faint, smooth envelope), with both fields' hyperparameters chosen by the evidence:
 
 ```python
@@ -249,7 +253,7 @@ The "GP terminology" column follows Rasmussen & Williams (2006) where it covers 
 | Fisher metric, M = J†N⁻¹J + 1 | Gauss–Newton curvature of the loss: the data's part plus the prior's (the identity, in whitened coordinates) | $J^\top J + I$, where J is the Jacobian of `whitened_residuals` with respect to `field.latent`. It is the matrix in each step of `fit(..., method="lm")`; because `whitened_residuals` already divides by the errors, N⁻¹ does not appear |
 | MGVI (metric Gaussian variational inference) | variational inference with a Gaussian approximation whose covariance is the inverse Fisher metric | not implemented (Knollmüller & Enßlin 2019). `laplace_samples` uses the same covariance form, $(I + J^\top J)^{-1}$, but builds the Gaussian once, about the MAP, with no mean update or iteration (without `priors`; with them its covariance is the marginal of `diag(I, 0) + JᵀJ`). virgil uses `fit` with the Laplace approximation, `virgil.svi.variational` with a Gaussian or flow guide, or NUTS through `numpyro_model` |
 | geoVI (geometric variational inference) | variational inference after a nonlinear change of coordinates that makes the posterior closer to Gaussian | not implemented (Frank, Leike & Enßlin 2021); `virgil.svi.variational` is a different method (ADVI and flow guides) |
-| critical filter | empirical-Bayes estimate of the power spectrum | a grid of `fit` and `log_evidence` over `sigma` and `length_mas`, as in [Imaging, part 3](imaging_gp.md); the spectral shape is fixed |
+| critical filter | empirical-Bayes estimate of the power spectrum, one free power per band | no per-band equivalent: virgil's spectral shape is fixed. The grid of `fit` and `log_evidence` over `sigma` and `length_mas` ([Imaging, part 3](imaging_gp.md)) is its two-parameter analogue; see [Spectrum inference in IFT](#spectrum-inference-in-ift) |
 | correlated field model | a GP whose power spectrum is itself unknown and inferred, under a hierarchical prior | not implemented; `field_spectrum` has a fixed Matérn-like shape |
 | log-normal field, s = e^φ | the exponential of a GP, used for positive quantities | `env.brightness`, the softmax of `env.eta` (unit sum; multiplied by `env.flux` in the visibilities) |
 | Feynman diagrams; interaction terms | a perturbative expansion of a non-Gaussian posterior about a Gaussian one | not used |
@@ -261,18 +265,32 @@ Two terms are easy to misread:
 
 ## Where virgil differs from NIFTy
 
-virgil takes two ideas from IFT, whitened latents (the IFT papers say "standardization") and a stationary field computed in a harmonic basis, but does not use NIFTy. The cosine basis and the lattice-Laplacian spectrum are virgil's own choices, not taken from the IFT papers (see below). It differs from NIFTy's standard image prior, the "correlated field model", in four ways:
+virgil takes two ideas from IFT, whitened latents (the IFT papers say "standardization") and a stationary field computed in a harmonic basis, but does not use NIFTy. The cosine basis and the lattice-Laplacian spectrum are virgil's own choices, not taken from the IFT papers (see below). It differs from NIFTy's standard image prior, the "correlated field model", in four ways. (NIFTy.re is now the subpackage `nifty.re` of the `nifty` package, repository [NIFTy-PPL/NIFTy](https://github.com/NIFTy-PPL/NIFTy).)
 
 | | virgil | NIFTy's correlated field |
 |---|---|---|
-| Spectrum | a fixed Matérn-like shape with two hyperparameters, σ and ℓ (`field_spectrum`) | inferred from the data: a power law plus smooth departures from it, controlled by hyperparameters named `fluctuations`, `flexibility`, `asperity` and `loglogavgslope` |
+| Spectrum | a fixed Matérn-like shape with two hyperparameters, σ and ℓ; the smoothness `order` is a fixed integer (`field_spectrum`) | inferred from the data. The non-parametric model (`add_fluctuations`) is a power law plus smooth departures from it, controlled by `fluctuations`, `loglogavgslope`, `flexibility` and `asperity`. The Matérn model (`add_fluctuations_matern`; `scale`, `cutoff`, `loglogslope`) has a continuous slope that is itself inferred |
 | Basis and edges | DCT-II, with reflecting edges (`idctn(..., type=2, norm="ortho")` in `field.evaluate`) | FFT, which is periodic (NIFTy.re's tutorials use the real-valued Hartley transform, built from the same DFT). The resolve papers do not pad the 2-D sky image (Arras et al. 2021); they pad or crop non-periodic axes: the gains in time (Arras et al. 2019), the time axis (Arras et al. 2022) and the 1-D noise-correction field (Arras et al. 2021) |
 | Hyperparameters | chosen by the evidence on a grid (`log_evidence`), or sampled with NUTS (`numpyro_model`) | inferred together with the field, usually by MGVI or geoVI |
 | Posterior | the MAP (`fit`) with a Laplace approximation (a Gaussian centred on the MAP), a variational guide (`virgil.svi.variational`), or NUTS samples (`numpyro_model`) | samples from MGVI or geoVI |
 
 A fixed spectral shape has fewer hyperparameters, so it is quicker to fit and easier to interpret. A learned spectrum adapts to structure on several scales at once, such as a compact core in a diffuse halo.
 
+There is a second reason to be wary of fitting a spectrum alongside a field. A joint MAP over the field and its spectrum is biased: under Jeffreys priors on the band powers, bands that the data constrain only weakly get zero power and the filter erases them, the "perception threshold" of Enßlin & Frommert (2011). The joint MAP filter has it; so does the critical filter, which lies exactly on the threshold's critical line. Marginalizing the field, or sampling it together with the spectrum by variational inference as NIFTy does, avoids the collapse. virgil sidesteps it by fixing the spectral shape and choosing its two hyperparameters by the evidence. A related collapse is why `fit` warns on centred `hierarchical_scales`, whose joint MAP has no finite optimum (Neal's funnel).
+
 The linear algebra is shared. In whitened coordinates the prior's curvature is the identity, so both codes build $J^\top J + I$: each Levenberg–Marquardt step solves a system in it, `log_evidence` takes its log-determinant, and MGVI uses its inverse as the covariance of a Gaussian approximation to the posterior and samples from it.
+
+### Spectrum inference in IFT
+
+IFT has three levels of spectrum inference. virgil implements only the first.
+
+1. **Parametric empirical Bayes.** A fixed kernel family with a few hyperparameters, chosen by maximizing the evidence. This is what virgil does: σ and ℓ, with `order` fixed, by `log_evidence`.
+2. **The critical filter.** A free power $p_k$ in each band k of wavenumber, with an inverse-gamma prior (Enßlin & Frommert 2011; Enßlin & Weig 2010 re-derive it from the Gibbs free energy). With the Jeffreys prior its update is
+   $$p_k = \frac{\mathrm{tr}\left[(m\, m^\dagger + D)\, P_k\right]}{\rho_k},$$
+   where m is the Wiener-filter mean and D the posterior covariance for the current powers, $P_k$ projects onto band k and $\rho_k$ is its number of modes. The powers and (m, D) are recomputed from each other until they stop changing. Oppermann, Selig, Bell & Enßlin (2013) add to the band powers a smoothness prior of fixed strength on the second derivative of log p with respect to log k.
+3. **The correlated field model.** Hyperpriors on a power law and on departures from it, which are an integrated Wiener process in log-log space, so the whole spectrum is inferred together with the field, by MGVI (Arras et al. 2022, Methods) or geoVI. The hyperparameters are the ones named in the table above.
+
+The critical filter is the expectation–maximization (EM) update for a variance component: the Wiener filter supplies m and D (the E step), and the band's expected second moment is the new power (the M step). Since $\mathrm{tr}[D P_k] = p_k(\rho_k - \gamma_k)$, with $\gamma_k$ the number of modes in band k that the data determine, the update can be written $p_k = \mathrm{tr}[m\, m^\dagger P_k]/\gamma_k$, which is MacKay's re-estimation of a variance (α = γ/2E_W with α = 1/p) applied band by band. So for a linear model with Gaussian noise all three iterations have the same fixed points, the stationary points of the evidence with respect to $p_k$. This follows from the update equation by algebra; the papers do not state it.
 
 ## Further reading
 
@@ -291,6 +309,9 @@ The GP references come first, since they use this page's terminology and make th
 
 - MacKay 1992, Neural Computation 4, 415, "Bayesian interpolation". The evidence framework behind `log_evidence` and `error_scale`.
 - Bishop 2006, *Pattern Recognition and Machine Learning*, §3.5. A textbook account.
+- Zhang 2004, JASA 99, 250, [doi:10.1198/016214504000000241](https://doi.org/10.1198/016214504000000241). Under infill asymptotics only σ²ℓ^(−2ν) of a Matérn field is consistently estimable.
+- Fuglstad, Simpson, Lindgren & Rue 2019, JASA 114, 445, [arXiv:1503.00256](https://arxiv.org/abs/1503.00256). Penalized-complexity priors for the range and standard deviation of a Matérn field.
+- Rue, Martino & Chopin 2009, JRSS B 71, 319, [doi:10.1111/j.1467-9868.2008.00700.x](https://doi.org/10.1111/j.1467-9868.2008.00700.x). INLA: Laplace-approximated evidence over a grid of hyperparameters.
 
 **Whitening and the non-centred parameterization**
 
@@ -303,6 +324,9 @@ Read these with the dictionary above to hand.
 
 - Enßlin, Frommert & Kitaura 2009, PRD 80, 105005, [arXiv:0806.3474](https://arxiv.org/abs/0806.3474). The founding paper: Hamiltonian, information source, propagator and Wiener filter.
 - Enßlin 2019, Annalen der Physik 531, 1800127, [arXiv:1804.03350](https://arxiv.org/abs/1804.03350), "Information theory for fields". A review.
+- Enßlin & Frommert 2011, PRD 83, 105014, [arXiv:1002.2928](https://arxiv.org/abs/1002.2928). The critical filter for signals with unknown spectra, and the perception threshold.
+- Enßlin & Weig 2010, PRE 82, 051112, [arXiv:1004.2868](https://arxiv.org/abs/1004.2868). Inference with minimal Gibbs free energy, from which the critical filter also follows.
+- Oppermann, Selig, Bell & Enßlin 2013, PRE 87, 032136, [arXiv:1210.6866](https://arxiv.org/abs/1210.6866). A smoothness prior on the log spectrum for the critical filter.
 - Knollmüller & Enßlin 2019, [arXiv:1901.11033](https://arxiv.org/abs/1901.11033). MGVI: a Gaussian approximation whose covariance is the inverse Fisher metric, with alternating mean and covariance updates.
 - Frank, Leike & Enßlin 2021, Entropy 23, 853, [arXiv:2105.10470](https://arxiv.org/abs/2105.10470). geoVI.
 - Edenhofer et al. 2024, JOSS 9, 6593, [arXiv:2402.16683](https://arxiv.org/abs/2402.16683). NIFTy.re, the JAX version of NIFTy, "a library for Gaussian processes and variational inference".
@@ -316,5 +340,6 @@ Read these with the dictionary above to hand.
 - Arras et al. 2021, A&A 646, A84, [arXiv:2008.11435](https://arxiv.org/abs/2008.11435). CLEAN and resolve compared on Cygnus A; the correlated field model with its `fluc`, `flex` and `asp` hyperparameters.
 - Junklewitz et al. 2016, A&A 586, A76, [arXiv:1311.5282](https://arxiv.org/abs/1311.5282). RESOLVE, an IFT imaging algorithm for radio interferometry.
 - Arras et al. 2022, Nature Astronomy 6, 259, [arXiv:2002.05218](https://arxiv.org/abs/2002.05218). Imaging M87* with resolve; the Methods describe the correlated field model.
+- GRAVITY Collaboration 2022, A&A 657, A82, [arXiv:2112.07477](https://arxiv.org/abs/2112.07477), "Deep images of the Galactic Center with GRAVITY". IFT imaging in optical interferometry with MGVI: independent inverse-gamma pixel priors for the diffuse emission plus point sources, not a correlated field.
 - Tiede et al. 2026, ApJ 997, 262, [arXiv:2511.17706](https://arxiv.org/abs/2511.17706). HIBI: GMRF priors for VLBI imaging, in Comrade.jl.
 - Thiébaut & Young 2017, JOSA A 34, 904, [arXiv:1708.08390](https://arxiv.org/abs/1708.08390). A tutorial on image reconstruction in optical interferometry, treating quadratic regularizers as Gaussian priors.

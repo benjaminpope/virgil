@@ -1195,10 +1195,11 @@ verified_via = "ads"
 authors = "Enßlin group (Arras, Edenhofer et al.)"
 title = "NIFTy: Numerical Information Field Theory"
 url = "https://ift.pages.mpcdf.de/nifty/user/index.html"
+repo = "https://github.com/NIFTy-PPL/NIFTy"
 verified = false
 verified_via = "none"
 used_in = ["virgil.fields:GaussianField"]
-note = "papers: edenhofer2024, arras2021, ensslin2009"
+note = "papers: edenhofer2024, arras2021, ensslin2009; NIFTy.re is the subpackage nifty.re of the nifty package"
 
 [ref.dlux]
 authors = "Desdoigts et al."
@@ -2560,5 +2561,82 @@ note = "SPIE 11446 (ORGANIC); a GAN prior trained on radiative-transfer models f
 role = "context"
 bibcode = "2020SPIE11446E..1UC"
 arxiv = "2012.05947"
+verified = true
+verified_via = "ads"
+
+[ref.ensslin2011]
+authors = "Enßlin & Frommert"
+year = 2011
+title = "Reconstruction of signals with unknown spectra in information field theory with parameter uncertainty"
+doi = "10.1103/PhysRevD.83.105014"
+used_in = ["virgil.fields:GaussianField"]
+role = "context"
+note = "Phys. Rev. D 83, 105014; the critical filter and the perception threshold, for the docs page gp_and_ift; virgil fixes the spectral shape and implements neither"
+bibcode = "2011PhRvD..83j5014E"
+arxiv = "1002.2928"
+verified = true
+verified_via = "ads"
+
+[ref.ensslin2010]
+authors = "Enßlin & Weig"
+year = 2010
+title = "Inference with minimal Gibbs free energy in information field theory"
+doi = "10.1103/PhysRevE.82.051112"
+used_in = ["virgil.fields:GaussianField"]
+role = "context"
+note = "Phys. Rev. E 82, 051112; re-derives the critical filter from the Gibbs free energy; for the docs page gp_and_ift"
+bibcode = "2010PhRvE..82e1112E"
+arxiv = "1004.2868"
+verified = true
+verified_via = "ads"
+
+[ref.oppermann2013]
+authors = "Oppermann, Selig, Bell & Enßlin"
+year = 2013
+title = "Reconstruction of Gaussian and log-normal fields with spectral smoothness"
+doi = "10.1103/PhysRevE.87.032136"
+used_in = ["virgil.fields:GaussianField"]
+role = "context"
+note = "Phys. Rev. E 87, 032136; smoothness prior of fixed strength on the second derivative of the log spectrum in log k; for the docs page gp_and_ift"
+bibcode = "2013PhRvE..87c2136O"
+arxiv = "1210.6866"
+verified = true
+verified_via = "ads"
+
+[ref.zhang2004]
+authors = "Zhang"
+year = 2004
+title = "Inconsistent estimation and asymptotically equal interpolations in model-based geostatistics"
+doi = "10.1198/016214504000000241"
+used_in = ["virgil.fields:GaussianField"]
+role = "context"
+note = "J. Am. Stat. Assoc. 99, 250; under infill asymptotics only sigma^2 alpha^(2 nu) of a Matern field is consistently estimable (d <= 3); for the docs page gp_and_ift"
+verified = true
+verified_via = "crossref"
+
+[ref.fuglstad2019]
+authors = "Fuglstad, Simpson, Lindgren & Rue"
+year = 2015
+alt_years = [2019]
+alt_years_note = "year is the arXiv posting; the journal paper (J. Am. Stat. Assoc. 114) is dated 2019"
+title = "Constructing priors that penalize the complexity of Gaussian random fields"
+doi = "10.1080/01621459.2017.1415907"
+arxiv = "1503.00256"
+used_in = ["virgil.fields:GaussianField"]
+role = "context"
+note = "J. Am. Stat. Assoc. 114, 445; penalized-complexity priors for the range and standard deviation of a Matern field; compared in the docs page gp_and_ift, not implemented"
+verified = true
+verified_via = "crossref"
+
+[ref.gravity2022]
+authors = "GRAVITY Collaboration"
+year = 2022
+title = "Deep images of the Galactic Center with GRAVITY"
+doi = "10.1051/0004-6361/202142459"
+used_in = ["virgil.fields:GaussianField"]
+role = "context"
+note = "A&A 657, A82; IFT/MGVI imaging in optical interferometry with independent inverse-gamma pixel priors plus point sources (tool G^R); for the docs page gp_and_ift"
+bibcode = "2022A&A...657A..82G"
+arxiv = "2112.07477"
 verified = true
 verified_via = "ads"
