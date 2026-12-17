@@ -1095,17 +1095,22 @@ def test_run_progress_reaches_fit_and_is_not_a_setting(
     pipe = BinaryPipeline(data, output=out, **settings)
     pipe.run(through="search")
     before = json.loads((out / "run.json").read_text())["config"]
+    shutil.copytree(out, tmp_path / "plain")
 
-    seen = []
+    seen, steps = [], []
     real = fitting.fit
 
     def spy(*args, **kwargs):
         seen.append(kwargs.get("progress"))
-        return real(*args, **kwargs)
+        result = real(*args, **kwargs)
+        steps.append(result.info["steps"])
+        return result
 
     monkeypatch.setattr(fitting, "fit", spy)
+    monkeypatch.setattr(fitting, "_LM_CHUNK", 2)  # the LM fit really chunks
     pipe.run(through="fit", progress=True)
     assert seen and all(seen)
+    assert max(steps) > 2  # more than one chunk of the forced size
     assert json.loads((out / "run.json").read_text())["config"] == before
     assert "progress" not in pipe.settings and not pipe._progress
 
@@ -1113,3 +1118,15 @@ def test_run_progress_reaches_fit_and_is_not_a_setting(
     seen.clear()
     BinaryPipeline(data, output=out, **settings).run(through="fit")
     assert seen == []  # the fit stage was resumed, not rerun
+
+    # The chunked LM fit gives the same values as an unchunked one.
+    BinaryPipeline(data, output=tmp_path / "plain", **settings).run(
+        through="fit"
+    )
+    with (
+        onp.load(out / "models/best/values.npz") as a,
+        onp.load(tmp_path / "plain/models/best/values.npz") as b,
+    ):
+        assert sorted(a.files) == sorted(b.files)
+        for key in a.files:
+            onp.testing.assert_array_equal(a[key], b[key])
