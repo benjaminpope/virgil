@@ -182,50 +182,56 @@ def test_fit_chi2_reports_quoted_and_total_errors():
     assert out["jitter"] == pytest.approx(5 * SIGMA, rel=1e-6)
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
-@pytest.mark.xfail(
+_SEED0_XFAIL = pytest.mark.xfail(
     strict=False,
+    raises=AssertionError,
     reason="seed 0: alias cell 6 (P 11.37-11.72 d, beside the true cell) has "
     "importance-sampling ESS 5.06 and a likelihood-peak bound too loose to "
     "prove it negligible, so position_cells marks the system failed and p_pos "
     "is NaN (virgil#778, planned for 0.4.3)",
 )
+
+
+@pytest.mark.slow
+@pytest.mark.full_only
+@pytest.mark.parametrize("seed", [pytest.param(0, marks=_SEED0_XFAIL), 1, 2])
 @x64
-@pytest.mark.timeout(6000)
-def test_the_period_is_calibrated_with_injected_jitter_end_to_end():
-    """Two seasons, jitter 5 sigma, three seeds (about 20 min each on a laptop): no
-    cell is flagged, the true ln P lies in the central 99 % of the posterior
-    draws and the posterior median jitter is within a factor 3 of the truth.
-    Seed 0 currently fails on the alias cell next to the true one (importance
-    ESS 5.06, 42 nats below the true cell, bound too loose to discard it):
-    virgil#778, hence the xfail."""
-    j_true, n_ok, n_run = 5 * SIGMA, 0, 3
-    for seed in range(n_run):
-        rng = onp.random.default_rng(seed)
-        times = _two_season_times(rng, 10)
-        orbit = _orbit(period=11.3, a=6.0, ecc=0.2)
-        s = _jittery(orbit, times, j_true, seed=seed)
-        domain = oc_cells.period_domain(s, p_range=(9.0, 14.0))
-        out = oc_cells.position_cells(
-            s, domain, jax.random.key(seed), a_range=(1.0, 30.0), e_max=0.9,
-            log_outlier=onp.full(len(times), LOG_B),
-        )  # fmt: skip
-        assert not out.failed.any()
-        assert j_true / 3 < out.jitter < 3 * j_true
-        ln_p, w = [], []
-        for f, p in zip(out.fits, out.p_pos):
-            if f.draws is not None:
-                ln_p.append(onp.log(oc_cells.decode_particles(f)["period"]))
-                w.append(onp.full(len(ln_p[-1]), p / len(ln_p[-1])))
-        ln_p, w = onp.concatenate(ln_p), onp.concatenate(w)
-        order = onp.argsort(ln_p)
-        cum = onp.cumsum(w[order]) / w.sum()
-        lo, hi = (
-            ln_p[order][onp.searchsorted(cum, q)] for q in (0.005, 0.995)
-        )
-        n_ok += lo <= math.log(11.3) <= hi
-    assert n_ok == n_run  # calibration at scale is the census jitter arm's job
+@pytest.mark.timeout(1800)
+def test_the_period_is_calibrated_with_injected_jitter_end_to_end(seed):
+    """Two seasons, jitter 5 sigma, one seed per case (about 20 min each on a
+    laptop): no cell is flagged, the true ln P lies in the central 99 % of the
+    posterior draws and the posterior median jitter is within a factor 3 of the
+    truth. Seed 0 currently fails on the alias cell next to the true one
+    (importance ESS 5.06, 42 nats below the true cell, bound too loose to
+    discard it): virgil#778, hence the xfail."""
+    j_true = 5 * SIGMA
+    rng = onp.random.default_rng(seed)
+    times = _two_season_times(rng, 10)
+    orbit = _orbit(period=11.3, a=6.0, ecc=0.2)
+    s = _jittery(orbit, times, j_true, seed=seed)
+    domain = oc_cells.period_domain(s, p_range=(9.0, 14.0))
+    out = oc_cells.position_cells(
+        s,
+        domain,
+        jax.random.key(seed),
+        a_range=(1.0, 30.0),
+        e_max=0.9,
+        log_outlier=onp.full(len(times), LOG_B),
+    )
+    assert not out.failed.any()
+    assert j_true / 3 < out.jitter < 3 * j_true
+    ln_p, w = [], []
+    for f, p in zip(out.fits, out.p_pos):
+        if f.draws is not None:
+            ln_p.append(onp.log(oc_cells.decode_particles(f)["period"]))
+            w.append(onp.full(len(ln_p[-1]), p / len(ln_p[-1])))
+    ln_p, w = onp.concatenate(ln_p), onp.concatenate(w)
+    order = onp.argsort(ln_p)
+    cum = onp.cumsum(w[order]) / w.sum()
+    lo, hi = (ln_p[order][onp.searchsorted(cum, q)] for q in (0.005, 0.995))
+    assert (
+        lo <= math.log(11.3) <= hi
+    )  # calibration at scale: census jitter arm
 
 
 @pytest.mark.slow

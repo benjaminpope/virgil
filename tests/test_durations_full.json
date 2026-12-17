@@ -83,6 +83,7 @@
  "tests/test_night_flags.py": 299.7,
  "tests/test_night_summaries.py": 61.8,
  "tests/test_no_data_priors.py": 50.3,
+ "tests/test_noise_scale.py": 15.0,
  "tests/test_noise_spec.py": 9.3,
  "tests/test_north_angle.py": 16.3,
  "tests/test_nufft.py": 76.4,

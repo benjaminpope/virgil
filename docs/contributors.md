@@ -72,7 +72,7 @@ Docstrings cite these where they are used. The [References](references.md) page 
 
 - Maximum entropy: the "historic" MaxEnt of Skilling & Bryan (1984), and the choice of its weight by "classic" MaxEnt (Gull 1989; [Skilling 1989](https://doi.org/10.1007/978-94-015-7860-8_3)).
 - Evidence for regularization weights and re-estimated error bars: [MacKay (1992)](https://doi.org/10.1162/neco.1992.4.3.415).
-- Choosing the weight from the L-curve corner: [Hansen & O'Leary (1993)](https://doi.org/10.1137/0914086).
+- Choosing the weight from the L-curve corner: [Hansen & O'Leary (1993)](https://doi.org/10.1137/0914086); the corner as the largest clockwise turn of the discrete curve: [Hansen, Jensen & Rodriguez (2007)](https://doi.org/10.1016/j.cam.2005.09.026).
 - Total variation: [Rudin, Osher & Fatemi (1992)](https://doi.org/10.1016/0167-2789(92)90242-F); TSV and L1 as in [Honma et al. (2014)](https://arxiv.org/abs/1407.2422), [Akiyama et al. (2017)](https://arxiv.org/abs/1702.07361) and [Kuramochi et al. (2018)](https://arxiv.org/abs/1802.05783).
 - Log-sum sparsity: [Candès, Wakin & Boyd (2008)](https://arxiv.org/abs/0711.1612), as in SQUEEZE ([Baron, Monnier & Kloppenburg 2010](https://doi.org/10.1117/12.857364)).
 - Starlet sparsity: Starck, Murtagh & Fadili (2010).

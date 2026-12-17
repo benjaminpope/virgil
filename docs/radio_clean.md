@@ -47,7 +47,7 @@ from virgil.radio_clean import clean
 
 sigma = 1 / onp.sqrt(onp.sum(onp.asarray(data.weight)))  # thermal noise of the natural image
 res = clean(data, npix=65, pixel_scale_mas=4.0, deconvolver="hogbom", weighting="briggs", robust=0.5,
-            threshold=3 * sigma, usemask="auto-multithresh")
+            threshold=3 * sigma, usemask="user")
 res.image, res.model, res.residual   # Jy/beam, Jy/pixel, Jy/beam
 model_vis = res.model_visibilities(data)   # the model at the data's (u, v)
 ```
@@ -76,7 +76,8 @@ is more accurate: the choice is one of workflow.
     taper, for example
     `clean(data, npix=1025, pixel_scale_mas=3.0, deconvolver="multiscale",
     scales_mas=[0, 30, 150, 450], weighting="briggs", robust=0.5, uvtaper=(33, 26, 137.5),
-    niter=50000, threshold=5e-5, nsigma=3, usemask="auto-multithresh")`,
+    niter=50000, threshold=5e-5, nsigma=3, usemask="auto-multithresh")`
+    (the source must not fill the field; see "A source that fills the field" below),
     followed by `res.write_fits("name", ra_deg=..., dec_deg=..., freq_hz=...)`.
 
 ## How it works
@@ -144,6 +145,22 @@ the seed threshold seeds no mask. It then stops at `"threshold"` or `"nsigma"`
 if the whole-image peak is at or below that floor, and with `"no_progress"`
 otherwise (source-free noise peaks at 3-5 rms, so `nsigma=3` gives
 `"no_progress"` and `nsigma=5` gives `"nsigma"`).
+
+**A source that fills the field.** The MAD rms counts the source as noise, so the seed
+threshold can exceed the peak and nothing seeds (as in CASA, which also stops on an empty
+mask; #809). `clean` then warns, once, when the residual peak is still above `noisethreshold ×
+σ_th`, with σ_th the thermal rms of the dirty image from the visibility weights
+(Briggs 1995), and names the remedies and the other possible causes: a dominant negative
+source, a mask excluding the peak, or weights that are too large. `usemask="user"` cleans the whole field.
+`seedfallback=True` (not in CASA) instead seeds above half the peak while nothing has seeded,
+then grows as usual, and warns if that seeds nothing; it trusts the weights to be absolute, so
+it is off by default.
+The seed's sidelobe level is Eq. 2 of Kepley et al. (2020), `max(|min PSF|,
+|max(PSF − cleanBeam)|)`. It is larger than the old lobe-exterior level; at 1/6 or more
+(0.27 on the sparse-track test PSF) the seed term, with `sidelobethreshold=3`, reaches the
+half-peak cap. The minor-cycle stopping fraction `psf_frac` keeps its own lobe-exterior level until a later release.
+
+![The dirty image of a field-filling source, the empty default model and the seedfallback model](figures/radio_clean_seedfallback.png)
 
 **Primary beam.** CLEAN runs in the sky-times-beam plane, as `tclean` does with
 `gridder="standard"`; `RadioCleanResult.pb_corrected(pb, pblimit)` divides the
