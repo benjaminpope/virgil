@@ -77,7 +77,7 @@ def full_run(data, tmp_path_factory):
 
 API = {
     "StarPipeline": "(data, model=None, *, output='run', **settings)",
-    "StarPipeline.run": "(self, through=None, *, resume=True)",
+    "StarPipeline.run": "(self, through=None, *, resume=True, progress=False)",
     "StarPipeline.from_oifits": "(paths, model=None, *, output='run', **settings)",
     "StarPipeline.from_config": "(path, model=None, **overrides)",
     "StarPipeline.defaults": "()",

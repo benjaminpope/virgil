@@ -54,6 +54,26 @@ Build the collapsed-TI′ proposal only if the TI′ (z) block carries ≥ 50% o
 of informative systems, or the banana measure (‖μ(ρ) − linear fit‖ in conditional-sd units along a flagged mode's ρ
 extent) exceeds 1 there; otherwise the fix belongs to the θ-chart and ridge work (§6.10, §6.12).
 
+**Inputs fixed 2026-12, before any run scored with them.** `scripts/orbit_census_compare.py --ti-rule` evaluates the
+rule once, in aggregate, on the first v2 baseline.
+
+- **Informative systems** are the detectable stratum below. (§6.13's "true cell has p ≥ δ" is undefined for a failed
+  system.)
+- **The failure class** is *proposal failure*: the system failed, and among its flagged cells that matter the one with
+  the largest upper bound `ln mass + ln sup L` has a found mode and ESS below `ESS_FAIL`, and is not a `search_miss`.
+  It need not be the true cell. Search misses, sentinel false positives and support failures are tabled but do not count:
+  a better proposal cannot repair them. The class counts from 5% of the detectable systems.
+- **TI′ share of that cell:** take 256 of its importance draws, equally spaced in stored order. For each, redraw z = (y_z,
+  w_a) 64 times from the conditional of the modes' mixture given θ (component drawn with its probability given θ, then its
+  conditional t; the defensive prior share is left out). With W the mean over θ of the within-θ variance of ln w, and B the
+  variance of the within-θ means less W/64 (not below 0), the share is W / (W + B). Non-finite ln w are dropped and
+  counted; with more than half dropped the cell has no share. `var_lnw_z` and `var_lnw_theta` stay as diagnostics.
+- **Banana measure of that cell's best mode:** nine equally spaced values of the chart's period coordinate over ±2 Laplace
+  sd. At each, θ's other coordinates sit at their Laplace conditional means, and μ maximizes the target over z by damped
+  Newton steps, started from the mode at the centre and from the neighbouring solution going outwards. The measure is the
+  largest Mahalanobis distance, under the Laplace conditional covariance of z, between μ and its least-squares line.
+- **Decision:** the medians over the class, against 50% and 1. Systems without a value are counted and left out.
+
 ## Quadrature references
 
 Any quadrature reference must show its integrand at the box edge ≤ e⁻¹⁰ of its peak, a deterministic inner integral,
@@ -178,3 +198,111 @@ columns and report lines, so arms stay comparable with earlier runs.
 healthy mode with exactly `m_min` inliers fired it whenever a draw lost one. It now fires only when more than half of
 the importance weight is on draws with fewer than `m_min` inliers (the count rounded to an integer), and the found-mode
 Laplace `ln Z > floor + W` condition is unchanged.
+
+## Paired merge rule (census protocol v2, added 2026-12, before any run scored with it)
+
+Decides whether an orbit-search change may merge. It replaces the arm-specific rules written on pull requests, except
+the one registered for #741 on seed 1, which stands as committed at 3db35fd. The rungs, their commits and classes, and the
+seeds are kept in `design/orbit_census_runs.md`, so that filling them in does not change this file.
+
+### Scope
+
+Decided from the change's diff, not from its issue. In scope: any change to code the census executes, at present
+`orbit_cells`, `mode_search`, `_orbit_coordinates`, `night_summaries`, `orbits`, `_precision.run_in`, and `alias_bands`
+and `position_profile` of `aliases`. Three kinds of change do not get a census verdict:
+
+- **Out of scope.** The census would equal its baseline whatever the merit. Merges on a test that fails on main and an
+  independent review.
+- **Bit-identical.** Every result column and persisted array is equal on ten retired systems, same machine. Merges on an
+  independent equivalence review.
+- **Changes the simulated systems** (the priors, `period_domain`, or the simulator). The runs cannot be paired. Merges on
+  the exact-reference and calibration tests and Ben's decision, and the next batch starts from a new baseline. A change to
+  how the census script scores a system is a change of this file.
+
+### Classes (set when the fix is chosen, before submission; never changed after it)
+
+- **C, correctness or performance.** It corrects a result against a derivation or a documented contract, with a test that
+  fails on main, or it changes speed or memory only. A change to what counts as failed is class C only with a derivation
+  that the omitted mass stays at most δ. Merges on **no harm**.
+- **M, method.** Everything else. Merges on **superiority**.
+
+### Runs
+
+- One seed per batch, 800 systems: 0–399 without jitter, 400–799 with `--jitter`.
+- A ladder: B0 is the baseline, and rung j is rung j−1 plus one change. The change most likely to be dropped goes last.
+- One image and one GPU model, `--oracle --persist --aggregate-only`. A task that reaches its time limit is rerun at the
+  same commit. A system with status `error` is rerun once at the same commit, in both runs, and the rerun counts.
+- Nothing is scored until both runs are complete. No interim score and no added systems.
+
+### Outcome
+
+A detectable system is **good** if its status is `ok`, `sky_miss` is 0, and it is **resolved**: `sky_q99 ≤ sky_motion`.
+`sky_motion` is the time average, on `SKY_GRID`, of the squared distance of the true track from its own mean position. An
+unresolved posterior places the companion no better than a fixed position would, which is the static model that the
+detectable stratum is defined against. Any other detectable system is **bad**.
+
+`b` counts the systems bad only in the new run, `c` those bad only in the old run, `n` the detectable systems.
+
+### Tests
+
+*No-harm test at margin δ:* reject `p_new − p_old ≥ δ` at one-sided 0.05, by Tango's (1998) score statistic with the exact
+p-value (Hsueh, Liu & Chen 2001), maximized over P(bad only in old) = 0 and 80 log-spaced values from 1e-5 to 0.25. If
+b + c > 0.4 n the result is `NOT SHOWN`.
+
+| Test | Compared with | Rule |
+|---|---|---|
+| No harm (class C) | rung below | No-harm test at δ = 0.025, and exact one-sided McNemar towards harm has p ≥ 0.05 |
+| Superiority (class M) | rung below | Exact one-sided McNemar towards improvement has p ≤ 0.01; at most five class-M tests per seed, those of rebuilt rungs included |
+| Batch cap | B0 | No-harm test at δ = 0.05, on all systems and on the jitter half alone |
+| Width | rung below | Among systems good in both runs: no-harm test at δ = 0.025, with b and c the systems whose `sky_q99` grew or shrank by more than a factor 1.5 |
+| Newly answered | rung below | Of the m detectable systems that were not ok, or ok but unresolved without a miss, in the old run, and are ok and either resolved or missed in the new run: `P(Binomial(m, 0.01) ≥ misses) ≥ P_MISS` |
+| Misses | rung below | For sky misses, and separately for assertion-5 violations, both in the detectable stratum: exact one-sided McNemar towards harm, on the systems that miss in one run only, has p ≥ 0.05 (a system with no fit has no miss); and the new run fails neither gate (`P_MISS`) that the old run passes |
+| Sky SBC | rung below | `p_sky ≥ P_FAIL` in the new run. Failed in the new run only: `HARM`. Failed in both: `NOT SHOWN`, and Ben decides; the two p-values are not compared |
+| Errors | rung below | No system in any stratum is an `error` in the new run only, after the rerun |
+
+Every rung passes all rows that apply to its class.
+
+**The margins are judgements, accepted by Ben.** 0.05 is the size from which this file calls a failure class worth work; it
+was set as a budget for effort, not as a tolerance for harm, and is borrowed for lack of a better reference. 0.025 is half
+of it. The factor 1.5 is what discarding a third of the data would do. None was fitted to a census result.
+
+The error rates are per comparison: 0.05 for no harm, 0.01 for superiority. A change harmful only in a rebuilt position passes
+at most 0.05 times its number of positions.
+
+A fix that restores a missing period alias turns resolved systems into unresolved ones and counts as harm. The tool prints
+their number. The verdict stands, and such a fix goes to Ben with its derivation.
+
+### Verdicts
+
+- `MERGE`: every row passes.
+- `NOT SHOWN`: evidence is lacking, or the sky SBC fails in both runs.
+- `HARM`: McNemar towards harm is below 0.05, or the newly-answered, misses or errors row fails, or the sky SBC fails in
+  the new run only. It takes precedence over `NOT SHOWN`.
+- `INERT`: no system changes outcome and no cell persisted in both runs moves by more than 0.01 in ln Ẑ. The run is no
+  evidence, and the change needs one of the routes under Scope.
+- `REFUSED`: incomplete or mismatched input.
+
+Only `MERGE` merges, except that Ben may merge a change whose only failing row is a sky SBC that fails in both runs.
+
+A rung without `MERGE` is dropped for the batch. Each rung above it is rebuilt on the rung below the gap, rerun on the same
+seed, and must pass all its tests again; its first verdict no longer counts, except that a rung which had failed stays
+dropped. A rebuild belongs to the same attempt.
+
+**Attempts.** A change that was dropped may be tried again only on a new seed, and only if its diff has changed in code the
+census executes (a rebase does not count) or Ben decides so. The runs file records the attempt number and the reason, and the
+tool prints them.
+
+**Across batches.** The tool also prints the bad fraction of the new head minus that of the first v2 baseline, with its
+standard error (different systems, so unpaired). Above 0.05, nothing more merges until Ben decides.
+
+### Reading
+
+Systems outside the detectable stratum are tabled and never gate, errors excepted. A decision seed is read only through the
+comparison tool, in aggregate: not its tables, its arrays, or per-system lines of its logs. Diagnosis per system uses
+retired seeds.
+
+### Change log
+
+| Date | Change | After seeing a result it affects? |
+|---|---|---|
+| 2026-12 | Paired merge rule; inputs of the TI′ rule, including "informative" | No run scored with it exists; census results on seed 0 were known |
