@@ -2681,7 +2681,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
 
         def report():
             value, grad = evaluate(x)
-            return value * float(scale), float(projected(x, grad))
+            return value * float(scale) + constant, float(projected(x, grad))
 
         # A bar shows the iterate's loss, as ``fit`` reports it (with the
         # constants of its terms), and leaves the gradient to the end.
