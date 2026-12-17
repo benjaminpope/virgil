@@ -443,7 +443,15 @@ def rings_at_bound(tiny, tmp_path_factory):
     """The ring is at 5 mas and the outer radius is 3 mas: the fit has to
     put the ring on the bound."""
     folder = tmp_path_factory.mktemp("at_bound") / "run"
-    settings = {**TINY, "r_out_mas": 3.0, **SHORT_NUTS}
+    # A 2 x 2 start grid (not TINY's 4 x 4) halves the cost; the fit still has
+    # to climb onto the bound from its starts.
+    settings = {
+        **TINY,
+        "n_inc": 2,
+        "n_pa": 2,
+        "r_out_mas": 3.0,
+        **SHORT_NUTS,
+    }
     pipeline = DiskPipeline(tiny, "rings", output=folder, **settings)
     return pipeline, settings, pipeline.run(through="compare")
 

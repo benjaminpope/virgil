@@ -76,7 +76,11 @@ EXPECTED = {
         "multipole_disk_cvis",
         "gp_priors",
     },
-    "virgil.fields": {"MultipoleField", "multipole_field_priors"},
+    "virgil.fields": {
+        "LatentField",
+        "MultipoleField",
+        "multipole_field_priors",
+    },
     "virgil.orbits": {"GaiaEpochAstrometry"},
     "virgil.ensemble": {
         "evidence_grid",

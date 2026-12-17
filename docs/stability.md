@@ -20,7 +20,7 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | `MultipoleDisk` family ([`virgil.models`](api/models/classes/multipole_disk.md)) | `MultipoleDisk`, `ThinRing`, `GaussianRing`, `RadialPowerLaw`, `ExpTail`, `Gap`, `RadialSum`, `RadialLinear`, `RadialPower`, `RadialGP`, `RadialGPFunction`, `MultipoleKernel`, `Harmonics`, `VonMises`, `Cone`, `PowerLawHeight`, `multipole_disk_cvis`, `gp_priors` |
 | Pinwheel spiral, crescent and blur ([`virgil.models`](api/models/classes/composition.md)) | `ArchimedeanSpiral`, `Crescent`, `Blurred` |
 | Linear pixel images ([`virgil.models`](api/models/classes/image.md)) | `LinearImage` |
-| Polar fields ([`virgil.fields`](api/fields.md)) | `MultipoleField`, `multipole_field_priors` |
+| Polar and latent fields ([`virgil.fields`](api/fields.md)) | `MultipoleField`, `multipole_field_priors`, `LatentField` |
 | Gaia epoch astrometry ([`virgil.orbits`](api/orbits.md)) | `GaiaEpochAstrometry` |
 | Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid` |
 | Tempered SMC | the module [`virgil.smc`](api/smc.md) (`tempered_smc`, `bridge_smc`, `SMCResult`) |
@@ -54,6 +54,6 @@ Within the provisional radio imaging, four pieces are **experimental**: the pre-
 
 - `radio_clean` (`clean`, `RadioCleanResult`, `fit_beam`, `restore`);
 - `ComplexVisData` and `ComplexVisData.read_ms`;
-- `fit_staged_nuisances` (a staged fit can report success with an unconverged stage 3; fix planned for 0.4.3);
+- `fit_staged_nuisances` (an unconverged stage 3 now makes `StagedFit.failed` true);
 - the radio path that sets the regularization weight λ by the degrees-of-freedom discrepancy (`DofDiscrepancy`, `LCurve.dof_discrepancy`).
 
