@@ -646,7 +646,8 @@ DECLARED_GROUPS = {
     ("x", "y"),
     ("ra", "dec"),
 }
-_SECTION_TITLE = re.compile(r"^[A-Z][A-Za-z ]*$")
+# Any text line may title a section (griffe does the same) except a doctest line.
+_SECTION_TITLE = re.compile(r"^(?!>>>|\.\.\. )\S.*$")
 _HEADER_PART = re.compile(r"^[\w*,/\s`]+$")
 _NAME = re.compile(r"\*{0,2}([A-Za-z_]\w*)")
 
@@ -658,18 +659,14 @@ def _indent(line):
 def _section_title(lines, i):
     """The numpydoc section title on ``lines[i]``, or ``None``.
 
-    A title is capitalized words, then a line of three or more dashes with the
-    same indent. Both ``prose_lines`` and ``param_headers`` use this.
+    A title is any text line (not a doctest line) followed by a line of
+    dashes, whatever their length or indent. ``prose_lines`` and
+    ``param_headers`` share it.
     """
     if i + 1 >= len(lines):
         return None
     title, under = lines[i].strip(), lines[i + 1].strip()
-    if (
-        _SECTION_TITLE.match(title)
-        and len(under) >= 3
-        and set(under) == {"-"}
-        and _indent(lines[i]) == _indent(lines[i + 1])
-    ):
+    if _SECTION_TITLE.match(title) and set(under) == {"-"}:
         return title
     return None
 
@@ -677,17 +674,21 @@ def _section_title(lines, i):
 def _entry_names(entry):
     """Parameter names on a numpydoc entry line, or ``[]`` if it is not one.
 
-    Typed lines (``a, b : T``, ``a / b : T``, ``a b : T``, backticked names)
-    take every name before the colon. An untyped line must be names joined by
-    commas, ``/``, ``and`` or ``or``; anything else is prose.
+    Names are joined by commas, ``/``, ``&``, ``and`` or ``or``. A typed line
+    whose colon follows a space (``a b : T``) may also use spaces alone.
+    Anything else is prose.
     """
     entry = entry.replace("`", "")
     part, colon, _ = entry.partition(":")
-    if colon:
-        if not _HEADER_PART.match(part):
-            return []
-        return [n for n in _NAME.findall(part) if n not in {"and", "or"}]
-    pieces = re.split(r"\s*(?:,|/|\band\b|\bor\b)\s*", part.strip())
+    part = part.strip()
+    if colon and entry.partition(":")[0].endswith(" "):
+        if _HEADER_PART.match(part):
+            return [n for n in _NAME.findall(part) if n not in {"and", "or"}]
+    pieces = [
+        x
+        for x in re.split(r"\s*(?:,|/|&|\band\b|\bor\b)\s*", part)
+        if x.strip()
+    ]
     if all(_NAME.fullmatch(x) for x in pieces):
         return [x.lstrip("*") for x in pieces]
     return []

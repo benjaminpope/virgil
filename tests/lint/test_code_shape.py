@@ -985,11 +985,128 @@ def test_moved_docstring_pairs_are_the_most_permissive_of_its_originals():
     assert len(got) == 1 and "a+b" in got[0]
 
 
-def test_a_title_needs_three_dashes_and_a_matching_indent():
+def test_any_text_line_over_dashes_opens_a_section():
     body = "\n".join(f"    Line {i}." for i in range(40))
     head = 'def f(a):\n    """Summary.\n\n    Parameters\n    ----------\n    a : int\n        A.\n\n'
-    for title in ("    Notes\n    --", "    Notes\n       -----"):
+    titles = [
+        "    Notes\n    -----",
+        "    Notes (design)\n    --------------",
+        "    Notes:\n    ------",
+        "    notes\n    -----",
+        "    Notes 2\n    -------",
+        "    Design-history\n    --------------",
+        "    Notes & history\n    ---------------",
+        "    Notes\n    --",
+        "    Notes\n       -----",
+    ]
+    for title in titles:
         src = f'{head}{title}\n{body}\n    """\n'
-        assert _docs(src) == [], title
-    real = f'{head}    Notes\n    -----\n{body}\n    """\n'
-    assert len(_docs(real)) == 1
+        assert len(_docs(src)) == 1, title
+    # the same unusual title counts toward the 60-line cap in the other test file
+    assert (
+        shape.prose_lines(
+            "Summary.\n\nParameters\n----------\na : int\n\nNotes (design)\n--------------\n"
+            + "x\n" * 70
+        )
+        > 60
+    )
+
+
+def test_a_doctest_line_is_not_a_title():
+    ex = "    >>> f(1)\n    -----\n" + "\n".join(
+        f"    >>> g({i})" for i in range(40)
+    )
+    src = f'def f():\n    """Summary.\n\n    Examples\n    --------\n{ex}\n    """\n'
+    assert _docs(src) == []
+    src = src.replace(">>> f(1)", "... f(1)")
+    assert _docs(src) == []
+
+
+def test_equals_underlines_are_not_titles():
+    body = "\n".join(f"    Line {i}." for i in range(40))
+    head = 'def f(a):\n    """Summary.\n\n    Parameters\n    ----------\n    a : int\n        A.\n\n'
+    assert _docs(f'{head}    Notes\n    =====\n{body}\n    """\n') == []
+
+
+def test_untyped_lists_with_a_trailing_conjunction_or_comma():
+    for entry in (
+        "a, b, and c\n    Untyped.",
+        "a, and b\n    Untyped.",
+        "a, b,\n    Untyped.",
+        "a & b : float\n    Typed.",
+    ):
+        got = _docs(_p(entry))
+        assert len(got) == 1 and "several parameters" in got[0], entry
+
+
+def test_prose_with_a_colon_at_entry_indent_is_not_a_header():
+    for line in (
+        "Note that this holds: always.",
+        "See also: other",
+        "Either way: the value is kept.",
+    ):
+        src = (
+            'def f(a):\n    """Summary.\n\n    Parameters\n    ----------\n'
+            f'    a : int\n        A.\n\n    {line}\n    """\n'
+        )
+        assert _docs(src) == [], line
+    assert len(_docs(_p("a b : float\n    Typed."))) == 1
+
+
+def test_untyped_or_splits_and_names_containing_and_or_do_not():
+    assert len(_docs(_p("a or b\n    Untyped."))) == 1
+    assert len(_docs(_p("a & b\n    Untyped."))) == 1
+    for name in ("band", "order", "candle", "tandem", "pandora"):
+        assert _docs(_p(f"{name}\n    One.")) == [], name
+        assert _docs(_p(f"{name} : int\n    One.")) == [], name
+
+
+def test_reordering_a_grandfathered_pair_is_not_a_new_pair():
+    old = _p("a, b : float\n    Both.")
+    assert _docs(_p("b, a : float\n    Both."), base=old) == []
+
+
+def test_a_moved_docstring_takes_the_most_permissive_original():
+    def src(prose, pair):
+        params = "a, b : float\n    Pair." if pair else "a : float\n    One."
+        return _doc_src("f", prose=prose, params=params)
+
+    for first, second in (
+        (src(5, False), src(40, True)),
+        (src(40, True), src(5, False)),
+    ):
+        base = {"old.py": first + "\n" + second}
+        # pairs are unioned and prose is the longest: the head copy fits both
+        assert (
+            shape.find_docstring_violations({"new.py": src(40, True)}, base)
+            == []
+        )
+        # ... and one line more fails
+        assert shape.find_docstring_violations({"new.py": src(41, True)}, base)
+
+
+def test_since_mode_fails_on_a_grown_docstring_and_reads_the_base(
+    monkeypatch, capsys
+):
+    base = {"m.py": _doc_src("f", prose=40)}
+    grown = {"m.py": _doc_src("f", prose=45)}
+    same = base
+
+    def run(head, since_tree):
+        monkeypatch.setattr(
+            shape,
+            "_read_tree",
+            lambda ref=None: head if ref is None else since_tree,
+        )
+        monkeypatch.setattr(
+            sys, "argv", ["code_shape.py", "--since", "origin/main"]
+        )
+        with pytest.raises(SystemExit) as e:
+            shape.main()
+        return e.value.code
+
+    assert run(grown, base) == 1
+    assert "prose lines > 30" in capsys.readouterr().out
+    assert run(same, base) == 0
+    # a new long docstring fails when the base lacks it
+    assert run(grown, {}) == 1
