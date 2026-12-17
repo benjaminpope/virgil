@@ -1743,7 +1743,6 @@ def _lm_init(solver, y, args):
 
 
 @eqx.filter_jit
-# deliberate: jit boundary; the carry ``_lm_loop`` resumes from
 def _lm_start(problem, z0, scale, masks, tolerance, linear_solver):
     """``_lm_loop``'s carry at ``z0``, before any step."""
     solver = _GradientStoppedLM(tolerance, linear_solver)
@@ -1755,7 +1754,6 @@ def _lm_start(problem, z0, scale, masks, tolerance, linear_solver):
 
 
 @eqx.filter_jit
-# deliberate: jit boundary, compiled once per problem structure
 def _lm_loop(problem, carry, scale, masks, tolerance, linear_solver, stop_at):
     """LM steps from ``carry`` until step ``stop_at``, convergence, or a
     non-finite point.

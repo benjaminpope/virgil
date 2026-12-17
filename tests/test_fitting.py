@@ -11,7 +11,12 @@ import pytest
 
 from virgil._precision import cast_tree, run_in
 from virgil.coverage import ami_grid_record, vlti_oidata
-from virgil.fitting import _GradientStoppedLM, _Objective, fit
+from virgil.fitting import (
+    _GradientStoppedLM,
+    _lm_residuals,
+    _Objective,
+    fit,
+)
 from virgil.imaging import TSV, TV, Centroid, MaxEntropy, image_priors
 from virgil.likelihood import numpyro_model, whitened_residuals
 from virgil.models import (
@@ -377,9 +382,36 @@ def test_chunked_lm_takes_the_unchunked_path(monkeypatch, problem):
     # LM carries its whole solver state (the damping included) across
     # chunks, so a progress report or time limit changes no result: the
     # binary converges on a dense QR solve, the image (256 pixels) stops at
-    # its step limit on the CG one, with a gauge-fixed log-brightness.
+    # its step limit on the CG one, with a gauge-fixed log-brightness. The
+    # reference is optimistix's own loop, which ``_lm_loop`` mirrors, so a
+    # change to that loop upstream fails here.
     import virgil.fitting
 
+    lm, start_lm = virgil.fitting._lm, virgil.fitting._lm_start
+    inputs, outputs, references = [], [], []
+
+    def spy_start(*args):
+        inputs.append(args)
+        return start_lm(*args)
+
+    def spy_lm(problem, z0, scale, max_steps, *rest):
+        outputs.append(lm(problem, z0, scale, max_steps, *rest))
+        _, _, _, masks, tolerance, linear_solver = inputs[-1]
+        # Here, not after the fit, so that it runs in the fit's precision.
+        solution = optx.least_squares(
+            _lm_residuals,
+            _GradientStoppedLM(tolerance, linear_solver),
+            z0,
+            args=(problem, scale, masks),
+            max_steps=max_steps,
+            throw=False,
+        )
+        z = virgil.fitting._recentre(problem, solution.value)
+        references.append((z, int(solution.stats["num_steps"])))
+        return outputs[-1]
+
+    monkeypatch.setattr(virgil.fitting, "_lm_start", spy_start)
+    monkeypatch.setattr(virgil.fitting, "_lm", spy_lm)
     if problem == "binary":
         args, options = (START, PRIORS, DATA), {}
     else:
@@ -399,6 +431,14 @@ def test_chunked_lm_takes_the_unchunked_path(monkeypatch, problem):
         onp.testing.assert_array_equal(
             chunked.values[path], plain.values[path]
         )
+    assert len(outputs) == len(references) == 2
+    # A separately compiled kernel may round differently, hence the tolerance.
+    for (z, count, *_), (expected, steps) in zip(outputs, references):
+        assert count == steps
+        for key in expected:
+            onp.testing.assert_allclose(
+                z[key], expected[key], rtol=1e-9, atol=1e-9
+            )
     steps = [r["steps"] for r in reports]
     assert steps == [*range(5, plain.info["steps"], 5), plain.info["steps"]]
 

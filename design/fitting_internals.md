@@ -54,8 +54,8 @@ arrays, as a flat list; each call rebuilds the static part from `solver.init`
 in its own trace. A chunked fit therefore takes the unchunked path bit for bit
 (`test_chunked_lm_takes_the_unchunked_path`), on one compile for every chunk
 length. The loop mirrors `optimistix._iterate`, including its test of
-convergence at the start of each step; a change there in optimistix would not
-be picked up.
+convergence at the start of each step; the same test compares it with
+`optx.least_squares`, so a change there in optimistix fails CI.
 
 ## `_covariance`
 
