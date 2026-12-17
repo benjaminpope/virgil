@@ -450,9 +450,8 @@ def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
     checked against an independent float64 reference of the rounding error.
     Each scale is matched to its point by that point's log likelihood."""
     from virgil import grid_fit
-    from virgil.grid_fit import whitened_residuals
-    from virgil.models import BinaryModelCartesian as Model
 
+    Model = BinaryModelCartesian
     seen = []
     real = grid_fit._flux_converged
 
@@ -464,7 +463,7 @@ def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
         )
         return real(grad, curvature, loglike, scale)
 
-    data = _simulate(0.05, noise_scale=1.0)
+    data = _simulate(0.4, noise_scale=1.0)  # bright: the scale varies by cell
     grid = _grid()
     jax.clear_caches()  # a program compiled earlier would bypass the spy
     monkeypatch.setattr(grid_fit, "_flux_converged", spy)
@@ -497,8 +496,9 @@ def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
     )
     want = onp.array(sorted(expected))
     assert got.shape == want.shape
-    onp.testing.assert_allclose(got[:, 0], want[:, 0], rtol=2e-3)
-    onp.testing.assert_allclose(got[:, 1], want[:, 1], rtol=2e-3)
+    assert onp.all(onp.diff(want[:, 0]) > 1.0)  # the key separates every cell
+    onp.testing.assert_allclose(got[:, 0], want[:, 0], rtol=1e-3)
+    onp.testing.assert_allclose(got[:, 1], want[:, 1], rtol=1e-5)
     assert onp.all(
         got[:, 1] > 10.0
     )  # ~10³ here: the scale is not left at zero
