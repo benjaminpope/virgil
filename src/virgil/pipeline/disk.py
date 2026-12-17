@@ -1143,8 +1143,7 @@ def _point_source_search(model, data, ctx, batch_size=None):
     """The best grey point source to add to ``model``: Δχ², position and flux."""
     import jax.numpy as np
 
-    from .._grid import batch_size_or_default, resolve_grid_keys
-    from ..grid_fit import _optimize_flux_grid
+    from ..grid_fit import optimized_grid
     from ..likelihood import model_loglike
     from ..models import PointSource, System
 
@@ -1156,17 +1155,10 @@ def _point_source_search(model, data, ctx, batch_size=None):
         "probe.ddec": np.asarray(axis),
         "probe.flux": np.asarray(_SEARCH_FLUX_GRID),
     }
-    params, coord_keys, flux_key = resolve_grid_keys(grid, "probe.flux")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # unconverged cells lose, not warn
-        flux, loglike, _ = _optimize_flux_grid(
-            data,
-            probe,
-            grid,
-            params=params,
-            coord_keys=coord_keys,
-            flux_key=flux_key,
-            batch_size=batch_size_or_default(batch_size, data),
+        flux, loglike, _ = optimized_grid(
+            probe, data, grid, flux_param="probe.flux", batch_size=batch_size
         )
     flux, loglike = onp.asarray(flux), onp.asarray(loglike)
     null = float(model_loglike(model, data))

@@ -35,6 +35,8 @@ from ._marginal import gauss_legendre
 from .inference import _ambient_dtype, laplace_parameter_uncertainty
 from .likelihood import build_model, loglike, whitened_residuals
 
+__provisional__ = ("optimized_grid",)
+
 
 def _best_grid_flux(loglike_im, grid, params, flux_key):
     """Best flux on a full likelihood grid, and its log likelihood, at every
@@ -276,12 +278,19 @@ _OPTIMIZED_PARAMS_DOC = """
 """
 
 
-@old_order("data", "model", "grid", data="data")
-def optimized_likelihood_grid(
-    model, data, grid, *, flux_param=None, batch_size=None
-):
+def optimized_grid(model, data, grid, *, flux_param=None, batch_size=None):
+    """Best flux and log likelihood at every grid position, as in
+    [`optimized_flux_grid`][virgil.grid_fit.optimized_flux_grid].
+
+    Returns ``(flux, loglike, converged)``, each with one axis per coordinate
+    key. Unlike `optimized_flux_grid` and `optimized_likelihood_grid` it never
+    warns: ``converged`` is a boolean array.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+    """
     params, coord_keys, flux_key = resolve_grid_keys(grid, flux_param)
-    _, best_loglike, success = _optimize_flux_grid(
+    return _optimize_flux_grid(
         data,
         model,
         grid,
@@ -289,6 +298,15 @@ def optimized_likelihood_grid(
         coord_keys=coord_keys,
         flux_key=flux_key,
         batch_size=batch_size_or_default(batch_size, data),
+    )
+
+
+@old_order("data", "model", "grid", data="data")
+def optimized_likelihood_grid(
+    model, data, grid, *, flux_param=None, batch_size=None
+):
+    _, best_loglike, success = optimized_grid(
+        model, data, grid, flux_param=flux_param, batch_size=batch_size
     )
     warn_unconverged(success, "optimized_likelihood_grid")
     return best_loglike
@@ -314,15 +332,8 @@ optimized_likelihood_grid.__doc__ = (
 def optimized_flux_grid(
     model, data, grid, *, flux_param=None, batch_size=None
 ):
-    params, coord_keys, flux_key = resolve_grid_keys(grid, flux_param)
-    best_flux, _, success = _optimize_flux_grid(
-        data,
-        model,
-        grid,
-        params=params,
-        coord_keys=coord_keys,
-        flux_key=flux_key,
-        batch_size=batch_size_or_default(batch_size, data),
+    best_flux, _, success = optimized_grid(
+        model, data, grid, flux_param=flux_param, batch_size=batch_size
     )
     warn_unconverged(success, "optimized_flux_grid")
     return best_flux
