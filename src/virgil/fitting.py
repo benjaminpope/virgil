@@ -68,13 +68,6 @@ def _box_bounds(component, name):
     return hook(name) if callable(hook) else None
 
 
-def _hyperparameters(component):
-    """Names in ``component.hyperparameters``, or ``()`` if it has none (or
-    an attribute of that name that is not a tuple or list of names)."""
-    names = getattr(component, "hyperparameters", ())
-    return names if isinstance(names, (tuple, list)) else ()
-
-
 class NoLeastSquaresForm(TypeError):
     """The objective has no residual vector (use L-BFGS or Adam).
 
@@ -222,7 +215,12 @@ class _Objective(eqx.Module):
             if isinstance(model, SourceModel):
                 model.get(path)  # raises for an unknown path
                 parent, _, name = path.rpartition(".")
-                if parent and name in _hyperparameters(model.get(parent)):
+                names = (
+                    getattr(model.get(parent), "hyperparameters", ())
+                    if parent
+                    else ()
+                )
+                if name in (names if isinstance(names, (tuple, list)) else ()):
                     warnings.warn(
                         f"Fitting {path!r} by MAP: the hyperparameters of a "
                         "Gaussian field are biased at the MAP (towards a flat "

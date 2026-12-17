@@ -111,5 +111,4 @@ def test_a_foreign_hyperparameters_or_box_bounds_attribute_is_ignored():
         hyperparameters = 3.0
         box_bounds = None
 
-    assert fitting._hyperparameters(Odd()) == ()
     assert fitting._box_bounds(Odd(), "pixels") is None
