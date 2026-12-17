@@ -5,7 +5,7 @@ import numpy as onp
 import numpyro.distributions as dist
 import pytest
 
-from tests.test_kkt_report import DATA, _problem
+from tests.test_kkt_report import _problem
 from virgil import fitting
 from virgil.fields import GaussianField, MultipoleField
 from virgil.fitting import _box, _Objective, fit
