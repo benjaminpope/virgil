@@ -1,7 +1,6 @@
 """Noise groups and the white problem (design D-N §1.2, case A13)."""
 
 import jax
-import jax.numpy as np
 import numpy as onp
 import pytest
 from scipy.optimize import brentq
@@ -85,6 +84,12 @@ WHITE_FIXTURES = {
     "offsets": (FIXTURES["offsets"], None),
     "extras": (FIXTURES["extras"], _scene),
     "corrflux+gains": (_corrflux_gains, _scene),
+    "corrflux+gains, vis only": (
+        lambda: _corrflux_gains().with_gains(
+            telescope=0.04, include_extras=False
+        ),
+        _scene,
+    ),
 }
 
 
@@ -125,26 +130,18 @@ def test_white_problem_reproduces_the_likelihood_covariance(name):
         x = onp.asarray(wp.x, float)
         covered = onp.zeros(x.size, bool)
         total = 0.0
-        n_vis = int(data.vis.size)
         for key, problem in wp.nuisance.items():
             total += float(arrow_at(problem, 1.0)[0])
-            if key == "gains":
-                covered[:n_vis] = True
-                if data.gains.n_vis != n_vis:
-                    covered[
-                        wp.groups.rows[wp.groups.labels.index("corrflux")]
-                    ] = True
-            elif key == "phi":
-                covered[wp.groups.rows[wp.groups.labels.index("phi")]] = True
-            else:
-                covered[
-                    wp.groups.rows[wp.groups.labels.index(key.split("#")[0])]
-                ] = True
+            onp.testing.assert_allclose(x[wp.rows[key]], problem.x, atol=1e-12)
+            assert not covered[wp.rows[key]].any()
+            covered[wp.rows[key]] = True
         total += float(onp.sum(x[~covered] ** 2))
         onp.testing.assert_allclose(total, expected, rtol=1e-8)
     assert ("gains" in wp.nuisance) == (data.gains is not None)
     assert ("phi" in wp.nuisance) == (data.phase_offsets is not None)
-    if name == "corrflux+gains":
+    if name.startswith("corrflux+gains,"):
+        assert "corrflux" in wp.nuisance
+    elif name.startswith("corrflux"):
         assert "corrflux" not in wp.nuisance
 
 
@@ -152,7 +149,7 @@ def _flux_problem(modes=None):
     n = 9
     wavel = onp.linspace(2.0e-6, 2.4e-6, n)
     rng = onp.random.default_rng(3)
-    frame = onp.repeat([0, 1, 2], 3)
+    frame = onp.array([0, 0, 1, 1, 1, 2, 2, 2, 2])
     block = FluxSpectrum.build(
         "flux",
         2.0 + 0.3 * rng.standard_normal(n),
@@ -170,7 +167,7 @@ def _flux_problem(modes=None):
 
     class Flat:
         def total_spectrum(self, w):
-            return np.ones_like(w)
+            return 1.0 + 0.5 * (w - 2.0e-6) / 4.0e-7
 
     pred = block.predict(Flat(), None)
     return block, pred, block.values, block.errors, wavel, frame
@@ -205,8 +202,11 @@ def test_flux_spectrum_marginal_problem_is_its_dense_covariance(modes):
     with jax.enable_x64(True):
         if modes == "modes":
             modes = onp.random.default_rng(1).standard_normal((2, 9)) * 0.1
+            modes[0, 2:] = 0.0  # one mode in frame 0 only, one spanning
         block, pred, values, errors, wavel, frame = _flux_problem(modes)
         problem = block.marginal_problem(pred, values, errors)
+        assert (block.local_modes is not None) == (modes is not None)
+        assert (block.spanning_modes is not None) == (modes is not None)
         x = onp.asarray(problem.x, float)
         onp.testing.assert_allclose(x, (pred - values) / errors)
         u = _dense_columns(
@@ -225,10 +225,18 @@ def test_flux_spectrum_marginal_problem_is_its_dense_covariance(modes):
             norm, 0.5 * onp.linalg.slogdet(c)[1], rtol=1e-10
         )
 
+        white, out = block.whiten(pred, values, errors)
+        onp.testing.assert_allclose(chi2, onp.sum(white**2), rtol=1e-10)
+        onp.testing.assert_allclose(
+            norm, onp.sum(onp.log(out / errors)), rtol=1e-10
+        )
+
         def score_arrow(ln_s):
             s2 = float(onp.exp(2 * ln_s))
             _, _, r2, tr = arrow_at(problem, s2, trace=True)
-            n_col = u.shape[1]
+            # padded (all-zero) block columns count in tr and in K alike
+            n_col = problem.gram_bb.shape[0] * problem.gram_bb.shape[1]
+            n_col += problem.gram_out.shape[0]
             return float(-r2 / s2 + x.size + s2 * tr - n_col)
 
         s_arrow = onp.exp(brentq(score_arrow, -3, 3, xtol=1e-14, rtol=1e-14))
@@ -244,3 +252,18 @@ def test_flux_spectrum_marginal_problem_is_its_dense_covariance(modes):
             assert not onp.isclose(
                 chi2, x @ onp.linalg.solve(c_bad, x), rtol=1e-6
             )
+
+
+def test_an_empty_flux_block_has_an_empty_problem():
+    block, pred, values, errors, *_ = _flux_problem()
+    empty = block.rebuild(keep=onp.zeros(values.size, bool))
+    problem = empty.marginal_problem(pred[:0], values[:0], errors[:0])
+    assert problem.x.shape == (0,)
+
+
+def test_noise_groups_refuse_duplicate_labels_and_ragged_fields():
+    rows = (onp.arange(2), onp.arange(2, 4))
+    with pytest.raises(RuntimeError, match="Duplicate"):
+        NoiseGroups(("a", "a"), rows, (2, 2)).check()
+    with pytest.raises(RuntimeError, match="differ"):
+        NoiseGroups(("a", "b"), rows, (2,)).check()

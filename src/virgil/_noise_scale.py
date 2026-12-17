@@ -34,7 +34,12 @@ class NoiseGroups(NamedTuple):
         return int(sum(len(r) for r in self.rows))
 
     def check(self):
-        """Raise a RuntimeError unless the groups partition the data rows."""
+        """Raise a RuntimeError unless the groups partition the data rows
+        and have unique labels."""
+        if not len(self.labels) == len(self.rows) == len(self.n):
+            raise RuntimeError("The noise groups' labels, rows and n differ.")
+        if len(set(self.labels)) != len(self.labels):
+            raise RuntimeError(f"Duplicate noise group labels {self.labels}.")
         rows = (
             onp.concatenate([onp.asarray(r, int) for r in self.rows])
             if self.rows
@@ -53,6 +58,7 @@ class NoiseGroups(NamedTuple):
         datasets: groups of the same label are joined."""
         merged, start = {}, 0
         for g in groups:
+            g.check()
             for label, rows, n in zip(g.labels, g.rows, g.n, strict=True):
                 rows_, n_ = merged.setdefault(label, ([], 0))
                 rows_.append(onp.asarray(rows, int) + start)
@@ -70,11 +76,13 @@ class WhiteProblem(NamedTuple):
     maps a name to the `ArrowProblem` of a Gaussian component: ``"gains"``
     (which may span groups; its ``x`` covers the gain rows), ``"phi"`` (closure
     offsets) or an extras kind (a `FluxSpectrum` or `DifferentialPhase`).
-    ``groups`` is ``data.noise_groups("kind")``.
+    ``rows`` maps each name to its indices into ``x`` (``x[rows[k]]`` is
+    ``nuisance[k].x``). ``groups`` is ``data.noise_groups("kind")``.
     """
 
     x: jax.Array
     nuisance: dict
+    rows: dict
     groups: NoiseGroups
 
 
@@ -105,32 +113,42 @@ def white_problem(model, data, **noise):
         nuisance["gains"] = gains.marginal_problem(
             x_g, jac_g, gains.widths_for(gain_terms)
         )
-    parts.append(resid[:n_vis] / errors[:n_vis])
+    rows, pos = {}, 0
+
+    def add(part):
+        nonlocal pos
+        parts.append(part)
+        out = onp.arange(pos, pos + part.shape[0])
+        pos += part.shape[0]
+        return out
+
+    vis_rows = add(resid[:n_vis] / errors[:n_vis])
     r, e = resid[n_vis : n_vis + n_phi], errors[n_vis : n_vis + n_phi]
     if data._phases_wrap and data.cp_noise is not None:
         x_phi = data.cp_noise.whiten(np.sin(r), e)[0]
+        phi_rows = add(x_phi)
         if data.phase_offsets is not None:
             widths = data.phase_offsets.widths_for(offset_terms)
             nuisance["phi"] = data.phase_offsets.marginal_problem(
                 data.cp_noise, x_phi, e, widths
             )
-    elif n_phi:
-        x_phi = _whiten_phases(data, r, e)[0]
+            rows["phi"] = phi_rows
     else:
-        x_phi = r
-    parts.append(x_phi)
+        add(_whiten_phases(data, r, e)[0] if n_phi else r)
+    gain_rows = [vis_rows]
     start = n_vis + n_phi
     for k, block in enumerate(data.extras):
         stop = start + int(onp.size(block.data()))
+        if stop == start:
+            continue
         if (
             data.gains is not None
             and data.gains.n_vis != n_vis
             and block.gain_legs()
-            and stop > start
         ):
             # The gains' columns (with the flux scale folded in) cover
             # these rows; the block's own would count them twice.
-            parts.append(resid[start:stop] / errors[start:stop])
+            gain_rows.append(add(resid[start:stop] / errors[start:stop]))
             start = stop
             continue
         args = (prediction[start:stop], values[start:stop])
@@ -148,10 +166,12 @@ def white_problem(model, data, **noise):
                 else f"{block.kind}#{k}"
             )
             nuisance[key] = problem
-            parts.append(problem.x)
+            rows[key] = add(problem.x)
         else:
-            parts.append(block.whiten(*args, errors[start:stop])[0])
+            add(block.whiten(*args, errors[start:stop])[0])
         start = stop
+    if "gains" in nuisance:
+        rows["gains"] = onp.concatenate(gain_rows)
     return WhiteProblem(
-        np.concatenate(parts), nuisance, data.noise_groups("kind")
+        np.concatenate(parts), nuisance, rows, data.noise_groups("kind")
     )

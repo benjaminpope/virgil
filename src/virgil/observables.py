@@ -644,6 +644,13 @@ class FluxSpectrum(_Block):
     def marginal_problem(self, prediction, data, errors):
         """The arguments of ``whiten`` as a ``_linear.arrow_problem``, to be
         evaluated at any error scale (covariance ``s² D + U Uᵀ``)."""
+        if self.values.size == 0:
+            empty = np.zeros(0, np.asarray(prediction).dtype)
+            return arrow_problem(
+                empty,
+                np.zeros((1, 0), np.int32),
+                np.zeros((1, 0, 0), empty.dtype),
+            )
         return arrow_problem(*self._arrow_args(prediction, data, errors))
 
     def posterior(self, prediction, data, errors, *, coupled=False):

@@ -1304,10 +1304,22 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         periodic penalty rows): one group (``by=None``) or one per observable
         kind (``"vis"``, ``"phi"`` and the kinds of ``extras``).
 
+        Parameters
+        ----------
+        by : None or "kind"
+            One group, or a group per observable kind.
+
+        Returns
+        -------
+        NoiseGroups
+            Labels, row indices and numbers of independent data.
+
         Raises
         ------
         RuntimeError
             If the groups do not partition the ``n_independent`` data rows.
+        ValueError
+            For any other ``by``.
         """
         if by not in (None, "kind"):
             raise ValueError(f"Group by None or 'kind', not {by!r}.")
