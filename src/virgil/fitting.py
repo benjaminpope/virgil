@@ -65,7 +65,14 @@ def _box_bounds(component, name):
     """``(lower, upper)`` the component declares for its free array ``name``
     (``component.box_bounds(name)``), or ``None``."""
     hook = getattr(component, "box_bounds", None)
-    return None if hook is None else hook(name)
+    return hook(name) if callable(hook) else None
+
+
+def _hyperparameters(component):
+    """Names in ``component.hyperparameters``, or ``()`` if it has none (or
+    an attribute of that name that is not a tuple or list of names)."""
+    names = getattr(component, "hyperparameters", ())
+    return names if isinstance(names, (tuple, list)) else ()
 
 
 class NoLeastSquaresForm(TypeError):
@@ -215,9 +222,7 @@ class _Objective(eqx.Module):
             if isinstance(model, SourceModel):
                 model.get(path)  # raises for an unknown path
                 parent, _, name = path.rpartition(".")
-                if parent and name in getattr(
-                    model.get(parent), "hyperparameters", ()
-                ):
+                if parent and name in _hyperparameters(model.get(parent)):
                     warnings.warn(
                         f"Fitting {path!r} by MAP: the hyperparameters of a "
                         "Gaussian field are biased at the MAP (towards a flat "

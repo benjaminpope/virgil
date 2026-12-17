@@ -6,15 +6,19 @@ import numpyro.distributions as dist
 import pytest
 
 from tests.test_kkt_report import _problem
+from tests.test_radial_gp import SMALL
 from virgil import fitting
 from virgil.fields import GaussianField, MultipoleField
 from virgil.fitting import _box, _Objective, fit
 from virgil.models import (
+    GaussianRing,
     LinearImage,
+    MultipoleDisk,
     MultipoleKernel,
     PointSource,
     RadialGP,
     RadialGPFunction,
+    RadialSum,
 )
 
 # The names `fit` warned about before the hooks, as one list for every class.
@@ -85,3 +89,27 @@ def test_the_lbfgsb_box_bounds_linear_pixels_at_zero():
     problem = _Objective(start, priors, data, boxed=True)
     lower, upper = _box(problem, problem.init({}))
     assert (lower == 0).all() and onp.isinf(upper).all()
+
+
+def test_a_gp_inside_a_radial_sum_warns_when_its_hyperparameters_are_fitted():
+    sum_ = RadialSum(
+        inner=GaussianRing(2.0, 0.4),
+        outer=RadialGP(0.5, 9.0, sigma=1.0, ell=2.0),
+    )
+    start = MultipoleDisk(sum_, n_r=12)
+    priors = {
+        "profile.outer.sigma": dist.Uniform(0.3, 3.0),
+        "profile.outer.ell": dist.Uniform(1.0, 6.0),
+    }
+    with pytest.warns(UserWarning, match="biased at the MAP") as caught:
+        _Objective(start, priors, SMALL)
+    assert len([w for w in caught if "MAP" in str(w.message)]) == 2
+
+
+def test_a_foreign_hyperparameters_or_box_bounds_attribute_is_ignored():
+    class Odd:
+        hyperparameters = 3.0
+        box_bounds = None
+
+    assert fitting._hyperparameters(Odd()) == ()
+    assert fitting._box_bounds(Odd(), "pixels") is None
