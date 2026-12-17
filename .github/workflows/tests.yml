@@ -173,7 +173,9 @@ jobs:
           # fail by name; the default (4 x workers) could rerun it to the job cap
           # and 3.5-3.8 hang under loadgroup. macOS keeps 0 (a hung worker there
           # is native code, not worth a retry).
-          .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -rs --durations=30 \
+          # -v cancels addopts' -q so xdist's "maximum crashed workers reached"
+          # line shows: after a second kill the rest of the shard is dropped.
+          .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -v -rs --durations=30 \
             --timeout-method=thread --max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }} \
             --ignore=tests/lint \
             ${{ (matrix.fast_only || !matrix.slow && !matrix.orbit_slow) && '-m "not slow"' || '' }} \

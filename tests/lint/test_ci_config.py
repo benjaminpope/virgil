@@ -719,12 +719,26 @@ def test_xdist_floor_avoids_the_loadgroup_hang_after_a_worker_dies():
     assert v and tuple(map(int, v.groups())) >= (3, 9, 0)
 
 
-def test_linux_jobs_allow_one_worker_restart_and_macos_none():
+def test_every_xdist_call_allows_one_linux_restart_and_shows_the_crash_line():
     """With the default restarts (4 x workers), a test that overruns every
-    time would run to
-    the job cap; one restart caps it at two attempts."""
-    tests = (ROOT / ".github/workflows/tests.yml").read_text()
-    assert (
-        "--max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }}"
-        in tests
+    time would run to the job cap; one restart caps it at two attempts. A
+    second kill drops the rest of the shard, so ``-v`` (cancelling the
+    ``-q`` in addopts) keeps xdist's "maximum crashed workers reached" line
+    in the log."""
+    text = (ROOT / ".github/workflows/tests.yml").read_text()
+    live = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
     )
+    calls = [
+        c
+        for c in live.replace("\\\n", " ").splitlines()
+        if "-m pytest" in c and " -n " in c
+    ]
+    assert calls, "no xdist call found"
+    for call in calls:
+        assert (
+            "--max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }}"
+            in call
+        )
+        assert " -v " in call
+        assert "#" not in call, "a shell comment would drop the flags"
