@@ -25,6 +25,7 @@ import jax
 import jax.numpy as np
 import numpy as onp
 
+from . import _progress
 from ._deprecate import old_order
 from ._grid import (
     batch_size_or_default,
@@ -688,7 +689,7 @@ def injection_recovery(
         `DetectionMC` methods refuse ``stat="max_snr"``, and every other
         statistic is unchanged.
     progress : bool, optional
-        Show a ``tqdm`` bar.
+        Show a progress bar (a line about every 30 s in a batch log).
 
     Returns
     -------
@@ -740,16 +741,11 @@ def injection_recovery(
     }
     bar = None
     if progress and n_null + n_inj > 0:
-        try:
-            from tqdm.auto import tqdm
-
-            bar = tqdm(
-                total=-(-n_null // chunk) - (-n_inj // chunk),
-                desc="injection_recovery",
-                leave=False,
-            )
-        except ImportError:
-            pass
+        bar = _progress.bar(
+            -(-n_null // chunk) - (-n_inj // chunk),
+            "injection_recovery",
+            leave=False,
+        )
 
     try:
         args = (
