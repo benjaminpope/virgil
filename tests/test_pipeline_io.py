@@ -166,6 +166,43 @@ def test_processed_oifits_reports_unsupported_layouts(tmp_path):
         write_oifits(amplitudes, tmp_path / "x.oifits")
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        (
+            "vis_mat",
+            onp.ones((1, 1)),
+            "projected observables (vis_mat/phi_mat)",
+        ),
+        (
+            "phi_mat",
+            onp.ones((1, 1)),
+            "projected observables (vis_mat/phi_mat)",
+        ),
+        ("uv_grid", object(), "uv-grid (AMIGO DISCO) data"),
+        ("extras", {"flux": onp.ones(1)}, "extra observables"),
+        (
+            "gains",
+            onp.ones(1),
+            "calibration gains or closure offsets",
+        ),
+        (
+            "phase_offsets",
+            onp.ones(1),
+            "calibration gains or closure offsets",
+        ),
+    ],
+)
+def test_processed_oifits_refuses_each_unsupported_layout(
+    field, value, reason
+):
+    import copy
+
+    data = copy.copy(OIData(NUHOR))
+    object.__setattr__(data, field, value)  # the guards only test presence
+    assert oidata_tables(data) == (None, reason)
+
+
 def test_processed_oifits_refuses_mischained_triangles():
     """OI_T3 stores the triangle ABC; virgil's closure phase is
     φ[i_cps1] + φ[i_cps2] - φ[i_cps3] over AB, BC and AC, so legs that do
