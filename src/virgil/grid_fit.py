@@ -283,8 +283,8 @@ def optimized_grid(model, data, grid, *, flux_param=None, batch_size=None):
     [`optimized_flux_grid`][virgil.grid_fit.optimized_flux_grid].
 
     Returns ``(flux, loglike, converged)``, each with one axis per coordinate
-    key. Unlike the two functions above it never warns: ``converged`` is a
-    boolean array.
+    key. Unlike `optimized_flux_grid` and `optimized_likelihood_grid` it never
+    warns: ``converged`` is a boolean array.
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
