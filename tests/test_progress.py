@@ -1,5 +1,6 @@
 """`fit(progress=True)` shows a bar and changes no result (virgil._progress)."""
 
+import types
 import warnings
 
 import jax
@@ -39,7 +40,7 @@ class FakeTqdm:
         self.n += k
 
     def set_postfix(self, postfix, refresh=True):
-        self.postfixes.append(postfix)
+        self.postfixes.append(dict(postfix))
 
     def close(self):
         self.closed = True
@@ -50,7 +51,7 @@ class FakeTqdm:
 def fake(monkeypatch):
     FakeTqdm.made, FakeTqdm.events = [], []
     monkeypatch.setattr(virgil._progress, "tqdm", FakeTqdm)
-    monkeypatch.setattr(virgil._progress, "_interactive", lambda: True)
+    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: True)
     # Tiny chunks, so that every method runs several rounds.
     monkeypatch.setattr(virgil.fitting, "_LM_CHUNK", 2)
     monkeypatch.setattr(virgil.fitting, "_LBFGS_CHUNK", 3)
@@ -82,9 +83,9 @@ def test_a_converged_fit_ends_the_bar_at_its_steps(fake):
     assert bar.n == result.info["steps"] < bar.total
 
 
-@pytest.mark.parametrize("method", ["lbfgs", "lm", "adam"])
+@pytest.mark.parametrize("method", ["lbfgs", "lm", "adam", "lbfgsb"])
 def test_a_bar_changes_no_result(fake, method):
-    options = {"max_steps": 9} if method == "adam" else {}
+    options = {"max_steps": 9} if method in ("adam", "lbfgsb") else {}
     plain = _quiet_fit(method=method, **options)
     barred = _quiet_fit(method=method, progress=True, **options)
     assert fake.made
@@ -149,13 +150,14 @@ def test_a_bar_computes_exact_values_about_once_a_second(fake, monkeypatch):
 def test_lbfgsb_shows_the_gradient_norm_only_at_the_end(fake):
     _quiet_fit(method="lbfgsb", max_steps=5, progress=True)
     (bar,) = fake.made
-    shown = [p for p in bar.postfixes if "|g|" in p]
-    assert bar.postfixes[-1] in shown and len(shown) == 1
+    *before, last = bar.postfixes
+    assert before and not any("|g|" in p for p in before)  # nothing in flight
+    assert "|g|" in last
     assert all("loss" in p for p in bar.postfixes)
 
 
 def test_a_batch_log_gets_a_plain_line(fake, monkeypatch, capsys):
-    monkeypatch.setattr(virgil._progress, "_interactive", lambda: False)
+    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: False)
     monkeypatch.setattr(virgil._progress, "_PLAIN_INTERVAL", 0.0)
     _quiet_fit(method="lbfgs", max_steps=6, progress=True)
     captured = capsys.readouterr()
@@ -170,7 +172,7 @@ def test_a_batch_log_gets_a_plain_line(fake, monkeypatch, capsys):
 def test_a_batch_log_is_quiet_between_intervals_but_ends_with_the_final_state(
     fake, monkeypatch, capsys
 ):
-    monkeypatch.setattr(virgil._progress, "_interactive", lambda: False)
+    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: False)
     monkeypatch.setattr(virgil._progress, "_PLAIN_INTERVAL", 1e6)
     result = _quiet_fit(method="lbfgs", max_steps=6, progress=True)
     captured = capsys.readouterr()
@@ -179,23 +181,66 @@ def test_a_batch_log_is_quiet_between_intervals_but_ends_with_the_final_state(
     assert f"{result.info['steps']}/6" in line and "|g|" in line
 
 
-def test_a_colab_shell_counts_as_a_notebook(monkeypatch):
+def test_bar_picks_tqdm_for_a_terminal_or_a_notebook_shell(fake, monkeypatch):
     class ZMQInteractiveShell:
         pass
 
     class Shell(ZMQInteractiveShell):  # google.colab._shell.Shell
         pass
 
-    class FakeIPython:
-        @staticmethod
-        def get_ipython():
-            return Shell()
+    class Terminal:  # terminal IPython
+        pass
 
-    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: False)
-    monkeypatch.setitem(virgil._progress.sys.modules, "IPython", FakeIPython)
-    assert virgil._progress._interactive()
-    monkeypatch.setitem(virgil._progress.sys.modules, "IPython", None)
-    assert not virgil._progress._interactive()
+    def ipython(shell):
+        return types.SimpleNamespace(get_ipython=lambda: shell)
+
+    stderr, modules = virgil._progress.sys.stderr, virgil._progress.sys.modules
+
+    def made(tty, shell):
+        monkeypatch.setattr(stderr, "isatty", lambda: tty)
+        monkeypatch.setitem(modules, "IPython", ipython(shell))
+        return type(virgil._progress.bar(3, "x"))
+
+    assert made(True, None) is virgil._progress._Tqdm
+    assert made(False, Shell()) is virgil._progress._Tqdm  # Colab
+    assert made(False, ZMQInteractiveShell()) is virgil._progress._Tqdm
+    assert made(False, Terminal()) is virgil._progress._Plain
+    assert made(False, None) is virgil._progress._Plain
+    monkeypatch.setitem(modules, "IPython", None)  # not imported
+    assert type(virgil._progress.bar(3, "x")) is virgil._progress._Plain
+    monkeypatch.setattr(virgil._progress.sys, "stderr", None)
+    assert type(virgil._progress.bar(3, "x")) is virgil._progress._Plain
+
+
+def test_a_loss_only_update_keeps_the_gradient_norm_shown(fake):
+    bar = virgil._progress.bar(10, "x")
+    bar.update_to(1, loss=2.0, **{"|g|": 3.0})
+    bar.update_to(2, loss=1.5)
+    assert fake.made[-1].postfixes[-1] == {"loss": "1.5", "|g|": "3"}
+
+
+def test_a_non_finite_adam_exit_ends_the_bar_at_its_steps(fake, monkeypatch):
+    adam, calls = virgil.fitting._adam, []
+
+    def poisoned(*args, **kwargs):  # the second chunk's losses are NaN
+        carry, losses = adam(*args, **kwargs)
+        calls.append(1)
+        return carry, losses * (onp.nan if len(calls) == 2 else 1.0)
+
+    monkeypatch.setattr(virgil.fitting, "_adam", poisoned)
+    result = _quiet_fit(method="adam", max_steps=30, progress=True)
+    (bar,) = fake.made
+    assert result.info["stop"] == "non-finite"
+    assert bar.n == result.info["steps"] == 6  # two chunks of 3
+
+
+def test_injection_recovery_counts_its_chunks_on_a_bar(fake):
+    from .test_detection import _recover
+
+    _recover(progress=True)
+    (bar,) = fake.made
+    assert bar.desc == "injection_recovery" and bar.n == bar.total > 0
+    assert bar.closed
 
 
 def test_the_lbfgsb_bar_loss_includes_the_loss_constant(fake, monkeypatch):

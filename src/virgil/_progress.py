@@ -15,16 +15,6 @@ from tqdm.auto import tqdm
 _PLAIN_INTERVAL = 30.0
 
 
-def _interactive():
-    """Whether stderr is a terminal or the output goes to a Jupyter notebook."""
-    if sys.stderr is not None and sys.stderr.isatty():
-        return True
-    ipython = sys.modules.get("IPython")
-    shell = ipython.get_ipython() if ipython is not None else None
-    # Colab's shell subclasses the ZMQ one
-    return any(c.__name__ == "ZMQInteractiveShell" for c in type(shell).__mro__)
-
-
 class _Plain:
     """The non-interactive bar: a line about every ``_PLAIN_INTERVAL`` s."""
 
@@ -65,15 +55,15 @@ class _Tqdm:
 
     def __init__(self, total, desc, leave):
         self._bar = tqdm(total=total, desc=desc, leave=leave)
+        self._postfix = {}
 
     def update(self, k=1):
         self._bar.update(k)
 
     def update_to(self, n, **postfix):
-        if postfix:
-            self._bar.set_postfix(
-                {k: f"{v:.6g}" for k, v in postfix.items()}, refresh=False
-            )
+        if postfix:  # kept, so a loss-only update leaves |g| shown
+            self._postfix.update({k: f"{v:.6g}" for k, v in postfix.items()})
+            self._bar.set_postfix(self._postfix, refresh=False)
         self._bar.update(n - self._bar.n)
 
     def close(self):
@@ -85,4 +75,10 @@ def bar(total, desc, leave=True):
 
     ``leave=False`` clears a terminal bar when it closes.
     """
-    return _Tqdm(total, desc, leave) if _interactive() else _Plain(total, desc)
+    # A terminal, or a Jupyter-like shell (Colab's subclasses the ZMQ one).
+    ipython = sys.modules.get("IPython")
+    shell = ipython.get_ipython() if ipython is not None else None
+    notebook = any(c.__name__ == "ZMQInteractiveShell" for c in type(shell).__mro__)
+    if notebook or (sys.stderr is not None and sys.stderr.isatty()):
+        return _Tqdm(total, desc, leave)
+    return _Plain(total, desc)

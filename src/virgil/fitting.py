@@ -3013,6 +3013,8 @@ def _adam_run(
         history.append(new_losses)
         if not onp.isfinite(new_losses[-1]):
             stop = "non-finite"
+            if budget.wants_bar:  # the bar ends at the steps taken
+                budget.finish(steps, lambda: (float(new_losses[-1]), nan))
             break
         if (
             budget.check(
