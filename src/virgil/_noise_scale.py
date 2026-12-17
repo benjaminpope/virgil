@@ -4,7 +4,6 @@ Each dataset's covariance is ``Σ_g s_g² W_g`` (the *white part*, in noise
 groups g) plus Gaussian nuisance components with stated widths, which never
 scale. This module holds the groups (`NoiseGroups`) and splits a model's
 residuals into the white residual and the nuisance columns (`white_problem`).
-Design: ``design/design_noise_0.4.3.local.md`` §1.1-1.2.
 """
 
 from typing import NamedTuple
@@ -12,6 +11,8 @@ from typing import NamedTuple
 import jax
 import jax.numpy as np
 import numpy as onp
+
+from .observables import FluxSpectrum
 
 
 class NoiseGroups(NamedTuple):
@@ -84,7 +85,7 @@ def white_problem(model, data, **noise):
     ``**noise`` are the error terms of
     [`whitened_residuals`][virgil.likelihood.whitened_residuals].
     """
-    from .observables import FluxSpectrum
+    # likelihood imports oidata, which imports this module
     from .likelihood import (
         _gain_inputs,
         _prediction_and_errors,
@@ -121,6 +122,17 @@ def white_problem(model, data, **noise):
     start = n_vis + n_phi
     for k, block in enumerate(data.extras):
         stop = start + int(onp.size(block.data()))
+        if (
+            data.gains is not None
+            and data.gains.n_vis != n_vis
+            and block.gain_legs()
+            and stop > start
+        ):
+            # The gains' columns (with the flux scale folded in) cover
+            # these rows; the block's own would count them twice.
+            parts.append(resid[start:stop] / errors[start:stop])
+            start = stop
+            continue
         args = (prediction[start:stop], values[start:stop])
         flux = isinstance(block, FluxSpectrum)
         if flux or (

@@ -4,7 +4,7 @@ import jax
 import jax.numpy as np
 import numpy as onp
 import pytest
-from scipy.optimize import minimize_scalar
+from scipy.optimize import brentq
 
 from virgil._linear import arrow_at
 from virgil._noise_scale import NoiseGroups, white_problem
@@ -72,16 +72,80 @@ def test_noise_groups_refuse_a_group_that_does_not_partition():
         _vlti(3).noise_groups("baseline")
 
 
-def test_white_problem_rows_and_nuisance():
-    model = System(star=PointSource(), env=GaussianDisk(3.0, flux=0.4))
-    for name in ("3T", "gains", "offsets", "extras"):
-        data = FIXTURES[name]()
-        m = _scene() if name == "extras" else model
-        wp = white_problem(m, data)
+def _corrflux_gains():
+    tables = _tables(amptyp="correlated flux")
+    raw = OIData(read_oifits(build_hdulist(tables), extras=("visamp",)))
+    data = raw.with_flux_scale(scale=SCALE_PRIOR, per="frame")
+    return data.with_gains(telescope=0.04)
+
+
+WHITE_FIXTURES = {
+    "3T": (FIXTURES["3T"], None),
+    "gains": (FIXTURES["gains"], None),
+    "offsets": (FIXTURES["offsets"], None),
+    "extras": (FIXTURES["extras"], _scene),
+    "corrflux+gains": (_corrflux_gains, _scene),
+}
+
+
+def _data_rows(data):
+    """Positions of the data rows in whitened_residuals (penalty rows out)."""
+    n_vis, n_phi = int(data.vis.size), int(data.phi.size)
+    nu = n_phi if data.cp_noise is None else int(data.cp_noise.size)
+    n_extra = sum(b.n_independent for b in data.extras)
+    first = n_vis + nu
+    gap = n_phi if data.cp_noise is not None else 0
+    return onp.concatenate(
+        [onp.arange(first), first + gap + onp.arange(n_extra)]
+    )
+
+
+@pytest.mark.parametrize("name", WHITE_FIXTURES)
+def test_white_problem_reproduces_the_likelihood_covariance(name):
+    """At s = 1 the white residual plus each nuisance's marginal χ² is the
+    likelihood's Σ r² over the data rows, so no nuisance is counted twice."""
+    from virgil.likelihood import whitened_residuals
+
+    make, scene = WHITE_FIXTURES[name]
+    with jax.enable_x64(True):
+        data = make()
+        model = (
+            scene
+            or (
+                lambda: System(
+                    star=PointSource(), env=GaussianDisk(3.0, flux=0.4)
+                )
+            )
+        )()
+        wp = white_problem(model, data)
         assert wp.x.shape == (data.n_independent,)
         assert wp.groups.total == wp.x.shape[0]
-    assert "gains" in white_problem(model, FIXTURES["gains"]()).nuisance
-    assert "phi" in white_problem(model, FIXTURES["offsets"]()).nuisance
+        r = onp.asarray(whitened_residuals(model, data))
+        expected = float(onp.sum(r[_data_rows(data)] ** 2))
+        x = onp.asarray(wp.x, float)
+        covered = onp.zeros(x.size, bool)
+        total = 0.0
+        n_vis = int(data.vis.size)
+        for key, problem in wp.nuisance.items():
+            total += float(arrow_at(problem, 1.0)[0])
+            if key == "gains":
+                covered[:n_vis] = True
+                if data.gains.n_vis != n_vis:
+                    covered[
+                        wp.groups.rows[wp.groups.labels.index("corrflux")]
+                    ] = True
+            elif key == "phi":
+                covered[wp.groups.rows[wp.groups.labels.index("phi")]] = True
+            else:
+                covered[
+                    wp.groups.rows[wp.groups.labels.index(key.split("#")[0])]
+                ] = True
+        total += float(onp.sum(x[~covered] ** 2))
+        onp.testing.assert_allclose(total, expected, rtol=1e-8)
+    assert ("gains" in wp.nuisance) == (data.gains is not None)
+    assert ("phi" in wp.nuisance) == (data.phase_offsets is not None)
+    if name == "corrflux+gains":
+        assert "corrflux" not in wp.nuisance
 
 
 def _flux_problem(modes=None):
@@ -100,6 +164,7 @@ def _flux_problem(modes=None):
         scale=(2.0, 0.5),
         per="frame",
         poly_order=1,
+        poly_width=0.3,
         modes=modes,
     )
 
@@ -108,31 +173,30 @@ def _flux_problem(modes=None):
             return np.ones_like(w)
 
     pred = block.predict(Flat(), None)
-    return block, pred, block.values, block.errors
+    return block, pred, block.values, block.errors, wavel, frame
 
 
-def _dense_columns(block, pred, errors):
-    """The component's own columns as a dense (n, K) matrix, by group."""
-    cols = onp.asarray(block._columns(pred, errors))
-    n = cols.shape[0]
-    members = onp.asarray(block.members)
-    out = []
-    for g in range(members.shape[0]):
-        idx = members[g][members[g] < n]
-        for j in range(cols.shape[1]):
-            c = onp.zeros(n)
-            c[idx] = cols[idx, j]
-            out.append(c)
-    if block.modes is not None:
-        out += list((onp.asarray(pred / errors)[:, None] * block.modes.T).T)
-    return onp.stack(out, axis=1)
+def _dense_columns(pred, errors, wavel, frame, modes):
+    """The prior N((mu, 0), diag(0.5/2, 0.3)^2 mu) on w, written out from the
+    docstring: column (g, j) is mu t_i x_i^j width_j / sigma_i on group g's rows."""
+    cols = []
+    for g in onp.unique(frame):
+        idx = frame == g
+        lo, hi = wavel[idx].min(), wavel[idx].max()
+        x = onp.zeros(wavel.size)
+        x[idx] = (wavel[idx] - 0.5 * (lo + hi)) / (0.5 * (hi - lo))
+        for j, width in enumerate((0.5 / 2.0, 0.3)):
+            cols.append(onp.where(idx, pred * width * x**j / errors, 0.0))
+    if modes is not None:
+        cols += [(pred / errors) * m for m in modes]
+    return onp.stack(cols, axis=1)
 
 
-def _dense_nll(x, u, s):
-    """-ln N(x; 0, s² I + UUᵀ) up to constants."""
-    c = s**2 * onp.eye(x.size) + u @ u.T
-    _, logdet = onp.linalg.slogdet(c)
-    return 0.5 * (x @ onp.linalg.solve(c, x) + logdet)
+def _dense_score(x, u, ln_s):
+    """d(-ln N(x; 0, s² I + UUᵀ))/d ln s."""
+    s2 = onp.exp(2 * ln_s)
+    inv = onp.linalg.inv(s2 * onp.eye(x.size) + u @ u.T)
+    return s2 * (onp.trace(inv) - x @ inv @ inv @ x)
 
 
 @pytest.mark.parametrize("modes", [None, "modes"])
@@ -141,11 +205,17 @@ def test_flux_spectrum_marginal_problem_is_its_dense_covariance(modes):
     with jax.enable_x64(True):
         if modes == "modes":
             modes = onp.random.default_rng(1).standard_normal((2, 9)) * 0.1
-        block, pred, values, errors = _flux_problem(modes)
+        block, pred, values, errors, wavel, frame = _flux_problem(modes)
         problem = block.marginal_problem(pred, values, errors)
         x = onp.asarray(problem.x, float)
         onp.testing.assert_allclose(x, (pred - values) / errors)
-        u = _dense_columns(block, pred, errors)
+        u = _dense_columns(
+            onp.asarray(pred, float),
+            onp.asarray(errors, float),
+            wavel,
+            frame,
+            modes,
+        )
         chi2, norm, _ = arrow_at(problem, 1.0)
         c = onp.eye(x.size) + u @ u.T
         onp.testing.assert_allclose(
@@ -155,19 +225,17 @@ def test_flux_spectrum_marginal_problem_is_its_dense_covariance(modes):
             norm, 0.5 * onp.linalg.slogdet(c)[1], rtol=1e-10
         )
 
-        def nll_arrow(ln_s):
+        def score_arrow(ln_s):
             s2 = float(onp.exp(2 * ln_s))
-            c2, n2, _ = arrow_at(problem, s2)
-            return float(0.5 * c2 + x.size * ln_s + n2)
+            _, _, r2, tr = arrow_at(problem, s2, trace=True)
+            n_col = u.shape[1]
+            return float(-r2 / s2 + x.size + s2 * tr - n_col)
 
-        opts = {
-            "method": "bounded",
-            "bounds": (-3, 3),
-            "options": {"xatol": 1e-12},
-        }
-        s_arrow = onp.exp(minimize_scalar(nll_arrow, **opts).x)
+        s_arrow = onp.exp(brentq(score_arrow, -3, 3, xtol=1e-14, rtol=1e-14))
         s_dense = onp.exp(
-            minimize_scalar(lambda t: _dense_nll(x, u, onp.exp(t)), **opts).x
+            brentq(
+                lambda t: _dense_score(x, u, t), -3, 3, xtol=1e-14, rtol=1e-14
+            )
         )
         onp.testing.assert_allclose(s_arrow, s_dense, rtol=1e-8)
         # a wrong column (one dropped, or transposed rows) must fail

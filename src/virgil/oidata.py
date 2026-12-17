@@ -19,6 +19,7 @@ from .gains import (
     gain_modes,
     offsets_noise,
 )
+from ._noise_scale import NoiseGroups
 from .observables import (
     KINDS,
     DifferentialPhase,
@@ -1308,8 +1309,6 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         RuntimeError
             If the groups do not partition the ``n_independent`` data rows.
         """
-        from ._noise_scale import NoiseGroups
-
         if by not in (None, "kind"):
             raise ValueError(f"Group by None or 'kind', not {by!r}.")
         n_vis = int(np.asarray(self.vis).size)
