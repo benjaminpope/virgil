@@ -78,7 +78,9 @@ def bar(total, desc, leave=True):
     # A terminal, or a Jupyter-like shell (Colab's subclasses the ZMQ one).
     ipython = sys.modules.get("IPython")
     shell = ipython.get_ipython() if ipython is not None else None
-    notebook = any(c.__name__ == "ZMQInteractiveShell" for c in type(shell).__mro__)
+    notebook = any(
+        c.__name__ == "ZMQInteractiveShell" for c in type(shell).__mro__
+    )
     if notebook or (sys.stderr is not None and sys.stderr.isatty()):
         return _Tqdm(total, desc, leave)
     return _Plain(total, desc)

@@ -254,7 +254,9 @@ def test_the_lbfgsb_bar_loss_includes_the_loss_constant(fake, monkeypatch):
     )
     _quiet_fit(method="lbfgsb", max_steps=5, progress=True)
     bar = fake.made[-1]
-    assert float(bar.postfixes[-1]["loss"]) == pytest.approx(plain + 7.0, rel=1e-5)
+    assert float(bar.postfixes[-1]["loss"]) == pytest.approx(
+        plain + 7.0, rel=1e-5
+    )
     assert float(bar.postfixes[0]["loss"]) > 7.0  # also in flight
     # The callable's report has the constant too.
     reports = []

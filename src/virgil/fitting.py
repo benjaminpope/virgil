@@ -1099,7 +1099,9 @@ class _Budget:
         """Open the bar for ``total`` steps, if there is one."""
         if self.wants_bar and self._bar is None:
             self._bar = bar(total, "fit")
-            self._valued = time.monotonic()  # a fit under a second has one report
+            self._valued = (
+                time.monotonic()
+            )  # a fit under a second has one report
 
     def close(self):
         """Close the bar; safe to repeat."""
