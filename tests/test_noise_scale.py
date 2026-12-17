@@ -748,6 +748,11 @@ def test_a18_safeguards():
         xz[gidx == 1] = 0.0
         with pytest.raises(ValueError, match="g1"):
             group_scales(_plain(xz, groups))
+        with pytest.warns(UserWarning, match="did not converge"):
+            rep = group_scales(_plain(xz, groups), flat=f)  # no NaN SVD
+        assert not rep["converged"]
+        with pytest.raises(ValueError, match="prior must have shape"):
+            group_scales(_plain(x, groups), dense=f[:, :2], prior=onp.ones(2))
         bad = NoiseGroups(
             ("a", "b"), (onp.arange(40), onp.arange(39, 70)), (40, 31)
         )
@@ -966,3 +971,15 @@ def test_a2_a6b_the_refit_loop_reaches_the_dense_maximum(kind):
         onp.testing.assert_allclose(
             s, _oracle(d, u_all, gidx, q, near=s), rtol=1e-8
         )
+
+
+def test_a_problem_built_in_float32_gives_the_float64_answer():
+    """``group_scales`` casts the problem to float64 on entry."""
+    x, gidx, groups, nuis, _ = _gains_problem(0.7)
+    wp32 = _plain(x, groups, {"gains": nuis}, {"gains": onp.arange(x.size)})
+    s32 = _s(group_scales(wp32))
+    with jax.enable_x64(True):
+        x, gidx, groups, nuis, _ = _gains_problem(0.7)
+        wp = _plain(x, groups, {"gains": nuis}, {"gains": onp.arange(x.size)})
+        s64 = _s(group_scales(wp))
+    onp.testing.assert_allclose(s32, s64, rtol=1e-5)

@@ -14,6 +14,7 @@ import jax.numpy as np
 import numpy as onp
 
 from ._linear import arrow_solve, arrow_split
+from ._precision import cast_tree
 from .likelihood import (
     _gain_inputs,
     _prediction_and_errors,
@@ -184,17 +185,6 @@ def white_problem(model, data, **noise):
 _EM_TOL, _NEWTON_TOL = 1e-3, 1e-13
 
 
-def _flat_basis(flat, weight):
-    """``flat`` as a full-rank basis of its span (SVD of the weighted columns,
-    singular values below 1e-12 of the largest dropped)."""
-    flat = np.asarray(flat, float)
-    if flat.size == 0:
-        return flat.reshape(flat.shape[0], 0)
-    _, sv, vh = np.linalg.svd(flat * np.sqrt(weight)[:, None], False)
-    keep = sv > 1e-12 * sv[0] if sv[0] > 0 else sv > 0
-    return flat @ (vh[keep].T / sv[keep])
-
-
 def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
     """Noise scale ŝ_g of each group of a `WhiteProblem`.
 
@@ -238,7 +228,8 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
     """
     groups = (problem.groups if groups is None else groups).check()
     with jax.enable_x64(True):
-        return _group_scales(problem, groups, dense, flat, prior)
+        args = cast_tree((problem, dense, flat, prior), "float64")
+        return _group_scales(args[0], groups, *args[1:])
 
 
 def _group_scales(problem, groups, dense, flat, prior):
@@ -262,15 +253,21 @@ def _group_scales(problem, groups, dense, flat, prior):
     zero = np.zeros((n, 0))
     dense = zero if dense is None else np.asarray(dense, float)
     n_z = dense.shape[1]
-    ms = onp.bincount(gidx, onp.asarray(x) ** 2, k) / onp.bincount(
-        gidx, None, k
-    )
-    flat = _flat_basis(zero if flat is None else flat, 1.0 / ms[gidx])
+    flat = np.asarray(zero if flat is None else flat, float)
+    if flat.size:  # orthonormal basis of the span, singular values < 1e-12 cut
+        u, sv, _ = np.linalg.svd(flat, False)
+        flat = u[:, sv > 1e-12 * sv[0] if sv[0] > 0 else sv > 0]
+    else:
+        flat = flat.reshape(n, 0)
     cols = np.concatenate([dense, flat], axis=1)
     pi = np.zeros((cols.shape[1],) * 2)
     pi = pi.at[:n_z, :n_z].set(np.eye(n_z))
     if prior is not None:
         prior = np.asarray(prior, float)
+        if prior.ndim != 2 or prior.shape[1] != n_z:
+            raise ValueError(
+                f"prior must have shape (m, {n_z}), got {prior.shape}."
+            )
         pi = pi.at[:n_z, :n_z].add(prior.T @ prior)
     v = np.concatenate([x[:, None], cols], axis=1)
 

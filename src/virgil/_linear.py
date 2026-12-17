@@ -260,12 +260,16 @@ def arrow_split(problem, group, n_group):
     outside = np.ones(p.x.shape[0], p.x.dtype).at[p.rows].set(0, mode="drop")
     span = p.spanning
     return ArrowSplit(
-        p,
-        group,
-        np.einsum("brm,brn,brg->gbmn", p.local, p.local, hot_b, precision=hi),
-        np.einsum("brm,brk,brg->gbmk", p.local, s_b, hot_b, precision=hi),
-        np.einsum("nk,nl,ng->gkl", span, span, hot, precision=hi),
-        np.einsum(
+        problem=p,
+        group=group,
+        gram_bb=np.einsum(
+            "brm,brn,brg->gbmn", p.local, p.local, hot_b, precision=hi
+        ),
+        gram_bs=np.einsum(
+            "brm,brk,brg->gbmk", p.local, s_b, hot_b, precision=hi
+        ),
+        gram_ss=np.einsum("nk,nl,ng->gkl", span, span, hot, precision=hi),
+        gram_out=np.einsum(
             "nk,nl,ng->gkl", span, span, hot * outside[:, None], precision=hi
         ),
     )
