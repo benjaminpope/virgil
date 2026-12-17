@@ -1,6 +1,5 @@
 """Component hooks `fit` reads in place of class checks (no user-visible change)."""
 
-import jax
 import numpy as onp
 import numpyro.distributions as dist
 import pytest
@@ -31,12 +30,6 @@ _OLD = {
     "length_r",
     "length_theta",
 }
-
-
-@pytest.fixture(autouse=True)
-def _x64():
-    with jax.enable_x64(True):
-        yield
 
 
 def test_fitting_imports_no_image_field_or_kernel_class():
@@ -106,9 +99,7 @@ def test_a_gp_inside_a_radial_sum_warns_when_its_hyperparameters_are_fitted():
     assert len([w for w in caught if "MAP" in str(w.message)]) == 2
 
 
-def test_a_foreign_hyperparameters_or_box_bounds_attribute_is_ignored():
-    class Odd:
-        hyperparameters = 3.0
-        box_bounds = None
-
-    assert fitting._box_bounds(Odd(), "pixels") is None
+def test_a_linear_image_keeps_its_lower_bound_of_zero():
+    image = LinearImage(onp.full((3, 3), 0.1), 1.0)
+    lo, _ = fitting._box_bounds(image, "pixels")
+    assert (lo == 0).all()
