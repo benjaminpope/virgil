@@ -13,6 +13,8 @@ spectrum and fixed zero mode are virgil's own (see the
 [references](../references.md#strang1999)). No code is taken from NIFTy.
 """
 
+from typing import ClassVar
+
 import equinox as eqx
 import jax
 import jax.numpy as np
@@ -181,6 +183,9 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     env = Image(field, pixel_scale_mas=0.6, flux=0.3)
     ```
     """
+
+    # Names that `fit` warns about when MAP-fitted (the MAP biases them).
+    hyperparameters: ClassVar[tuple[str, ...]] = ("sigma", "length_mas")
 
     latent: jax.Array
     sigma: jax.Array
@@ -519,6 +524,13 @@ class MultipoleField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     env = Image(field, pixel_scale_mas=1.5, flux=0.3)
     ```
     """
+
+    # Names that `fit` warns about when MAP-fitted (the MAP biases them).
+    hyperparameters: ClassVar[tuple[str, ...]] = (
+        "sigma",
+        "length_r",
+        "length_theta",
+    )
 
     latent: jax.Array
     sigma: jax.Array
