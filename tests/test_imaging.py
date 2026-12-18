@@ -1161,11 +1161,18 @@ def test_laplace_samples_have_the_marginal_covariance_of_the_full_hessian():
     marginal = onp.linalg.inv(hessian)[:2, :2]
     conditional = onp.linalg.inv(hessian[:2, :2])
     n = 40000
-    draws = onp.asarray(
-        laplace_samples(result, data, n, jax.random.PRNGKey(0), priors=priors)[
-            "latents"
-        ]
-    ).reshape(n, 2)
+    out = laplace_samples(
+        result, data, n, jax.random.PRNGKey(0), priors=priors
+    )
+    draws = onp.asarray(out["latents"]).reshape(n, 2)
+    # The draws' mean χ² is the MAP's plus tr(J H⁻¹ Jᵀ), with the flux in H.
+    gamma = onp.trace(jac @ onp.linalg.solve(hessian, jac.T))
+    chi2 = out["chi2"]
+    onp.testing.assert_allclose(
+        chi2.mean(),
+        out["chi2_map"] + gamma,
+        atol=5 * chi2.std() / onp.sqrt(n),
+    )
     sample = onp.cov(draws.T)
     # The sampling error of a variance is √(2/n) = 0.7%; the flux's
     # correlation with the field moves the variance by 4.5%.

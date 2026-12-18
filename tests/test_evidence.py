@@ -1,3 +1,5 @@
+import warnings
+
 import jax
 import jax.numpy as np
 import numpy as onp
@@ -16,6 +18,7 @@ from virgil.imaging import (
     laplace_samples,
     log_evidence,
 )
+from virgil.likelihood import whitened_residuals
 from virgil.models import GaussianDisk, Image, PointSource, System
 
 from ._compiles import count_compiles
@@ -396,6 +399,8 @@ def test_the_evidence_prefers_the_simulated_gain_width():
 
 
 @pytest.mark.slow
+# Three draws: the median is noise, and with 20000 the check passes.
+@pytest.mark.filterwarnings("ignore:The Laplace draws misfit")
 def test_laplace_samples_have_the_gauss_newton_covariance():
     from virgil.imaging import _residual_jacobian
 
@@ -438,6 +443,54 @@ def test_laplace_samples_have_the_gauss_newton_covariance():
     assert not onp.allclose(images[0], images[1])
     with pytest.raises(ValueError, match="both npix and fov_mas"):
         laplace_samples(result, data, 3, jax.random.PRNGKey(12), npix=8)
+
+
+def _laplace_chi2(truth_sigma, sigma, n_draws=400):
+    """Draws, MAP and the explicit tr(J (I + JᵀJ)⁻¹ Jᵀ) of a fit at ``sigma`` to
+    data made at ``truth_sigma``."""
+    from virgil.imaging import _residual_jacobian
+
+    latent = jax.random.normal(jax.random.PRNGKey(0), (N, N))
+    data = DATA.with_model(
+        _gp_scene(latent, truth_sigma), key=jax.random.PRNGKey(1)
+    )
+    start = _gp_scene(onp.zeros((N, N)), sigma)
+    result = fit(start, image_priors(start), data)
+    out = laplace_samples(result, data, n_draws, jax.random.PRNGKey(3))
+    _, jac = _residual_jacobian(
+        result.model, data, "env.log_brightness.latent"
+    )
+    gamma = onp.trace(
+        jac @ onp.linalg.solve(onp.eye(N * N) + jac.T @ jac, jac.T)
+    )
+    return result, data, out, gamma
+
+
+def test_laplace_draw_chi2_matches_the_gaussian_where_the_model_is_linear():
+    result, data, out, gamma = _laplace_chi2(0.05, 0.05)
+    path = "env.log_brightness.latent"
+    for k in (0, 7):
+        model = result.model.set(path, out["latents"][k])
+        direct = float(np.sum(whitened_residuals(model, data) ** 2))
+        assert out["chi2"][k] == pytest.approx(direct, rel=1e-3)
+    map_chi2 = float(np.sum(whitened_residuals(result.model, data) ** 2))
+    assert out["chi2_map"] == pytest.approx(map_chi2, rel=1e-3)
+    # The mean excess is γ: within five standard errors of the draws' mean.
+    chi2 = out["chi2"]
+    onp.testing.assert_allclose(
+        chi2.mean(),
+        out["chi2_map"] + gamma,
+        atol=5 * chi2.std() / onp.sqrt(chi2.size),
+    )
+
+
+def test_laplace_samples_warn_only_when_the_draws_misfit():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _laplace_chi2(0.05, 0.05)
+    with pytest.warns(UserWarning, match="not reliable"):
+        _, _, out, gamma = _laplace_chi2(1.5, 4.0)
+    assert onp.median(out["chi2"]) > out["chi2_map"] + gamma
 
 
 def _hat_gammas(jac, rows, beta):
