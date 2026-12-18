@@ -135,7 +135,6 @@ def test_bounded_linear_optimum_is_converged_with_active_bounds():
     image = report["images"]["env"]
     assert report["converged"], report
     assert image["z_max"] < Z_TOL
-    assert image["zero_violation"] == 0.0 or image["dead_fraction"] == 0.0
     assert image["dead_fraction"] == 0.0  # bound-active zeros are not dead
 
 
@@ -544,7 +543,7 @@ def test_start_is_ignored_and_warns():
 def test_a_zeroed_lit_pixel_fails_with_a_dead_fraction():
     result, priors, data, disc = _optimum()
     pixels = disc.copy()
-    pixels[disc > 0][0]  # a lit pixel exists
+    assert disc[5, 5] > 0  # the zeroed pixel is lit
     pixels[5, 5] = 0.0
     report = kkt_report(
         FitResult(result.model, {"env.pixels": pixels}, {}), priors, data
@@ -555,8 +554,12 @@ def test_a_zeroed_lit_pixel_fails_with_a_dead_fraction():
     )
 
 
-@pytest.mark.parametrize("target, passes", [(0.5, False), (0.05, True)])
-def test_a_displaced_pixel_has_z_of_h_delta_over_root_h_data(target, passes):
+@pytest.mark.parametrize(
+    "target, passes, rel", [(0.5, False, 2e-2), (0.05, True, 1e-3)]
+)
+def test_a_displaced_pixel_has_z_of_h_delta_over_root_h_data(
+    target, passes, rel
+):
     # Noise-free data and no penalty: at the optimum the residuals vanish, so
     # H_jj = H^d_jj and the displaced pixel's z is sqrt(H_jj) delta (no other
     # pixel exceeds it, by Cauchy-Schwarz).
@@ -570,7 +573,10 @@ def test_a_displaced_pixel_has_z_of_h_delta_over_root_h_data(target, passes):
         FitResult(result.model, {"env.pixels": pixels}, {}), priors, data
     )
     assert report["converged"] is passes
-    assert report["z_max"] == pytest.approx(target, rel=0.3)
+    # exact to first order in the displacement (rel is the measured second-order
+    # drift at z = 0.5); the displaced pixel carries
+    # the largest z (Cauchy-Schwarz), so z_max is its z
+    assert report["z_max"] == pytest.approx(target, rel=rel)
 
 
 def test_an_upper_bound_is_respected():
@@ -804,3 +810,29 @@ def test_an_image_holding_a_latent_field_is_not_a_pixel_block():
     assert report["images"] == {} and report["path"] == "exact"
     assert all("z" in entry for entry in report["nuisances"].values())
     assert set(report["nuisances"]) and "decrement_lower" in report
+
+
+def test_a_sqrt_optimum_with_an_exactly_dark_pixel_is_certified():
+    # a pixel at exactly 0 has no data curvature and no gradient: z = 0, not NaN
+    n, scale = 10, 24.0
+    disc = _disc(n, 0.5)
+    root = onp.sqrt(disc)
+    start = _scene(onp.full((n, n), onp.sqrt(0.5) / n), scale, "sqrt")
+    data = DATA.with_model(_scene(root, scale, "sqrt"), noise_scale=0.0)
+    report = kkt_report(
+        FitResult(start, {"env.pixels": root}, {}), image_priors(start), data
+    )
+    assert (disc == 0).any() and onp.isfinite(report["z_max"])
+    assert report["certified"], report["z_max"]
+
+
+def test_a_fitted_softmax_flux_has_a_z():
+    n, scale, flux = 8, 24.0, 0.6
+    eta = onp.log(_disc(n) + 1e-3)
+    model = System(star=PointSource(), env=Image(eta, scale, flux=flux))
+    priors = {**image_priors(model), "env.flux": dist.Uniform(0.01, 5.0)}
+    values = {"env.log_brightness": eta, "env.flux": flux}
+    data = DATA.with_model(_scene(_disc(n, 0.5), scale), noise_scale=0.0)
+    report = kkt_report(FitResult(model, values, {}), priors, data)
+    assert "env.flux" in report["nuisances"]
+    assert all("z" in e for e in report["nuisances"].values())

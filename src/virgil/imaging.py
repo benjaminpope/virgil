@@ -4430,21 +4430,25 @@ def _certify(problem, z, box, regularizers):
     """The Level 1 certificate at ``z``: per-image and nuisance ``z`` and the guard."""
     fs = _flux_space(problem, z, box)
     d = onp.asarray(jax.grad(lambda w: fs.prob.loss(fs.z_of(w)))(fs.v), float)
+    data_only = eqx.tree_at(lambda q: q.regularizers, fs.prob, ())
+    dd = onp.asarray(
+        jax.grad(lambda w: data_only.loss(fs.z_of(w)))(fs.v), float
+    )
     h, path, approximate = _data_diagonal(fs)
     x = onp.asarray(fs.v, float)
     with onp.errstate(all="ignore"):
-        step = onp.where(
-            h > 0, d / onp.where(h > 0, h, 1.0), onp.sign(d) * onp.inf
-        )
+        # no curvature: an unmoved coordinate has z = 0, a pulled one is infinite
+        inf = lambda a: onp.where(a == 0, 0.0, onp.sign(a) * onp.inf)  # noqa: E731
+        step = onp.where(h > 0, d / onp.where(h > 0, h, 1.0), inf(d))
         pi = x - onp.clip(x - step, fs.lo, fs.hi)
-        zs = onp.where(h > 0, pi * onp.sqrt(h), onp.sign(pi) * onp.inf)
+        zs = onp.where(h > 0, pi * onp.sqrt(h), inf(pi))
     images, pixel = {}, onp.zeros(x.size, bool)
     for name, b in fs.blocks.items():
         sl, ok = b["sl"], b["free"]
         pixel[sl] = True
         n, fx = max(int(ok.sum()), 1), x[sl]
         dark = ok & (fx <= _FROZEN * fx[ok].max(initial=0.0))
-        pull = -d[sl][~ok] / onp.sqrt(onp.maximum(h[sl][~ok], 1e-300))
+        pull = -dd[sl][~ok] / onp.sqrt(onp.maximum(h[sl][~ok], 1e-300))
         images[name] = {
             "z_max": float(onp.max(onp.abs(zs[sl][ok]), initial=0.0)),
             "z_rms": float(onp.sqrt(onp.sum(zs[sl][ok] ** 2) / n)),
@@ -4640,6 +4644,13 @@ def kkt_report(
         images[name].update(entry)
     for key, zscore in cert.pop("nuisances").items():
         nuisances[key]["z"] = zscore
+    for (
+        key,
+        entry,
+    ) in nuisances.items():  # a fitted softmax flux: its pixels' z
+        owner = images.get(key.rpartition(".")[0] or ".")
+        if "z" not in entry and owner is not None:
+            entry["z"] = owner["z_max"]
     certified = bool(cert["z_max"] <= Z_TOL) and cert["guard"] != "fired"
     if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
         warnings.warn(
