@@ -33,6 +33,7 @@ from jax.flatten_util import ravel_pytree
 from ._deprecate import renamed
 from ._flat import _base, _flat_coordinate, _FlatBijection
 from ._precision import cast_tree, run_in
+from ._progress import bar
 from ._utils import _per_dataset, _reference, is_flux_param
 from .angles import is_angle_vector, vector_angle, vector_site
 from .likelihood import (
@@ -835,8 +836,10 @@ def fit(
         Wall-clock budget (s). One that runs out on Adam's or LM's last chunk
         reports ``"limit"``, not ``"time"``.
     progress : callable or True, optional
-        Callback (or ``True``) on ``steps``, ``loss``, ``grad_norm``,
-        ``elapsed`` (``grad_norm`` is NaN for Adam).
+        ``True`` shows a bar (steps of ``max_steps``, time per step, loss and
+        gradient norm; a line about every 30 s in a batch log; a notebook
+        widget needs ``ipywidgets``). A callable is called on ``steps``,
+        ``loss``, ``grad_norm``, ``elapsed`` (``grad_norm`` is NaN for Adam).
     adam_eps : float, optional
         Adam only: ``optax.adam``'s ``eps``.
     ftol_abs : float, optional
@@ -876,7 +879,7 @@ def fit(
         ftol_abs,
     )
     budget = _Budget(time_limit, progress)
-    with run_in(dtype):
+    with run_in(dtype), budget:  # the bar closes on an exception too
         problem = cast_tree(
             _Objective(
                 model,
@@ -934,16 +937,19 @@ def fit(
         rounds, extra = [], {}
         if method == "lbfgsb":
             limit = 20_000 if max_steps is None else max_steps
+            budget.start(limit)
             z, steps, converged, stop, grad_norm, extra = _lbfgsb(
                 problem, z0, traced_scale, limit, gtol, lbfgs_memory, budget
             )
         elif method == "lm":
             limit = 1000 if max_steps is None else max_steps
+            budget.start(limit)
             z, steps, converged, stop = _lm(
                 problem, z0, traced_scale, limit, gtol, cg_steps, budget
             )
         elif method == "lbfgs":
             limit = 20_000 if max_steps is None else max_steps
+            budget.start(limit)
             z, steps, converged, stop, grad_norm, rounds = _lbfgs(
                 problem,
                 z0,
@@ -961,6 +967,7 @@ def fit(
             if precondition:
                 metric, stats = _metric(problem, z0, traced_scale)
                 rounds = [stats]
+            budget.start(limit)
             z, steps, converged, stop, history = _adam_run(
                 problem,
                 z0,
@@ -977,6 +984,7 @@ def fit(
                 None if metric is None else metric.normalized(),
                 post_step,
             )
+        budget.close()  # before any warning, which would print through the bar
         z = _recentre(problem, z)
         model = problem.build(z)
         values = problem.constrain(z)
@@ -1031,52 +1039,92 @@ def fit(
     )
 
 
+# deliberate: seconds between the exact loss and gradient norm a progress bar
+# computes (each costs a forward pass or a gradient); a display rate, not a fit setting
+_BAR_VALUES_EVERY = 1.0
+
+
 class _Budget:
     """The time limit and progress report of a fit (see ``fit``).
 
-    The clock starts when the budget is made, at the start of ``fit``, so
-    the time to set up and compile the fit counts.
+    The clock starts at the budget's creation. ``start`` opens the bar and ``close`` ends it.
     """
 
     def __init__(self, time_limit=None, progress=None):
         self.time_limit = time_limit
-        if progress is True:
-            progress = lambda r: print(  # noqa: E731
-                f"fit: {r['steps']} steps, loss {r['loss']:.6g}, "
-                f"grad_norm {r['grad_norm']:.3g}, {r['elapsed']:.1f} s",
-                flush=True,
-            )
-        self.progress = progress or None
-        self.start = time.monotonic()
+        self.wants_bar = progress is True
+        self.progress = None if progress is True else progress or None
+        self.began = time.monotonic()
         self._reported = None
+        self._bar = None
+        self._valued = -math.inf
 
     @property
     def chunked(self):
         """Whether the optimizer must stop between chunks of steps."""
-        return self.time_limit is not None or self.progress is not None
+        return (
+            self.time_limit is not None
+            or self.progress is not None
+            or self.wants_bar
+        )
 
-    def check(self, steps, loss_and_gradient):
+    def start(self, total):
+        """Open the bar for ``total`` steps, if there is one."""
+        if self.wants_bar and self._bar is None:
+            self._bar = bar(total, "fit")
+            self._valued = (
+                time.monotonic()
+            )  # a fit under a second has one report
+
+    def close(self):
+        """Close the bar; safe to repeat."""
+        if self._bar is not None:
+            self._bar.close()
+            self._bar = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def check(self, steps, loss_and_gradient, loss=None, gradient=True):
         """Report progress after ``steps`` steps; whether time is up.
 
         ``loss_and_gradient()`` returns the loss and the gradient norm,
-        and is called only to report them.
+        and is called only to report them. A bar calls it at most once per
+        ``_BAR_VALUES_EVERY`` s and shows ``loss`` (free to the caller) in
+        between; ``gradient=False`` leaves the exact values to ``finish``.
         """
-        elapsed = self.finish(steps, loss_and_gradient)
+        elapsed = self._report(steps, loss_and_gradient, loss, gradient, False)
         return self.time_limit is not None and elapsed >= self.time_limit
 
-    def finish(self, steps, loss_and_gradient):
+    def finish(self, steps, loss_and_gradient, loss=None, gradient=True):
         """Report progress at ``steps`` unless just reported; return the elapsed time."""
-        elapsed = time.monotonic() - self.start
+        return self._report(steps, loss_and_gradient, loss, gradient, True)
+
+    def _report(self, steps, loss_and_gradient, loss, gradient, final):
+        now = time.monotonic()
+        elapsed = now - self.began
         if self.progress is not None and self._reported != steps:
             self._reported = steps
-            loss, grad_norm = loss_and_gradient()
+            value, grad_norm = loss_and_gradient()
             self.progress(
                 {
                     "steps": steps,
-                    "loss": loss,
+                    "loss": value,
                     "grad_norm": grad_norm,
                     "elapsed": elapsed,
                 }
+            )
+        elif self._bar is not None:
+            shown = {} if loss is None else {"loss": loss}
+            if final or (gradient and now - self._valued >= _BAR_VALUES_EVERY):
+                self._valued = now
+                value, grad_norm = loss_and_gradient()
+                shown = {"loss": value, "|g|": grad_norm}
+            self._bar.update_to(
+                steps, **{k: v for k, v in shown.items() if math.isfinite(v)}
             )
         return elapsed
 
@@ -2583,6 +2631,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         )
     x0 = onp.clip(x0, lower, upper)
     scale, gtol = np.asarray(scale), float(gtol)
+    constant = float(problem.loss_constant)
 
     def evaluate(x):
         value, grad = _value_and_gradient(problem, z0, scale, np.asarray(x))
@@ -2607,9 +2656,12 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
 
         def report():
             value, grad = evaluate(x)
-            return value * float(scale), float(projected(x, grad))
+            return value * float(scale) + constant, float(projected(x, grad))
 
-        if budget.check(len(trace), report):
+        # A bar shows the iterate's loss, as ``fit`` reports it (with the
+        # constants of its terms), and leaves the gradient to the end.
+        fun = intermediate_result.fun * float(scale) + constant
+        if budget.check(len(trace), report, fun, gradient=False):
             out_of_time.append(True)
             raise StopIteration
 
@@ -2655,6 +2707,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         x0, start_value = x, value
         restarts += 1
     pg = float(projected(x, grad))
+    if budget.wants_bar:  # callables keep their cadence
+        budget.finish(nit, lambda: (value * float(scale) + constant, pg))
     finite = onp.isfinite(value) and onp.all(onp.isfinite(grad))
     converged = bool(finite and pg <= tolerance)
     steps = nit
@@ -2784,6 +2838,8 @@ def _lbfgs_round(
             lambda: _loss_and_gradient(
                 problem, z, scale, _final_gradient(carry, metric)
             ),
+            # the loss the step started from, as Adam's report is
+            value * float(scale) + float(problem.loss_constant),
         ):
             stop = "time"
             break
@@ -2932,9 +2988,15 @@ def _adam_run(
         history.append(new_losses)
         if not onp.isfinite(new_losses[-1]):
             stop = "non-finite"
+            if budget.wants_bar:  # the bar ends at the steps taken
+                budget.finish(steps, lambda: (float(new_losses[-1]), nan))
             break
         if (
-            budget.check(steps, lambda: (float(new_losses[-1]), nan))
+            budget.check(
+                steps,
+                lambda: (float(new_losses[-1]), nan),
+                float(new_losses[-1]),
+            )
             and steps < limit
         ):
             stop = "time"
