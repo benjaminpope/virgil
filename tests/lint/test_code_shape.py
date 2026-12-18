@@ -1110,3 +1110,123 @@ def test_since_mode_fails_on_a_grown_docstring_and_reads_the_base(
     assert run(same, base) == 0
     # a new long docstring fails when the base lacks it
     assert run(grown, {}) == 1
+
+
+# ---- a def moved verbatim between existing modules ----------------------------
+
+_H = "def _h(x):\n    return x + 1\n"
+_USE_A = "\n\ndef f(x):\n    return _h(x)\n"
+_ELSE = "def other():\n    return 0\n"
+
+
+def _move(head_a, head_b, base_a, base_b=_ELSE):
+    return shape.find_single_use(
+        {"a.py": head_a, "b.py": head_b}, {"a.py": base_a, "b.py": base_b}
+    )
+
+
+def test_verbatim_move_between_existing_modules_passes():
+    base = _H + _USE_A
+    # reformatted, commented and re-documented, same AST
+    moved = 'def _h(x):\n    """Doc."""\n    # note\n    return (x + 1)\n'
+    head_b = _ELSE + "\n\n" + moved + "\n\ndef f(x):\n    return _h(x)\n"
+    assert _move("", head_b, base) == []
+    assert _move("", head_b.replace("# note\n    ", ""), base) == []
+
+
+def test_copy_with_the_original_left_fails():
+    base = _H + _USE_A
+    assert _move(base, _ELSE + _H + _USE_A, base) == ["b.py:3 _h"]
+
+
+def test_name_gained_by_two_modules_fails():
+    # one original leaves a.py; b.py and c.py both gain a copy
+    got = shape.find_single_use(
+        {"a.py": "", "b.py": _ELSE + _H + _USE_A, "c.py": _H + _USE_A},
+        {"a.py": _H + _USE_A, "b.py": _ELSE, "c.py": _ELSE},
+    )
+    assert sorted(got) == ["b.py:3 _h", "c.py:1 _h"]
+
+
+def test_cross_module_move_passes():
+    # the helper moves to b.py; its caller stays in a.py and imports it
+    base = _H + _USE_A
+    head_a = "from b import _h\n\n\ndef f(x):\n    return _h(x)\n"
+    assert _move(head_a, _ELSE + "\n\n" + _H, base) == []
+
+
+def test_def_defined_twice_in_a_module_is_not_a_move():
+    # both branches match _H, so only the "defined once" checks can reject
+    twice = "if X:\n    def _h(x):\n        return x + 1\nelse:\n    def _h(x):\n        return x + 1\n"
+    # _single_use_defs flags both base defs (one call site); _is_move rejects
+    # on before[gone][q] != 1
+    got = _move("", _ELSE + "\n\n" + _H + _USE_A, twice + _USE_A)
+    assert got == ["b.py:5 _h"]
+    # the head defines it twice in the new module: rejected on after[path][q] != 1
+    got = _move("", _ELSE + "\n\n" + twice + _USE_A, _H + _USE_A)
+    assert got == ["b.py:6 _h", "b.py:9 _h"]
+
+
+def test_name_lost_by_two_modules_fails():
+    got = shape.find_single_use(
+        {"a.py": "", "b.py": "", "c.py": _H + _USE_A},
+        {"a.py": _H + _USE_A, "b.py": _H + _USE_A, "c.py": _ELSE},
+    )
+    assert got == ["c.py:1 _h"]
+
+
+def test_moved_def_with_a_changed_body_fails():
+    base = _H + _USE_A
+    head_b = _ELSE + "\n\n" + _H.replace("x + 1", "x + 2") + _USE_A
+    assert _move("", head_b, base) == ["b.py:5 _h"]
+
+
+def test_moved_def_that_was_long_before_fails():
+    # six statements in the base (not a candidate), trimmed to one in the move
+    long_base = (
+        "def _h(x):\n"
+        + "".join(f"    a{i} = x\n" for i in range(5))
+        + "    return x\n"
+        + _USE_A
+    )
+    shorter = "def _h(x):\n    return x\n" + _USE_A
+    assert _move("", _ELSE + "\n\n" + shorter, long_base) == ["b.py:5 _h"]
+
+
+def test_moved_def_that_was_shared_before_fails():
+    base = (
+        _H + _USE_A + "\n\ndef g(x):\n    return _h(x)\n"
+    )  # two calls in the base
+    head_b = _ELSE + "\n\n" + _H + _USE_A
+    assert _move("", head_b, base) == ["b.py:5 _h"]
+
+
+def test_new_helper_reusing_a_deleted_name_fails():
+    base = _H + _USE_A
+    head_b = _ELSE + "\n\n" + _H.replace("x + 1", "x * 3") + _USE_A
+    assert _move("", head_b, base) == ["b.py:5 _h"]
+    # same body, but the deleted original was exempt (a used value): not a candidate
+    base_val = _H + "\n\nREG = {'h': _h}\n"
+    assert _move("", _ELSE + "\n\n" + _H + _USE_A, base_val) == ["b.py:5 _h"]
+
+
+def test_moved_def_with_a_changed_signature_or_decorator_fails():
+    base = _H + _USE_A
+    for changed in (
+        _H.replace("(x)", "(x=1)"),
+        _H.replace("(x)", "(x: int)"),
+        _H.replace("(x)", "(x) -> int"),
+        "@deco\n" + _H,
+    ):
+        assert _move("", _ELSE + "\n\n" + changed + _USE_A, base) != []
+    # and the unchanged def moves (the loop's only difference is the change)
+    assert _move("", _ELSE + "\n\n" + _H + _USE_A, base) == []
+
+
+def test_new_module_with_a_changed_body_passes_only_by_the_module_exemption():
+    # not a verbatim move (body changed), so ``_is_move`` rejects it: only the
+    # whole-module exemption lets a def of a known name into a new module
+    moved = _H.replace("x + 1", "x + 2") + _USE_A
+    assert (
+        shape.find_single_use({"new.py": moved}, {"old.py": _H + _USE_A}) == []
+    )

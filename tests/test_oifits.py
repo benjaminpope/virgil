@@ -12,7 +12,7 @@ from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData, closure_phases, cp_indices
 from virgil.oifits import (
     build_hdulist,
-    _oidata_tables,
+    oidata_tables,
     read_oifits,
     write_oifits,
 )
@@ -1185,7 +1185,7 @@ def test_synthesized_stations_chain_the_triangles(tmp_path):
     triangle (A, B, C) made of the baselines AB, BC and AC."""
     from virgil.coverage import nrm_oidata
 
-    tables, reason = _oidata_tables(nrm_oidata())
+    tables, reason = oidata_tables(nrm_oidata())
     assert reason is None
     pairs = tables["OI_VIS2"]["STA_INDEX"]
     assert set(pairs.ravel()) == set(range(1, 8))
@@ -1198,7 +1198,7 @@ def test_written_oidata_passes_pyoifits_verification(tmp_path):
     from virgil.coverage import nrm_oidata
 
     data = nrm_oidata()
-    tables, _ = _oidata_tables(data)
+    tables, _ = oidata_tables(data)
     assert "EFF_BAND" not in tables["OI_WAVELENGTH"]  # estimated on writing
     path = tmp_path / "v.oifits"
     build_hdulist(tables).writeto(path)
@@ -1221,7 +1221,7 @@ def test_timeless_frames_survive_with_their_stations(tmp_path):
     data = vlti_oidata()
     assert data.dt is None and data.stations is not None
     assert onp.unique(data.frame).size > 1
-    tables, reason = _oidata_tables(data)
+    tables, reason = oidata_tables(data)
     assert reason is None
     assert "STAPLACE" not in tables["info"]
     back = OIData(write_oifits(data, tmp_path / "x.oifits"))
@@ -1259,7 +1259,7 @@ def test_repeated_baselines_without_stations_get_flagged_placeholders(
         (None, onp.zeros_like(onp.asarray(data.frame))),
         is_leaf=lambda x: x is None,
     )
-    tables, reason = _oidata_tables(data)
+    tables, reason = oidata_tables(data)
     assert reason is None and tables["info"]["STAPLACE"]
 
 
@@ -1270,7 +1270,7 @@ def test_station_index_beyond_int16_is_refused(tmp_path):
     data = vlti_oidata()
     big = onp.asarray(data.stations) + 40000
     data = eqx.tree_at(lambda d: d.stations, data, big)
-    _, reason = _oidata_tables(data)
+    _, reason = oidata_tables(data)
     assert reason and "32767" in reason
     with pytest.raises(ValueError, match="32767"):
         write_oifits(data, tmp_path / "x.oifits")
@@ -1336,7 +1336,7 @@ def test_bandwidth_that_differs_between_baselines_is_reported(tmp_path):
         np.asarray(width),
         is_leaf=lambda x: x is None,
     )
-    assert _oidata_tables(uneven) == (
+    assert oidata_tables(uneven) == (
         None,
         "bandwidth differs between baselines of a channel",
     )

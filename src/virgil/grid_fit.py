@@ -279,15 +279,37 @@ _OPTIMIZED_PARAMS_DOC = """
 
 
 def optimized_grid(model, data, grid, *, flux_param=None, batch_size=None):
-    """Best flux and log likelihood at every grid position, as in
-    [`optimized_flux_grid`][virgil.grid_fit.optimized_flux_grid].
+    """Best flux and log likelihood at every grid position.
 
-    Returns ``(flux, loglike, converged)``, each with one axis per coordinate
-    key. Unlike `optimized_flux_grid` and `optimized_likelihood_grid` it never
-    warns: ``converged`` is a boolean array.
+    The best grid flux is refined by BFGS with the coordinates held fixed; the
+    flux is not constrained to be positive. Unlike `optimized_flux_grid` and
+    `optimized_likelihood_grid` it never warns on non-convergence.
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
+
+    Parameters
+    ----------
+    model : SourceModel or class
+        As for [`likelihood_grid`][virgil.grid_fit.likelihood_grid].
+    data : OIData
+        Data to fit.
+    grid : dict[str, array-like]
+        As for `likelihood_grid`; the flux axis only sets the starting points.
+    flux_param : str, optional
+        Key of `grid` holding the optimized flux (default: the key ending in
+        `flux`).
+    batch_size : int, optional
+        Grid points evaluated at once.
+
+    Returns
+    -------
+    flux : array-like
+        Best-fit flux, one axis per coordinate key.
+    loglike : array-like
+        Log likelihood at that flux.
+    converged : array-like
+        Boolean, whether the refinement converged.
     """
     params, coord_keys, flux_key = resolve_grid_keys(grid, flux_param)
     return _optimize_flux_grid(
