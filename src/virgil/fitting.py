@@ -1051,7 +1051,7 @@ _BAR_CHUNK_SECONDS = 0.5
 class _Pace:
     """Steps per chunk: ``cap``, or for a bar from 1, doubling to ``_BAR_CHUNK_SECONDS`` a chunk.
 
-    The first ``ignore`` chunks may compile and are not timed.
+    The first ``ignore`` chunks may compile: they are not timed and stay 1 step.
     """
 
     def __init__(self, cap, adaptive, ignore=0):
@@ -1068,13 +1068,13 @@ class _Pace:
         """Note that the chunk took ``steps`` steps; call once its result is on the host."""
         if not self.adaptive or steps < 1:
             return
-        size = 2 * self.size
-        if self.ignore:
+        if self.ignore:  # not timed, so not grown: a slow step stays one step
             self.ignore -= 1
-        else:
-            per_step = (time.monotonic() - self._began) / steps
-            if per_step > 0:
-                size = min(size, _BAR_CHUNK_SECONDS / per_step)
+            return
+        size = 2 * self.size
+        per_step = (time.monotonic() - self._began) / steps
+        if per_step > 0:
+            size = min(size, _BAR_CHUNK_SECONDS / per_step)
         self.size = max(1, min(self.cap, round(size)))
 
 
@@ -2846,7 +2846,7 @@ def _lbfgs_round(
     ``tolerance`` is the first round's convergence test (``None`` there), kept by
     later rounds. ``stop`` is ``"limit"``, ``"time"``, ``"stalled"`` or
     ``"non-finite"`` for an unconverged fit, and ``None`` if it converged. With a
-    time limit or progress report the loop runs ``_LBFGS_CHUNK`` steps per call,
+    time limit or progress report it runs up to ``_LBFGS_CHUNK`` steps per call (a bar grows them from 1, see ``_Pace``),
     carrying the whole optimizer state, so the path is the unchunked one.
     """
     limit = int(max_steps)

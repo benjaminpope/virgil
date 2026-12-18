@@ -26,37 +26,13 @@ DATA = OIData(ami_grid_record(pitch_m=0.5)).with_model(
 START = BinaryModelCartesian(60.0, -20.0, 0.005)
 
 
-class FakeTqdm:
-    """Stands in for ``tqdm.auto.tqdm``; ``events`` orders closes and warnings."""
-
-    made, events = [], []
-
-    def __init__(self, total=None, desc=None, leave=True, **_):
-        self.total, self.desc, self.n = total, desc, 0
-        self.postfixes, self.closed = [], False
-        FakeTqdm.made.append(self)
-
-    def update(self, k=1):
-        self.n += k
-
-    def set_postfix(self, postfix, refresh=True):
-        self.postfixes.append(dict(postfix))
-
-    def close(self):
-        self.closed = True
-        FakeTqdm.events.append("close")
-
-
 @pytest.fixture
-def fake(monkeypatch):
-    FakeTqdm.made, FakeTqdm.events = [], []
-    monkeypatch.setattr(virgil._progress, "tqdm", FakeTqdm)
-    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: True)
+def fake(fake_tqdm, monkeypatch):
     # Tiny chunks, so that every method runs several rounds.
     monkeypatch.setattr(virgil.fitting, "_LM_CHUNK", 2)
     monkeypatch.setattr(virgil.fitting, "_LBFGS_CHUNK", 3)
     monkeypatch.setattr(virgil.fitting, "_ADAM_CHUNK", 3)
-    return FakeTqdm
+    return fake_tqdm
 
 
 def _quiet_fit(**options):
@@ -231,7 +207,7 @@ def test_a_non_finite_adam_exit_ends_the_bar_at_its_steps(fake, monkeypatch):
     result = _quiet_fit(method="adam", max_steps=30, progress=True)
     (bar,) = fake.made
     assert result.info["stop"] == "non-finite"
-    assert bar.n == result.info["steps"] == 3  # chunks of 1 and 2
+    assert bar.n == result.info["steps"] == 2  # two chunks of 1
 
 
 def test_injection_recovery_counts_its_chunks_on_a_bar(fake):
@@ -294,19 +270,26 @@ def test_a_bar_pace_doubles_to_the_time_target_then_follows_the_step_time(
     cap, target = 200, virgil.fitting._BAR_CHUNK_SECONDS
     pace = virgil.fitting._Pace(cap, True, ignore=1)
     sizes = []
-    # 10 ms a step: double (the first chunk may have compiled, so it is not
-    # timed), then settle at the steps that take the target
+    # 10 ms a step: the first chunk may have compiled, so it is not timed and
+    # stays 1 step; then double, then settle at the steps that take the target
     for _ in range(9):
         sizes.append(pace.next(1000))
         now[0] += 0.01 * sizes[-1]
         pace.end(sizes[-1])
-    assert sizes == [1, 2, 4, 8, 16, 32, 50, 50, 50]
+    assert sizes == [1, 1, 2, 4, 8, 16, 32, 50, 50]
     assert sizes[-1] * 0.01 == pytest.approx(target)
     # steps that slow to 2 s: the next chunk is one step
     size = pace.next(1000)
     now[0] += 2.0 * size
     pace.end(size)
     assert pace.next(1000) == 1
+    # slow steps stay one step, the untimed chunks included (no 4 s chunks)
+    slow = virgil.fitting._Pace(cap, True, ignore=2)
+    for _ in range(5):
+        size = slow.next(1000)
+        now[0] += 1.0 * size
+        slow.end(size)
+        assert size == 1
     # fast steps: the cap, and never more than remain
     pace = virgil.fitting._Pace(cap, True)
     for _ in range(12):
@@ -338,7 +321,7 @@ def test_a_bar_runs_short_chunks_first_and_a_callable_runs_fixed_ones(
 
     monkeypatch.setattr(virgil.fitting, "_adam", spy)
     _quiet_fit(method="adam", max_steps=30, progress=True)
-    assert seen == [1, 2, 4, 8, 8, 7]  # doubled to the cap, then the rest
+    assert seen == [1, 1, 2, 4, 8, 8, 6]  # doubled to the cap, then the rest
     seen.clear()
     _quiet_fit(method="adam", max_steps=30, progress=lambda report: None)
     assert seen == [8, 8, 8, 6]
@@ -366,8 +349,8 @@ def test_lbfgs_chunks_grow_for_a_bar_and_stay_fixed_for_a_callable(
     monkeypatch.setattr(virgil.fitting, "_lbfgs_run", spy_run)
     monkeypatch.setattr(virgil.fitting, "_lbfgs_loop", spy_loop)
     _quiet_fit(method="lbfgs", max_steps=14, gtol=1e-30, progress=True)
-    # step bounds: chunks of 1, 2, 4, 5, then the 2 that remain
-    assert bounds == [1, 3, 7, 12, 14]
+    # step bounds: chunks of 1, 1, 1 (the first two untimed), 2, 4, 5
+    assert bounds == [1, 2, 3, 5, 9, 14]
     bounds.clear()
     reports = []
     _quiet_fit(

@@ -10,7 +10,6 @@ import jax
 import numpyro.distributions as dist
 import pytest
 
-import virgil._progress
 import virgil.fitting
 from virgil.coverage import ami_grid_record
 from virgil.fitting import fit
@@ -20,7 +19,6 @@ from virgil.oidata import OIData
 from virgil.scenes import gaussian_blob
 
 from ._compiles import count_compiles
-from .test_progress import FakeTqdm
 
 PRIORS = {
     "dra": dist.Uniform(-400.0, 400.0),
@@ -68,12 +66,10 @@ def test_fit_with_progress_compiles_once(method, monkeypatch):
 
 @pytest.mark.parametrize("method", ["lbfgs", "adam"])
 def test_a_bar_with_varying_chunk_lengths_compiles_no_more(
-    method, monkeypatch
+    method, fake_tqdm, monkeypatch
 ):
     # The chunk length is a traced bound: one step a chunk, doubling to the
     # cap, a shorter last chunk and a new max_steps all share the kernels.
-    monkeypatch.setattr(virgil._progress, "tqdm", FakeTqdm)
-    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: True)
     monkeypatch.setattr(virgil.fitting, "_LBFGS_CHUNK", 5)
     monkeypatch.setattr(virgil.fitting, "_ADAM_CHUNK", 5)
     data = OIData(ami_grid_record(pitch_m=0.5)).with_model(
@@ -88,9 +84,8 @@ def test_a_bar_with_varying_chunk_lengths_compiles_no_more(
             warnings.simplefilter("ignore", RuntimeWarning)
             return fit(start, PRIORS, data, **kwargs, **(options | changes))
 
-    FakeTqdm.made = []
     run()
-    assert FakeTqdm.made[0].n == 12
+    assert fake_tqdm.made[0].n == 12
     with count_compiles() as compiles:
         monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e-9)  # 1
         run()
