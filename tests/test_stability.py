@@ -97,8 +97,9 @@ EXPECTED = {
         "CleanResult",
         "DofDiscrepancy",
         "evidence_weights",
+        "kkt_report",
     },
-    "virgil.fitting": {"gauss_newton_diag", "kkt_report"},
+    "virgil.fitting": {"gauss_newton_diag"},
     "virgil.plotting": {"plot_field_draws"},
     "virgil.likelihood": {
         "group_outlier_mixture",

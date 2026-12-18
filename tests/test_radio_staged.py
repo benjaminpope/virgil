@@ -228,7 +228,7 @@ def test_stage_three_kkt_is_normalized_against_the_nominal_calibration():
     # at a stationary joint solution). At the optimum it is ~7.6e-4 of the
     # nominal (g = 1) gradient, so the certificate must read converged.
     from virgil import CalibrationNuisance
-    from virgil.fitting import NUISANCE_TOL
+    from virgil.imaging import NUISANCE_TOL
     from virgil.imaging import TSV
 
     rng = onp.random.default_rng(121)
@@ -299,7 +299,7 @@ def test_stage_three_nuisance_certificate_holds_for_a_well_calibrated_dataset(
 ):
     # The nominal start's gradient is smallest when the true gains are 1; the
     # nuisance grad_rel must still be below NUISANCE_TOL there.
-    from virgil.fitting import NUISANCE_TOL
+    from virgil.imaging import NUISANCE_TOL
 
     result = _run(
         _data([1.0, 1.0, 1.0], sigma=sigma), ref_obs=0, max_steps=2000

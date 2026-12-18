@@ -30,7 +30,8 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Fourier-transform choice | the `ft` argument of `Image`, `FlaredDisk*` and `image_visibilities`, `set_ft_defaults`, its automatic thresholds and its tolerances |
 | Rendered disks and images on uv lattices | the `rotation_deg` argument of `FlaredDisk*` and its `"grid"` default; the opt-in `rotation_deg="grid"` of `Image`, `starting_image`, `clean`, `dirty_image` and `residual_image` (their defaults stay North up); the lattice tolerance for DISCO dictionaries |
 | Diagnostic plots ([`virgil.plotting`](api/plotting.md)) | `plot_field_draws` |
-| Preconditioned fits ([`virgil.fitting`](api/fitting.md)) | `gauss_newton_diag`, `kkt_report` and the `precondition` argument of `fit` |
+| Preconditioned fits ([`virgil.fitting`](api/fitting.md)) | `gauss_newton_diag` and the `precondition` argument of `fit` |
+| Convergence certificates ([`virgil.imaging`](api/imaging.md)) | `kkt_report` (moved from `virgil.fitting` in 0.4.3; the old import works until 0.5) |
 | Optimizer options ([`virgil.fitting`](api/fitting.md)) | `fit(method="lbfgsb")` (scipy L-BFGS-B, float64, box bounds; the extra `info` keys `nit`, `message`, `pg_norm`, `restarts`, `undefined`) and `fit(post_step=)` (Adam only) |
 | Observable nuisance modes | the `modes` argument of `DifferentialPhase` and `FluxSpectrum`, the row-scoped correlated-flux marginalization of `GainModes`, and closure-phase modes that span several frames (the `modes` argument of `OIData.with_continuum`, `with_flux_scale` and `with_closure_offsets`); see [spectroscopic observables](spectro_observables.md) |
 | Noise groups | `OIData.noise_groups` |

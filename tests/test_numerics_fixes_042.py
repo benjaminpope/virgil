@@ -6,8 +6,9 @@ import numpy as onp
 import numpyro.distributions as dist
 import pytest
 
-from virgil import fitting, grid_fit
-from virgil.fitting import NoLeastSquaresForm, _Objective, kkt_report
+from virgil import fitting, grid_fit, imaging
+from virgil.fitting import NoLeastSquaresForm, _Objective
+from virgil.imaging import kkt_report
 from virgil.limits import ruffio_upperlimit
 from virgil.likelihood import build_model, whitened_residuals
 from virgil.models import BinaryModelCartesian
@@ -123,7 +124,7 @@ def test_kkt_report_does_not_swallow_box_errors(monkeypatch):
     def broken(problem, z, strict=True):
         raise TypeError("a genuine bug")
 
-    monkeypatch.setattr(fitting, "_box", broken)
+    monkeypatch.setattr(imaging, "_box", broken)
     with pytest.raises(TypeError, match="genuine bug"):
         kkt_report(result, priors, data, [TSV(3.0, path="env", beam_mas=60.0)])
 
