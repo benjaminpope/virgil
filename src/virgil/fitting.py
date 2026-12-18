@@ -838,7 +838,8 @@ def fit(
     progress : callable or True, optional
         ``True`` shows a bar (steps of ``max_steps``, time per step, loss and
         gradient norm; a line about every 30 s in a batch log; a notebook
-        widget needs ``ipywidgets``). A callable is called on ``steps``,
+        widget needs ``ipywidgets``). L-BFGS and Adam step in chunks that grow
+        from one step to about half a second each. A callable is called on ``steps``,
         ``loss``, ``grad_norm``, ``elapsed`` (``grad_norm`` is NaN for Adam).
     adam_eps : float, optional
         Adam only: ``optax.adam``'s ``eps``.
@@ -1042,6 +1043,39 @@ def fit(
 # deliberate: seconds between the exact loss and gradient norm a progress bar
 # computes (each costs a forward pass or a gradient); a display rate, not a fit setting
 _BAR_VALUES_EVERY = 1.0
+# deliberate: the time a progress bar's chunk of steps aims for, so the bar
+# moves about twice a second; a display rate, not a fit setting
+_BAR_CHUNK_SECONDS = 0.5
+
+
+class _Pace:
+    """Steps per chunk: ``cap``, or for a bar from 1, doubling to ``_BAR_CHUNK_SECONDS`` a chunk.
+
+    The first ``ignore`` chunks may compile and are not timed.
+    """
+
+    def __init__(self, cap, adaptive, ignore=0):
+        self.cap, self.adaptive, self.ignore = int(cap), adaptive, ignore
+        self.size = 1 if adaptive else self.cap
+        self._began = 0.0
+
+    def next(self, remaining):
+        """The next chunk's length, at most ``remaining``; starts its clock."""
+        self._began = time.monotonic()
+        return min(self.size, remaining)
+
+    def end(self, steps):
+        """Note that the chunk took ``steps`` steps; call once its result is on the host."""
+        if not self.adaptive or steps < 1:
+            return
+        size = 2 * self.size
+        if self.ignore:
+            self.ignore -= 1
+        else:
+            per_step = (time.monotonic() - self._began) / steps
+            if per_step > 0:
+                size = min(size, _BAR_CHUNK_SECONDS / per_step)
+        self.size = max(1, min(self.cap, round(size)))
 
 
 class _Budget:
@@ -1067,6 +1101,10 @@ class _Budget:
             or self.progress is not None
             or self.wants_bar
         )
+
+    def pace(self, cap, ignore=0):
+        """The chunk lengths of a chunked loop: ``cap`` unless a bar is shown (see ``_Pace``)."""
+        return _Pace(cap, self.wants_bar, ignore)
 
     def start(self, total):
         """Open the bar for ``total`` steps, if there is one."""
@@ -2812,7 +2850,9 @@ def _lbfgs_round(
     carrying the whole optimizer state, so the path is the unchunked one.
     """
     limit = int(max_steps)
-    first = min(limit, _LBFGS_CHUNK) if budget.chunked else limit
+    # the first two chunks (``_lbfgs_run``, then ``_lbfgs_loop``) may compile
+    pace = budget.pace(_LBFGS_CHUNK, ignore=2) if budget.chunked else None
+    first = limit if pace is None else pace.next(limit)
     carry, traced_tolerance = _lbfgs_run(
         problem,
         z0,
@@ -2826,9 +2866,12 @@ def _lbfgs_round(
     )
     tolerance, stop = float(traced_tolerance), None
     to_z = (lambda x: x) if metric is None else metric.to_z
+    done = 0
     while budget.chunked:
         count, _, _, value, gradient, moved = carry
         count, value, gradient = int(count), float(value), float(gradient)
+        pace.end(count - done)
+        done = count
         running = count < limit and gradient > tolerance and bool(moved)
         if not (running and math.isfinite(value)):
             break
@@ -2847,7 +2890,7 @@ def _lbfgs_round(
             problem,
             carry,
             scale,
-            np.asarray(min(count + _LBFGS_CHUNK, limit)),
+            np.asarray(count + pace.next(limit - count)),
             traced_tolerance,
             max_step_size,
             memory,
@@ -2943,19 +2986,22 @@ def _adam_run(
         0,
         None,
     )
+    chunk = _ADAM_CHUNK  # the loss buffer's length, static
+    pace = budget.pace(chunk, ignore=1)  # the first call may compile
     while steps < limit:
-        count = min(_ADAM_CHUNK, limit - steps)
+        count = pace.next(limit - steps)
         new, losses = _adam(
             problem,
             carry,
             scale,
             rates,
             np.asarray(count),
-            _ADAM_CHUNK,
+            chunk,
             metric,
             post_step,
         )
         new_losses = onp.asarray(losses)[:count] + float(problem.loss_constant)
+        pace.end(count)
         if ftol_abs is not None:
             # exact: the first step t at which the window test holds
             losses_so_far = onp.concatenate([*history, new_losses])
@@ -2970,7 +3016,7 @@ def _adam_run(
                         scale,
                         rates,
                         np.asarray(fired - steps),
-                        _ADAM_CHUNK,
+                        chunk,
                         metric,
                         post_step,
                     )
