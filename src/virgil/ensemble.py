@@ -692,10 +692,8 @@ def _grow_grid(
 
 
 def _refine_grid(evaluate, ls, ss, values, times):
-    """Insert the geometric midpoints between the best point and its
-    neighbours on both axes, ``times`` times, and evaluate the new rows and
-    columns. Every point already in ``values`` is reused.
-    """
+    """Insert geometric midpoints around the best point on both axes,
+    ``times`` times, evaluating only new points."""
     for _ in range(times):
         best = max(
             values,
@@ -976,15 +974,8 @@ def gp_members(
 
 
 def _weighted_fits(grids):
-    """The finite-evidence fits of ``grids``, their weights, owning grids and
-    largest edge mass.
-
-    The weights are the quadrature masses of every grid and variant under one
-    constant density in ``log ℓ`` and ``log σ``, normalized together, so a
-    variant or grid whose evidence is low gets little of the mass. The edge
-    mass is the largest share of the total on the first or last row or column
-    of a table (axes of at least three points).
-    """
+    """The finite fits of ``grids``, their weights, owning grids and largest
+    edge mass (log-uniform quadrature masses, normalized across all grids)."""
     grids = [grids] if isinstance(grids, EvidenceGrid) else list(grids)
     fits, owner, log_mass, tables, shapes = [], [], [], [], set()
     for index, grid in enumerate(grids):
@@ -1105,10 +1096,12 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
         Number of draws.
     key : jax.Array
         A JAX random key.
-    npix, fov_mas : int and float, optional
-        Together, also render each draw, the whole model with any star (not
-        the environment alone, as the mean of
-        [`combine`][virgil.ensemble.combine] is), on that grid.
+    npix : int, optional
+        With ``fov_mas``, also render each draw (the whole model with any
+        star, not the environment alone as [`combine`][virgil.ensemble.combine]
+        does) on an ``npix`` grid.
+    fov_mas : float, optional
+        The field of view of the rendered grid (with ``npix``).
 
     Returns
     -------
