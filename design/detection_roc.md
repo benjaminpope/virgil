@@ -177,7 +177,8 @@ injection_recovery(template, null_scene, model, samples_dict, key, *,
   over the draws; draws run in Python chunks of `chunk_size`, the last one
   padded, so the kernel compiles once for both kinds of draws, and for
   later calls with other numbers of draws when `chunk_size` is fixed. A
-  `tqdm.auto` bar counts the chunks when tqdm is installed. Draw `i` uses
+  progress bar (`_progress.bar`: `tqdm.auto` in a terminal or notebook, else a
+  line on stderr about every 30 s) counts the chunks. Draw `i` uses
   `fold_in(fold_in(key, 0 for null or 1 for injected), i)`, so results do
   not depend on the chunking.
 - The best position of every draw is stored (`best_dra`, `best_ddec`,

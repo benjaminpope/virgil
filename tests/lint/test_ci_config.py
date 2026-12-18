@@ -700,3 +700,45 @@ def test_main_report_counts_a_timed_out_shard_as_failure():
         "RESULT: ${{ (contains(needs.*.result, 'failure') || "
         "contains(needs.*.result, 'cancelled')) && 'failure'"
     ) in tests
+
+
+def test_xdist_floor_avoids_the_loadgroup_hang_after_a_worker_dies():
+    """pytest-xdist 3.5-3.8 hang forever under ``--dist loadgroup`` once a
+    per-test timeout kills a worker (the nightly sat idle to its 90 min
+    cap). 3.9.0 ends the run and names the test. The lock must pin >= 3.9.0
+    too, since the floors job installs the lowest allowed version."""
+    pyproject = (ROOT / "pyproject.toml").read_text()
+    m = re.search(r'"pytest-xdist>=(\d+)\.(\d+)(?:\.(\d+))?"', pyproject)
+    assert m, "pytest-xdist needs a lower bound"
+    floor = tuple(int(g or 0) for g in m.groups())
+    assert floor >= (3, 9, 0)
+    lock = (ROOT / "uv.lock").read_text()
+    v = re.search(
+        r'name = "pytest-xdist"\nversion = "(\d+)\.(\d+)\.(\d+)"', lock
+    )
+    assert v and tuple(map(int, v.groups())) >= (3, 9, 0)
+
+
+def test_every_xdist_call_allows_one_linux_restart_and_shows_the_crash_line():
+    """With the default restarts (4 x workers), a test that overruns every
+    time would run to the job cap; one restart caps it at two attempts. A
+    second kill drops the rest of the shard, so ``-v`` (cancelling the
+    ``-q`` in addopts) keeps xdist's "maximum crashed workers reached" line
+    in the log."""
+    text = (ROOT / ".github/workflows/tests.yml").read_text()
+    live = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    calls = [
+        c
+        for c in live.replace("\\\n", " ").splitlines()
+        if "-m pytest" in c and " -n " in c
+    ]
+    assert calls, "no xdist call found"
+    for call in calls:
+        assert (
+            "--max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }}"
+            in call
+        )
+        assert " -v " in call
+        assert "#" not in call, "a shell comment would drop the flags"
