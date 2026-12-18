@@ -6,6 +6,11 @@ import pytest
 
 from virgil.pipeline import Check
 from virgil.pipeline import _checks as checks
+from virgil.pipeline import _checks_binary as checks_binary
+from virgil.pipeline import _checks_disk as checks_disk
+from virgil.pipeline import _checks_image as checks_image
+from virgil.pipeline import _checks_orbit as checks_orbit
+from virgil.pipeline import _checks_star as checks_star
 
 
 def _status(check):
@@ -58,31 +63,37 @@ def test_error_scale_flags_large_s(scales, status):
     ],
 )
 def test_detection(local, glob, status, word):
-    check = checks.detection(local, glob, threshold=3.0)
+    check = checks_binary.detection(local, glob, threshold=3.0)
     assert _status(check) == status
     assert word in check.message
 
 
 def test_detection_prints_a_lower_bound():
-    check = checks.detection(40.0, 3.09, threshold=3.0, bound=True)
+    check = checks_binary.detection(40.0, 3.09, threshold=3.0, bound=True)
     assert _status(check) == "pass" and "≥3.09σ" in check.message
-    assert "≥" not in checks.detection(40.0, 3.09, threshold=3.0).message
+    assert (
+        "≥" not in checks_binary.detection(40.0, 3.09, threshold=3.0).message
+    )
 
 
 def test_detection_survives_a_missing_global_significance():
     """A global sigma stored as None (not finite) must not break the text."""
-    check = checks.detection(14.0, None, threshold=3.0)
+    check = checks_binary.detection(14.0, None, threshold=3.0)
     assert _status(check) == "warn" and "Marginal" in check.message
     assert "14.00σ local but n/a" in check.message
-    check = checks.detection(1.0, float("nan"), threshold=3.0)
+    check = checks_binary.detection(1.0, float("nan"), threshold=3.0)
     assert _status(check) == "warn" and "1.00σ local" in check.message
     assert checks.format_sigma(None) == checks.format_sigma(float("inf"))
     assert checks.format_sigma(3.14159) == "3.14σ"
 
 
 def test_grid_edge():
-    assert _status(checks.grid_edge([3, 4, 2], [9, 9, 6], "xyz")) == "pass"
-    check = checks.grid_edge([0, 4, 5], [9, 9, 6], ("dra", "ddec", "flux"))
+    assert (
+        _status(checks_binary.grid_edge([3, 4, 2], [9, 9, 6], "xyz")) == "pass"
+    )
+    check = checks_binary.grid_edge(
+        [0, 4, 5], [9, 9, 6], ("dra", "ddec", "flux")
+    )
     assert _status(check) == "warn"
     assert "dra, flux" in check.message
 
@@ -115,16 +126,16 @@ def test_divergences(value, status):
 
 
 def test_residual_normality():
-    assert _status(checks.residual_normality(0.1, 0.2, 1000)) == "pass"
-    assert _status(checks.residual_normality(1.5, 0.2, 1000)) == "warn"
-    assert _status(checks.residual_normality(0.0, 9.0, 1000)) == "warn"
-    assert _status(checks.residual_normality(5.0, 9.0, 4)) == "pass"
+    assert _status(checks_binary.residual_normality(0.1, 0.2, 1000)) == "pass"
+    assert _status(checks_binary.residual_normality(1.5, 0.2, 1000)) == "warn"
+    assert _status(checks_binary.residual_normality(0.0, 9.0, 1000)) == "warn"
+    assert _status(checks_binary.residual_normality(5.0, 9.0, 4)) == "pass"
 
 
 def test_field_of_view():
-    assert _status(checks.field_of_view(200.0, 50.0, 700.0)) == "pass"
-    assert "inside" in checks.field_of_view(20.0, 50.0, 700.0).message
-    assert "outside" in checks.field_of_view(900.0, 50.0, 700.0).message
+    assert _status(checks_binary.field_of_view(200.0, 50.0, 700.0)) == "pass"
+    assert "inside" in checks_binary.field_of_view(20.0, 50.0, 700.0).message
+    assert "outside" in checks_binary.field_of_view(900.0, 50.0, 700.0).message
 
 
 def test_check_round_trip_and_status_validation():
@@ -142,7 +153,9 @@ def test_worst_status():
 
 
 def test_checks_are_deterministic():
-    assert checks.detection(4.0, 2.0) == checks.detection(4.0, 2.0)
+    assert checks_binary.detection(4.0, 2.0) == checks_binary.detection(
+        4.0, 2.0
+    )
 
 
 def _w(
@@ -249,18 +262,20 @@ NAN = float("nan")
 
 def test_length_scale_needs_the_evidence_to_separate_the_grid():
     ells = [1.7, 3.5, 6.9]
-    found = checks.length_scale([-10.0, -8.0, -9.5], ells, 1.5, nats=3.0)
+    found = checks_disk.length_scale([-10.0, -8.0, -9.5], ells, 1.5, nats=3.0)
     assert _status(found) == "warn" and found.value == pytest.approx(2.0)
     assert "do not measure ℓ" in found.message
-    found = checks.length_scale([-20.0, -8.0, -9.5], ells, 1.5)
+    found = checks_disk.length_scale([-20.0, -8.0, -9.5], ells, 1.5)
     assert _status(found) == "pass"
     # The message quotes the squared-exponential equivalent of the best ℓ.
     assert (
         "3.5 mas, a squared-exponential length of 2.02 mas, 1.3×"
         in found.message
     )
-    assert _status(checks.length_scale([-1.0, NAN], ells[:2], 1.5)) == "warn"
-    assert _status(checks.length_scale([-1.0], ells[:1], 1.5)) == "warn"
+    assert (
+        _status(checks_disk.length_scale([-1.0, NAN], ells[:2], 1.5)) == "warn"
+    )
+    assert _status(checks_disk.length_scale([-1.0], ells[:1], 1.5)) == "warn"
 
 
 def _ring_rows(bics, evidences, widths=(2.0,)):
@@ -273,32 +288,32 @@ def _ring_rows(bics, evidences, widths=(2.0,)):
 def test_ring_count_margin_is_the_smaller_of_bic_and_evidence():
     # Two rings win by 10 nats of BIC/2 but only 1 nat of evidence: unclear.
     rows = _ring_rows([120.0, 100.0], [-60.0, -59.0])
-    found = checks.ring_count(2, rows, 1.0, nats=3.0)
+    found = checks_disk.ring_count(2, rows, 1.0, nats=3.0)
     assert _status(found) == "warn" and found.value == pytest.approx(1.0)
     rows = _ring_rows([120.0, 100.0], [-70.0, -59.0])
-    assert _status(checks.ring_count(2, rows, 1.0)) == "pass"
+    assert _status(checks_disk.ring_count(2, rows, 1.0)) == "pass"
     # Without an evidence the BIC alone decides.
     rows = _ring_rows([120.0, 100.0], [None, None])
-    assert _status(checks.ring_count(2, rows, 1.0)) == "pass"
+    assert _status(checks_disk.ring_count(2, rows, 1.0)) == "pass"
     # The last count tried has one neighbour.
     rows = _ring_rows([100.0, 101.0, 100.5], [None] * 3)
-    assert _status(checks.ring_count(1, rows, 1.0)) == "warn"
+    assert _status(checks_disk.ring_count(1, rows, 1.0)) == "warn"
 
 
 def test_ring_count_warns_when_a_better_count_was_left_out_as_split():
     rows = _ring_rows([120.0, 100.0], [-70.0, -59.0])
-    assert _status(checks.ring_count(2, rows, 1.0)) == "pass"
-    found = checks.ring_count(2, rows, 1.0, split=[3])
+    assert _status(checks_disk.ring_count(2, rows, 1.0)) == "pass"
+    found = checks_disk.ring_count(2, rows, 1.0, split=[3])
     assert _status(found) == "warn" and "3 rings fit better" in found.message
 
 
 def test_ring_count_flags_rings_narrower_than_the_half_fringe():
     rows = _ring_rows([120.0, 100.0], [-70.0, -59.0], widths=(0.4,))
-    found = checks.ring_count(2, rows, 1.0)
+    found = checks_disk.ring_count(2, rows, 1.0)
     assert _status(found) == "warn"
     assert "ring 1, 2 is narrower than the half-fringe" in found.message
     single = _ring_rows([100.0], [-59.0], widths=(2.0,))
-    assert _status(checks.ring_count(1, single, 1.0)) == "pass"
+    assert _status(checks_disk.ring_count(1, single, 1.0)) == "pass"
 
 
 @pytest.mark.parametrize(
@@ -312,12 +327,12 @@ def test_ring_count_flags_rings_narrower_than_the_half_fringe():
     ],
 )
 def test_inner_edge(fraction, correlation, status):
-    found = checks.inner_edge(fraction, correlation, 1.0)
+    found = checks_disk.inner_edge(fraction, correlation, 1.0)
     assert _status(found) == status
 
 
 def test_inner_edge_message_keeps_its_case():
-    found = checks.inner_edge(0.5, 0.95, 1.0)
+    found = checks_disk.inner_edge(0.5, 0.95, 1.0)
     assert found.message.startswith("50 per cent of the disk's light")
     assert "(|ρ| = 0.95)" in found.message
 
@@ -326,7 +341,7 @@ def test_inner_edge_message_keeps_its_case():
     "fraction, status", [(1e-6, "pass"), (0.2, "warn"), (NAN, "warn")]
 )
 def test_outer_edge(fraction, status):
-    found = checks.outer_edge(fraction, 1.0)
+    found = checks_disk.outer_edge(fraction, 1.0)
     assert _status(found) == status
     if status == "warn" and fraction == fraction:
         assert "r_out_mas" in found.message
@@ -343,27 +358,27 @@ def test_outer_edge(fraction, status):
     ],
 )
 def test_inclination(inc, pa_sd, minima, status):
-    assert _status(checks.inclination(inc, pa_sd, minima)) == status
+    assert _status(checks_disk.inclination(inc, pa_sd, minima)) == status
 
 
 def test_inclination_message_names_the_problems():
-    found = checks.inclination(8.0, 2.0, 3)
+    found = checks_disk.inclination(8.0, 2.0, 3)
     assert "position angle is unconstrained" in found.message
     assert "3 comparable minima" in found.message
     assert found.message[0].isupper()
 
 
 def test_absorbed_companion():
-    assert _status(checks.absorbed_companion(5.0, None, 1)) == "pass"
-    assert _status(checks.absorbed_companion(None, None, 1)) == "pass"
-    found = checks.absorbed_companion(60.0, None, 1)
+    assert _status(checks_disk.absorbed_companion(5.0, None, 1)) == "pass"
+    assert _status(checks_disk.absorbed_companion(None, None, 1)) == "pass"
+    found = checks_disk.absorbed_companion(60.0, None, 1)
     assert _status(found) == "warn" and "remains" in found.message
-    found = checks.absorbed_companion(60.0, 6.0, 1)
+    found = checks_disk.absorbed_companion(60.0, 6.0, 1)
     assert _status(found) == "warn"
     assert "from 1 to 2 removes it" in found.message
     assert "asymmetry of the disk rather than a companion" in found.message
     assert "degree 2 can absorb a compact source" in found.message
-    found = checks.absorbed_companion(60.0, 55.0, 1)
+    found = checks_disk.absorbed_companion(60.0, 55.0, 1)
     assert "removes" not in found.message
 
 
@@ -380,7 +395,7 @@ def _lobes(*deltas):
 
 
 def _lengths(**kwargs):
-    return checks.length_scale(
+    return checks_disk.length_scale(
         [-20.0, -8.0, -9.5], [1.7, 3.5, 6.9], 1.5, **kwargs
     )
 
@@ -412,12 +427,22 @@ _BRANCHES = [
         lambda: checks.error_scale({"v": 3.0}, kind="estimated"),
         "warn",
     ),
-    ("detect-nan", "detection", lambda: checks.detection(NAN, NAN), "warn"),
-    ("detect-none", "detection", lambda: checks.detection(None, None), "warn"),
+    (
+        "detect-nan",
+        "detection",
+        lambda: checks_binary.detection(NAN, NAN),
+        "warn",
+    ),
+    (
+        "detect-none",
+        "detection",
+        lambda: checks_binary.detection(None, None),
+        "warn",
+    ),
     (
         "grid-flat-axis",
         "grid_edge",
-        lambda: checks.grid_edge([0], [1], "x"),
+        lambda: checks_binary.grid_edge([0], [1], "x"),
         "pass",
     ),
     (
@@ -479,86 +504,86 @@ _BRANCHES = [
     (
         "normality-nan-skew",
         "residual_normality",
-        lambda: checks.residual_normality(NAN, 0.0, 1000),
+        lambda: checks_binary.residual_normality(NAN, 0.0, 1000),
         "warn",
     ),
     (
         "normality-tiny-n",
         "residual_normality",
-        lambda: checks.residual_normality(NAN, NAN, 7),
+        lambda: checks_binary.residual_normality(NAN, NAN, 7),
         "pass",
     ),
     (
         "fov-at-resolution",
         "field_of_view",
-        lambda: checks.field_of_view(50.0, 50.0, 700.0),
+        lambda: checks_binary.field_of_view(50.0, 50.0, 700.0),
         "pass",
     ),
     (
         "fov-at-fov",
         "field_of_view",
-        lambda: checks.field_of_view(700.0, 50.0, 700.0),
+        lambda: checks_binary.field_of_view(700.0, 50.0, 700.0),
         "pass",
     ),
     (
         "resolution-nan",
         "resolution",
-        lambda: checks.resolution_regime(NAN, 1e8),
+        lambda: checks_star.resolution_regime(NAN, 1e8),
         "fail",
     ),
     (
         "resolution-inf",
         "resolution",
-        lambda: checks.resolution_regime(1.0, INF),
+        lambda: checks_star.resolution_regime(1.0, INF),
         "fail",
     ),
     (
         "resolution-unresolved",
         "resolution",
-        lambda: checks.resolution_regime(1.0, 1e7),
+        lambda: checks_star.resolution_regime(1.0, 1e7),
         "fail",
     ),
     (
         "resolution-short-of-null",
         "resolution",
-        lambda: checks.resolution_regime(1.0, 1e8),
+        lambda: checks_star.resolution_regime(1.0, 1e8),
         "warn",
     ),
     (
         "resolution-past-null",
         "resolution",
-        lambda: checks.resolution_regime(1.0, 3e8),
+        lambda: checks_star.resolution_regime(1.0, 3e8),
         "pass",
     ),
-    ("lobes-none", "multimodal", lambda: checks.multimodal([]), "pass"),
+    ("lobes-none", "multimodal", lambda: checks_star.multimodal([]), "pass"),
     (
         "lobes-one",
         "multimodal",
-        lambda: checks.multimodal(_lobes(0.0)),
+        lambda: checks_star.multimodal(_lobes(0.0)),
         "pass",
     ),
     (
         "lobes-clear",
         "multimodal",
-        lambda: checks.multimodal(_lobes(0.0, 100.0)),
+        lambda: checks_star.multimodal(_lobes(0.0, 100.0)),
         "pass",
     ),
     (
         "lobes-rival-unsorted",
         "multimodal",
-        lambda: checks.multimodal(_lobes(40.0, 5.0, 0.0)),
+        lambda: checks_star.multimodal(_lobes(40.0, 5.0, 0.0)),
         "warn",
     ),
     (
         "lobes-nan-gap",
         "multimodal",
-        lambda: checks.multimodal(_lobes(0.0, NAN)),
+        lambda: checks_star.multimodal(_lobes(0.0, NAN)),
         "warn",
     ),
     (
         "gain-nan",
         "gain",
-        lambda: checks.model_gain(
+        lambda: checks_star.model_gain(
             "gain", NAN, 1.0, 100, n_extra=3, simple="a", complex_="b"
         ),
         "fail",
@@ -566,7 +591,7 @@ _BRANCHES = [
     (
         "gain-negative",
         "gain",
-        lambda: checks.model_gain(
+        lambda: checks_star.model_gain(
             "gain", 10.0, 20.0, 100, n_extra=3, simple="a", complex_="b"
         ),
         "fail",
@@ -574,7 +599,7 @@ _BRANCHES = [
     (
         "gain-preferred",
         "gain",
-        lambda: checks.model_gain(
+        lambda: checks_star.model_gain(
             "gain", 200.0, 100.0, 100, n_extra=3, simple="a", complex_="b"
         ),
         "pass",
@@ -582,7 +607,7 @@ _BRANCHES = [
     (
         "gain-adequate",
         "gain",
-        lambda: checks.model_gain(
+        lambda: checks_star.model_gain(
             "gain", 101.0, 100.0, 100, n_extra=3, simple="a", complex_="b"
         ),
         "pass",
@@ -590,7 +615,7 @@ _BRANCHES = [
     (
         "gain-slightly-negative",
         "gain",
-        lambda: checks.model_gain(
+        lambda: checks_star.model_gain(
             "gain", 100.0, 100.5, 1, n_extra=1, simple="a", complex_="b"
         ),
         "pass",
@@ -598,37 +623,37 @@ _BRANCHES = [
     (
         "constrained-empty",
         "pc",
-        lambda: checks.prior_constrained("pc", {}),
+        lambda: checks_star.prior_constrained("pc", {}),
         "pass",
     ),
     (
         "constrained-data",
         "pc",
-        lambda: checks.prior_constrained("pc", {"a": 0.1, "b": 0.79}),
+        lambda: checks_star.prior_constrained("pc", {"a": 0.1, "b": 0.79}),
         "pass",
     ),
     (
         "constrained-prior",
         "pc",
-        lambda: checks.prior_constrained("pc", {"a": 0.1, "b": 0.8}),
+        lambda: checks_star.prior_constrained("pc", {"a": 0.1, "b": 0.8}),
         "warn",
     ),
     (
         "constrained-nan",
         "pc",
-        lambda: checks.prior_constrained("pc", {"a": NAN}),
+        lambda: checks_star.prior_constrained("pc", {"a": NAN}),
         "warn",
     ),
     (
         "lengths-nan",
         "length_scale",
-        lambda: checks.length_scale([1.0, INF], [1, 2], 1.0),
+        lambda: checks_disk.length_scale([1.0, INF], [1, 2], 1.0),
         "warn",
     ),
     (
         "lengths-one",
         "length_scale",
-        lambda: checks.length_scale([1.0], [1], 1.0),
+        lambda: checks_disk.length_scale([1.0], [1], 1.0),
         "warn",
     ),
     (
@@ -665,7 +690,7 @@ _BRANCHES = [
     (
         "ring-nan-width",
         "ring_count",
-        lambda: checks.ring_count(
+        lambda: checks_disk.ring_count(
             1,
             [{"n": 1, "bic": 1.0, "log_evidence": None, "widths": [NAN]}],
             1.0,
@@ -675,7 +700,7 @@ _BRANCHES = [
     (
         "ring-lowest-count",
         "ring_count",
-        lambda: checks.ring_count(
+        lambda: checks_disk.ring_count(
             1, _ring_rows([100.0, 140.0], [None, None]), 1.0
         ),
         "pass",
@@ -683,134 +708,139 @@ _BRANCHES = [
     (
         "inner-inf",
         "inner_edge",
-        lambda: checks.inner_edge(INF, 0.0, 1.0),
+        lambda: checks_disk.inner_edge(INF, 0.0, 1.0),
         "warn",
     ),
     (
         "inner-nan-correlation",
         "inner_edge",
-        lambda: checks.inner_edge(0.5, NAN, 1.0),
+        lambda: checks_disk.inner_edge(0.5, NAN, 1.0),
         "warn",
     ),
     (
         "inner-at-limits",
         "inner_edge",
-        lambda: checks.inner_edge(0.1, 0.9, 1.0),
+        lambda: checks_disk.inner_edge(0.1, 0.9, 1.0),
         "pass",
     ),
     (
         "outer-at-limit",
         "outer_edge",
-        lambda: checks.outer_edge(0.01, 1.0),
+        lambda: checks_disk.outer_edge(0.01, 1.0),
         "pass",
     ),
-    ("outer-inf", "outer_edge", lambda: checks.outer_edge(INF, 1.0), "warn"),
+    (
+        "outer-inf",
+        "outer_edge",
+        lambda: checks_disk.outer_edge(INF, 1.0),
+        "warn",
+    ),
     (
         "inc-nan",
         "inclination",
-        lambda: checks.inclination(NAN, 1.0, 1),
+        lambda: checks_disk.inclination(NAN, 1.0, 1),
         "warn",
     ),
     (
         "inc-at-minimum",
         "inclination",
-        lambda: checks.inclination(15.0, 45.0, 1),
+        lambda: checks_disk.inclination(15.0, 45.0, 1),
         "pass",
     ),
     (
         "inc-nan-pa",
         "inclination",
-        lambda: checks.inclination(50.0, NAN, 1),
+        lambda: checks_disk.inclination(50.0, NAN, 1),
         "warn",
     ),
     (
         "absorbed-nan",
         "absorbed_companion",
-        lambda: checks.absorbed_companion(NAN, None, 1),
+        lambda: checks_disk.absorbed_companion(NAN, None, 1),
         "pass",
     ),
     (
         "absorbed-at-threshold",
         "absorbed_companion",
-        lambda: checks.absorbed_companion(25.0, NAN, 2),
+        lambda: checks_disk.absorbed_companion(25.0, NAN, 2),
         "warn",
     ),
     (
         "render-nan-model",
         "render_consistency",
-        lambda: checks.render_consistency(NAN, 1.0),
+        lambda: checks_disk.render_consistency(NAN, 1.0),
         "warn",
     ),
     (
         "render-inf",
         "render_consistency",
-        lambda: checks.render_consistency(1.0, INF),
+        lambda: checks_disk.render_consistency(1.0, INF),
         "warn",
     ),
     (
         "render-same",
         "render_consistency",
-        lambda: checks.render_consistency(1.3, 1.3),
+        lambda: checks_disk.render_consistency(1.3, 1.3),
         "pass",
     ),
     (
         "render-floor-only",
         "render_consistency",
-        lambda: checks.render_consistency(0.0, 0.02),
+        lambda: checks_disk.render_consistency(0.0, 0.02),
         "pass",
     ),
     (
         "render-30-per-cent-worse",
         "render_consistency",
-        lambda: checks.render_consistency(1.0, 1.3),
+        lambda: checks_disk.render_consistency(1.0, 1.3),
         "warn",
     ),
     (
         "render-better-by-30-per-cent",
         "render_consistency",
-        lambda: checks.render_consistency(1.0, 0.7),
+        lambda: checks_disk.render_consistency(1.0, 0.7),
         "warn",
     ),
     (
         "render-zero-model",
         "render_consistency",
-        lambda: checks.render_consistency(0.0, 0.5),
+        lambda: checks_disk.render_consistency(0.0, 0.5),
         "warn",
     ),
     (
         "structure-nan-spread",
         "structure_unconstrained",
-        lambda: checks.structure_unconstrained(NAN, 0.1),
+        lambda: checks_disk.structure_unconstrained(NAN, 0.1),
         "pass",
     ),
     (
         "structure-no-correlation",
         "structure_unconstrained",
-        lambda: checks.structure_unconstrained(0.5, None),
+        lambda: checks_disk.structure_unconstrained(0.5, None),
         "pass",
     ),
     (
         "structure-flat-and-unstable",
         "structure_unconstrained",
-        lambda: checks.structure_unconstrained(0.5, 0.3),
+        lambda: checks_disk.structure_unconstrained(0.5, 0.3),
         "warn",
     ),
     (
         "structure-flat-but-stable",
         "structure_unconstrained",
-        lambda: checks.structure_unconstrained(0.5, 0.95),
+        lambda: checks_disk.structure_unconstrained(0.5, 0.95),
         "pass",
     ),
     (
         "structure-separated-but-unstable",
         "structure_unconstrained",
-        lambda: checks.structure_unconstrained(30.0, 0.3),
+        lambda: checks_disk.structure_unconstrained(30.0, 0.3),
         "pass",
     ),
     (
         "structure-at-limits",
         "structure_unconstrained",
-        lambda: checks.structure_unconstrained(3.0, 0.8),
+        lambda: checks_disk.structure_unconstrained(3.0, 0.8),
         "pass",
     ),
     (
@@ -890,33 +920,33 @@ def test_a_stray_wall_hit_is_not_blamed_for_the_divergences():
             lambda: checks.error_scale({"v": 3.0}, kind="estimated"),
             ["Estimated error"],
         ),
-        (lambda: checks.resolution_regime(1.0, 1e7), ["upper limit"]),
+        (lambda: checks_star.resolution_regime(1.0, 1e7), ["upper limit"]),
         (
-            lambda: checks.resolution_regime(1.0, 1e8),
+            lambda: checks_star.resolution_regime(1.0, 1e8),
             ["limb darkening is degenerate"],
         ),
         (
-            lambda: checks.resolution_regime(1.0, 3e8),
+            lambda: checks_star.resolution_regime(1.0, 3e8),
             ["limb darkening can be constrained"],
         ),
-        (lambda: checks.resolution_regime(NAN, 1e8), ["not finite"]),
-        (lambda: checks.multimodal(_lobes(0.0)), ["Only one"]),
+        (lambda: checks_star.resolution_regime(NAN, 1e8), ["not finite"]),
+        (lambda: checks_star.multimodal(_lobes(0.0)), ["Only one"]),
         (
-            lambda: checks.multimodal(_lobes(0.0, 100.0)),
+            lambda: checks_star.multimodal(_lobes(0.0, 100.0)),
             ["beats the next", "100"],
         ),
         (
-            lambda: checks.multimodal(_lobes(40.0, 5.0, 0.0)),
+            lambda: checks_star.multimodal(_lobes(40.0, 5.0, 0.0)),
             ["2 mas against the best 3 mas", "Δχ² = 5", "< 25"],
         ),
         (
-            lambda: checks.model_gain(
+            lambda: checks_star.model_gain(
                 "g", NAN, 1.0, 9, n_extra=1, simple="a", complex_="b"
             ),
             ["not finite"],
         ),
         (
-            lambda: checks.model_gain(
+            lambda: checks_star.model_gain(
                 "g", 10.0, 20.0, 9, n_extra=1, simple="one", complex_="two"
             ),
             [
@@ -925,25 +955,25 @@ def test_a_stray_wall_hit_is_not_blamed_for_the_divergences():
             ],
         ),
         (
-            lambda: checks.model_gain(
+            lambda: checks_star.model_gain(
                 "g", 200.0, 1.0, 9, n_extra=2, simple="one", complex_="two"
             ),
             ["exceeds the BIC penalty 4.39", "the two model is preferred"],
         ),
         (
-            lambda: checks.model_gain(
+            lambda: checks_star.model_gain(
                 "g", 5.0, 4.0, 9, n_extra=2, simple="one", complex_="two"
             ),
             ["does not exceed the BIC penalty", "the one model is adequate"],
         ),
         (
-            lambda: checks.prior_constrained(
+            lambda: checks_star.prior_constrained(
                 "p", {"a": 0.1, "b": 0.9, "c": NAN}
             ),
             ["for b, c", "a 0.10, b 0.90, c nan"],
         ),
         (
-            lambda: checks.prior_constrained("p", {"a": 0.1}),
+            lambda: checks_star.prior_constrained("p", {"a": 0.1}),
             ["constrain every parameter"],
         ),
         (lambda: checks.at_bound([]), ["No fitted parameter"]),
@@ -973,27 +1003,27 @@ def test_a_stray_wall_hit_is_not_blamed_for_the_divergences():
             ["highest of the grid ("],
         ),
         (
-            lambda: checks.render_consistency(NAN, 1.0),
+            lambda: checks_disk.render_consistency(NAN, 1.0),
             ["could not be computed"],
         ),
         (
-            lambda: checks.render_consistency(1.0, 1.3),
+            lambda: checks_disk.render_consistency(1.0, 1.3),
             ["not the model the fit found", "n_r"],
         ),
         (
-            lambda: checks.render_consistency(1.0, 1.0),
+            lambda: checks_disk.render_consistency(1.0, 1.0),
             ["1 for the model and 1 for its"],
         ),
         (
-            lambda: checks.structure_unconstrained(NAN, 0.1),
+            lambda: checks_disk.structure_unconstrained(NAN, 0.1),
             ["was not assessed"],
         ),
         (
-            lambda: checks.structure_unconstrained(0.5, 0.3),
+            lambda: checks_disk.structure_unconstrained(0.5, 0.3),
             ["differ by 0.5 nats", "correlate only 0.3", "mostly the prior"],
         ),
         (
-            lambda: checks.structure_unconstrained(0.5, 0.95),
+            lambda: checks_disk.structure_unconstrained(0.5, 0.95),
             ["is stable across ℓ"],
         ),
         (
@@ -1018,14 +1048,17 @@ def test_a_stray_wall_hit_is_not_blamed_for_the_divergences():
             ["5 warning(s)", "w0; w1; w2 (and 2 more)"],
         ),
         (lambda: checks.stage_warnings([_w("only")]), ["only. See the"]),
-        (lambda: checks.inclination(NAN, 1.0, 1), ["nan°", "unconstrained"]),
         (
-            lambda: checks.inclination(50.0, NAN, 1),
+            lambda: checks_disk.inclination(NAN, 1.0, 1),
+            ["nan°", "unconstrained"],
+        ),
+        (
+            lambda: checks_disk.inclination(50.0, NAN, 1),
             ["standard deviation is nan°"],
         ),
-        (lambda: checks.absorbed_companion(25.0, NAN, 2), ["remains"]),
+        (lambda: checks_disk.absorbed_companion(25.0, NAN, 2), ["remains"]),
         (
-            lambda: checks.ring_count(
+            lambda: checks_disk.ring_count(
                 2,
                 _ring_rows([120.0, 100.0], [None, None]),
                 1.0,
@@ -1075,19 +1108,23 @@ def test_stage_warning_checks_order_benign_filter_and_recognized_categories():
 
 def test_ring_count_message_pluralizes_and_reports_missing_neighbours():
     single = _ring_rows([100.0], [None])
-    found = checks.ring_count(1, single, 1.0)
+    found = checks_disk.ring_count(1, single, 1.0)
     assert found.value is None and found.message.startswith("1 ring preferred")
     assert "at least 0 nats" in found.message
     rows = _ring_rows([100.0, 100.5, 101.0], [None] * 3)
-    found = checks.ring_count(2, rows, 1.0)
+    found = checks_disk.ring_count(2, rows, 1.0)
     assert "2 rings" in found.message and "1 or 3 rings" in found.message
     assert "1 or 3 rings (margin -0.25, 0.25 nats)" in found.message
 
 
 def test_check_status_is_one_of_the_three_known_values():
     assert checks.STATUSES == ("pass", "warn", "fail")
-    assert checks.bic_penalty(3, 100) == pytest.approx(3 * 4.605170185988092)
-    assert checks.bic_penalty(2, 0) == pytest.approx(2 * 0.6931471805599453)
+    assert checks_star.bic_penalty(3, 100) == pytest.approx(
+        3 * 4.605170185988092
+    )
+    assert checks_star.bic_penalty(2, 0) == pytest.approx(
+        2 * 0.6931471805599453
+    )
 
 
 @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
@@ -1160,10 +1197,16 @@ def test_a_nan_in_the_sampler_or_scale_checks_fails_in_any_position(make):
         (lambda: checks.prior_bound({"a": _NAN}), "prior_bound"),
         (lambda: checks.prior_bound({"a": 0.0, "b": _NAN}), "prior_bound"),
         (lambda: checks.prior_bound({"b": _NAN, "a": 0.0}), "prior_bound"),
-        (lambda: checks.field_of_view(_NAN, 1.0, 10.0), "field_of_view"),
-        (lambda: checks.field_of_view(5.0, _NAN, 10.0), "field_of_view"),
-        (lambda: checks.field_of_view(5.0, 1.0, _NAN), "field_of_view"),
-        (lambda: checks.mode_converged(_NAN), "mode_converged"),
+        (
+            lambda: checks_binary.field_of_view(_NAN, 1.0, 10.0),
+            "field_of_view",
+        ),
+        (
+            lambda: checks_binary.field_of_view(5.0, _NAN, 10.0),
+            "field_of_view",
+        ),
+        (lambda: checks_binary.field_of_view(5.0, 1.0, _NAN), "field_of_view"),
+        (lambda: checks_orbit.mode_converged(_NAN), "mode_converged"),
     ],
 )
 def test_a_nan_in_the_remaining_checks_warns_rather_than_passes(make, name):
@@ -1178,11 +1221,11 @@ def test_prior_bound_names_the_parameter_whose_fraction_is_nan():
 
 
 def test_inclination_that_is_none_warns_and_says_it_is_unknown():
-    found = checks.inclination(None, None, 1)
+    found = checks_disk.inclination(None, None, 1)
     assert _status(found) == "warn"
     assert "inclination is unknown" in found.message
-    assert _status(checks.inclination(_NAN, None, None)) == "warn"
-    assert _status(checks.inclination(50.0, None, None)) == "pass"
+    assert _status(checks_disk.inclination(_NAN, None, None)) == "warn"
+    assert _status(checks_disk.inclination(50.0, None, None)) == "pass"
 
 
 _ROWS = [
@@ -1195,22 +1238,24 @@ _ROWS = [
 def test_ring_count_with_a_bic_that_is_nan_is_not_a_clear_preference():
     rows = [dict(r) for r in _ROWS]
     rows[2]["bic"] = _NAN
-    found = checks.ring_count(2, rows, 1.0)
+    found = checks_disk.ring_count(2, rows, 1.0)
     assert _status(found) == "warn"
     assert "do not clearly prefer 2 to 3" in found.message
     assert found.to_dict()["value"] is None
-    assert _status(checks.ring_count(2, _ROWS, 1.0)) == "warn"  # 2 vs 3 close
+    assert (
+        _status(checks_disk.ring_count(2, _ROWS, 1.0)) == "warn"
+    )  # 2 vs 3 close
 
 
 def test_ring_count_without_the_chosen_count_among_the_rows_warns():
-    found = checks.ring_count(4, _ROWS, 1.0)
+    found = checks_disk.ring_count(4, _ROWS, 1.0)
     assert _status(found) == "warn"
     assert "not among the fitted ring counts" in found.message
 
 
 def test_ring_count_tolerates_a_row_without_widths():
     rows = [{k: v for k, v in r.items() if k != "widths"} for r in _ROWS]
-    found = checks.ring_count(1, rows[:2], 1.0)
+    found = checks_disk.ring_count(1, rows[:2], 1.0)
     assert _status(found) == "warn"
     assert "do not clearly prefer 1 to 2" in found.message
     assert "narrower than the half-fringe" not in found.message
@@ -1231,7 +1276,7 @@ def test_r_hat_cannot_pass_without_enough_effective_samples():
 
 
 def test_an_unidentified_model_gain_warns_and_says_why():
-    check = checks.model_gain(
+    check = checks_star.model_gain(
         "gain",
         300.0,
         250.0,
@@ -1259,26 +1304,29 @@ def test_an_unidentified_model_gain_warns_and_says_why():
     ],
 )
 def test_short_baselines_with_a_non_finite_residual_fails(mean, error, status):
-    assert _status(checks.short_baselines(mean, error)) == status
+    assert _status(checks_image.short_baselines(mean, error)) == status
 
 
 @pytest.mark.parametrize(
     "make, status",
     [
-        (lambda: checks.quoted_errors({"v2": _blocks(n_bad=3)}), "fail"),
-        (lambda: checks.quoted_errors({"v2": _blocks(equal=True)}), "warn"),
-        (lambda: checks.quoted_errors({"v2": _blocks()}), "pass"),
-        (lambda: checks.orientation(NAN, True), "fail"),
-        (lambda: checks.orientation(2.0, True), "warn"),
-        (lambda: checks.orientation(2.0, False), "warn"),
-        (lambda: checks.edges([], NAN), "fail"),
-        (lambda: checks.edges([], 0.5), "warn"),
-        (lambda: checks.ensemble_kept(0, 10), "fail"),
-        (lambda: checks.ensemble_kept(2, 10), "warn"),
-        (lambda: checks.ensemble_kept(8, 10), "pass"),
-        (lambda: checks.ensemble_spread(NAN, 5), "fail"),
-        (lambda: checks.ensemble_spread(0.9, 5), "warn"),
-        (lambda: checks.ensemble_spread(0.1, 5), "pass"),
+        (lambda: checks_image.quoted_errors({"v2": _blocks(n_bad=3)}), "fail"),
+        (
+            lambda: checks_image.quoted_errors({"v2": _blocks(equal=True)}),
+            "warn",
+        ),
+        (lambda: checks_image.quoted_errors({"v2": _blocks()}), "pass"),
+        (lambda: checks_image.orientation(NAN, True), "fail"),
+        (lambda: checks_image.orientation(2.0, True), "warn"),
+        (lambda: checks_image.orientation(2.0, False), "warn"),
+        (lambda: checks_image.edges([], NAN), "fail"),
+        (lambda: checks_image.edges([], 0.5), "warn"),
+        (lambda: checks_image.ensemble_kept(0, 10), "fail"),
+        (lambda: checks_image.ensemble_kept(2, 10), "warn"),
+        (lambda: checks_image.ensemble_kept(8, 10), "pass"),
+        (lambda: checks_image.ensemble_spread(NAN, 5), "fail"),
+        (lambda: checks_image.ensemble_spread(0.9, 5), "warn"),
+        (lambda: checks_image.ensemble_spread(0.1, 5), "pass"),
     ],
 )
 def test_two_way_checks_fail_when_the_result_is_invalid(make, status):
@@ -1372,16 +1420,16 @@ def test_error_scale_limits_are_n_aware():
 
 
 def test_alias_ambiguity_fails_when_every_rival_crashed():
-    crashed = checks.alias_ambiguity(None, None, n_failed=3)
+    crashed = checks_orbit.alias_ambiguity(None, None, n_failed=3)
     assert crashed.status == "fail"
     assert "No rival" in crashed.message
-    single = checks.alias_ambiguity(None, None)
+    single = checks_orbit.alias_ambiguity(None, None)
     assert single.status == "pass"
-    assert checks.alias_ambiguity(float("-inf"), None, n_failed=1).status == (
-        "fail"
-    )
+    assert checks_orbit.alias_ambiguity(
+        float("-inf"), None, n_failed=1
+    ).status == ("fail")
     # a finite margin is judged on its own even if other bands crashed
-    assert checks.alias_ambiguity(30.0, 21, n_failed=2).status == "pass"
+    assert checks_orbit.alias_ambiguity(30.0, 21, n_failed=2).status == "pass"
 
 
 @pytest.mark.parametrize(
@@ -1397,13 +1445,16 @@ def test_alias_ambiguity_fails_when_every_rival_crashed():
 def test_bands_failed_fails_when_most_of_the_search_is_lost(
     failed, n_bands, status
 ):
-    assert _status(checks.bands_failed(failed, n_bands)) == status
+    assert _status(checks_orbit.bands_failed(failed, n_bands)) == status
 
 
 def test_winner_flags_fail_without_a_valid_mode():
-    assert _status(checks.winner_flags(["no-valid-mode"])) == "fail"
-    assert _status(checks.winner_flags(["low-ess", "no-valid-mode"])) == "fail"
-    assert _status(checks.winner_flags(["low-ess"])) == "warn"
+    assert _status(checks_orbit.winner_flags(["no-valid-mode"])) == "fail"
+    assert (
+        _status(checks_orbit.winner_flags(["low-ess", "no-valid-mode"]))
+        == "fail"
+    )
+    assert _status(checks_orbit.winner_flags(["low-ess"])) == "warn"
 
 
 # --- R-F: the pipelines pass N to the χ² checks --------------------------------
@@ -1501,9 +1552,9 @@ def test_disk_chi2_checks_pass_the_number_of_data():
 
 
 def test_winner_flags_message_says_a_failed_winner_is_not_evidence():
-    fail = checks.winner_flags(["no-valid-mode"])
+    fail = checks_orbit.winner_flags(["no-valid-mode"])
     assert fail.status == "fail" and "not evidence" in fail.message
-    warn = checks.winner_flags(["low-ess"])
+    warn = checks_orbit.winner_flags(["low-ess"])
     assert warn.status == "warn" and "less reliable" in warn.message
 
 
