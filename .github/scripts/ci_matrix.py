@@ -25,8 +25,8 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 | full    | `full-ci` label, dispatch    | main + the `full_only` tests in 9       |
 |         |                              | float32 and 6 float64 shards, macOS     |
 |         |                              | py3.11 (fast tier, 4 shards of 1        |
-|         |                              | worker), py3.13 and the floors (the     |
-|         |                              | last two fast tier, 2 shards each)      |
+|         |                              | worker), py3.13 (2 shards) and the      |
+|         |                              | floors (3), both fast tier              |
 | nightly | daily schedule               | full, all with slow tests except macOS  |
 |         |                              | (fast tier); py3.13 and the floors in 6 |
 |         |                              | shards each (31 jobs in all)            |
@@ -77,6 +77,11 @@ SHARED_TEST_HELPERS = ("tests/_orbit_pipeline.py", "tests/_orbit_toy.py")
 FULL_F32_SHARDS = 9
 FULL_X64_SHARDS = 6
 NIGHTLY_FLOOR_SHARDS = 6
+# The fast-tier floors (a pull request that changes pyproject.toml, `full-ci`,
+# a dispatch): 3 shards of about 40 estimated minutes each
+# (tests/test_durations.json, 2 workers) instead of 2 of 61, which outran the
+# 30-minute pull-request limit (virgil#840: shard 2/2 at the cap twice).
+FLOOR_SHARDS = 3
 MACOS_SHARDS = 4
 
 LINUX = {"os": "ubuntu-latest", "python-version": "3.12", "x64": "0"}
@@ -188,7 +193,8 @@ def choose(
         for k in range(1, n_shards[x64] + 1)
     ]
     # py3.13 and the floors run the slow and `full_only` tests in the nightly.
-    floor_shards = NIGHTLY_FLOOR_SHARDS if nightly else 2
+    py313_shards = NIGHTLY_FLOOR_SHARDS if nightly else 2
+    lowest_shards = NIGHTLY_FLOOR_SHARDS if nightly else FLOOR_SHARDS
     if full:
         # A float32 platform check: macOS py3.11, fast tier. It does not
         # test x64 (the Linux gate jobs do).
@@ -212,18 +218,18 @@ def choose(
             }
             for k in range(1, MACOS_SHARDS + 1)
         ]
-        # Two shards each: unsharded, py3.13 and the floors outgrew the
-        # 30-minute pull-request limit (tests.yml), which stays as the hang
-        # detector.
+        # Two shards: unsharded, py3.13 outgrew the 30-minute pull-request
+        # limit (tests.yml), which stays as the hang detector. The floors
+        # (below) are slower and take FLOOR_SHARDS.
         include += [
             {
                 **LINUX,
                 "python-version": "3.13",
                 "slow": nightly,
-                "shard": f"{k}/{floor_shards}",
+                "shard": f"{k}/{py313_shards}",
                 "full_durations": nightly,
             }
-            for k in range(1, floor_shards + 1)
+            for k in range(1, py313_shards + 1)
         ]
     if full or pyproject:
         # Every direct dependency at the oldest version pyproject.toml
@@ -234,10 +240,10 @@ def choose(
                 "python-version": "3.11",
                 "lowest": True,
                 "slow": nightly,
-                "shard": f"{k}/{floor_shards}",
+                "shard": f"{k}/{lowest_shards}",
                 "full_durations": nightly,
             }
-            for k in range(1, floor_shards + 1)
+            for k in range(1, lowest_shards + 1)
         ]
 
     for job in include:
