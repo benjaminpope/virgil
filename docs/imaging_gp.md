@@ -164,6 +164,33 @@ print(f"best: σ = {sigmas[best[1]]}, ℓ = {lengths[best[0]]:.0f} mas; all fits
 best: σ = 4.0, ℓ = 131 mas; all fits converged: True
 ```
 
+The best grid point ignores the rest of the grid. To average over it instead, `evidence_weights(log_z, lengths, sigmas)` turns the log evidences into weights, integrating over log ℓ and log σ with the trapezoid rule, which is the prior-times-evidence weighting of integrated nested Laplace approximations (Rue, Martino & Chopin 2009). The weighted intervals below read off how well the data pin each hyperparameter. Because ℓ and σ trade against each other, they are wide, and a grid this coarse sets their ends. If the largest weight is near one, refine the grid around its best point, as `EnsembleSpec.gp_refine` does in [part 7](imaging_ensemble.md). The smoothness `order` can be scanned and weighted the same way: add a third axis, `evidence_weights(log_z, lengths, sigmas, orders)`, with each fit built with `GaussianField(..., order=order)`. This API is provisional.
+
+```python
+from virgil.imaging import evidence_weights
+
+weights = evidence_weights(log_z, lengths, sigmas)
+
+
+def interval(weights, values, axis):
+    """5, 50 and 95% points of the marginal over one axis, interpolated in log value."""
+    marginal = weights.sum(axis=1 - axis)
+    cdf = onp.cumsum(marginal) - 0.5 * marginal
+    return [float(onp.exp(onp.interp(q, cdf, onp.log(values)))) for q in (0.05, 0.5, 0.95)]
+
+
+for name, values, axis in (("σ", sigmas, 1), ("ℓ (mas)", lengths, 0)):
+    low, mid, high = interval(weights, values, axis)
+    print(f"{name}: {low:.3g} to {high:.3g} (median {mid:.3g})")
+print(f"largest weight {weights.max():.2f}, at the best point: {onp.unravel_index(weights.argmax(), weights.shape) == best}")
+```
+
+```text
+σ: 2.05 to 7.78 (median 3.99)
+ℓ (mas): 65.8 to 255 (median 130)
+largest weight 0.87, at the best point: True
+```
+
 ## Are the error bars right?
 
 The evidence, like the discrepancy principle, trusts the error bars. `error_scale(model, data)` checks them by treating the noise level as one more hyperparameter. Maximizing the evidence over it gives MacKay's re-estimate:
@@ -220,7 +247,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-![imaging_gp output 14.1](generated/imaging_gp_cell014_out01.png)
+![imaging_gp output 16.1](generated/imaging_gp_cell016_out01.png)
 
 ## Summary
 

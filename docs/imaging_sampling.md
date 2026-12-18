@@ -151,7 +151,7 @@ plt.show()
 
 ## What about σ and ℓ?
 
-Holding σ and ℓ at the evidence's choice ignores their own uncertainty. Part 3's evidence grid shows how much that matters: if neighbouring σ and ℓ have nearly the same evidence, images drawn at either would do as well. You can sample them too. Give them priors (they are scales, so log-uniform on stated bounds) and run plain NUTS without `gauss_newton_mass`, whose matrix would be wrong as they move. On this scene that took about 4 minutes on an A100 GPU, and gave σ = 3–10 and ℓ = 80–340 mas (90% intervals), consistent with the evidence's choice. Run it on a GPU, or average images over the evidence grid's neighbouring points.
+Holding σ and ℓ at the evidence's choice ignores their own uncertainty. Part 3's evidence grid shows how much that matters: if neighbouring σ and ℓ have nearly the same evidence, images drawn at either would do as well. You can sample them too. Give them priors (they are scales, so log-uniform on stated bounds) and run plain NUTS without `gauss_newton_mass`, whose matrix would be wrong as they move. On this scene that took about 4 minutes on an A100 GPU, and gave σ = 3–10 and ℓ = 80–340 mas (90% intervals), consistent with the evidence's choice. Run it on a GPU, or weight the evidence grid's points by their evidence: [`evidence_weights`][virgil.imaging.evidence_weights] gives intervals for σ and ℓ from the grid, and [`hyper_samples`][virgil.ensemble.hyper_samples] draws images from the weighted fits (part 3 shows the weights).
 
 ## Ensembles are not posteriors
 
