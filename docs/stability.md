@@ -40,6 +40,7 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Newton-CG for entropy images | the module [`virgil.newton_cg`](api/newton_cg.md) (`newton_cg`, `NewtonCGResult`, `newton_certificate`, `cg_solve_scaled`, `ForcingTerm`) |
 | Radio CLEAN | the module [`virgil.radio_clean`](api/radio_clean.md) (`clean`, `RadioCleanResult`, `fit_beam`, `restore`) and the `uvtaper` argument of `ComplexVisData.dirty_image` and `dirty_beam` |
 | Image blurring | `Image(blur_fwhm_mas=...)`, `Image.smoothed()` and the `smoothed` option of the regularizers |
+| OIFITS tables ([`virgil.oifits`](api/oifits.md)) | `oidata_tables` |
 | Grid search ([`virgil.grid_fit`](api/grid_fit.md)) | `optimized_grid` |
 | Compilation cache | `virgil.enable_compilation_cache` |
 | Image-recovery scores | the module [`virgil.metrics`](api/metrics.md) |
