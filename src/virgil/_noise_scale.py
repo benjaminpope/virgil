@@ -6,12 +6,15 @@ scale. This module holds the groups (`NoiseGroups`) and splits a model's
 residuals into the white residual and the nuisance columns (`white_problem`).
 """
 
+import warnings
 from typing import NamedTuple
 
 import jax
 import jax.numpy as np
 import numpy as onp
 
+from ._linear import arrow_solve, arrow_split
+from ._precision import cast_tree
 from .likelihood import (
     _gain_inputs,
     _prediction_and_errors,
@@ -177,3 +180,227 @@ def white_problem(model, data, **noise):
             f"cover {groups.total}."
         )
     return WhiteProblem(x, nuisance, rows, groups)
+
+
+_EM_TOL, _NEWTON_TOL = 1e-3, 1e-13
+
+
+def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
+    """Noise scale ŝ_g of each group of a `WhiteProblem`.
+
+    Solves ``β_g r2_g(β) + γ_g(β) = N_g``, ``β_g = 1/s_g²``, with the
+    nuisance and flat coefficients re-solved at each β (REML for several
+    variance components). EM steps, then Newton steps in ln β.
+    Source: Harville (1977), [references](../references.md#harville1977);
+    Patterson & Thompson (1971), [references](../references.md#patterson1971);
+    MacKay (1992), [references](../references.md#mackay1992).
+
+    The latents ``dense`` stay at the MAP they were fitted at, as in MacKay's
+    update, so one call is not the evidence maximum (it can be 2-45% off):
+    refit at ŝ and call again until ŝ settles. Do not apply the scales when
+    ``converged`` is False.
+
+    Parameters
+    ----------
+    problem : WhiteProblem
+        The white residual, its Gaussian nuisance columns and the groups.
+    groups : NoiseGroups, optional
+        Default ``problem.groups``.
+    dense : array-like, optional
+        ``(n, n_z)`` whitened Jacobian of Gaussian-prior latents at their MAP.
+    flat : array-like, optional
+        ``(n, p)`` whitened columns of the flat (unpriored) parameters.
+    prior : array-like, optional
+        ``(m, n_z)`` Jacobian of the probabilistic regularizers of the
+        latents: their prior precision is ``I + priorᵀprior``.
+
+    Returns
+    -------
+    dict
+        ``chi2_total`` and ``n_total`` (raw, at the quoted errors), ``groups``
+        (per label ``chi2``, ``n``, ``gamma``, ``n_minus_gamma``, ``s``,
+        ``s_se``), ``n_flat``, ``converged``, ``iterations``, ``residual``.
+        A group's ``chi2`` is ``r2_g`` at s = 1 (nuisances and flat columns
+        fitted out), so it need not sum to ``chi2_total``. ``s_se =
+        s/√(2(N−γ))`` ignores the β-dependence of γ and the coupling between
+        groups, so it is too small when nuisances or flat columns take much
+        of a group (0.8-1.0 of the exact value).
+    """
+    groups = (problem.groups if groups is None else groups).check()
+    with jax.enable_x64(True):
+        args = cast_tree((problem, dense, flat, prior), "float64")
+        return _group_scales(args[0], groups, *args[1:])
+
+
+def _group_scales(problem, groups, dense, flat, prior):
+    x = np.asarray(problem.x, float)
+    n, k = x.shape[0], len(groups.labels)
+    if groups.total != n:
+        raise RuntimeError(
+            f"The white residual has {n} rows, but the noise groups cover "
+            f"{groups.total}."
+        )
+    n_g = onp.asarray(groups.n, float)
+    gidx = onp.empty(n, int)
+    for g, rows in enumerate(groups.rows):
+        gidx[onp.asarray(rows, int)] = g
+    splits = [
+        (onp.asarray(problem.rows[key], int), p)
+        for key, p in problem.nuisance.items()
+        if p.x.shape[0]
+    ]
+    splits = [(r, arrow_split(p, gidx[r], k)) for r, p in splits]
+    zero = np.zeros((n, 0))
+    dense = zero if dense is None else np.asarray(dense, float)
+    n_z = dense.shape[1]
+    flat = np.asarray(zero if flat is None else flat, float)
+    if flat.size:  # orthonormal basis of the span, singular values < 1e-12 cut
+        u, sv, _ = np.linalg.svd(flat, False)
+        flat = u[:, sv > 1e-12 * sv[0] if sv[0] > 0 else sv > 0]
+    else:
+        flat = flat.reshape(n, 0)
+    cols = np.concatenate([dense, flat], axis=1)
+    pi = np.zeros((cols.shape[1],) * 2)
+    pi = pi.at[:n_z, :n_z].set(np.eye(n_z))
+    if prior is not None:
+        prior = np.asarray(prior, float)
+        if prior.ndim != 2 or prior.shape[1] != n_z:
+            raise ValueError(
+                f"prior must have shape (m, {n_z}), got {prior.shape}."
+            )
+        pi = pi.at[:n_z, :n_z].add(prior.T @ prior)
+    v = np.concatenate([x[:, None], cols], axis=1)
+
+    def solve(beta):
+        """``(r2, γ, χ²_total)`` at ``β`` (nuisances, flat re-solved)."""
+        b = np.asarray(beta[gidx])
+        gv = v
+        lev = np.zeros(k)
+        for rows, split in splits:
+            r, lv = arrow_solve(split, np.asarray(beta), v[rows])
+            gv, lev = gv.at[rows].set(r), lev + lv
+        gx, gc = gv[:, 0], gv[:, 1:]
+        chi2 = float(x @ (b * gx))
+        if not cols.shape[1]:
+            return (
+                onp.bincount(gidx, onp.asarray(gx) ** 2, k),
+                onp.asarray(lev),
+                chi2,
+            )
+        s = pi + cols.T @ (b[:, None] * gc)
+        s = 0.5 * (s + s.T)
+        chol = np.linalg.cholesky(s)
+        if flat.shape[1]:
+            sf = s[n_z:, n_z:]
+            delta = np.linalg.solve(sf, flat.T @ (b * gx))
+            gx = gx - gc[:, n_z:] @ delta
+        w = np.linalg.solve(chol, gc.T).T
+        lev = lev + beta * onp.bincount(gidx, onp.asarray(w**2).sum(1), k)
+        return (
+            onp.bincount(gidx, onp.asarray(gx) ** 2, k),
+            onp.asarray(lev),
+            chi2,
+        )
+
+    r2_1, gam_1, chi2_raw = solve(onp.ones(k))
+    for g, label in enumerate(groups.labels):
+        if not onp.isfinite(r2_1[g]) or r2_1[g] <= 0:
+            raise ValueError(
+                f"Noise group {label!r} has r2 = {r2_1[g]} at s = 1: "
+                "no scale can be estimated."
+            )
+
+    def state(beta):
+        r2, gam = solve(beta)[:2]
+        dof = n_g - gam
+        if onp.any(dof <= 0):
+            bad = groups.labels[int(onp.argmin(dof))]
+            raise ValueError(
+                f"Noise group {bad!r} has no degrees of freedom left "
+                "(N - gamma <= 0)."
+            )
+        h = beta * r2 + gam - n_g
+        return r2, gam, h, onp.max(onp.abs(h) / dof)
+
+    def em(beta, r2, gam):
+        return n_g / (r2 + gam / beta)
+
+    def attempt(beta):
+        """``state(beta)``, or None where it is singular or not finite."""
+        try:
+            out = state(beta)
+        except (ValueError, onp.linalg.LinAlgError):
+            return None
+        return out if onp.isfinite(out[3]) else None
+
+    beta = n_g / r2_1
+    r2, gam, h, res = state(beta)
+    n_em = n_newton = 0
+    stuck = False  # an EM step failed too: the maximum is at s = 0
+    while res > _EM_TOL and n_em < 1000 and not stuck:
+        trial = em(beta, r2, gam)
+        new = attempt(trial)
+        stuck = new is None
+        if not stuck:
+            beta, (r2, gam, h, res), n_em = trial, new, n_em + 1
+    eps = 1e-6
+    while res > _NEWTON_TOL and n_newton < 50 and not stuck:
+        n_newton += 1
+        new = None
+        try:
+            jac = onp.empty((k, k))
+            for j in range(k):
+                up, dn = beta.copy(), beta.copy()
+                up[j] *= onp.exp(eps)
+                dn[j] *= onp.exp(-eps)
+                jac[:, j] = (state(up)[2] - state(dn)[2]) / (2 * eps)
+            trial = beta * onp.exp(onp.linalg.solve(jac, -h))
+            new = attempt(trial)
+        except (ValueError, onp.linalg.LinAlgError):
+            pass
+        if new is None or not new[3] < res:
+            # Newton failed or raised max|h|: take an EM step instead
+            trial = em(beta, r2, gam)
+            new = attempt(trial)
+            if new is None:
+                break
+        beta, (r2, gam, h, res) = trial, new
+    converged = bool(res <= _NEWTON_TOL)
+    if not converged:
+        warnings.warn(
+            f"Noise scales did not converge (residual {res:.2e} after "
+            f"{n_em} EM and {n_newton} Newton steps).",
+            stacklevel=3,
+        )
+    s = 1.0 / onp.sqrt(beta)
+    dof = n_g - gam
+    if not (onp.all(onp.isfinite(s)) and onp.all(s > 0)):
+        bad = [lab for lab, v in zip(groups.labels, s) if not v > 0]
+        raise ValueError(f"Non-positive or non-finite noise scale in {bad}.")
+    report = {
+        "chi2_total": chi2_raw,
+        "n_total": int(sum(groups.n)),
+        "groups": {
+            label: {
+                "chi2": float(r2_1[g]),
+                "n": int(groups.n[g]),
+                "gamma": float(gam[g]),
+                "n_minus_gamma": float(dof[g]),
+                "s": float(s[g]),
+                "s_se": float(s[g] / onp.sqrt(2 * dof[g])),
+            }
+            for g, label in enumerate(groups.labels)
+        },
+        "n_flat": int(flat.shape[1]),
+        "converged": converged,
+        "iterations": n_em + n_newton,
+        "residual": float(res),
+    }
+    if onp.any(s > 2):
+        warnings.warn(
+            f"Noise scale s = {onp.max(s):.2f} > 2 (raw chi2/N = "
+            f"{chi2_raw / report['n_total']:.3g}): that means a failed model "
+            "or calibration problem, not a noise fix.",
+            stacklevel=3,
+        )
+    return report
