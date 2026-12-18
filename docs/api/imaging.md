@@ -113,7 +113,8 @@ exceeds this by more than $3\sqrt{2N}$, three times the scatter of χ² for $N$
 residuals under a correct model, after allowing the median three of its
 standard errors ($1.25\,\mathrm{sd}/\sqrt{n}$, over the draws): with few
 draws, or a MAP fit far from $N$, the draws' own scatter exceeds $\sqrt{2N}$.
-Neither number is tuned. The draws then
+Neither number is tuned. A draw with a non-finite χ² also warns. The check
+costs one forward model per draw. The draws then
 misfit by more than the approximation allows (the model is too nonlinear at
 the MAP's scale), and pixel uncertainties from them are unreliable.
 `evidence_weights` and the hyperparameter weights built on it

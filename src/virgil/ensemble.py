@@ -654,13 +654,22 @@ class EvidenceGrid:
 
 
 def _warn_subpixel(grids):
-    """Warn once if a gridded correlation length is below the pixel scale."""
+    """Warn once if a gridded correlation length, the shorter axis for an
+    ``"aniso"`` field, is below the pixel scale."""
     shortest = min(
         (
-            (length, grid.pixel_scale_mas)
+            (
+                length
+                * (
+                    onp.sqrt(grid.axis_ratio or 1.0)
+                    if variant == "aniso"
+                    else 1.0
+                ),
+                grid.pixel_scale_mas,
+            )
             for grid in grids
             if grid.pixel_scale_mas is not None
-            for lengths in grid.lengths_mas.values()
+            for variant, lengths in grid.lengths_mas.items()
             for length in lengths
         ),
         key=lambda pair: pair[0] / pair[1],
@@ -826,7 +835,7 @@ def evidence_grid(
     [`log_evidence`][virgil.imaging.log_evidence]. The grid starts at
     ``spec.gp_sigmas`` by ``spec.gp_lengths`` and grows while its best point is
     on an edge; for elongated data a second grid is anisotropic. It warns if a
-    gridded length (for ``"aniso"``, the geometric mean) is below the pixel
+    gridded length (for ``"aniso"``, the shorter axis) is below the pixel
     scale, where the evidence is not validated. See
     [Imaging, part 7](../imaging_ensemble.md#gaussian-process-members). The
     evidence assumes correct error bars; check them with

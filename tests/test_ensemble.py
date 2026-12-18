@@ -28,6 +28,7 @@ from virgil.ensemble import (
     hyper_weights,
     reference_starts,
     _refine_grid,
+    _warn_subpixel,
     _mixture,
     run_group,
 )
@@ -873,6 +874,21 @@ def test_a_gridded_length_below_the_pixel_scale_warns_and_changes_nothing():
     with pytest.warns(UserWarning, match="below the pixel scale") as caught:
         hyper_weights(grids)
     assert len(_subpixel_warnings(caught)) == 1
+
+
+def test_the_shorter_axis_of_an_anisotropic_grid_sets_the_pixel_scale_warning():
+    # Geometric-mean lengths 1, 2, 4 mas: the short axes are length * sqrt(0.25).
+    grid = _hand_grid(FLAT_Z, pixel_scale_mas=0.75)
+    aniso = dataclasses.replace(
+        grid,
+        lengths_mas={"aniso": grid.lengths_mas["iso"]},
+        axis_ratio=0.25,
+    )
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*pixel scale")
+        _warn_subpixel([grid])
+    with pytest.warns(UserWarning, match=r"\(0\.5 mas\) is below"):
+        _warn_subpixel([aniso])
 
 
 def test_refinement_adds_the_midpoints_and_evaluates_nothing_twice():

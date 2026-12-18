@@ -491,6 +491,17 @@ def test_laplace_samples_warn_only_when_the_draws_misfit():
     assert onp.median(out["chi2"]) > out["chi2_map"] + gamma
 
 
+def test_the_misfit_guard_warns_on_a_non_finite_draw():
+    from virgil.imaging import _warn_misfit
+
+    chi2 = onp.array([10.0, 11.0, onp.nan, 9.0, 10.5])
+    with pytest.warns(UserWarning, match="not reliable"):
+        _warn_misfit(chi2, onp.full(5, 8.0), 10.0, 20)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _warn_misfit(chi2[[0, 1, 3, 4]], onp.full(4, 8.0), 10.0, 20)
+
+
 def _hat_gammas(jac, rows, beta):
     """γ_b from the explicit hat matrix, B½ J (I + Jᵀ B J)⁻¹ Jᵀ B½."""
     per_row = onp.zeros(jac.shape[0])

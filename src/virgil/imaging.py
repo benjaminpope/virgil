@@ -3010,13 +3010,15 @@ def _draw_chi2(model, data, regularizers, paths, pieces):
 
 
 def _warn_misfit(chi2, chi2_map, expected, n_data):
-    """Warn if the median draw χ² exceeds ``expected`` by over ``3 sqrt(2 n_data)``,
-    less three standard errors of the median (1.25 sd/√draws)."""
-    excess = onp.asarray(chi2) - expected
+    """Warn if a draw χ² is not finite, or the median exceeds ``expected`` by
+    over ``3 sqrt(2 n_data)`` less three standard errors of the median."""
+    chi2 = onp.where(onp.isfinite(chi2), chi2, onp.inf)
+    excess = chi2 - expected
     n = excess.size
     se = 1.2533 * onp.std(excess, ddof=1) / onp.sqrt(n) if n > 1 else onp.inf
-    if onp.median(excess) - _MISFIT_SIGMAS * se > _MISFIT_SIGMAS * onp.sqrt(
-        2.0 * n_data
+    if not onp.all(onp.isfinite(chi2)) or (
+        onp.median(excess) - _MISFIT_SIGMAS * se
+        > _MISFIT_SIGMAS * onp.sqrt(2.0 * n_data)
     ):
         warnings.warn(
             "The Laplace draws misfit the data more than the Gaussian itself "
@@ -3057,9 +3059,11 @@ def laplace_samples(
     values ``s`` of ``J`` (the effective number of fitted parameters), so this
     warns when the median draw exceeds that by more than ``3 sqrt(2 N)``, ``N``
     the number of residuals, after allowing the median three of its standard
-    errors (so a few draws, or a poor MAP fit, do not warn): the draws, and
-    pixel uncertainties from them, are then not reliable. A controlled check at large ``σ`` failed this; see
-    [Imaging, part 5](../imaging_sampling.md#what-about-and-l).
+    errors (so a few draws, or a poor MAP fit, do not warn), or when any χ² is
+    not finite: the draws, and pixel uncertainties from them, are then not
+    reliable. A controlled check at large ``σ`` failed this; see
+    [Imaging, part 5](../imaging_sampling.md#what-about-and-l). The χ² costs
+    one forward model per draw.
 
     Source: MacKay (1992), [references](../references.md#mackay1992); the
     covariance form is shared with MGVI, Knollmüller & Enßlin (2019),
