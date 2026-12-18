@@ -3011,9 +3011,15 @@ def _draw_chi2(model, data, regularizers, paths, pieces):
 
 def _warn_misfit(chi2, chi2_map, expected, n_data):
     """Warn if the median draw's χ² exceeds ``expected`` (the MAP's plus the
-    Gaussian's mean excess, per draw) by more than ``3 sqrt(2 n_data)``."""
-    excess = onp.median(onp.asarray(chi2) - expected)
-    if excess > _MISFIT_SIGMAS * onp.sqrt(2.0 * n_data):
+    Gaussian's mean excess, per draw) by more than ``3 sqrt(2 n_data)``, after
+    allowing the median its standard error (1.25 sd/√n_draws), which dominates
+    for a few draws or a poor MAP fit."""
+    excess = onp.asarray(chi2) - expected
+    n = excess.size
+    se = 1.2533 * onp.std(excess, ddof=1) / onp.sqrt(n) if n > 1 else onp.inf
+    if onp.median(excess) - _MISFIT_SIGMAS * se > _MISFIT_SIGMAS * onp.sqrt(
+        2.0 * n_data
+    ):
         warnings.warn(
             "The Laplace draws misfit the data more than the Gaussian itself "
             f"predicts: median χ² per datum {onp.median(chi2) / n_data:.3g} "
@@ -3052,8 +3058,9 @@ def laplace_samples(
     its mean to be the MAP's plus ``γ = Σ s²/(1 + s²)`` over the singular
     values ``s`` of ``J`` (the effective number of fitted parameters), so this
     warns when the median draw exceeds that by more than ``3 sqrt(2 N)``, ``N``
-    the number of residuals: the draws, and pixel uncertainties from them, are
-    then not reliable. A controlled check at large ``σ`` failed this; see
+    the number of residuals, after allowing the median three of its standard
+    errors (so a few draws, or a poor MAP fit, do not warn): the draws, and
+    pixel uncertainties from them, are then not reliable. A controlled check at large ``σ`` failed this; see
     [Imaging, part 5](../imaging_sampling.md#what-about-and-l).
 
     Source: MacKay (1992), [references](../references.md#mackay1992); the

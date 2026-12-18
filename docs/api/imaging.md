@@ -110,7 +110,10 @@ the same $\gamma$ as below (MacKay 1992). With `priors=`, $\delta$ is drawn from
 the inverse of $\mathrm{diag}(I,0)+J^\top J$ and the trace is taken with that
 Hessian. `laplace_samples` returns each draw's χ² and warns when the median
 exceeds this by more than $3\sqrt{2N}$, three times the scatter of χ² for $N$
-residuals under a correct model; the threshold is not tuned. The draws then
+residuals under a correct model, after allowing the median three of its
+standard errors ($1.25\,\mathrm{sd}/\sqrt{n}$, over the draws): with few
+draws, or a MAP fit far from $N$, the draws' own scatter exceeds $\sqrt{2N}$.
+Neither number is tuned. The draws then
 misfit by more than the approximation allows (the model is too nonlinear at
 the MAP's scale), and pixel uncertainties from them are unreliable.
 `evidence_weights` and the hyperparameter weights built on it

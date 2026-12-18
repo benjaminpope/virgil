@@ -399,8 +399,6 @@ def test_the_evidence_prefers_the_simulated_gain_width():
 
 
 @pytest.mark.slow
-# Three draws: the median is noise, and with 20000 the check passes.
-@pytest.mark.filterwarnings("ignore:The Laplace draws misfit")
 def test_laplace_samples_have_the_gauss_newton_covariance():
     from virgil.imaging import _residual_jacobian
 
