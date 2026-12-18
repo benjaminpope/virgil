@@ -102,6 +102,26 @@ different gain or offset widths compare; its curvature with respect to $z$
 is left out of $J$, as Gauss–Newton leaves out the residuals' own second
 derivatives.
 
+The Gaussian predicts a draw's raw χ² to average the MAP's plus
+$\gamma=\sum s^2/(1+s^2)$: with $r_0$ the residuals at the MAP, a draw's
+linearized residuals are $r_0+J\delta$ with $\delta\sim N(0,(I+J^\top J)^{-1})$,
+so $E\chi^2=\chi^2_0+\operatorname{tr}\,J(I+J^\top J)^{-1}J^\top=\chi^2_0+\gamma$,
+the same $\gamma$ as below (MacKay 1992). With `priors=`, $\delta$ is drawn from
+the inverse of $\mathrm{diag}(I,0)+J^\top J$ and the trace is taken with that
+Hessian. `laplace_samples` returns each draw's χ² and warns when the median
+exceeds this by more than $3\sqrt{2N}$, three times the scatter of χ² for $N$
+residuals under a correct model, after allowing the median three of its
+standard errors ($1.25\,\mathrm{sd}/\sqrt{n}$, over the draws): with few
+draws, or a MAP fit far from $N$, the draws' own scatter exceeds $\sqrt{2N}$.
+Neither number is tuned. A draw with a non-finite χ² also warns. The check
+costs one forward model per draw. The draws then
+misfit by more than the approximation allows (the model is too nonlinear at
+the MAP's scale), and pixel uncertainties from them are unreliable.
+`evidence_weights` and the hyperparameter weights built on it
+([`hyper_weights`][virgil.ensemble.hyper_weights]) are experimental: they
+failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in
+virgil-validation).
+
 ### Error scale {#error-scale}
 
 In MacKay's evidence framework (MacKay 1992, eqs. 4.9–4.10; Bishop 2006,

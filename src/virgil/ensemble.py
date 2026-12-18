@@ -47,13 +47,14 @@ from .imaging import (
     StarletL1,
     _as_list,
     _chi2,
+    _laplace_draws,
     _log_quadrature,
+    _warn_misfit,
     beam,
     envelope_fwhm,
     field_of_view,
     image_field,
     image_priors,
-    laplace_samples,
     l_curve,
     log_evidence,
     nyquist_pixel_scale,
@@ -123,6 +124,9 @@ class EnsembleSpec:
     gp_sigmas, gp_lengths, gp_sigma_limits, gp_length_limits, gp_growths
         GP evidence grid ([`evidence_grid`][virgil.ensemble.evidence_grid]):
         starting amplitudes and lengths (beam minor axes), limits, growth steps.
+        The default lower length limit can fall below the pixel scale; the
+        grid functions then warn that the Laplace evidence there is not
+        validated (in a controlled check it was biased high).
     gp_window_nats : float
         GP members are fits within this log evidence of the best.
     gp_order : float
@@ -630,6 +634,9 @@ class EvidenceGrid:
         What the fits' [`log_evidence`][virgil.imaging.log_evidence] was
         called with, so that
         [`hyper_samples`][virgil.ensemble.hyper_samples] can draw from them.
+    pixel_scale_mas : float or None
+        The field's pixel scale, for the warning that a gridded length is
+        below it (``None``: no warning).
     """
 
     lengths_mas: dict
@@ -643,6 +650,40 @@ class EvidenceGrid:
     priors: dict | None = None
     regularizers: tuple = ()
     path: str | None = "env"
+    pixel_scale_mas: float | None = None
+
+
+def _warn_subpixel(grids):
+    """Warn once if a gridded correlation length, the shorter axis for an
+    ``"aniso"`` field, is below the pixel scale."""
+    shortest = min(
+        (
+            (
+                length
+                * (
+                    onp.sqrt(grid.axis_ratio or 1.0)
+                    if variant == "aniso"
+                    else 1.0
+                ),
+                grid.pixel_scale_mas,
+            )
+            for grid in grids
+            if grid.pixel_scale_mas is not None
+            for variant, lengths in grid.lengths_mas.items()
+            for length in lengths
+        ),
+        key=lambda pair: pair[0] / pair[1],
+        default=None,
+    )
+    if shortest is not None and shortest[0] < shortest[1]:
+        warnings.warn(
+            f"A gridded correlation length ({shortest[0]:.3g} mas) is below "
+            f"the pixel scale ({shortest[1]:.3g} mas): the Laplace evidence "
+            "there is not validated and in a controlled check was biased "
+            "high. Raise EnsembleSpec.gp_length_limits[0] or use finer pixels.",
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
 
 
 def _extend(axis, best, limits):
@@ -793,7 +834,9 @@ def evidence_grid(
     correlation length ``ℓ`` about the group's starting image, scored by
     [`log_evidence`][virgil.imaging.log_evidence]. The grid starts at
     ``spec.gp_sigmas`` by ``spec.gp_lengths`` and grows while its best point is
-    on an edge; for elongated data a second grid is anisotropic. See
+    on an edge; for elongated data a second grid is anisotropic. It warns if a
+    gridded length (for ``"aniso"``, the shorter axis) is below the pixel
+    scale, where the evidence is not validated. See
     [Imaging, part 7](../imaging_ensemble.md#gaussian-process-members). The
     evidence assumes correct error bars; check them with
     [`error_scale`][virgil.imaging.error_scale].
@@ -915,7 +958,7 @@ def evidence_grid(
     ls, ss = axes[best.variant]
     i, j = ls.index(best.length_mas), ss.index(best.sigma)
     interior = 0 < i < len(ls) - 1 and 0 < j < len(ss) - 1
-    return EvidenceGrid(
+    grid = EvidenceGrid(
         {k: a[0] for k, a in axes.items()},
         {k: a[1] for k, a in axes.items()},
         log_z,
@@ -927,7 +970,10 @@ def evidence_grid(
         image_priors(best.result.model) | extra,
         others,
         "env" if star else None,
+        scale,
     )
+    _warn_subpixel([grid])
+    return grid
 
 
 def gp_members(
@@ -1030,6 +1076,9 @@ def hyper_weights(grids):
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
 
+    Experimental: it failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in
+    virgil-validation); do not use it for uncertainties.
+
     Each grid's evidences are turned into quadrature masses as for
     [`evidence_weights`][virgil.imaging.evidence_weights] and all are
     normalized together: a Bayesian model average over the discrete set of
@@ -1066,8 +1115,9 @@ def hyper_weights(grids):
     n_eff : float
         The effective number of points, ``1 / Σ w²``.
     """
-    fits, weights, _, _, edge = _weighted_fits(grids)
+    fits, weights, _, grids, edge = _weighted_fits(grids)
     _warn_if_unresolved(weights, edge)
+    _warn_subpixel(grids)
     return fits, weights, float(1.0 / onp.sum(weights**2))
 
 
@@ -1076,6 +1126,9 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
+
+    Experimental: it failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in
+    virgil-validation); do not use it for uncertainties.
 
     Allocates ``n`` draws to the fits by a multinomial with the weights of
     [`hyper_weights`][virgil.ensemble.hyper_weights] and draws each fit's share
@@ -1108,21 +1161,23 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
     dict
         ``"latents"``, ``(n, *latent.shape)``, ``"images"`` (with ``npix`` and
         ``fov_mas``), ``(n, npix, npix)``, and per draw ``"sigma"``,
-        ``"length_mas"``, ``"order"`` and ``"variant"``. The draws are grouped
-        by fit.
+        ``"length_mas"``, ``"order"`` and ``"variant"``, and ``"chi2"``, each
+        draw's raw χ² ([`laplace_samples`][virgil.imaging.laplace_samples]).
+        The draws are grouped by fit.
     """
     fits, weights, owner, grids, edge = _weighted_fits(grids)
     _warn_if_unresolved(weights, edge)
+    _warn_subpixel(grids)
     pick, sample = jax.random.split(key)
     chosen = jax.random.choice(
         pick, len(fits), (int(n),), p=onp.asarray(weights, dtype=float)
     )
     counts = onp.bincount(onp.asarray(chosen), minlength=len(fits))
     keys = jax.random.split(sample, len(fits))
-    images, latents, labels = [], [], []
+    images, latents, labels, chi2, chi2_map, expected = [], [], [], [], [], []
     for k in onp.flatnonzero(counts):
         grid = grids[owner[k]]
-        drawn = laplace_samples(
+        drawn, mean, n_data = _laplace_draws(
             fits[k].result,
             data,
             int(counts[k]),
@@ -1130,14 +1185,21 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
             grid.path,
             npix,
             fov_mas,
-            priors=grid.priors,
-            regularizers=grid.regularizers,
+            grid.priors,
+            grid.regularizers,
         )
         latents.append(drawn["latents"])
+        chi2.append(drawn["chi2"])
+        chi2_map += [drawn["chi2_map"]] * int(counts[k])
+        expected += [mean] * int(counts[k])
         if "images" in drawn:
             images.append(drawn["images"])
         labels += [fits[k]] * int(counts[k])
+    chi2 = onp.concatenate(chi2)
+    # One check over the combined draws, not a warning per fit.
+    _warn_misfit(chi2, onp.array(chi2_map), onp.array(expected), n_data)
     out = {
+        "chi2": chi2,
         "sigma": onp.array([f.sigma for f in labels]),
         "length_mas": onp.array([f.length_mas for f in labels]),
         "order": onp.array([f.order for f in labels]),
