@@ -234,7 +234,11 @@ and writing history into docstrings. So:
    overrides, or is overridden by, a method of a base class or subclass defined in
    the package, or whose body calls `super().<its own name>` (an override of a
    base outside the package). Unrelated classes that share a private name are
-   not exempt. `# deliberate:
+   not exempt. A def moved verbatim between modules is not new: the name left
+   exactly one base module and entered exactly one head module, the base already
+   flagged it, and its AST is unchanged (docstring, comments and formatting
+   aside); a copy whose original keeps its name, a changed body or a name that
+   two modules gain still fails. `# deliberate:
    <specific reason>` is not an exemption: it marks a surprising constant or
    argument. A new vacuous reason (empty, or one that matches `_VACUOUS_STEMS` or
    `_VACUOUS_PATTERNS` in `scripts/code_shape.py`) fails the gate wherever the
