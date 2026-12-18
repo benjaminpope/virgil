@@ -13,8 +13,7 @@ from virgil.grid_fit import (
     optimized_flux_grid,
 )
 from virgil._precision import cast_tree, run_in
-from virgil._grid import batch_size_or_default, resolve_grid_keys
-from virgil.grid_fit import _optimize_flux_grid
+from virgil.grid_fit import optimized_grid
 from virgil.inference import laplace_cov
 from virgil.likelihood import (
     build_model,
@@ -418,16 +417,7 @@ def test_likelihood_grid_with_paths_matches_model_class():
 
 def _optimized(model, grid, flux_param, data):
     """``(log likelihood, converged)`` of the flux optimizer on a grid."""
-    params, coord_keys, flux_key = resolve_grid_keys(grid, flux_param)
-    _, best, success = _optimize_flux_grid(
-        data,
-        model,
-        grid,
-        params=params,
-        coord_keys=coord_keys,
-        flux_key=flux_key,
-        batch_size=batch_size_or_default(None, data),
-    )
+    _, best, success = optimized_grid(model, data, grid, flux_param=flux_param)
     return onp.asarray(best), onp.asarray(success)
 
 

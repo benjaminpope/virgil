@@ -42,7 +42,7 @@ import dataclasses
 import math
 import textwrap
 import warnings
-from typing import Any
+from typing import Any, ClassVar
 
 import equinox as eqx
 import jax
@@ -2675,6 +2675,10 @@ class LinearImage(_BrightnessImage):
     def _weight(self, wavel=None):
         return self.total_flux
 
+    def box_bounds(self, name):
+        """``bounds()`` for the free array ``"pixels"``, else ``None``."""
+        return self.bounds() if name == "pixels" else None
+
     def bounds(self):
         """``(lower, upper)`` arrays for a bounded optimiser, or ``None``.
 
@@ -3767,6 +3771,8 @@ class _RadialGPBase(zdx.Base):
     subclass gives the nodes.
     """
 
+    hyperparameters: ClassVar[tuple[str, ...]] = ("sigma", "ell")
+
     z: Any
     mu: jax.Array
     sigma: jax.Array
@@ -4100,6 +4106,12 @@ class MultipoleKernel(zdx.Base):
     >>> disk.harmonics.z.shape
     (2, 2, 16)
     """
+
+    hyperparameters: ClassVar[tuple[str, ...]] = (
+        "sigma",
+        "ell_r",
+        "ell_theta",
+    )
 
     ell_r: jax.Array
     ell_theta: jax.Array

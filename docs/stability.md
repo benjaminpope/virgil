@@ -33,12 +33,14 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Preconditioned fits ([`virgil.fitting`](api/fitting.md)) | `gauss_newton_diag`, `kkt_report` and the `precondition` argument of `fit` |
 | Optimizer options ([`virgil.fitting`](api/fitting.md)) | `fit(method="lbfgsb")` (scipy L-BFGS-B, float64, box bounds; the extra `info` keys `nit`, `message`, `pg_norm`, `restarts`, `undefined`) and `fit(post_step=)` (Adam only) |
 | Observable nuisance modes | the `modes` argument of `DifferentialPhase` and `FluxSpectrum`, the row-scoped correlated-flux marginalization of `GainModes`, and closure-phase modes that span several frames (the `modes` argument of `OIData.with_continuum`, `with_flux_scale` and `with_closure_offsets`); see [spectroscopic observables](spectro_observables.md) |
+| Noise groups | `OIData.noise_groups` |
 | Night-outlier mixture ([`virgil.likelihood`](api/likelihood.md)) | `group_outlier_mixture`, `group_outlier_probabilities` |
 | Radio interferometry | the module [`virgil.radio`](api/radio.md) (`ComplexVisData`, `CalibrationNuisance`, `fit_staged_nuisances`, `primary_beam`, `dartboard_folds`; site names, default priors and the measurement-set convention) |
 | Radio Toeplitz χ² | the module [`virgil.radio_toeplitz`](api/radio_toeplitz.md) (`ToeplitzVisData`), `ComplexVisData.toeplitz`, and the scalar-term protocol of `fit` (`chi2_and_log_norm`, `curvature_params`, `curvature_loss`) |
 | Newton-CG for entropy images | the module [`virgil.newton_cg`](api/newton_cg.md) (`newton_cg`, `NewtonCGResult`, `newton_certificate`, `cg_solve_scaled`, `ForcingTerm`) |
 | Radio CLEAN | the module [`virgil.radio_clean`](api/radio_clean.md) (`clean`, `RadioCleanResult`, `fit_beam`, `restore`) and the `uvtaper` argument of `ComplexVisData.dirty_image` and `dirty_beam` |
 | Image blurring | `Image(blur_fwhm_mas=...)`, `Image.smoothed()` and the `smoothed` option of the regularizers |
+| Grid search ([`virgil.grid_fit`](api/grid_fit.md)) | `optimized_grid` |
 | Compilation cache | `virgil.enable_compilation_cache` |
 | Image-recovery scores | the module [`virgil.metrics`](api/metrics.md) |
 | Cross-validation | the module [`virgil.crossval`](api/crossval.md) (`cv_task`, `cross_validate`, `aggregate`, `aggregate_files`, `fold_masks`, `save_record`, `load_records`) |

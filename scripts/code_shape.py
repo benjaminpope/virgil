@@ -28,6 +28,13 @@ exits 1 if it finds:
   stem or matches ``_VACUOUS_PATTERNS``. Existing ones are grandfathered per
   ``(file, reason)``; ``--audit-stamps`` lists them all.
 
+- a new or grown docstring whose prose (summary, description and Notes; not
+  Parameters, Other Parameters, Returns, Raises, Attributes or Examples) is over
+  ``MAX_PROSE_PUBLIC``
+  non-blank lines, or ``MAX_PROSE_PRIVATE`` for a private name; a numpydoc entry that
+  names several parameters unless they are a group in ``DECLARED_GROUPS``; any
+  docstring over 100 lines in total.
+
 Logical lines are Python's own: blank lines, comment-only lines and the
 docstring do not count, and a call or literal spread over several lines counts
 once.
@@ -618,6 +625,237 @@ def find_oversized_functions(head, base, max_lines=MAX_FUNC_LINES):
     return found
 
 
+MAX_PROSE_PUBLIC = 30
+MAX_PROSE_PRIVATE = 2
+MAX_TOTAL_LINES = 100
+# Sections that document the signature; the 60-line test counts everything else.
+SIGNATURE_SECTIONS = {"Parameters", "Returns", "Raises"}
+# The gate's prose cap also leaves out field lists and examples.
+UNCAPPED_SECTIONS = SIGNATURE_SECTIONS | {
+    "Other Parameters",
+    "Attributes",
+    "Examples",
+}
+PARAMETER_SECTIONS = {"Parameters", "Other Parameters"}
+# Parameters that may share one numpydoc entry: a declared pair or triple that
+# is read as one quantity. Any other entry names one parameter.
+DECLARED_GROUPS = {
+    ("u", "v"),
+    ("dra", "ddec"),
+    ("lo", "hi"),
+    ("x", "y"),
+    ("ra", "dec"),
+}
+# Any text line may title a section (griffe does the same) except a doctest line.
+_SECTION_TITLE = re.compile(r"^(?!>>>|\.\.\. )\S.*$")
+_HEADER_PART = re.compile(r"^[\w*,/\s`]+$")
+_NAME = re.compile(r"\*{0,2}([A-Za-z_]\w*)")
+
+
+def _indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def _section_title(lines, i):
+    """The numpydoc section title on ``lines[i]``, or ``None``.
+
+    A title is any text line (not a doctest line) followed by a line of
+    dashes, whatever their length or indent. ``prose_lines`` and
+    ``param_headers`` share it.
+    """
+    if i + 1 >= len(lines):
+        return None
+    title, under = lines[i].strip(), lines[i + 1].strip()
+    if _SECTION_TITLE.match(title) and set(under) == {"-"}:
+        return title
+    return None
+
+
+def _entry_names(entry):
+    """Parameter names on a numpydoc entry line, or ``[]`` if it is not one.
+
+    Names are joined by commas, ``/``, ``&``, ``and`` or ``or``. A typed line
+    whose colon follows a space (``a b : T``) may also use spaces alone.
+    Anything else is prose.
+    """
+    entry = entry.replace("`", "")
+    part, colon, _ = entry.partition(":")
+    part = part.strip()
+    if colon and entry.partition(":")[0].endswith(" "):
+        if _HEADER_PART.match(part):
+            return [n for n in _NAME.findall(part) if n not in {"and", "or"}]
+    pieces = [
+        x
+        for x in re.split(r"\s*(?:,|/|&|\band\b|\bor\b)\s*", part)
+        if x.strip()
+    ]
+    if all(_NAME.fullmatch(x) for x in pieces):
+        return [x.lstrip("*") for x in pieces]
+    return []
+
+
+def prose_lines(doc, blanks=True, uncapped=SIGNATURE_SECTIONS):
+    """Lines of ``doc`` outside the ``uncapped`` sections (by default Parameters, Returns and Raises); blank lines count only if ``blanks``."""
+    lines = doc.splitlines()
+    skipping = False
+    n = 0
+    for i, line in enumerate(lines):
+        title = _section_title(lines, i)
+        if title:
+            skipping = title in uncapped
+        if not skipping and (blanks or line.strip()):
+            n += 1
+    return n
+
+
+def param_headers(doc):
+    """Lists of parameter names on each numpydoc ``Parameters`` or ``Other Parameters`` entry line."""
+    lines = doc.splitlines()
+    in_params, indent0, headers = False, 0, []
+    for i, line in enumerate(lines):
+        title = _section_title(lines, i)
+        if title:
+            in_params = title in PARAMETER_SECTIONS
+            indent0 = _indent(line)
+            continue
+        s = line.strip()
+        if not in_params or not s or set(s) == {"-"}:
+            continue
+        if _indent(line) == indent0:
+            names = _entry_names(s)
+            if names:
+                headers.append(names)
+    return headers
+
+
+def _crammed_pairs(doc):
+    """Counter of unordered parameter pairs that share a numpydoc entry, outside the declared groups."""
+    pairs = collections.Counter()
+    for h in param_headers(doc):
+        if len(h) > 1 and tuple(h) not in DECLARED_GROUPS:
+            pairs.update(
+                tuple(sorted((a, b)))
+                for k, a in enumerate(h)
+                for b in h[k + 1 :]
+            )
+    return pairs
+
+
+def _docstring_stats(doc):
+    """``(prose lines, total lines, crammed parameter pairs)`` of one docstring."""
+    return (
+        prose_lines(doc, blanks=False, uncapped=UNCAPPED_SECTIONS),
+        len(doc.splitlines()),
+        _crammed_pairs(doc),
+    )
+
+
+def _join(stats):
+    """The most permissive of several docstrings' stats: max lengths, union of pairs."""
+    pairs = collections.Counter()
+    for s in stats:
+        pairs |= s[2]
+    return (max(s[0] for s in stats), max(s[1] for s in stats), pairs)
+
+
+def _docstrings(src):
+    """``{(path, qualname): [(line, private, doc), ...]}`` of every module, class and function docstring in ``src``."""
+    out = collections.defaultdict(list)
+    for path, text in src.items():
+        tree = ast.parse(text)
+        stem = pathlib.PurePosixPath(path).stem
+        doc = ast.get_docstring(tree, clean=False)
+        if doc:
+            out[path, "<module>"].append((1, _private(stem), doc))
+
+        def walk(node, prefix):
+            for c in ast.iter_child_nodes(node):
+                if isinstance(
+                    c, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
+                    q = prefix + c.name
+                    d = ast.get_docstring(c, clean=False)
+                    if d:
+                        out[path, q].append((c.lineno, _private(c.name), d))
+                    walk(c, q + ".")
+                else:
+                    walk(c, prefix)
+
+        walk(tree, "")
+    return out
+
+
+def _moved(candidates, added, qualname, path):
+    """Stats of the one base docstring ``qualname`` moved from, or ``None``.
+
+    ``candidates`` maps the base paths that dropped ``qualname`` to its stats
+    and ``added`` lists the head paths that gained it. A module docstring
+    matches only paths with the same stem. A match needs exactly one dropped
+    and one added path, so one original grandfathers one copy.
+    """
+    if qualname == "<module>":
+        stem = pathlib.PurePosixPath(path).stem
+        candidates = {
+            p: s
+            for p, s in candidates.items()
+            if pathlib.PurePosixPath(p).stem == stem
+        }
+        added = [p for p in added if pathlib.PurePosixPath(p).stem == stem]
+    if len(candidates) == 1 and len(added) == 1:
+        return next(iter(candidates.values()))
+    return None
+
+
+def find_docstring_violations(head, base, hard=MAX_TOTAL_LINES):
+    """Docstrings in ``head`` that break a cap and are new or grew over ``base``.
+
+    - the whole docstring is over ``hard`` lines (no grandfathering);
+    - its prose (summary, description, Notes; not Parameters, Returns,
+      Raises, Attributes or Examples; Other Parameters likewise) is over
+      ``MAX_PROSE_PUBLIC`` lines, or ``MAX_PROSE_PRIVATE`` for a private name,
+      and it is new or longer than before;
+    - it has an entry that puts two parameters together that no entry did
+      before (a pair outside ``DECLARED_GROUPS``).
+
+    Prose counts non-blank lines. Docstrings pair up with the base by
+    ``(path, qualname)`` and order; one in a moved module is judged against
+    the one base docstring of that qualname that disappeared (see ``_moved``).
+    """
+    new, old = _docstrings(head), _docstrings(base)
+    stats = {k: [_docstring_stats(d) for _, _, d in v] for k, v in old.items()}
+    dropped = collections.defaultdict(dict)  # qualname -> {path: max stats}
+    for (p, q), v in stats.items():
+        if (p, q) not in new:
+            dropped[q][p] = _join(v)
+    added = collections.defaultdict(list)  # qualname -> paths that gained it
+    for p, q in new:
+        if (p, q) not in stats:
+            added[q].append(p)
+    out = []
+    for (path, q), items in sorted(new.items()):
+        for i, (line, private, doc) in enumerate(items):
+            prose, total, pairs = _docstring_stats(doc)
+            if (path, q) in stats and i < len(stats[path, q]):
+                before = stats[path, q][i]
+            else:
+                before = _moved(dropped.get(q, {}), added[q], q, path)
+            cap = MAX_PROSE_PRIVATE if private else MAX_PROSE_PUBLIC
+            why = []
+            if total > hard:
+                why.append(f"{total} lines > {hard}")
+            if prose > cap and (before is None or prose > before[0]):
+                why.append(f"{prose} prose lines > {cap}")
+            new_pairs = pairs - (
+                before[2] if before else collections.Counter()
+            )
+            if new_pairs:
+                shown = ", ".join("+".join(p) for p in sorted(new_pairs))
+                why.append(f"entries name several parameters: {shown}")
+            if why:
+                out.append(f"{path}:{line} {q} ({'; '.join(why)})")
+    return out
+
+
 def _read_tree(ref=None):
     """``{path: source}`` of ``src/virgil`` on disk, or at git ``ref``."""
     if ref is None:
@@ -679,6 +917,7 @@ def main():
         found = find_single_use(head, base)
         oversized = find_oversized_functions(head, base)
         vacuous = find_vacuous_stamps(head, base)
+        docs = find_docstring_violations(head, base)
         print(
             f"single-use private defs (at most {MAX_SINGLE_USE_STMTS} statements) {where}: {len(found)}"
         )
@@ -694,7 +933,12 @@ def main():
         )
         for f in vacuous:
             print(f"  {f}")
-        raise SystemExit(bool(found or oversized or vacuous))
+        print(
+            f"docstrings over their caps (new or grown), or naming several undeclared parameters per entry, {where}: {len(docs)}"
+        )
+        for f in docs:
+            print(f"  {f}")
+        raise SystemExit(bool(found or oversized or vacuous or docs))
     defs, modules = collect()
     extra = grep_extra(
         {d["name"] for d in defs},

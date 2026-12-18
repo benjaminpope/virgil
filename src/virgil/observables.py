@@ -615,7 +615,7 @@ class FluxSpectrum(_Block):
         poly = np.asarray(self.poly, prediction.dtype)
         return prediction[:, None] * poly * widths / errors[:, None]
 
-    def whiten(self, prediction, data, errors):
+    def _arrow_args(self, prediction, data, errors):
         # The residual is already about the prior mean A μ (the prediction
         # is μ t), so the weights' covariance alone is left: I + Σ w_j w_jᵀ
         # per group, plus any supplied local or spanning modes.
@@ -634,8 +634,24 @@ class FluxSpectrum(_Block):
             spanning = scale[:, None] * np.asarray(
                 self.spanning_modes, prediction.dtype
             )
-        whitened, extra = whiten_blocks(x, self.members, local, spanning)
+        return x, self.members, local, spanning
+
+    def whiten(self, prediction, data, errors):
+        x, rows, local, spanning = self._arrow_args(prediction, data, errors)
+        whitened, extra = whiten_blocks(x, rows, local, spanning)
         return whitened, errors * np.exp(extra)
+
+    def marginal_problem(self, prediction, data, errors):
+        """The arguments of ``whiten`` as a ``_linear.arrow_problem``, to be
+        evaluated at any error scale (covariance ``s² D + U Uᵀ``)."""
+        if self.values.size == 0:
+            empty = np.zeros(0, np.asarray(prediction).dtype)
+            return arrow_problem(
+                empty,
+                np.zeros((1, 0), np.int32),
+                np.zeros((1, 0, 0), empty.dtype),
+            )
+        return arrow_problem(*self._arrow_args(prediction, data, errors))
 
     def posterior(self, prediction, data, errors, *, coupled=False):
         """Conditional posterior of the weights w per group: mean and cov.

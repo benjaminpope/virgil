@@ -424,23 +424,12 @@ def _refined_flux(
 ):  # deliberate: tests call it directly
     """``(flux, loglike, converged)`` of the point companion refined at every
     position."""
-    from .._grid import (
-        batch_size_or_default,
-        resolve_grid_keys,
-        warn_unconverged,
-    )
-    from ..grid_fit import _optimize_flux_grid
+    from .._grid import warn_unconverged
+    from ..grid_fit import optimized_grid
     from ..models import BinaryModelCartesian
 
-    params, coord_keys, flux_key = resolve_grid_keys(grid)
-    flux, loglike, converged = _optimize_flux_grid(
-        data,
-        BinaryModelCartesian,
-        grid,
-        params=params,
-        coord_keys=coord_keys,
-        flux_key=flux_key,
-        batch_size=batch_size_or_default(batch_size, data),
+    flux, loglike, converged = optimized_grid(
+        BinaryModelCartesian, data, grid, batch_size=batch_size
     )
     warn_unconverged(converged, "optimized_flux_grid")
     return flux, loglike, converged
@@ -662,7 +651,14 @@ def _fit(p):
     priors = p._priors(p._grid_axis().max_sep)
     angular = _is_angular(p)
     template, init = _fit_start(p, p._report("search"), priors, angular)
-    result = fit(template, priors, data, noise=p._noise(), init=init)
+    result = fit(
+        template,
+        priors,
+        data,
+        noise=p._noise(),
+        init=init,
+        **p._progress_kw,
+    )
     values = {k: onp.asarray(v) for k, v in result.values.items()}
     if angular:  # the angular model's own sep, pa
         values.update(
