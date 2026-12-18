@@ -883,6 +883,9 @@ def _non_pixel_prior_scene(n=8):
     return scene, DATA.with_model(scene, key=jax.random.PRNGKey(9))
 
 
+# The fit stops after 5 steps, short of the MAP, so its draws do misfit; the
+# test checks the evidence algebra and the draws' shape.
+@pytest.mark.filterwarnings("ignore:The Laplace draws misfit")
 def test_evidence_and_laplace_account_for_non_pixel_priors():
     import numpyro.distributions as dist
 
