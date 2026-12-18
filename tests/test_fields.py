@@ -3,6 +3,7 @@ import warnings
 import jax
 import jax.numpy as np
 import numpy as onp
+import numpyro
 import numpyro.distributions as dist
 import pytest
 
@@ -10,6 +11,7 @@ from virgil.coverage import vlti_oidata
 from virgil.fields import GaussianField, field_spectrum
 from virgil.fitting import fit
 from virgil.imaging import diagnose, image_priors
+from virgil.likelihood import numpyro_model, whitened_residuals
 from virgil.models import GaussianDisk, Image, PointSource, System
 
 
@@ -151,6 +153,9 @@ def test_fitting_field_hyperparameters_by_map_warns():
         {"length_mas": 0.0},
         {"length_mas": -1.0},
         {"sigma": -1.0},
+        {"order": 0.5},
+        {"order": float("nan")},
+        {"order": float("inf")},
         {"mean": onp.zeros((4, 4))},
         {"mean": -onp.ones((4, 4))},
         {"mean_floor": 0.0},
@@ -181,3 +186,101 @@ def test_anisotropic_field_is_correlated_along_its_long_axis():
     assert corr[i, i + n] > 0.9 > 0.6 > corr[i, i + 1]
     with pytest.raises(ValueError, match="pair"):
         GaussianField(onp.zeros((n, n)), 1.0, np.array([1.0, 2.0, 3.0]))
+
+
+def _hand_spectrum(shape, h, sigma, length, order):
+    """A spectrum by the integer-order formula that preceded real orders."""
+    eigen = [
+        (2.0 / h * np.sin(np.pi * np.arange(n) / (2 * n))) ** 2 for n in shape
+    ]
+    lap = eigen[0][:, None] + eigen[1][None, :]
+    spectrum = (np.asarray(length) ** -2.0 + lap) ** (-float(order))
+    spectrum = spectrum.at[0, 0].set(0.0)
+    return sigma**2 * spectrum * spectrum.size / np.sum(spectrum)
+
+
+@pytest.mark.parametrize("order", [1, 2, 3])
+def test_integer_orders_keep_their_spectra_bit_for_bit(order):
+    shape, h, sigma, length = (12, 9), 0.7, 1.7, 2.3
+    new = field_spectrum(shape, h, sigma, length, order)
+    assert onp.array_equal(
+        onp.asarray(new),
+        onp.asarray(_hand_spectrum(shape, h, sigma, length, order)),
+    )
+    assert onp.array_equal(
+        onp.asarray(new),
+        onp.asarray(field_spectrum(shape, h, sigma, length, float(order))),
+    )
+
+
+def test_a_fractional_order_is_a_power_law_with_the_same_normalization():
+    shape, h, sigma, length, order = (16, 16), 1.0, 1.3, 2.0, 1.5
+    spectrum = onp.asarray(field_spectrum(shape, h, sigma, length, order))
+    assert spectrum.sum() == pytest.approx(sigma**2 * spectrum.size, rel=1e-5)
+    lam = (2.0 / h * onp.sin(onp.pi * onp.arange(16) / 32)) ** 2
+    x = (length**-2.0 + lam[:, None] + lam[None, :]).ravel()
+    keep = onp.arange(x.size) != 0  # the constant mode has no variance
+    slope = onp.polyfit(onp.log(x[keep]), onp.log(spectrum.ravel()[keep]), 1)[
+        0
+    ]
+    assert slope == pytest.approx(-order, abs=1e-4)
+
+
+def test_order_has_a_finite_gradient_through_evaluate():
+    field = GaussianField(
+        onp.random.default_rng(1).normal(size=(12, 12)), 1.0, 2.0, order=1.5
+    )
+
+    def energy(order):
+        return np.sum(field.set("order", order).evaluate(1.0) ** 2)
+
+    grad = float(jax.grad(energy)(1.5))
+    assert onp.isfinite(grad) and grad != 0.0
+    step = 1e-2  # a central difference on a smooth function of order
+    fd = (energy(1.5 + step) - energy(1.5 - step)) / (2 * step)
+    assert grad == pytest.approx(float(fd), rel=2e-2)
+
+
+def _order_scene():
+    field = GaussianField(onp.zeros((8, 8)), 1.0, 2.0)
+    start = System(star=PointSource(), env=Image(field, 1.0, flux=0.4))
+    data = vlti_oidata(hour_angles_h=(0.0,), wavelengths_m=[3.5e-6])
+    return start, data
+
+
+def test_a_prior_on_order_is_a_sample_site_and_warns_in_a_map_fit():
+    start, data = _order_scene()
+    priors = image_priors(start) | {
+        "env.log_brightness.order": dist.Uniform(1.0, 4.0)
+    }
+    model = numpyro_model(start, priors, data)
+    with numpyro.handlers.seed(rng_seed=0):
+        trace = numpyro.handlers.trace(model).get_trace()
+    assert trace["env.log_brightness.order"]["type"] == "sample"
+    with pytest.warns(UserWarning, match="hyperparameters of a Gaussian"):
+        fit(start, priors, data, max_steps=1)
+
+
+def test_doubling_sigma_and_halving_the_latents_lowers_the_map_loss():
+    # Whitened coordinates: at a fixed image, z ∝ 1/σ, so the prior's ½|z|²
+    # falls as σ grows while the data term is unchanged. This is why a MAP
+    # over σ drifts to a weak prior.
+    rng = onp.random.default_rng(3)
+    z = rng.normal(size=(8, 8))
+    data = vlti_oidata(hour_angles_h=(-1.0, 1.0), wavelengths_m=[3.5e-6])
+
+    def scene(sigma, latent):
+        field = GaussianField(latent, sigma, 2.0)
+        return System(star=PointSource(), env=Image(field, 1.0, flux=0.4))
+
+    def loss(model, latent):
+        resid = whitened_residuals(model, data)
+        return 0.5 * float(np.sum(resid**2)) + 0.5 * float(np.sum(latent**2))
+
+    base, scaled = scene(1.0, z), scene(2.0, z / 2)
+    assert onp.allclose(
+        base.env.log_brightness.evaluate(1.0),
+        scaled.env.log_brightness.evaluate(1.0),
+        atol=1e-5,
+    )
+    assert loss(scaled, z / 2) < loss(base, z)

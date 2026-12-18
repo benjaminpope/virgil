@@ -602,6 +602,17 @@ def test_tiny_evidence_grid_and_gp_members():
     assert group.gp[0].log_evidence == grid.best.log_evidence
 
 
+def test_the_grid_fits_fields_of_the_spec_order():
+    tiny = dataclasses.replace(GP_SPEC, gp_sigmas=(1.0,), gp_order=1.5)
+    data = DATASETS[0]
+    draw = draw_groups(data, 1, jax.random.PRNGKey(0), tiny)[0]
+    grid = evidence_grid(data, draw, spec=tiny, method="lm", max_steps=3)
+    assert grid.best.order == 1.5
+    field = grid.best.result.model.env.log_brightness
+    assert float(field.order) == 1.5
+    assert GPFit("iso", 1.0, 1.0, 0.0, None).order == 2.0
+
+
 @pytest.mark.slow
 def test_evidence_grid_and_gp_members():
     data = DATASETS[0]

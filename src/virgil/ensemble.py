@@ -121,6 +121,9 @@ class EnsembleSpec:
         starting amplitudes and lengths (beam minor axes), limits, growth steps.
     gp_window_nats : float
         GP members are fits within this log evidence of the best.
+    gp_order : float
+        The fields' spectral ``order`` (default 2; see
+        [`GaussianField`][virgil.fields.GaussianField]).
     gp_axis_ratio : float or None
         Add anisotropic fields if a Gaussian fits below this axis ratio.
     """
@@ -159,6 +162,7 @@ class EnsembleSpec:
     gp_growths: int = 3
     gp_window_nats: float = 2.0
     gp_axis_ratio: float | None = 0.9
+    gp_order: float = 2.0
 
     def __post_init__(self):
         if self.max_chi2_red is not None:
@@ -575,6 +579,8 @@ class GPFit:
         [`log_evidence`][virgil.imaging.log_evidence] of the fit.
     result : FitResult
         The fit.
+    order : float
+        The field's spectral order.
     """
 
     variant: str
@@ -582,6 +588,7 @@ class GPFit:
     sigma: float
     log_evidence: float
     result: FitResult
+    order: float = 2.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -813,7 +820,11 @@ def evidence_grid(
         ):
             nonlocal previous
             field = GaussianField(
-                onp.zeros((n, n)), sigma, lens(length), mean=mean
+                onp.zeros((n, n)),
+                sigma,
+                lens(length),
+                order=spec.gp_order,
+                mean=mean,
             )
             model = scene(field, rotation)
             result = fit(
@@ -834,7 +845,9 @@ def evidence_grid(
                     regularizers=others,
                 )
             )
-            fits[name, length, sigma] = GPFit(name, length, sigma, z, result)
+            fits[name, length, sigma] = GPFit(
+                name, length, sigma, z, result, spec.gp_order
+            )
             return z
 
         ls, ss, values = _grow_grid(
