@@ -692,7 +692,8 @@ CALIBRATION_CASES = pytest.mark.parametrize(
 
 @pytest.mark.slow
 @pytest.mark.full_only
-@pytest.mark.timeout(900)  # 20 fits take 300-400 s on CI
+# raised 2026-12-18 (Ben's ruling): worst 858 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
+@pytest.mark.timeout(1320)
 @CALIBRATION_CASES
 def test_the_tempered_posterior_is_calibrated(common, rho):
     # 20 seeds of correlated noise at chi2/N about 12 (one AR(1) set at
@@ -714,7 +715,8 @@ def test_the_tempered_posterior_is_calibrated(common, rho):
 
 @pytest.mark.slow
 @pytest.mark.full_only
-@pytest.mark.timeout(900)  # 20 fits take 300-400 s on CI
+# raised 2026-12-18 (Ben's ruling): worst 828 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
+@pytest.mark.timeout(1260)
 @pytest.mark.xfail(
     strict=True,
     reason="untempered outlier-mixture fit has no valid mode on 17/20 seeds "
