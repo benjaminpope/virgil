@@ -11,12 +11,16 @@ CI uploads that file from main and virgil-validation reads it as evidence.
 Tests without the marker are unaffected.
 """
 
+import builtins
+import datetime
 import faulthandler
+import fnmatch
 import gc
 import json
 import os
 import re
 import time
+import tomllib
 from pathlib import Path
 
 import jax
@@ -45,22 +49,43 @@ _HANG_DUMP = (
     else None
 )
 
+
+def _hang_delay(item):
+    """Seconds into a test at which to dump stacks: 60 s before its own limit.
+
+    The limit is the test's ``timeout`` mark or the ini default; for a short
+    limit the dump comes at 80 % of it. ``VIRGIL_HANG_DUMP_S`` overrides.
+    """
+    if os.environ.get("VIRGIL_HANG_DUMP_S"):
+        return float(os.environ["VIRGIL_HANG_DUMP_S"])
+    mark = item.get_closest_marker("timeout")
+    limit = float(
+        (mark.args[0] if mark and mark.args else None)
+        or (mark.kwargs.get("timeout") if mark else None)
+        or item.config.getini("timeout")
+        or 300
+    )
+    return max(0.8 * limit, limit - 60)
+
+
 if os.environ.get("VIRGIL_TEST_TRACE"):
-    # CI only (tests.yml, macOS): log when each test starts, to name what ran
-    # when a worker is lost to memory.
+    # CI only (tests.yml): log when each test starts, to name what ran when a
+    # worker is lost; and dump every thread's stack to test-hang-<pid>.log
+    # shortly before the test's own timeout (xdist hides a worker's stderr).
+    # The log scripts (.github/scripts/mem_sampler*.sh) then take a native
+    # stack of the worker and the job prints the log.
     @pytest.hookimpl(trylast=True)
     def pytest_runtest_logstart(nodeid, location):
         with open(f"test-trace-{os.getpid()}.log", "a") as f:
             f.write(f"{time.time():.1f} {os.getpid()} {nodeid}\n")
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_protocol(item, nextitem):
         if _HANG_DUMP is not None:
-            # A test stuck past the delay dumps every thread's stack here,
-            # before the 300 s timeout ends the worker (xdist hides a
-            # worker's stderr).
-            _HANG_DUMP.write(f"--- {os.getpid()} {nodeid}\n")
+            _HANG_DUMP.write(f"--- {os.getpid()} {item.nodeid}\n")
             _HANG_DUMP.flush()
             faulthandler.dump_traceback_later(
-                float(os.environ.get("VIRGIL_HANG_DUMP_S", "240")),
-                file=_HANG_DUMP,
+                _hang_delay(item), file=_HANG_DUMP
             )
 
     @pytest.hookimpl(trylast=True)
@@ -151,6 +176,73 @@ DTYPE_INDEPENDENT = (
 )
 
 
+def _known_issues():
+    """Entries of tests/known_issues.toml that apply to this CI configuration.
+
+    ``VIRGIL_CI_CONFIG`` (the matrix id, set by tests.yml) is matched against
+    each entry's ``configs`` globs; unset, only ``"*"`` matches.
+    """
+    entries = tomllib.loads((HERE / "known_issues.toml").read_text())
+    config = os.environ.get("VIRGIL_CI_CONFIG", "")
+    today = datetime.date.today()
+    return {
+        e["test"]: e
+        for e in entries.get("issue", [])
+        # An expired entry stops protecting at once (lint fails too).
+        if e["expires"] >= today
+        and any(
+            g == "*" or (config and fnmatch.fnmatchcase(config, g))
+            for g in e["configs"]
+        )
+    }
+
+
+_LOOSE_XFAILS = []
+
+
+def pytest_itemcollected(item):
+    """Note each item carrying an inline non-strict xfail (before any deselection).
+
+    The registry's marks are added later, in ``pytest_collection_modifyitems``,
+    so every one seen here is inline.
+    """
+    default = item.config.getini("xfail_strict")
+    if any(
+        not m.kwargs.get("strict", default) for m in item.iter_markers("xfail")
+    ):
+        _LOOSE_XFAILS.append(item.nodeid)
+
+
+def _reject_loose_xfails():
+    """Fail the session on an inline non-strict xfail (AGENTS.md, rule 3)."""
+    if _LOOSE_XFAILS:
+        raise pytest.UsageError(
+            "non-strict xfail outside tests/known_issues.toml on "
+            + ", ".join(sorted(set(_LOOSE_XFAILS)))
+            + ": register a known failure there (issue, Ben's sign-off, "
+            "expiry); a deterministic pin must be xfail(strict=True)"
+        )
+
+
+def _apply_known_issues(items):
+    """Mark each registered test as a non-strict xfail (known_issues.toml)."""
+    known = _known_issues()
+    for item in items:
+        # pytest-xdist's loadgroup appends "@group" to the node id.
+        entry = known.get(re.sub(r"@[^\]]*$", "", item.nodeid))
+        if entry is None:
+            continue
+        kwargs = {"strict": False}
+        if "raises" in entry:
+            kwargs["raises"] = getattr(builtins, entry["raises"])
+        item.add_marker(
+            pytest.mark.xfail(
+                reason=f"known issue #{entry['issue']}: {entry['reason']}",
+                **kwargs,
+            )
+        )
+
+
 # trylast: after -m has deselected, so --shard packs only what will run.
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
@@ -200,6 +292,8 @@ def pytest_collection_modifyitems(config, items):
                 "tier": tier,
             }
             item.user_properties.append(("validates", json.dumps(claim)))
+    _reject_loose_xfails()
+    _apply_known_issues(items)
     _keep_shard(config, items)
 
 
