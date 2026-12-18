@@ -13,6 +13,7 @@ from virgil.ensemble import (
     Draw,
     GPFit,
     EnsembleSpec,
+    EvidenceGrid,
     Group,
     combine,
     _grow_grid,
@@ -23,7 +24,10 @@ from virgil.ensemble import (
     ensemble,
     evidence_grid,
     gp_members,
+    hyper_samples,
+    hyper_weights,
     reference_starts,
+    _refine_grid,
     _mixture,
     run_group,
 )
@@ -729,3 +733,143 @@ def test_deprecated_absolute_cut_still_applies():
         spec = EnsembleSpec(max_chi2_red=1e-12)
     with pytest.raises(ValueError, match="max_chi2_red=1e-12"):
         combine(DATASETS, [good], spec=spec)
+
+
+# Evidence weights over the grid.
+
+
+def _hand_grid(log_z, order=2.0, tag="a"):
+    """An EvidenceGrid of one variant built by hand, with no fits behind it."""
+    log_z = onp.asarray(log_z, dtype=float)
+    ls, ss = (1.0, 2.0, 4.0), (1.0, 2.0)
+    fits = {
+        ("iso", l, s): GPFit("iso", l, s, log_z[i, j], f"{tag}{i}{j}", order)
+        for i, l in enumerate(ls)
+        for j, s in enumerate(ss)
+    }
+    best = max(fits.values(), key=lambda f: f.log_evidence)
+    return EvidenceGrid(
+        {"iso": tuple(ls)},
+        {"iso": tuple(ss)},
+        {"iso": log_z},
+        fits,
+        best,
+        True,
+        priors={"env.flux": "prior"},
+        regularizers=("reg",),
+        path="env",
+    )
+
+
+FLAT_Z = onp.array([[0.0, -1.0], [-0.5, -2.0], [-3.0, -1.5]])
+
+
+def test_hyper_weights_sum_to_one_across_grids_and_follow_the_evidence():
+    first, second = _hand_grid(FLAT_Z), _hand_grid(FLAT_Z + onp.log(3.0))
+    fits, w, n_eff = hyper_weights(first)
+    assert len(fits) == 6 and w.sum() == pytest.approx(1.0)
+    assert n_eff == pytest.approx(1.0 / onp.sum(w**2)) and 1.0 < n_eff < 6.0
+    fits, w, _ = hyper_weights([first, second])
+    assert len(fits) == 12 and w.sum() == pytest.approx(1.0)
+    # Same shape, evidence 3 times larger: it carries 3 times the mass.
+    assert w[6:].sum() / w[:6].sum() == pytest.approx(3.0)
+
+
+def test_hyper_weights_leave_out_non_finite_evidence_and_warn_when_peaked():
+    log_z = FLAT_Z.copy()
+    log_z[0, 0] = onp.nan
+    fits, w, _ = hyper_weights(_hand_grid(log_z))
+    assert len(fits) == 5 and all(onp.isfinite(f.log_evidence) for f in fits)
+    peaked = FLAT_Z.copy()
+    peaked[1, 0] = 40.0
+    with pytest.warns(UserWarning, match="gp_refine"):
+        hyper_weights(_hand_grid(peaked))
+
+
+def test_refinement_adds_the_midpoints_and_evaluates_nothing_twice():
+    calls = []
+
+    def evidence(length, sigma):
+        calls.append((length, sigma))
+        return -(onp.log2(length / 2.0) ** 2) - onp.log2(sigma / 1.0) ** 2
+
+    ls, ss = [1.0, 2.0, 4.0], [1.0, 2.0]
+    values = {(l, s): evidence(l, s) for l in ls for s in ss}
+    before = list(calls)
+    ls, ss, values = _refine_grid(evidence, ls, ss, values, 1)
+    # Best (2, 1): midpoints with both length neighbours, and with the one
+    # sigma neighbour (sigma = 1 is the grid's edge).
+    assert ls == pytest.approx([1.0, 2**0.5, 2.0, 8**0.5, 4.0])
+    assert ss == pytest.approx([1.0, 2**0.5, 2.0])
+    new = calls[len(before) :]
+    assert len(new) == len(set(new)) == 5 * 3 - 6
+    assert not set(new) & set(before)
+    assert set(values) == {(l, s) for l in ls for s in ss}
+    # Zero rounds change nothing.
+    same = _refine_grid(
+        evidence, [1.0, 2.0], [1.0], {(1.0, 1.0): 0.0, (2.0, 1.0): 1.0}, 0
+    )
+    assert same[0] == [1.0, 2.0] and len(calls) == len(before) + len(new)
+
+
+def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
+    grids = [_hand_grid(FLAT_Z), _hand_grid(FLAT_Z - 1.0, 1.5, "b")]
+    counts = {}
+
+    def fake(result, data, n, key, path, npix, fov_mas, **kwargs):
+        counts[result] = n
+        assert path == "env" and kwargs["priors"] == {"env.flux": "prior"}
+        assert kwargs["regularizers"] == ("reg",)
+        return {"images": onp.full((n, npix, npix), 1.0)}
+
+    monkeypatch.setattr("virgil.ensemble.laplace_samples", fake)
+    key, n = jax.random.PRNGKey(0), 4000
+    out = hyper_samples(grids, "data", n, key, npix=3, fov_mas=9.0)
+    assert out["images"].shape == (n, 3, 3)
+    for name in ("sigma", "length_mas", "order", "variant"):
+        assert out[name].shape == (n,)
+    assert sum(counts.values()) == n
+    fits, w, _ = hyper_weights(grids)
+    for fit_, weight in zip(fits, w):
+        mean = weight * n
+        sd = onp.sqrt(mean * (1.0 - weight))
+        assert abs(counts.get(fit_.result, 0) - mean) <= 5 * sd + 1
+    # Each draw is labelled with its fit's hyperparameters, in fit order.
+    start = 0
+    for fit_ in fits:
+        count = counts.get(fit_.result, 0)
+        block = slice(start, start + count)
+        assert onp.all(out["sigma"][block] == fit_.sigma)
+        assert onp.all(out["length_mas"][block] == fit_.length_mas)
+        assert onp.all(out["order"][block] == fit_.order)
+        start += count
+    again = hyper_samples(grids, "data", n, key, npix=3, fov_mas=9.0)
+    assert onp.array_equal(out["sigma"], again["sigma"])
+
+
+@pytest.mark.slow
+def test_refined_evidence_grid_feeds_hyper_weights_and_samples():
+    data = DATASETS[0]
+    draw = draw_groups(data, 1, jax.random.PRNGKey(0), GP_SPEC)[0]
+    plain = evidence_grid(data, draw, spec=GP_SPEC, **GP_OPTIONS)
+    refined_spec = dataclasses.replace(GP_SPEC, gp_refine=1)
+    grid = evidence_grid(data, draw, spec=refined_spec, **GP_OPTIONS)
+    # The default grid is 1 x 2; one round adds the one midpoint between the
+    # best sigma and its only neighbour, and re-evaluates nothing.
+    assert plain.log_evidence["iso"].shape == (1, 2)
+    assert grid.log_evidence["iso"].shape == (1, 3)
+    sigmas = grid.sigmas["iso"]
+    assert sigmas[1] == pytest.approx(onp.sqrt(sigmas[0] * sigmas[2]))
+    for j in (0, 2):
+        assert (
+            grid.log_evidence["iso"][0, j]
+            == plain.log_evidence["iso"][0, j // 2]
+        )
+    fits, weights, _ = hyper_weights(grid)
+    assert len(fits) == 3 and weights.sum() == pytest.approx(1.0)
+    out = hyper_samples(
+        grid, data, 6, jax.random.PRNGKey(1), npix=NPIX, fov_mas=NPIX * SCALE
+    )
+    assert out["images"].shape == (6, NPIX, NPIX)
+    assert onp.all(onp.isfinite(out["images"]))
+    assert set(out["sigma"]) <= set(sigmas)

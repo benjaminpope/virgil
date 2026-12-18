@@ -87,8 +87,15 @@ EXPECTED = {
         "gp_members",
         "GPFit",
         "EvidenceGrid",
+        "hyper_weights",
+        "hyper_samples",
     },
-    "virgil.imaging": {"clean", "CleanResult", "DofDiscrepancy"},
+    "virgil.imaging": {
+        "clean",
+        "CleanResult",
+        "DofDiscrepancy",
+        "evidence_weights",
+    },
     "virgil.fitting": {"gauss_newton_diag", "kkt_report"},
     "virgil.plotting": {"plot_field_draws"},
     "virgil.likelihood": {

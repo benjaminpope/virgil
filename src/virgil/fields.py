@@ -163,7 +163,8 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
 
     Source: whitened latents as in Edenhofer et al. (2024),
     [references](../references.md#edenhofer2024); the DCT basis is virgil's own
-    (see the module docstring).
+    (see the module docstring); a sampled slope follows NIFTy.re's Matérn
+    model, Guardiani et al. (2022), [references](../references.md#guardiani2022).
 
     Parameters
     ----------
