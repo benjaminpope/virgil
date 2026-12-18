@@ -3054,7 +3054,7 @@ def laplace_samples(
     warns when the median draw exceeds that by more than ``3 sqrt(2 N)``, ``N``
     the number of residuals: the draws, and pixel uncertainties from them, are
     then not reliable. A controlled check at large ``σ`` failed this; see
-    [Imaging, part 5](../imaging_sampling.md#what-about-and).
+    [Imaging, part 5](../imaging_sampling.md#what-about-and-l).
 
     Source: MacKay (1992), [references](../references.md#mackay1992); the
     covariance form is shared with MGVI, Knollmüller & Enßlin (2019),

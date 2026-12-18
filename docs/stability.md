@@ -22,11 +22,11 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Linear pixel images ([`virgil.models`](api/models/classes/image.md)) | `LinearImage` |
 | Polar and latent fields ([`virgil.fields`](api/fields.md)) | `MultipoleField`, `multipole_field_priors`, `LatentField` |
 | Gaia epoch astrometry ([`virgil.orbits`](api/orbits.md)) | `GaiaEpochAstrometry` |
-| Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid`, `hyper_weights`, `hyper_samples` (and `EnsembleSpec.gp_order`, `gp_refine`) |
+| Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid`, `hyper_weights`, `hyper_samples` (and `EnsembleSpec.gp_order`, `gp_refine`). `hyper_weights` and `hyper_samples` are also experimental: they failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in virgil-validation), so do not use them for uncertainties |
 | Tempered SMC | the module [`virgil.smc`](api/smc.md) (`tempered_smc`, `bridge_smc`, `SMCResult`) |
 | Variational inference | the module [`virgil.svi`](api/svi.md) (`variational`, `VariationalResult`) |
 | Pipelines | the whole of [`virgil.pipeline`](pipeline.md): `BinaryPipeline`, `StarPipeline`, `OrbitPipeline`, `Result`, `load` and the rest. Promoted to stable after a release of use |
-| Sparse imaging ([`virgil.imaging`](api/imaging.md)) | `clean`, `CleanResult`, `DofDiscrepancy` (and `LCurve.dof_discrepancy`), `evidence_weights` |
+| Sparse imaging ([`virgil.imaging`](api/imaging.md)) | `clean`, `CleanResult`, `DofDiscrepancy` (and `LCurve.dof_discrepancy`), `evidence_weights` (experimental: it failed the same check as `hyper_weights`) |
 | Fourier-transform choice | the `ft` argument of `Image`, `FlaredDisk*` and `image_visibilities`, `set_ft_defaults`, its automatic thresholds and its tolerances |
 | Rendered disks and images on uv lattices | the `rotation_deg` argument of `FlaredDisk*` and its `"grid"` default; the opt-in `rotation_deg="grid"` of `Image`, `starting_image`, `clean`, `dirty_image` and `residual_image` (their defaults stay North up); the lattice tolerance for DISCO dictionaries |
 | Diagnostic plots ([`virgil.plotting`](api/plotting.md)) | `plot_field_draws` |
