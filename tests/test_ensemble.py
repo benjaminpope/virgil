@@ -789,6 +789,17 @@ def test_hyper_weights_leave_out_non_finite_evidence_and_warn_when_peaked():
         hyper_weights(_hand_grid(peaked))
 
 
+@UNRESOLVED
+def test_blocks_that_grid_different_hyperparameters_are_not_combined():
+    with pytest.raises(ValueError, match="same hyperparameters"):
+        hyper_weights([_hand_grid(FLAT_Z), _hand_grid(FLAT_Z[:1])])
+    # The same axis fixed in every block is fine.
+    fits, w, _ = hyper_weights(
+        [_hand_grid(FLAT_Z[:1]), _hand_grid(FLAT_Z[:1])]
+    )
+    assert len(fits) == 4 and w.sum() == pytest.approx(1.0)
+
+
 def test_hyper_weights_warn_about_edge_mass_not_about_a_resolved_grid():
     index = onp.arange(5.0)
     bump = -0.5 * ((index[:, None] - 2) ** 2 + (index - 2) ** 2) / 0.8**2

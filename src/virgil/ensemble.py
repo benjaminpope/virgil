@@ -986,18 +986,24 @@ def _weighted_fits(grids):
     of a table (axes of at least three points).
     """
     grids = [grids] if isinstance(grids, EvidenceGrid) else list(grids)
-    fits, owner, log_mass, tables = [], [], [], []
+    fits, owner, log_mass, tables, shapes = [], [], [], [], set()
     for index, grid in enumerate(grids):
         for variant, table in grid.log_evidence.items():
             ls, ss = grid.lengths_mas[variant], grid.sigmas[variant]
             log_w = _log_quadrature(table, (ls, ss))
             tables.append(log_w)
+            shapes.add(tuple(n > 1 for n in log_w.shape))
             for i, length in enumerate(ls):
                 for j, sigma in enumerate(ss):
                     if onp.isfinite(log_w[i, j]):
                         fits.append(grid.fits[variant, length, sigma])
                         owner.append(index)
                         log_mass.append(log_w[i, j])
+    if len(shapes) > 1:
+        raise ValueError(
+            "The grids must grid the same hyperparameters: an axis of one "
+            "point has no width to compare with a gridded one."
+        )
     if not fits:
         raise ValueError("No grid has a finite log evidence.")
     log_mass = onp.array(log_mass)
@@ -1037,10 +1043,14 @@ def hyper_weights(grids):
     [`evidence_weights`][virgil.imaging.evidence_weights] and all are
     normalized together: a Bayesian model average over the discrete set of
     variants (isotropic, anisotropic) and grids (for example one per
-    ``gp_order``), each with the same prior probability, under one constant
-    (improper) density in ``log ℓ`` and ``log σ``: a block that spans a larger
-    log-area gets more mass if its evidence is flat, so a grid that is still
-    growing biases the weights, as the warning below flags. A mean over the
+    ``gp_order``), each with the same prior probability. The prior on σ and ℓ
+    is log-uniform over the spec's ``gp_sigma_limits`` and ``gp_length_limits``,
+    the same for every block, so its density is a common constant that cancels:
+    grids passed together must come from specs with the same limits, and each
+    must cover where the evidence is appreciable (a grid that stops short is
+    truncated, which the edge warning below flags). All blocks must grid the
+    same hyperparameters, or ``ValueError``: a one-point axis has no width. A
+    mean over the
     fits' images with these weights integrates over the hyperparameters; it
     is not the ensemble's unweighted window
     ([`gp_members`][virgil.ensemble.gp_members]). Fits with a non-finite
