@@ -4508,7 +4508,8 @@ def kkt_report(
     Call with the [`FitResult`][virgil.fitting.FitResult] and the ``priors``,
     ``data``, ``regularizers``, ``noise`` and ``likelihoods`` it was fitted
     with. ``"certified"`` (and ``"converged"``) holds when ``z_max`` ≤ ``Z_TOL``
-    = 0.1 and the soft-mode guard has not fired.
+    = 0.1 and the soft-mode guard has neither fired nor met a non-finite
+    Hessian-vector product (it then reports why it was skipped).
 
     **z.** Each free coordinate has ``z_j = π_j (H_jj)^½``: ``π_j`` is the
     projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
@@ -4659,7 +4660,8 @@ def kkt_report(
         owner = images.get(key.rpartition(".")[0] or ".")
         if "z" not in entry and owner is not None:
             entry["z"] = owner["z_max"]
-    certified = bool(cert["z_max"] <= Z_TOL) and cert["guard"] != "fired"
+    unsure = cert["guard"] == "fired" or "non-finite" in cert["guard"]
+    certified = bool(cert["z_max"] <= Z_TOL) and not unsure
     if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
         warnings.warn(
             f"kkt_report: kappa_est = {cert['kappa_est']:.3g} is above "

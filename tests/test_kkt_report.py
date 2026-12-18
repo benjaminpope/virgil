@@ -7,6 +7,7 @@ import numpy as onp
 import numpyro.distributions as dist
 import pytest
 
+from virgil import imaging as imaging_module
 from virgil.coverage import ami_grid_record
 from virgil.fields import LatentField
 from virgil.fitting import FitResult, _Objective, fit
@@ -837,30 +838,30 @@ def test_a_fitted_softmax_flux_has_a_z():
     assert all("z" in e for e in report["nuisances"].values())
 
 
-@pytest.mark.parametrize("kind", ["linear", "sqrt"])
-def test_a_zeroed_lit_pixel_fails_in_every_parametrization(kind):
+def test_a_zeroed_lit_pixel_fails_alike_in_linear_and_sqrt():
     # a dead pixel at exactly 0 is seen through the data's pull in flux units,
     # not through the parametrization's (zero) gradient at 0
     n, scale = 10, 24.0
     disc = _disc(n, 0.5)
-    pixels = disc.copy()
-    assert pixels[5, 5] > 0
-    pixels[5, 5] = 0.0
-    coord = pixels if kind == "linear" else onp.sqrt(pixels)
-    start = _scene(onp.full((n, n), 0.5 / n**2), scale, kind)
-    truth = _scene(disc if kind == "linear" else onp.sqrt(disc), scale, kind)
-    data = DATA.with_model(truth, noise_scale=0.0)
-    report = kkt_report(
-        FitResult(start, {"env.pixels": coord}, {}), image_priors(start), data
+    assert disc[5, 5] > 0
+    zeroed = disc.copy()
+    zeroed[5, 5] = 0.0
+    out = {}
+    for kind, root in (("linear", lambda a: a), ("sqrt", onp.sqrt)):
+        start = _scene(onp.full((n, n), 0.5 / n**2), scale, kind)
+        data = DATA.with_model(
+            _scene(root(disc), scale, kind), noise_scale=0.0
+        )
+        out[kind] = kkt_report(
+            FitResult(start, {"env.pixels": root(zeroed)}, {}),
+            image_priors(start),
+            data,
+        )
+        assert not out[kind]["certified"] and out[kind]["z_max"] > 1.0
+        assert out[kind]["images"]["env"]["dead_fraction"] > 0.0
+    assert out["sqrt"]["z_max"] == pytest.approx(
+        out["linear"]["z_max"], rel=1e-6
     )
-    assert not report["certified"] and report["z_max"] > 1.0
-    assert report["images"]["env"]["dead_fraction"] > 0.0
-    _TOY[kind] = report["z_max"]
-    if len(_TOY) == 2:
-        assert _TOY["sqrt"] == pytest.approx(_TOY["linear"], rel=1e-6)
-
-
-_TOY = {}
 
 
 def test_a_nonfinite_hessian_product_does_not_pass_the_guard():
@@ -907,3 +908,85 @@ def test_a_displaced_pixel_with_a_penalty_still_has_z_of_the_data_diagonal():
     )
     assert report["path"] == "linear"
     assert report["z_max"] == pytest.approx(z_expected, rel=1e-6)
+
+
+def test_a_skipped_guard_does_not_let_z_certify_alone(monkeypatch):
+    # at the optimum z passes; a guard that could not run (non-finite Hessian
+    # products) must still withhold the certificate, with its reason
+    start, priors, term, regs, truth = _linear_problem(8, 40)
+    problem = _Objective(
+        start, priors, (), regs, likelihoods=[term], boxed=True
+    )
+    z = problem.init({"env.pixels": truth})
+    loss = lambda f: problem.loss({**z, "env.pixels": f.reshape(8, 8)})  # noqa: E731
+    x = onp.asarray(truth, float).ravel()
+    for _ in range(3):
+        x = x - onp.linalg.solve(jax.hessian(loss)(x), jax.grad(loss)(x))
+    result = FitResult(start, {"env.pixels": x.reshape(8, 8)}, {})
+    args = (result, priors, (), regs)
+    assert kkt_report(*args, likelihoods=[term])["certified"]
+    monkeypatch.setattr(
+        imaging_module, "_guard", lambda *a, **k: (float("nan"), None, False)
+    )
+    report = kkt_report(*args, likelihoods=[term])
+    assert report["z_max"] < Z_TOL
+    assert report["guard"].startswith("skipped: non-finite")
+    assert not report["certified"]
+
+
+def test_an_out_of_band_ln_b_displacement_of_two_nats_is_not_certified():
+    """#751, disc at 10 mas: certified at its optimum, rejected when ln b is
+    displaced along the Nyquist checkerboard (out of band) to an exact decrement
+    of 2 nats, the decrement taken in absolute flux at fixed total flux.
+
+    Measured when written (x64): z_max 1.2e-11 and band_limit 6.49 at the
+    optimum; at the displacement z_max 0.30, band_limit 10.5, and the guard
+    fired with a lower bound of 0.59 nat against GUARD_NATS = 0.5 (it
+    reaches 0.59 of the 2.0 in 50 CG steps, kappa_est 2e4). That margin is
+    thin, so only the verdict, not the guard alone, is asserted; whether the
+    guard takes over band_limit's role is a question for the decision, not
+    this test.
+    """
+    with jax.enable_x64(True):
+        _, start, data = _softmax_problem(scale=10.0)
+        priors, reg = image_priors(start), [MaxEntropy(30.0)]
+        full = fit(start, priors, data, reg, method="lbfgs", gtol=1e-6)
+        full = _polish(full, start, priors, data, reg, "lbfgs", 3, gtol=1e-6)
+        at_optimum = kkt_report(full, priors, data, reg)
+        assert at_optimum["certified"], at_optimum
+        problem = _Objective(full.model, priors, data, reg, boxed=True)
+        z = problem.init(full.values)
+        key = "log_brightness"
+        shape = z[key].shape
+        eta = onp.asarray(z[key], float).ravel()
+        proj = onp.eye(eta.size) - 1.0 / eta.size
+
+        def decrement(e):
+            def loss(b):
+                return problem.loss({**z, key: np.log(b).reshape(shape)})
+
+            b = onp.exp(e)
+            g, h = onp.asarray(jax.grad(loss)(b)), jax.hessian(loss)(b)
+            w, vecs = onp.linalg.eigh(proj @ onp.asarray(h) @ proj)
+            c = vecs[:, w > 1e-10 * w.max()].T @ (proj @ g)
+            return 0.5 * float((c**2 / w[w > 1e-10 * w.max()]).sum())
+
+        ii, jj = onp.meshgrid(*[range(shape[0])] * 2, indexing="ij")
+        mode = ((-1.0) ** (ii + jj)).ravel()
+        mode = mode - mode.mean()
+        step = 0.3
+        for _ in range(6):  # the decrement is ~ quadratic in the step
+            exact = decrement(eta + step * mode)
+            if abs(exact - 2.0) < 0.01:
+                break
+            step *= onp.sqrt(2.0 / exact)
+        assert exact == pytest.approx(2.0, abs=0.01)
+        moved = FitResult(
+            full.model,
+            {**full.values, key: (eta + step * mode).reshape(shape)},
+            {},
+        )
+        report = kkt_report(moved, priors, data, reg)
+    assert not report["certified"], report
+    assert report["z_max"] > Z_TOL  # the diagonal test rejects it, too
+    assert report["decrement_lower"] <= exact * (1 + 1e-9)
