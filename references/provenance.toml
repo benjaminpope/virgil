@@ -2672,7 +2672,16 @@ doi = "10.1137/0320018"
 verified = true
 verified_via = "crossref"
 used_in = ["virgil.imaging:kkt_report"]
-note = "SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate. Departure: for a softmax image with a fixed flux, H^d is taken along the simplex (the tangent diagonal), the conditional sigma on the constraint surface, not the diagonal in the unnormalized fluxes; it can be up to ~1.5x more lenient per pixel"
+note = "SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate."
+
+[ref.gill1981]
+authors = "Gill, Murray & Wright"
+year = 1981
+title = "Practical Optimization"
+verified = false
+verified_via = "none"
+used_in = ["virgil.imaging:kkt_report"]
+note = "book (Academic Press); reduced (tangent) curvature on a linear constraint surface (also Nocedal & Wright 2006, ch. 12 and 16): with a softmax image's total flux fixed, kkt_report takes H^d along t_j = e_j - b/F, the conditional sigma on the constraint surface, a ruled amendment to the design's raw per-pixel curvature; it differs from the raw curvature by at most 2x for complex visibilities, and without bound, in either direction, for V^2"
 
 [ref.golubmeurant1997]
 authors = "Golub & Meurant"

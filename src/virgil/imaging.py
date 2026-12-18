@@ -4514,7 +4514,8 @@ def kkt_report(
     **z.** Each free coordinate has ``z_j = π_j (H_jj)^½``: ``π_j`` is the
     projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
     diagonal, with images in absolute flux per pixel whatever their
-    parametrization, so ``z`` is in σ of one pixel given the others and does not
+    parametrization (a fixed-flux softmax image: the curvature along ``e_j - b/F``,
+    Gill et al. 1981), so ``z`` is in σ of one pixel given the others and does not
     depend on the start. Pixels outside a support are fixed; their
     ``support_pull`` is reported, never gated. A dark pixel the data want lit
     gives ``dead_fraction``.

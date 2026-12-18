@@ -990,3 +990,70 @@ def test_an_out_of_band_ln_b_displacement_of_two_nats_is_not_certified():
     assert not report["certified"], report
     assert report["z_max"] > Z_TOL  # the diagonal test rejects it, too
     assert report["decrement_lower"] <= exact * (1 + 1e-9)
+
+
+def _fixed_flux_scene(n=8, scale=24.0, flux=0.6, jitter=0.3, truth=None):
+    """A softmax image with its flux fixed, noisy data, and the dense reference:
+    the tangent curvature t_jᵀ(JᵀJ)t_j along t_j = e_j - v/F (so that the total
+    flux stays F) and d = g - (v.g)/F, from the linear twin of the same fluxes."""
+    rng = onp.random.default_rng(3)
+    eta = onp.log(_disc(n) + 1e-3) + jitter * rng.normal(size=(n, n))
+    if truth is not None:
+        eta = onp.log(truth)
+    model = System(star=PointSource(), env=Image(eta, scale, flux=flux))
+    data = DATA.with_model(
+        model if truth is not None else _scene(_disc(n, 0.5), scale),
+        noise_scale=0.0 if truth is not None else 1.0,
+        key=jax.random.PRNGKey(2),
+    )
+    f = flux * onp.exp(eta) / onp.exp(eta).sum()
+    twin = _scene(f, scale)
+    with jax.enable_x64(True):
+        problem = _Objective(twin, image_priors(twin), data, boxed=True)
+        z = problem.init({"env.pixels": f})
+        at = lambda v: {**z, "env.pixels": v.reshape(n, n)}  # noqa: E731
+        v = onp.asarray(z["env.pixels"], float).ravel()
+        g = onp.asarray(jax.grad(lambda w: problem.loss(at(w)))(v))
+        jac = onp.asarray(
+            jax.jacfwd(
+                lambda w: problem.curvature_rows(at(w), skip_scalar=True)
+            )(v)
+        )
+    tangent = onp.eye(v.size) - onp.outer(v, onp.ones(v.size)) / flux
+    # t_j is column j of (I - v 1ᵀ/F)
+    h = onp.sum((jac @ tangent) ** 2, axis=0)
+    d = g - (v @ g) / flux
+    soft = FitResult(model, {"env.log_brightness": eta}, {})
+    return soft, image_priors(model), data, (v, d, h, jac @ tangent)
+
+
+def test_fixed_flux_softmax_z_is_the_tangent_curvature_z():
+    # ruled amendment to design 1.2: with the flux fixed, H^d is the data
+    # curvature along t_j = e_j - v/F, and d = g - (v.g)/F; pinned to a dense
+    # Jacobian of the linear twin of the same fluxes
+    soft, priors, data, (v, d, h, _) = _fixed_flux_scene()
+    pi = v - onp.clip(v - d / h, 0.0, onp.inf)
+    expected = onp.abs(pi * onp.sqrt(h)).max()
+    report = kkt_report(soft, priors, data)
+    assert report["z_max"] == pytest.approx(expected, rel=1e-5)
+
+
+def test_a_dominant_pixel_at_the_optimum_is_certified():
+    # one pixel holds most of the flux, so its tangent t_j = e_j - b is short
+    # and its curvature small: z must stay finite there, not blow up on rounding
+    n = 8
+    truth = onp.full((n, n), 1e-5 / (n * n - 1))
+    truth[3, 4] = 1 - 1e-5
+    soft, priors, data, _ = _fixed_flux_scene(n=n, truth=truth)
+    report = kkt_report(soft, priors, data)
+    assert onp.isfinite(report["z_max"]) and report["z_max"] < Z_TOL, report
+    assert report["certified"]
+
+
+def test_half_z_squared_does_not_exceed_the_dense_constrained_decrement():
+    # ½ z_j² = ½ d_j²/H_jj <= ½ dᵀ H⁺ d, the Newton decrement on the constraint
+    # surface, for a displaced scene
+    soft, priors, data, (v, d, h, jt) = _fixed_flux_scene(jitter=0.05)
+    decrement = 0.5 * d @ onp.linalg.pinv(jt.T @ jt) @ d
+    report = kkt_report(soft, priors, data)
+    assert 0.5 * report["z_max"] ** 2 <= decrement * (1 + 1e-6)
