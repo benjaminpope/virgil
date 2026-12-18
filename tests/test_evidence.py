@@ -10,6 +10,7 @@ from virgil.imaging import (
     LCurve,
     MaxEntropy,
     error_scale,
+    evidence_weights,
     image_priors,
     l_curve,
     laplace_samples,
@@ -1020,3 +1021,93 @@ def test_angle_log_prob_is_a_normalized_von_mises_density_per_degree(axial):
     )
     onp.testing.assert_allclose(got, want, atol=1e-6)
     onp.testing.assert_allclose(onp.sum(onp.exp(got)) * 0.1, 1.0, atol=1e-6)
+
+
+def _gaussian_log_z(means, widths, *coords):
+    """A Gaussian in the logarithm of each coordinate, on their grid."""
+    grids = onp.meshgrid(*[onp.log(c) for c in coords], indexing="ij")
+    return sum(
+        -0.5 * ((g - m) / w) ** 2 for g, m, w in zip(grids, means, widths)
+    )
+
+
+def test_evidence_weights_are_the_cell_masses_of_a_gaussian():
+    # A Gaussian hyperposterior in (log ℓ, log σ) on a non-uniform grid whose
+    # spacing is 0.5-0.7 standard deviations: the trapezoid weights are its
+    # cell masses to 4% of the largest (the midpoint rule's O(h²) error), and
+    # give its mean to 1% and variance to 2% of a standard deviation.
+    from math import erf, sqrt
+
+    centre, width = (onp.log(5.0), onp.log(2.0)), (0.5, 0.4)
+    steps = onp.array(
+        [-4, -3.4, -2.7, -2.0, -1.3, -0.8, -0.3, 0.2, 0.8, 1.5, 2.2, 2.8, 4.0]
+    )
+    ls = onp.exp(centre[0] + width[0] * steps)
+    ss = onp.exp(centre[1] + width[1] * steps)
+    weights = evidence_weights(_gaussian_log_z(centre, width, ls, ss), ls, ss)
+    assert weights.sum() == pytest.approx(1.0)
+    edges = onp.r_[-onp.inf, (steps[1:] + steps[:-1]) / 2, onp.inf]
+    cdf = 0.5 * (1 + onp.vectorize(erf)(edges / sqrt(2)))
+    mass = onp.diff(cdf)
+    expected = onp.outer(mass, mass)
+    assert onp.max(onp.abs(weights - expected)) < 0.04 * expected.max()
+    t = onp.log(ls)
+    marginal = weights.sum(axis=1)
+    mean = (marginal * t).sum()
+    assert mean == pytest.approx(centre[0], abs=0.01 * width[0])
+    var = (marginal * (t - mean) ** 2).sum()
+    assert var == pytest.approx(width[0] ** 2, rel=0.02)
+
+
+def test_constant_evidence_gives_equal_interior_and_half_edge_weights():
+    x = 2.0 ** onp.arange(6)
+    w = evidence_weights(onp.zeros(6), x)
+    assert onp.allclose(w[1:-1], w[1])
+    assert w[0] == pytest.approx(0.5 * w[1])
+    assert w[-1] == pytest.approx(0.5 * w[1])
+    grid = evidence_weights(onp.zeros((6, 4)), x, 2.0 ** onp.arange(4))
+    assert grid[0, 0] == pytest.approx(0.25 * grid[2, 1])
+
+
+def test_a_linear_axis_gets_cell_widths_in_the_coordinate_not_its_logarithm():
+    x = [1.0, 2.0, 4.0]
+    assert evidence_weights(onp.zeros(3), x) == pytest.approx(
+        [0.25, 0.5, 0.25]
+    )
+    linear = evidence_weights(onp.zeros(3), x, log=False)
+    assert linear == pytest.approx([0.5 / 3, 1.5 / 3, 1.0 / 3])
+    # One flag per axis; an axis that is not a scale may be zero or negative.
+    mixed = evidence_weights(
+        onp.zeros((3, 2)), x, [-1.0, 1.0], log=(True, False)
+    )
+    assert mixed[:, 0] == pytest.approx([0.125, 0.25, 0.125])
+
+
+def test_evidence_weights_in_one_and_three_dimensions_and_a_lone_point():
+    log_z = onp.random.default_rng(0).normal(size=(3, 1, 4))
+    w = evidence_weights(log_z, [1.0, 2.0, 8.0], [3.0], [1.0, 3.0, 4.0, 9.0])
+    assert w.shape == (3, 1, 4) and w.sum() == pytest.approx(1.0)
+    # A length-1 axis has width 1 and so changes no ratio.
+    flat = evidence_weights(log_z[:, 0], [1.0, 2.0, 8.0], [1.0, 3.0, 4.0, 9.0])
+    assert onp.allclose(w[:, 0], flat)
+    assert evidence_weights([-3.0], [2.0]) == pytest.approx([1.0])
+
+
+def test_axes_that_do_not_match_the_grid_are_rejected():
+    with pytest.raises(ValueError, match="one axis per dimension"):
+        evidence_weights(onp.zeros((3, 2)), [1.0, 2.0, 4.0])
+    with pytest.raises(ValueError, match="ascending"):
+        evidence_weights(onp.zeros(4), [1.0, 4.0, 2.0, 8.0])
+    with pytest.raises(ValueError, match="ascending"):
+        evidence_weights(onp.zeros(3), [4.0, 2.0, 1.0])
+    with pytest.raises(ValueError, match="positive"):
+        evidence_weights(onp.zeros(3), [-1.0, 1.0, 2.0])
+    evidence_weights(onp.zeros(3), [-1.0, 1.0, 2.0], log=False)
+
+
+def test_non_finite_evidences_get_no_weight():
+    log_z = onp.array([[0.0, onp.nan], [-onp.inf, 1.0]])
+    w = evidence_weights(log_z, [1.0, 2.0], [1.0, 2.0])
+    assert w[0, 1] == 0.0 and w[1, 0] == 0.0 and w.sum() == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="finite"):
+        evidence_weights(onp.full(3, onp.nan), [1.0, 2.0, 3.0])

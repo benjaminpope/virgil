@@ -7,6 +7,8 @@ L-curve's corner, the discrepancy principle, classic MaxEnt
 (`LCurve.dof_discrepancy`) and, for
 Gaussian-field images, the Laplace evidence (`log_evidence`).
 
+`kkt_report` certifies convergence of an image fit by its KKT conditions, not a loss plateau.
+
 ## Methods {#methods}
 
 ### CLEAN {#clean}
@@ -186,12 +188,14 @@ to maximum entropy (`LCurve.classic_maxent`).
         - LCurve
         - DofDiscrepancy
         - log_evidence
+        - evidence_weights
         - laplace_samples
         - error_scale
         - chi2_by_observable
         - short_baseline_residual
         - residual_image
         - diagnose
+        - kkt_report
         - Diagnosis
 
 ::: virgil._geometry
