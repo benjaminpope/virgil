@@ -25,7 +25,7 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 | full    | `full-ci` label, dispatch    | main + the `full_only` tests in 9       |
 |         |                              | float32 and 6 float64 shards, macOS     |
 |         |                              | py3.11 (fast tier, 4 shards of 1        |
-|         |                              | worker), py3.13 (2 shards) and the       |
+|         |                              | worker), py3.13 (2 shards) and the      |
 |         |                              | floors (3), both fast tier              |
 | nightly | daily schedule               | full, all with slow tests except macOS  |
 |         |                              | (fast tier); py3.13 and the floors in 6 |
@@ -193,7 +193,7 @@ def choose(
         for k in range(1, n_shards[x64] + 1)
     ]
     # py3.13 and the floors run the slow and `full_only` tests in the nightly.
-    floor_shards = NIGHTLY_FLOOR_SHARDS if nightly else 2
+    py313_shards = NIGHTLY_FLOOR_SHARDS if nightly else 2
     lowest_shards = NIGHTLY_FLOOR_SHARDS if nightly else FLOOR_SHARDS
     if full:
         # A float32 platform check: macOS py3.11, fast tier. It does not
@@ -218,18 +218,18 @@ def choose(
             }
             for k in range(1, MACOS_SHARDS + 1)
         ]
-        # Two shards each: unsharded, py3.13 and the floors outgrew the
-        # 30-minute pull-request limit (tests.yml), which stays as the hang
-        # detector.
+        # Two shards: unsharded, py3.13 outgrew the 30-minute pull-request
+        # limit (tests.yml), which stays as the hang detector. The floors
+        # (below) are slower and take FLOOR_SHARDS.
         include += [
             {
                 **LINUX,
                 "python-version": "3.13",
                 "slow": nightly,
-                "shard": f"{k}/{floor_shards}",
+                "shard": f"{k}/{py313_shards}",
                 "full_durations": nightly,
             }
-            for k in range(1, floor_shards + 1)
+            for k in range(1, py313_shards + 1)
         ]
     if full or pyproject:
         # Every direct dependency at the oldest version pyproject.toml
