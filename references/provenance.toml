@@ -801,7 +801,7 @@ authors = "Knollmüller & Enßlin"
 year = 2019
 title = "Metric Gaussian Variational Inference"
 used_in = ["virgil.imaging:laplace_samples"]
-note = "MGVI; laplace_samples shares its covariance form but is a single draw at the MAP, with no iteration"
+note = "MGVI; laplace_samples shares its covariance form but is a single draw at the MAP, with no iteration; named in the docs as what IFT uses where the MAP-plus-Laplace Gaussian is weak (docs/gp_and_ift)"
 role = "compared"
 bibcode = "2019arXiv190111033K"
 arxiv = "1901.11033"
@@ -813,7 +813,7 @@ authors = "Frank, Leike & Enßlin"
 year = 2021
 title = "Geometric variational inference"
 used_in = ["virgil.svi:variational"]
-note = "geoVI; not implemented, svi.variational is a different method"
+note = "geoVI; not implemented, svi.variational is a different method; named in docs/gp_and_ift as an IFT method, not tried on the GP scene"
 role = "compared"
 bibcode = "2021Entrp..23..853F"
 arxiv = "2105.10470"
@@ -2239,7 +2239,7 @@ used_in = [
     "virgil.ensemble:hyper_weights",
     "virgil.ensemble:hyper_samples",
 ]
-note = "J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells"
+note = "J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells; virgil's version (evidence_weights, hyper_weights) failed the gp_hyper_weights_vs_nuts check and is experimental"
 
 [ref.mantel1959]
 authors = "Mantel & Haenszel"

@@ -28,6 +28,7 @@ from virgil.ensemble import (
     hyper_weights,
     reference_starts,
     _refine_grid,
+    _warn_subpixel,
     _mixture,
     run_group,
 )
@@ -598,7 +599,10 @@ def test_tiny_evidence_grid_and_gp_members():
     data = DATASETS[0]
     draw = draw_groups(data, 1, jax.random.PRNGKey(0), tiny)[0]
     options = {"method": "lm", "max_steps": 3}
-    grid = evidence_grid(data, draw, spec=tiny, **options)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*pixel scale")
+        grid = evidence_grid(data, draw, spec=tiny, **options)
+    assert grid.pixel_scale_mas == draw.pixel_scale_mas
     assert set(grid.log_evidence) == {"iso"}
     assert grid.log_evidence["iso"].shape == (1, 1)
     assert onp.all(onp.isfinite(grid.log_evidence["iso"]))
@@ -607,6 +611,16 @@ def test_tiny_evidence_grid_and_gp_members():
     assert group.curve is None and len(group.gp) == 1
     assert isinstance(group.gp[0], GPFit)
     assert group.gp[0].log_evidence == grid.best.log_evidence
+
+
+def test_the_evidence_grid_warns_about_a_length_below_the_pixel_scale():
+    fine = dataclasses.replace(GP_SPEC, gp_sigmas=(1.0,), gp_lengths=(0.02,))
+    data = DATASETS[0]
+    draw = draw_groups(data, 1, jax.random.PRNGKey(0), fine)[0]
+    with pytest.warns(UserWarning, match="below the pixel scale") as caught:
+        grid = evidence_grid(data, draw, spec=fine, method="lm", max_steps=3)
+    below = [w for w in caught if "pixel scale" in str(w.message)]
+    assert len(below) == 1 and grid.lengths_mas["iso"][0] < SCALE
 
 
 def test_the_grid_fits_fields_of_the_spec_order():
@@ -741,7 +755,7 @@ def test_deprecated_absolute_cut_still_applies():
 # Evidence weights over the grid.
 
 
-def _hand_grid(log_z, order=2.0, tag="a"):
+def _hand_grid(log_z, order=2.0, tag="a", pixel_scale_mas=None):
     """An EvidenceGrid of one variant built by hand, with no fits behind it."""
     log_z = onp.asarray(log_z, dtype=float)
     ls, ss = (2.0 ** onp.arange(n) for n in log_z.shape)
@@ -761,6 +775,7 @@ def _hand_grid(log_z, order=2.0, tag="a"):
         priors={"env.flux": "prior"},
         regularizers=("reg",),
         path="env",
+        pixel_scale_mas=pixel_scale_mas,
     )
 
 
@@ -814,6 +829,68 @@ def test_hyper_weights_warn_about_edge_mass_not_about_a_resolved_grid():
         hyper_weights(_hand_grid(onp.zeros((5, 5))))
 
 
+@UNRESOLVED
+def test_hyper_samples_check_the_misfit_once_over_all_the_draws(monkeypatch):
+    # The Gaussian expects 10 + 5 per draw; the draws' median is 60.
+    def fake(result, data, n, key, path, npix, fov_mas, priors, regularizers):
+        out = {
+            "latents": onp.zeros((n, 2, 2)),
+            "chi2": onp.full(n, 60.0),
+            "chi2_map": 10.0,
+        }
+        return out, 15.0, 20
+
+    monkeypatch.setattr("virgil.ensemble._laplace_draws", fake)
+    grids = [_hand_grid(FLAT_Z), _hand_grid(FLAT_Z - 1.0, 1.5, "b")]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        hyper_samples(grids, "data", 50, jax.random.PRNGKey(0))
+    assert len([w for w in caught if "not reliable" in str(w.message)]) == 1
+
+
+def _subpixel_warnings(caught):
+    return [w for w in caught if "below the pixel scale" in str(w.message)]
+
+
+@UNRESOLVED
+def test_a_gridded_length_below_the_pixel_scale_warns_and_changes_nothing():
+    # The hand grid's lengths are 1, 2 and 4 mas.
+    plain = hyper_weights(_hand_grid(FLAT_Z))
+    with pytest.warns(UserWarning, match="below the pixel scale") as caught:
+        coarse = hyper_weights(_hand_grid(FLAT_Z, pixel_scale_mas=1.5))
+    assert len(_subpixel_warnings(caught)) == 1
+    assert [f.length_mas for f in coarse[0]] == [
+        f.length_mas for f in plain[0]
+    ]
+    onp.testing.assert_array_equal(coarse[1], plain[1])
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*pixel scale")
+        hyper_weights(_hand_grid(FLAT_Z, pixel_scale_mas=1.0))
+    # Two grids below the pixel scale still warn once.
+    grids = [
+        _hand_grid(FLAT_Z, pixel_scale_mas=1.5),
+        _hand_grid(FLAT_Z, 1.5, "b", pixel_scale_mas=1.5),
+    ]
+    with pytest.warns(UserWarning, match="below the pixel scale") as caught:
+        hyper_weights(grids)
+    assert len(_subpixel_warnings(caught)) == 1
+
+
+def test_the_shorter_axis_of_an_anisotropic_grid_sets_the_pixel_scale_warning():
+    # Geometric-mean lengths 1, 2, 4 mas: the short axes are length * sqrt(0.25).
+    grid = _hand_grid(FLAT_Z, pixel_scale_mas=0.75)
+    aniso = dataclasses.replace(
+        grid,
+        lengths_mas={"aniso": grid.lengths_mas["iso"]},
+        axis_ratio=0.25,
+    )
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*pixel scale")
+        _warn_subpixel([grid])
+    with pytest.warns(UserWarning, match=r"\(0\.5 mas\) is below"):
+        _warn_subpixel([aniso])
+
+
 def test_refinement_adds_the_midpoints_and_evaluates_nothing_twice():
     calls = []
 
@@ -845,18 +922,23 @@ def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
     grids = [_hand_grid(FLAT_Z), _hand_grid(FLAT_Z - 1.0, 1.5, "b")]
     counts = {}
 
-    def fake(result, data, n, key, path, npix, fov_mas, **kwargs):
+    def fake(result, data, n, key, path, npix, fov_mas, priors, regularizers):
         counts[result] = n
-        assert path == "env" and kwargs["priors"] == {"env.flux": "prior"}
-        assert kwargs["regularizers"] == ("reg",)
-        out = {"latents": onp.zeros((n, 2, 2))}
+        assert path == "env" and priors == {"env.flux": "prior"}
+        assert regularizers == ("reg",)
+        out = {
+            "latents": onp.zeros((n, 2, 2)),
+            "chi2": onp.full(n, 10.0),
+            "chi2_map": 9.0,
+        }
         if npix is not None:
             out["images"] = onp.full((n, npix, npix), 1.0)
-        return out
+        return out, 10.0, 20
 
-    monkeypatch.setattr("virgil.ensemble.laplace_samples", fake)
+    monkeypatch.setattr("virgil.ensemble._laplace_draws", fake)
     key, n = jax.random.PRNGKey(0), 4000
     out = hyper_samples(grids, "data", n, key, npix=3, fov_mas=9.0)
+    assert out["chi2"].shape == (n,)
     assert out["images"].shape == (n, 3, 3) and out["latents"].shape == (
         n,
         2,
@@ -890,6 +972,8 @@ def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
 
 @pytest.mark.slow
 @UNRESOLVED
+# The shapes are the test; its draws do fit worse than the Gaussian predicts.
+@pytest.mark.filterwarnings("ignore:The Laplace draws misfit")
 def test_refined_evidence_grid_feeds_hyper_weights_and_samples():
     data = DATASETS[0]
     draw = draw_groups(data, 1, jax.random.PRNGKey(0), GP_SPEC)[0]

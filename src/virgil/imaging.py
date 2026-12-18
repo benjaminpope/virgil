@@ -2883,6 +2883,9 @@ def evidence_weights(log_z, *axes, log=True):
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
 
+    Experimental: it failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in
+    virgil-validation); do not use it for uncertainties.
+
     ``w ∝ exp(log_z − max) · Δ`` with ``Δ`` the product over ``axes`` of
     trapezoid cell widths: quadrature of the hyperposterior under a prior that
     is uniform in the coordinate used. Scales (σ, ℓ) get log-uniform priors, so
@@ -2975,6 +2978,59 @@ def _render_latents(
     return jax.vmap(lambda x: put(x).render(npix, fov_mas))(latents)
 
 
+# deliberate: 3 standard deviations of the χ² of N points, sqrt(2N)
+_MISFIT_SIGMAS = 3.0
+
+
+@eqx.filter_jit
+def _jitted_draw_chi2(model, datasets, probs, paths, values):
+    """Raw χ² of ``model`` with each draw of ``values`` set at ``paths``."""
+
+    def chi2(x):
+        changed = _set_each(model, paths, x)
+        parts = [whitened_residuals(changed, d) for d in datasets]
+        parts += [np.ravel(reg.residuals(changed)) for reg in probs]
+        r = np.concatenate(parts)
+        return r @ r
+
+    return jax.lax.map(chi2, values, batch_size=_JACOBIAN_BATCH)
+
+
+def _draw_chi2(model, data, regularizers, paths, pieces):
+    """Raw χ² (quoted errors) of the model at each draw, float64."""
+    datasets = tuple(_as_list(data))
+    probs = tuple(
+        r for r in (regularizers or ()) if getattr(r, "probabilistic", False)
+    )
+    with run_in("float64"):
+        model, datasets, probs = cast_tree((model, datasets, probs), "float64")
+        values = tuple(np.asarray(x, dtype=np.float64) for x in pieces)
+        out = _jitted_draw_chi2(model, datasets, probs, tuple(paths), values)
+        return onp.asarray(out, dtype=float)
+
+
+def _warn_misfit(chi2, chi2_map, expected, n_data):
+    """Warn if a draw χ² is not finite, or the median exceeds ``expected`` by
+    over ``3 sqrt(2 n_data)`` less three standard errors of the median."""
+    chi2 = onp.where(onp.isfinite(chi2), chi2, onp.inf)
+    excess = chi2 - expected
+    n = excess.size
+    se = 1.2533 * onp.std(excess, ddof=1) / onp.sqrt(n) if n > 1 else onp.inf
+    if not onp.all(onp.isfinite(chi2)) or (
+        onp.median(excess) - _MISFIT_SIGMAS * se
+        > _MISFIT_SIGMAS * onp.sqrt(2.0 * n_data)
+    ):
+        warnings.warn(
+            "The Laplace draws misfit the data more than the Gaussian itself "
+            f"predicts: median χ² per datum {onp.median(chi2) / n_data:.3g} "
+            f"against {onp.median(chi2_map) / n_data:.3g} at the MAP. The "
+            "draws, and pixel uncertainties made from them, are not reliable "
+            "here; sample with NUTS (see the imaging_sampling tutorial).",
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
+
+
 def laplace_samples(
     model,
     data,
@@ -2997,6 +3053,17 @@ def laplace_samples(
     Exact only for a linear model, assumes correct error bars, uses the quoted
     errors and is conditional on the hyperparameters held in ``model`` (or sample
     them, as for [`log_evidence`][virgil.imaging.log_evidence]).
+
+    Each draw's raw χ² on the quoted errors is returned. The Gaussian predicts
+    its mean to be the MAP's plus ``γ = Σ s²/(1 + s²)`` over the singular
+    values ``s`` of ``J`` (the effective number of fitted parameters), so this
+    warns when the median draw exceeds that by more than ``3 sqrt(2 N)``, ``N``
+    the number of residuals, after allowing the median three of its standard
+    errors (so a few draws, or a poor MAP fit, do not warn), or when any χ² is
+    not finite: the draws, and pixel uncertainties from them, are then not
+    reliable. A controlled check at large ``σ`` failed this; see
+    [Imaging, part 5](../imaging_sampling.md#what-about-and-l). The χ² costs
+    one forward model per draw.
 
     Source: MacKay (1992), [references](../references.md#mackay1992); the
     covariance form is shared with MGVI, Knollmüller & Enßlin (2019),
@@ -3031,7 +3098,22 @@ def laplace_samples(
     dict
         ``"latents"``, an array ``(n, *latent.shape)`` (a dict by Image path if
         several are selected), and with ``npix`` and ``fov_mas`` ``"images"``,
-        ``(n, npix, npix)`` unit-sum images of the whole model.
+        ``(n, npix, npix)`` unit-sum images of the whole model, and
+        ``"chi2"``, the raw χ² of each draw's model (``(n,)``), with
+        ``"chi2_map"``, the MAP's.
+    """
+    out, expected, n_data = _laplace_draws(
+        model, data, n, key, path, npix, fov_mas, priors, regularizers
+    )
+    _warn_misfit(out["chi2"], out["chi2_map"], expected, n_data)
+    return out
+
+
+def _laplace_draws(
+    model, data, n, key, path, npix, fov_mas, priors, regularizers
+):
+    """``laplace_samples``' dict, the Gaussian's expected draw χ² (the MAP's
+    plus ``tr(J H⁻¹ Jᵀ)``, ``H`` the Hessian drawn from) and the residual count.
     """
     if (npix is None) != (fov_mas is None):
         raise ValueError(
@@ -3049,7 +3131,7 @@ def laplace_samples(
         if p not in latent_paths and not p.endswith("_vec")
     )
     all_paths = latent_paths + extra_paths
-    _, jac = _residual_jacobian(
+    r, jac = _residual_jacobian(
         model, data, all_paths, on_device=True, regularizers=regularizers
     )
     zs = [onp.asarray(model.get(p), dtype=float) for p in all_paths]
@@ -3064,6 +3146,7 @@ def laplace_samples(
     # off them, (I - VVᵀ) ε₂, along the prior's.
     draws = (e1 / onp.sqrt(1.0 + singular**2)) @ vt
     draws += e2 - (e2 @ vt.T) @ vt
+    gamma = float(onp.sum(singular**2 / (1.0 + singular**2)))
     if extra_paths:
         jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
         c = vt @ (onp.asarray(jac_z, dtype=float).T @ jac_extra)
@@ -3075,6 +3158,10 @@ def laplace_samples(
         )
         chol = onp.linalg.cholesky(onp.linalg.inv(schur))
         draws_extra = e3 @ chol.T
+        # The draw's residual change is J_z u + (J_e - J_z A⁻¹B) δ_e, with u and
+        # δ_e ~ N(0, S⁻¹) independent: the second term's mean square adds.
+        shift = jac_extra - onp.asarray(jac_z, dtype=float) @ a_inv_b
+        gamma += float(onp.trace(onp.linalg.solve(schur, shift.T @ shift)))
         draws = onp.hstack([draws - draws_extra @ a_inv_b.T, draws_extra])
     flat = z + draws
     edges = onp.cumsum([0] + [x.size for x in zs])
@@ -3092,6 +3179,9 @@ def laplace_samples(
                 for (image, _), piece in zip(fields, latent_pieces)
             }
         }
+    chi2_map = float(r @ r)
+    out["chi2"] = _draw_chi2(model, data, regularizers, all_paths, pieces)
+    out["chi2_map"] = chi2_map
     if npix is not None and fov_mas is not None:
         dtypes = [np.asarray(model.get(p)).dtype for p in all_paths]
         if len(pieces) == 1:
@@ -3106,7 +3196,7 @@ def laplace_samples(
         out["images"] = onp.asarray(
             _render_latents(model, where, values, int(npix), float(fov_mas))
         )
-    return out
+    return out, chi2_map + gamma, int(r.size)
 
 
 def _observable_blocks(datasets):
