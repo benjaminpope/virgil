@@ -13,16 +13,18 @@ watch_hangs() {
     for f in test-hang-*.log; do
       [ -f "$f" ] || continue
       pid=${f#test-hang-}; pid=${pid%.log}
-      [ -e "native-started-$pid" ] && continue
-      grep -q 'Timeout (' "$f" 2>/dev/null || continue
-      touch "native-started-$pid"
+      # Each new dump line is one more hang: a worker that survived an
+      # earlier near-timeout (a slow test finishing in time) is watched again.
+      n=$(grep -c 'Timeout (' "$f" 2>/dev/null)
+      [ "${n:-0}" -gt "$(cat "native-count-$pid" 2>/dev/null || echo 0)" ] || continue
+      echo "$n" > "native-count-$pid"
       {
         echo "[native] $(date +%T) hang dump of worker $pid ($f)"
-        cat "$f"
+        awk '/^--- /{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}' "$f"
         echo "[native] py-spy native stack of $pid"
         if [ -n "$spy" ]; then sudo -n "$spy" dump --native --pid "$pid" 2>&1; else echo "py-spy is not installed"; fi
         echo "[native] end"
-      } 2>&1 | tee "native-$pid.txt"
+      } 2>&1 | tee -a "native-$pid.txt" &
     done
     sleep 1
   done

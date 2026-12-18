@@ -42,6 +42,7 @@ def node_id(classname, name):
     """The pytest node id of a JUnit test case (xdist group suffix dropped), or
     None for a case with no test name (a killed worker's)."""
     parts = (classname or "").split(".")
+    name = re.sub(r"@[^\]]*$", "", name or "")
     # tests.test_x.TestClass -> tests/test_x.py::TestClass
     module = next(
         (i for i, p in enumerate(parts) if p.startswith("test_")), None
@@ -49,7 +50,6 @@ def node_id(classname, name):
     if module is None or not name:
         return None
     path = "/".join(parts[: module + 1]) + ".py"
-    name = re.sub(r"@[^\]]*$", "", name or "")
     return "::".join([path, *parts[module + 1 :], name])
 
 

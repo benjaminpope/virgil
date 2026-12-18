@@ -76,10 +76,11 @@ def node_id(classname, name):
 
 
 def read_results(directory):
-    """``({config: {test id: "p" | "f"}}, {config: [crashed ids]})`` from JUnit.
+    """``({config: {test id: "p" | "f" | "x"}}, {config: [crashed ids]})``.
 
-    A skip is neither; an xfail is a failure (a known issue's rate is the
-    point of the ledger), an xpass a pass. A ``worker 'gwN' crashed while
+    ``x`` is an xfail (a failure the registry expects: its rate is what a
+    renewal is judged by), ``f`` any other failure, ``p`` a pass (an xpass
+    included). A skip is none of them. A ``worker 'gwN' crashed while
     running '<id>'`` failure is the failure of ``<id>``, whatever testcase
     carries it.
     """
@@ -113,16 +114,16 @@ def read_results(directory):
             elif tid and case.find("skipped") is None:
                 out.setdefault(tid, "p")
             elif tid and case.find("skipped").get("type") == "pytest.xfail":
-                out[tid] = "f"  # an expected failure still failed
+                out[tid] = "x"
     return results, crashes
 
 
 def update_ledger(ledger, date, sha, results, crashes=None):
     """Add one night's results; return the tests that never ran after crashes.
 
-    ``results`` is ``{config: {test id: "p" | "f"}}``. Per ``config::id``:
+    ``results`` is ``{config: {test id: "p" | "f" | "x"}}``. Per ``config::id``:
     ``last_pass`` (date, sha), ``first_failure`` (date, sha, the last-pass sha
-    before it) and ``history`` (``[date, "p" | "f"]``, the last WINDOW nights;
+    before it) and ``history`` (``[date, "p" | "f" | "x"]``, the last WINDOW nights;
     a rerun on one date replaces that date). ``ledger["ran"][config]`` is the
     ids of that night's job.
     """
@@ -130,11 +131,15 @@ def update_ledger(ledger, date, sha, results, crashes=None):
     ran = ledger.setdefault("ran", {})
     never = {}
     for config, outcome in results.items():
-        if len((crashes or {}).get(config, ())) >= 2:
-            lost = sorted(set(ran.get(config, ())) - set(outcome))
-            if lost:
-                never[config] = lost
-        ran[config] = sorted(outcome)
+        # xdist drops the rest of a shard at its crash cap: 1 crash on macOS
+        # (--max-worker-restart 0), 2 on Linux (1 restart).
+        cap = 1 if config.startswith("macos-") else 2
+        aborted = len((crashes or {}).get(config, ())) >= cap
+        before = set(ran.get(config, ()))
+        if aborted and before - set(outcome):
+            never[config] = sorted(before - set(outcome))
+        # A shard cut short must not shrink the baseline of the next night.
+        ran[config] = sorted(before | set(outcome) if aborted else outcome)
         for tid, res in outcome.items():
             rec = tests.setdefault(
                 f"{config}::{tid}",
@@ -153,7 +158,7 @@ def update_ledger(ledger, date, sha, results, crashes=None):
 def rate(record):
     """(failed nights, nights) over the last WINDOW."""
     hist = record["history"]
-    return sum(1 for _, r in hist if r == "f"), len(hist)
+    return sum(1 for _, r in hist if r != "p"), len(hist)
 
 
 def known_issues(path):
@@ -181,7 +186,7 @@ def ledger_lines(ledger, repo, tonight, known, never):
     """Markdown for tonight's failures: new first, then the known ones apart."""
     new, old = [], []
     for config, outcome in tonight.items():
-        for tid in sorted(t for t, r in outcome.items() if r == "f"):
+        for tid in sorted(t for t, r in outcome.items() if r != "p"):
             rec = ledger["tests"][f"{config}::{tid}"]
             n, total = rate(rec)
             last = rec["last_pass"]
@@ -195,7 +200,11 @@ def ledger_lines(ledger, repo, tonight, known, never):
                 )
             elif first:
                 text += f"; first failure {first[0]}"
-            issue = is_known(known, config, tid)
+            # An xfail is the registry's; any other failure of a registered
+            # test (a timeout, another exception) is new.
+            issue = (
+                is_known(known, config, tid) if outcome[tid] == "x" else None
+            )
             (old if issue else new).append(
                 text + (f" (known: #{issue})" if issue else "")
             )
@@ -212,7 +221,7 @@ def ledger_lines(ledger, repo, tonight, known, never):
         ]
     for config, ids in never.items():
         lines += [
-            f"**Never ran in {config}** (a second worker was killed; {len(ids)} "
+            f"**Never ran in {config}** (a worker was killed twice, once on macOS; {len(ids)} "
             "tests that ran last night did not run tonight)",
             *[f"- `{i}`" for i in ids[:30]],
             "",
@@ -233,7 +242,10 @@ def fetch_ledger():
         )
     )["artifacts"]
     for artifact in found:
-        if artifact["expired"]:
+        if (
+            artifact["expired"]
+            or artifact["workflow_run"].get("head_branch") != "main"
+        ):
             continue
         with tempfile.TemporaryDirectory() as tmp:
             try:
@@ -262,6 +274,8 @@ def replay_history(ledger):
             "tests.yml",
             "--event",
             "schedule",
+            "--branch",
+            "main",
             "--limit",
             "20",
             "--json",

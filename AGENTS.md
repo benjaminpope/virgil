@@ -116,8 +116,10 @@ why; never adjust the code or the check until it passes.
    case, widen a tolerance, add `xfail`, or assert what a parameter transform
    guarantees, without Ben's sign-off in the PR description. Test data must be
    physical (no negated closure phases with V² kept, no collapsed timestamps).
-   A known failure goes into `tests/known_issues.toml` with an issue, Ben's
-   sign-off date and an expiry, and nowhere else: no inline or ad hoc `xfail`.
+   A known failure (intermittent, or one seed or case) goes into
+   `tests/known_issues.toml` with an issue, Ben's sign-off date and an expiry,
+   and nowhere else: no inline non-strict `xfail`. A deterministic pin stays an
+   inline `xfail(strict=True)`.
 4. **Never silence sampler or optimizer failures.** Do not downgrade
    divergences, non-convergence or high R-hat from `"fail"` to `"warn"`.
 5. **Never game code-shape or docstring gates.** Do not inline multi-step logic

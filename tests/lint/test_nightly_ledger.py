@@ -85,7 +85,7 @@ def test_a_rerun_on_one_date_replaces_that_night():
 
 def test_the_issue_lists_new_failures_before_known_ones():
     ledger = _fed_ledger()
-    tonight = {CONFIG: {STEADY: "p", TWIN: "f", BROKEN: "f"}}
+    tonight = {CONFIG: {STEADY: "p", TWIN: "x", BROKEN: "f"}}
     known = [(TWIN, ["*"], 788)]
     lines = nr.ledger_lines(ledger, "o/r", tonight, known, {})
     text = "\n".join(lines)
@@ -153,7 +153,32 @@ def test_an_xfail_is_a_failure_and_an_xpass_a_pass(tmp_path):
         ],
     )
     results, _ = nr.read_results(tmp_path)
-    assert results == {CONFIG: {STEADY: "p", TWIN: "f"}}
+    assert results == {CONFIG: {STEADY: "p", TWIN: "x"}}
+
+
+def test_an_unexpected_failure_of_a_registered_test_is_new():
+    ledger = _fed_ledger()
+    known = [(TWIN, ["*"], 788)]
+    text = "\n".join(
+        nr.ledger_lines(ledger, "o/r", {CONFIG: {TWIN: "f"}}, known, {})
+    )
+    assert "New failures" in text and "Known issues" not in text
+
+
+def test_a_dropped_macos_shard_after_one_crash_keeps_its_baseline():
+    ledger, mac = {}, "macos-latest-py3.11-x640-shard1of4"
+    ids = [f"tests/test_a.py::test_{i}" for i in range(6)]
+    nr.update_ledger(
+        ledger, "2026-12-01", "a" * 40, {mac: dict.fromkeys(ids, "p")}
+    )
+    cut = {mac: {ids[0]: "f"}}
+    first = nr.update_ledger(
+        ledger, "2026-12-02", "b" * 40, cut, {mac: [ids[0]]}
+    )
+    again = nr.update_ledger(
+        ledger, "2026-12-03", "c" * 40, cut, {mac: [ids[0]]}
+    )
+    assert first == again == {mac: ids[1:]}  # the baseline is not shrunk
 
 
 def test_a_collection_error_is_a_failure_of_the_module(tmp_path):
@@ -175,8 +200,21 @@ def test_the_ledger_is_fetched_by_artifact_name_whatever_the_event(
             return json.dumps(
                 {
                     "artifacts": [
-                        {"expired": True, "workflow_run": {"id": 1}},
-                        {"expired": False, "workflow_run": {"id": 2}},
+                        {
+                            "expired": True,
+                            "workflow_run": {"id": 1, "head_branch": "main"},
+                        },
+                        {
+                            "expired": False,
+                            "workflow_run": {
+                                "id": 3,
+                                "head_branch": "feature",
+                            },
+                        },
+                        {
+                            "expired": False,
+                            "workflow_run": {"id": 2, "head_branch": "main"},
+                        },
                     ]
                 }
             )
@@ -252,6 +290,7 @@ def test_a_nameless_testcase_does_not_crash_the_durations_script(tmp_path):
         )
     )
     assert dict(durations.read([report])) == {"tests/test_a.py::test_ok": 2.5}
+    assert durations.node_id("tests.test_a", "@group") is None
     assert (
         json.dumps(durations.per_file([report])) == '{"tests/test_a.py": 2.5}'
     )

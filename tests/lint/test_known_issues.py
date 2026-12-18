@@ -33,18 +33,19 @@ def problems(entries, today, max_entries=MAX_ENTRIES):
         if missing:
             continue
         for key in ("signed_off", "expires"):
-            if not isinstance(e[key], datetime.date):
+            if type(e[key]) is not datetime.date:
                 out.append(f"{name}: {key} must be a TOML date")
-        if not isinstance(e["issue"], int) or isinstance(e["issue"], bool):
+        if type(e["issue"]) is not int or e["issue"] <= 0:
             out.append(f"{name}: issue must be a number")
-        if not e["configs"] or not all(
-            isinstance(c, str) for c in e["configs"]
+        if not isinstance(e["configs"], list) or not (
+            e["configs"] and all(isinstance(c, str) for c in e["configs"])
         ):
             out.append(f"{name}: configs must be a list of globs")
         if "::" not in e["test"]:
             out.append(f"{name}: test must be a node id")
-        if not isinstance(
-            getattr(builtins, e.get("raises", "Exception"), 0), type
+        raises = getattr(builtins, e.get("raises", "Exception"), None)
+        if not (
+            isinstance(raises, type) and issubclass(raises, BaseException)
         ):
             out.append(f"{name}: raises is not a builtin exception")
         if isinstance(e["expires"], datetime.date) and isinstance(
@@ -111,6 +112,33 @@ def test_the_cap_is_enforced():
     assert any(
         "cap is 2" in m for m in problems(entries, TODAY, max_entries=2)
     )
+
+
+def test_a_string_for_configs_fails():
+    assert problems([_good(configs="ubuntu-latest-*")], TODAY)
+
+
+def _loose_xfails():
+    """Inline xfails that are not strict pins (all of them belong in the registry)."""
+    found = []
+    for path in sorted((ROOT / "tests").glob("test_*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.Call):
+                continue
+            name = ast.unparse(node.func)
+            if name not in ("pytest.mark.xfail", "pytest.xfail"):
+                continue
+            strict = {k.arg: k.value for k in node.keywords}.get("strict")
+            if name == "pytest.xfail" or not (
+                isinstance(strict, ast.Constant) and strict.value is True
+            ):
+                found.append(f"{path.name}:{node.lineno}")
+    return found
+
+
+def test_no_inline_xfail_is_non_strict():
+    """AGENTS.md rule 3: a non-strict xfail lives in tests/known_issues.toml."""
+    assert _loose_xfails() == []
 
 
 def test_the_registry_is_valid_today():
