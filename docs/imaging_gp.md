@@ -177,14 +177,14 @@ These simulated data have honest errors. For contrast, the same truth is also si
 ```python
 best_scene = gp_scene(sigmas[best[1]], lengths[best[0]])
 best_fit = gp[best]
-print(f"honest errors: s = {error_scale(best_fit.model, data):.2f}")
+print(f"honest errors: s = {error_scale(best_fit, data, priors=image_priors(best_scene) | flux_prior):.2f}")
 
 overstated = template.with_model(truth, key=jax.random.PRNGKey(1), noise_scale=0.5)
 first = fit(best_scene, image_priors(best_scene) | flux_prior, overstated)
-s = error_scale(first.model, overstated)
+s = error_scale(first, overstated, priors=image_priors(best_scene) | flux_prior)
 rescaled = overstated.with_error_scale(s)
 second = fit(best_scene, image_priors(best_scene) | flux_prior, rescaled)
-print(f"errors overstated twofold: chi2 per point {first.info['chi2_red']:.2f}, s = {s:.2f}; after rescaling, s = {error_scale(second.model, rescaled):.2f}")
+print(f"errors overstated twofold: chi2 per point {first.info['chi2_red']:.2f}, s = {s:.2f}; after rescaling, s = {error_scale(second, rescaled, priors=image_priors(best_scene) | flux_prior):.2f}")
 ```
 
 ```text
