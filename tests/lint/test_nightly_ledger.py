@@ -1,0 +1,172 @@
+"""The nightly failure ledger (nightly_report.py) and update_test_durations.py.
+
+Pure stdlib: nothing here compiles JAX.
+"""
+
+import importlib.util
+import json
+import textwrap
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+nr = _load("nightly_report", ".github/scripts/nightly_report.py")
+durations = _load("update_test_durations", "scripts/update_test_durations.py")
+
+CONFIG = "ubuntu-latest-py3.12-x641-shard1of3"
+TWIN = "tests/test_pipeline_orbit_cases.py::test_a_twin_is_labels_free"
+STEADY = "tests/test_a.py::test_steady"
+BROKEN = "tests/test_a.py::test_broken_since_night_30"
+
+
+def _night(n):
+    """Date and 40-hex sha of night ``n`` (1 = oldest)."""
+    return (
+        f"2026-11-{n:02d}" if n <= 30 else f"2026-12-{n - 30:02d}",
+        f"{n:040x}",
+    )
+
+
+# The twin test failed on these nights of 36 (12 of them); test_broken has
+# failed on every night from the 31st; test_steady never.
+TWIN_FAILS = {3, 5, 8, 11, 14, 17, 20, 23, 26, 29, 33, 36}
+
+
+def _fed_ledger():
+    ledger = {}
+    for n in range(1, 37):
+        date, sha = _night(n)
+        res = {STEADY: "p", TWIN: "f" if n in TWIN_FAILS else "p"}
+        res[BROKEN] = "f" if n > 30 else "p"
+        nr.update_ledger(ledger, date, sha, {CONFIG: res})
+    return ledger
+
+
+def test_the_ledger_counts_failures_over_the_last_30_nights():
+    rec = _fed_ledger()["tests"][f"{CONFIG}::{TWIN}"]
+    # Nights 7-36 hold failures on 8, 11, 14, 17, 20, 23, 26, 29, 33, 36: 10.
+    assert nr.rate(rec) == (10, 30)
+    assert len(TWIN_FAILS) == 12  # the full history has 12 in 36
+    assert rec["last_pass"] == [*_night(35)]
+    assert rec["first_failure"] == [*_night(36), _night(35)[1]]
+
+
+def test_a_test_failing_since_a_commit_names_the_range():
+    rec = _fed_ledger()["tests"][f"{CONFIG}::{BROKEN}"]
+    assert nr.rate(rec) == (6, 30)
+    assert rec["last_pass"] == [*_night(30)]
+    assert rec["first_failure"] == [*_night(31), _night(30)[1]]
+
+
+def test_a_test_that_never_failed_has_a_clean_record():
+    rec = _fed_ledger()["tests"][f"{CONFIG}::{STEADY}"]
+    assert nr.rate(rec) == (0, 30) and rec["first_failure"] is None
+
+
+def test_a_rerun_on_one_date_replaces_that_night():
+    ledger = {}
+    for res in ("f", "p"):
+        nr.update_ledger(
+            ledger, "2026-12-01", "a" * 40, {CONFIG: {STEADY: res}}
+        )
+    assert ledger["tests"][f"{CONFIG}::{STEADY}"]["history"] == [
+        ["2026-12-01", "p"]
+    ]
+
+
+def test_the_issue_lists_new_failures_before_known_ones():
+    ledger = _fed_ledger()
+    tonight = {CONFIG: {STEADY: "p", TWIN: "f", BROKEN: "f"}}
+    known = [(TWIN, ["*"], 788)]
+    lines = nr.ledger_lines(ledger, "o/r", tonight, known, {})
+    text = "\n".join(lines)
+    assert text.index("New failures") < text.index("Known issues")
+    new, old = text.split("**Known issues**")
+    assert BROKEN in new and TWIN not in new
+    assert TWIN in old and "(known: #788)" in old
+    assert "6/30 nights failed" in new and "last pass 2026-11-30" in new
+    assert f"compare/{_night(30)[1][:12]}...{_night(31)[1][:12]}" in new
+
+
+def _junit(directory, config, cases):
+    """cases: [(classname, name, kind, message)], kind in pass/fail/skip."""
+    folder = Path(directory) / f"junit-{config}"
+    folder.mkdir(parents=True)
+    out = []
+    for classname, name, kind, message in cases:
+        attrs = f'classname="{classname}" name="{name}"' if classname else ""
+        inner = {
+            "pass": "",
+            "skip": '<skipped type="pytest.skip" message="s"/>',
+            "fail": f'<failure message="{message}">{message}</failure>',
+        }[kind]
+        out.append(f'<testcase {attrs} time="1">{inner}</testcase>')
+    (folder / "junit-evidence.xml").write_text(
+        f"<testsuites><testsuite>{''.join(out)}</testsuite></testsuites>"
+    )
+
+
+def test_a_crashed_worker_counts_as_a_failure_of_the_named_test(tmp_path):
+    crash = "worker 'gw1' crashed while running '" + TWIN + "'"
+    _junit(
+        tmp_path,
+        CONFIG,
+        [
+            ("tests.test_a", "test_steady", "pass", ""),
+            ("tests.test_a", "test_skipped", "skip", ""),
+            (None, None, "fail", crash),  # the nameless case xdist writes
+        ],
+    )
+    results, crashes = nr.read_results(tmp_path)
+    assert results == {CONFIG: {STEADY: "p", TWIN: "f"}}
+    assert crashes == {CONFIG: [TWIN]}
+
+
+def test_tests_that_never_ran_after_a_second_killed_worker_are_reported(
+    tmp_path,
+):
+    ledger = {}
+    ids = [f"tests/test_a.py::test_{i}" for i in range(5)]
+    nr.update_ledger(
+        ledger, "2026-12-01", "a" * 40, {CONFIG: dict.fromkeys(ids, "p")}
+    )
+    tonight = {CONFIG: {ids[0]: "f", ids[1]: "f", ids[2]: "p"}}
+    never = nr.update_ledger(
+        ledger, "2026-12-02", "b" * 40, tonight, {CONFIG: [ids[0], ids[1]]}
+    )
+    assert never == {CONFIG: ids[3:]}
+    one = nr.update_ledger(
+        ledger,
+        "2026-12-03",
+        "c" * 40,
+        {CONFIG: {ids[0]: "p"}},
+        {CONFIG: [ids[0]]},
+    )
+    assert one == {}  # a single crash is a restart, not a dropped shard
+
+
+def test_a_nameless_testcase_does_not_crash_the_durations_script(tmp_path):
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        textwrap.dedent(
+            """\
+            <testsuites><testsuite>
+            <testcase classname="tests.test_a" name="test_ok" time="2.5"/>
+            <testcase time="300"><failure message="worker crashed"/></testcase>
+            <testcase classname="tests.test_a" time="9"/>
+            </testsuite></testsuites>
+            """
+        )
+    )
+    assert dict(durations.read([report])) == {"tests/test_a.py::test_ok": 2.5}
+    assert (
+        json.dumps(durations.per_file([report])) == '{"tests/test_a.py": 2.5}'
+    )

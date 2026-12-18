@@ -39,12 +39,17 @@ OVER_BUDGET = ROOT / "tests" / "over_budget.txt"
 
 
 def node_id(classname, name):
-    """The pytest node id of a JUnit test case (xdist group suffix dropped)."""
-    parts = classname.split(".")
+    """The pytest node id of a JUnit test case (xdist group suffix dropped), or
+    None for a case with no test name (a killed worker's)."""
+    parts = (classname or "").split(".")
     # tests.test_x.TestClass -> tests/test_x.py::TestClass
-    module = next(i for i, p in enumerate(parts) if p.startswith("test_"))
+    module = next(
+        (i for i, p in enumerate(parts) if p.startswith("test_")), None
+    )
+    if module is None or not name:
+        return None
     path = "/".join(parts[: module + 1]) + ".py"
-    name = re.sub(r"@[^\]]*$", "", name)
+    name = re.sub(r"@[^\]]*$", "", name or "")
     return "::".join([path, *parts[module + 1 :], name])
 
 
@@ -57,6 +62,8 @@ def read(reports):
             if skipped is not None and skipped.get("type") != "pytest.xfail":
                 continue
             nid = node_id(case.get("classname"), case.get("name"))
+            if nid is None:  # the nameless case of a killed grouped test
+                continue
             tests[nid] = max(tests[nid], float(case.get("time", 0)))
     return tests
 
