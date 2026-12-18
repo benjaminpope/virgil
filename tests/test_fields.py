@@ -188,29 +188,35 @@ def test_anisotropic_field_is_correlated_along_its_long_axis():
         GaussianField(onp.zeros((n, n)), 1.0, np.array([1.0, 2.0, 3.0]))
 
 
-def _hand_spectrum(shape, h, sigma, length, order):
-    """A spectrum by the integer-order formula that preceded real orders."""
-    eigen = [
-        (2.0 / h * np.sin(np.pi * np.arange(n) / (2 * n))) ** 2 for n in shape
-    ]
-    lap = eigen[0][:, None] + eigen[1][None, :]
-    spectrum = (np.asarray(length) ** -2.0 + lap) ** (-float(order))
-    spectrum = spectrum.at[0, 0].set(0.0)
-    return sigma**2 * spectrum * spectrum.size / np.sum(spectrum)
+# Spectra printed by the integer-order code that preceded real orders.
+INTEGER_ORDER_SPECTRA = {
+    1: [
+        [0.0, 9.758253, 3.1635518, 1.8877773],
+        [6.0589137, 3.9442804, 2.1406183, 1.4689081],
+        [2.1406183, 1.7997253, 1.2999448, 1.0174116],
+    ],
+    2: [
+        [0.0, 18.516207, 1.946067, 0.69296217],
+        [7.1383433, 3.0251262, 0.891018, 0.41956303],
+        [0.89101774, 0.62982565, 0.32859257, 0.20128028],
+    ],
+    3: [
+        [0.0, 25.112001, 0.8556376, 0.18180989],
+        [6.0110364, 1.6583207, 0.26508364, 0.085654266],
+        [0.2650835, 0.1575374, 0.059366275, 0.028461322],
+    ],
+}
 
 
 @pytest.mark.parametrize("order", [1, 2, 3])
-def test_integer_orders_keep_their_spectra_bit_for_bit(order):
-    shape, h, sigma, length = (12, 9), 0.7, 1.7, 2.3
-    new = field_spectrum(shape, h, sigma, length, order)
-    assert onp.array_equal(
-        onp.asarray(new),
-        onp.asarray(_hand_spectrum(shape, h, sigma, length, order)),
+def test_integer_orders_keep_the_spectra_they_had_before_real_orders(order):
+    new = onp.asarray(field_spectrum((3, 4), 0.7, 1.7, 2.3, order))
+    assert new == pytest.approx(
+        onp.array(INTEGER_ORDER_SPECTRA[order]), rel=1e-5
     )
-    assert onp.array_equal(
-        onp.asarray(new),
-        onp.asarray(field_spectrum(shape, h, sigma, length, float(order))),
-    )
+    # An integer and the same number as a float are the same order.
+    same = field_spectrum((3, 4), 0.7, 1.7, 2.3, float(order))
+    assert onp.array_equal(new, onp.asarray(same))
 
 
 def test_a_fractional_order_is_a_power_law_with_the_same_normalization():

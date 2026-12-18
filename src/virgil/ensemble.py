@@ -976,18 +976,22 @@ def gp_members(
 
 
 def _weighted_fits(grids):
-    """The finite-evidence fits of ``grids``, their weights and owning grids.
+    """The finite-evidence fits of ``grids``, their weights, owning grids and
+    largest edge mass.
 
     The weights are the quadrature masses of every grid and variant under one
     constant density in ``log ℓ`` and ``log σ``, normalized together, so a
-    variant or grid whose evidence is low gets little of the mass.
+    variant or grid whose evidence is low gets little of the mass. The edge
+    mass is the largest share of the total on the first or last row or column
+    of a table (axes of at least three points).
     """
     grids = [grids] if isinstance(grids, EvidenceGrid) else list(grids)
-    fits, owner, log_mass = [], [], []
+    fits, owner, log_mass, tables = [], [], [], []
     for index, grid in enumerate(grids):
         for variant, table in grid.log_evidence.items():
             ls, ss = grid.lengths_mas[variant], grid.sigmas[variant]
             log_w = _log_quadrature(table, (ls, ss))
+            tables.append(log_w)
             for i, length in enumerate(ls):
                 for j, sigma in enumerate(ss):
                     if onp.isfinite(log_w[i, j]):
@@ -997,8 +1001,17 @@ def _weighted_fits(grids):
     if not fits:
         raise ValueError("No grid has a finite log evidence.")
     log_mass = onp.array(log_mass)
-    weights = onp.exp(log_mass - log_mass.max())
-    return fits, weights / weights.sum(), owner, grids
+    top = log_mass.max()
+    weights = onp.exp(log_mass - top)
+    total = weights.sum()
+    edge = 0.0
+    for log_w in tables:
+        share = onp.exp(log_w - top) / total
+        for axis in range(2):
+            if share.shape[axis] >= 3:
+                for index in (0, -1):
+                    edge = max(edge, float(onp.take(share, index, axis).sum()))
+    return fits, weights / total, owner, grids, edge
 
 
 def hyper_weights(grids):
@@ -1015,8 +1028,11 @@ def hyper_weights(grids):
     fits' images with these weights integrates over the hyperparameters; it
     is not the ensemble's unweighted window
     ([`gp_members`][virgil.ensemble.gp_members]). Fits with a non-finite
-    evidence are left out. Warns if one weight exceeds 0.9: the grid does not
-    resolve the posterior, so set ``EnsembleSpec.gp_refine``.
+    evidence are left out. A grid with one weight above 1/2, or more than 5% of
+    the mass on an edge row or column, does not resolve the posterior (the
+    reported 5% interval ends would be set by the grid), so this warns: set
+    ``EnsembleSpec.gp_refine``. A grid can pass and still move under
+    refinement; check it by refining once.
 
     Parameters
     ----------
@@ -1031,12 +1047,13 @@ def hyper_weights(grids):
     n_eff : float
         The effective number of points, ``1 / Σ w²``.
     """
-    fits, weights, _, _ = _weighted_fits(grids)
-    if weights.max() > 0.9:
+    fits, weights, _, _, edge = _weighted_fits(grids)
+    # Half: the mass cannot be spread over cells. 5%: the lowest reported quantile.
+    if weights.max() > 0.5 or edge > 0.05:
         warnings.warn(
-            f"One grid point has weight {weights.max():.2f}: the grid does "
-            "not resolve the hyperposterior. Set EnsembleSpec.gp_refine to "
-            "refine it around the best point.",
+            f"The grid does not resolve the hyperposterior (largest weight "
+            f"{weights.max():.2f}, edge mass {edge:.2f}). Set "
+            "EnsembleSpec.gp_refine to refine it around the best point.",
             UserWarning,
             stacklevel=external_stacklevel(),
         )
@@ -1075,18 +1092,19 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
     Returns
     -------
     dict
-        ``"images"`` (with ``npix`` and ``fov_mas``), ``(n, npix, npix)``, and
-        per draw ``"sigma"``, ``"length_mas"``, ``"order"`` and ``"variant"``.
-        The draws are grouped by fit.
+        ``"latents"``, ``(n, *latent.shape)``, ``"images"`` (with ``npix`` and
+        ``fov_mas``), ``(n, npix, npix)``, and per draw ``"sigma"``,
+        ``"length_mas"``, ``"order"`` and ``"variant"``. The draws are grouped
+        by fit.
     """
-    fits, weights, owner, grids = _weighted_fits(grids)
+    fits, weights, owner, grids, _ = _weighted_fits(grids)
     pick, sample = jax.random.split(key)
     chosen = jax.random.choice(
         pick, len(fits), (int(n),), p=onp.asarray(weights, dtype=float)
     )
     counts = onp.bincount(onp.asarray(chosen), minlength=len(fits))
     keys = jax.random.split(sample, len(fits))
-    images, labels = [], []
+    images, latents, labels = [], [], []
     for k in onp.flatnonzero(counts):
         grid = grids[owner[k]]
         drawn = laplace_samples(
@@ -1100,6 +1118,7 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
             priors=grid.priors,
             regularizers=grid.regularizers,
         )
+        latents.append(drawn["latents"])
         if "images" in drawn:
             images.append(drawn["images"])
         labels += [fits[k]] * int(counts[k])
@@ -1108,6 +1127,7 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
         "length_mas": onp.array([f.length_mas for f in labels]),
         "order": onp.array([f.order for f in labels]),
         "variant": onp.array([f.variant for f in labels]),
+        "latents": onp.concatenate(latents),
     }
     if images:
         out["images"] = onp.concatenate(images)

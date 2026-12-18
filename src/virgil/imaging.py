@@ -2869,17 +2869,19 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
     return float(-0.5 * chi2 - log_norm - 0.5 * z2 - 0.5 * logdet + extra_term)
 
 
-def evidence_weights(log_z, *axes):
+def evidence_weights(log_z, *axes, log=True):
     """Normalized weights of a grid of log evidences, for averaging over it.
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
 
     ``w ∝ exp(log_z − max) · Δ`` with ``Δ`` the product over ``axes`` of
-    trapezoid cell widths in the logarithm of the coordinate: quadrature of the
-    hyperposterior under log-uniform hyperpriors on the scales, which are
-    constant in log coordinates. If the largest weight is near 1 the grid does
-    not resolve the posterior: refine it around its best point.
+    trapezoid cell widths: quadrature of the hyperposterior under a prior that
+    is uniform in the coordinate used. Scales (σ, ℓ) get log-uniform priors, so
+    their widths are in the logarithm; a coordinate that is not a scale, such
+    as the spectral ``order``, needs ``log=False``. A single dominant weight, or
+    appreciable weight on an edge of an axis, means the grid does not resolve
+    the posterior: refine it around its best point.
 
     Source: Rue, Martino & Chopin (2009), [references](../references.md#rue2009).
     Their grid is eigen-rotated and equally weighted; this one is rectilinear
@@ -2891,7 +2893,11 @@ def evidence_weights(log_z, *axes):
     log_z : array-like
         Log evidences on a rectilinear grid, one dimension per axis.
     *axes : array-like
-        The positive, ascending coordinate values of each dimension.
+        The ascending coordinate values of each dimension (positive for those
+        with ``log=True``).
+    log : bool or sequence of bool, optional
+        Per axis, whether the prior is uniform in the logarithm of the
+        coordinate (the default for all axes) or in the coordinate.
 
     Returns
     -------
@@ -2899,20 +2905,22 @@ def evidence_weights(log_z, *axes):
         Weights of the shape of ``log_z``, summing to 1; non-finite entries
         of ``log_z`` get 0 (``ValueError`` if none is finite).
     """
-    log_w = _log_quadrature(log_z, axes)
+    log_w = _log_quadrature(log_z, axes, log)
     if not onp.isfinite(log_w).any():
         raise ValueError("evidence_weights needs a finite log evidence.")
     weights = onp.exp(log_w - log_w.max())
     return weights / weights.sum()
 
 
-def _log_quadrature(log_z, axes):
-    """``log_z`` plus the log trapezoid cell widths of ``axes`` in log
-    coordinate (``-inf`` where ``log_z`` is not finite)."""
+def _log_quadrature(log_z, axes, log=True):
+    """``log_z`` plus the log trapezoid cell widths of ``axes``, in log
+    coordinate where ``log`` is true (``-inf`` where ``log_z`` is not finite)."""
     log_z = onp.asarray(log_z, dtype=float)
     log_w = onp.where(onp.isfinite(log_z), log_z, -onp.inf)
+    logs = onp.broadcast_to(log, len(axes))
     for k, x in enumerate(axes):
-        t = onp.log(onp.asarray(x, dtype=float))
+        t = onp.asarray(x, dtype=float)
+        t = onp.log(t) if logs[k] else t
         gap = onp.diff(t)
         # Half the gap to each neighbour; a lone point has width 1.
         cell = (

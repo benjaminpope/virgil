@@ -1069,6 +1069,20 @@ def test_constant_evidence_gives_equal_interior_and_half_edge_weights():
     assert grid[0, 0] == pytest.approx(0.25 * grid[2, 1])
 
 
+def test_a_linear_axis_gets_cell_widths_in_the_coordinate_not_its_logarithm():
+    x = [1.0, 2.0, 4.0]
+    assert evidence_weights(onp.zeros(3), x) == pytest.approx(
+        [0.25, 0.5, 0.25]
+    )
+    linear = evidence_weights(onp.zeros(3), x, log=False)
+    assert linear == pytest.approx([0.5 / 3, 1.5 / 3, 1.0 / 3])
+    # One flag per axis; an axis that is not a scale may be zero or negative.
+    mixed = evidence_weights(
+        onp.zeros((3, 2)), x, [-1.0, 1.0], log=(True, False)
+    )
+    assert mixed[:, 0] == pytest.approx([0.125, 0.25, 0.125])
+
+
 def test_evidence_weights_in_one_and_three_dimensions_and_a_lone_point():
     log_z = onp.random.default_rng(0).normal(size=(3, 1, 4))
     w = evidence_weights(log_z, [1.0, 2.0, 8.0], [3.0], [1.0, 3.0, 4.0, 9.0])

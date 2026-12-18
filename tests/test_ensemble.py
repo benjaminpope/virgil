@@ -741,7 +741,7 @@ def test_deprecated_absolute_cut_still_applies():
 def _hand_grid(log_z, order=2.0, tag="a"):
     """An EvidenceGrid of one variant built by hand, with no fits behind it."""
     log_z = onp.asarray(log_z, dtype=float)
-    ls, ss = (1.0, 2.0, 4.0), (1.0, 2.0)
+    ls, ss = (2.0 ** onp.arange(n) for n in log_z.shape)
     fits = {
         ("iso", l, s): GPFit("iso", l, s, log_z[i, j], f"{tag}{i}{j}", order)
         for i, l in enumerate(ls)
@@ -762,8 +762,10 @@ def _hand_grid(log_z, order=2.0, tag="a"):
 
 
 FLAT_Z = onp.array([[0.0, -1.0], [-0.5, -2.0], [-3.0, -1.5]])
+UNRESOLVED = pytest.mark.filterwarnings("ignore:The grid does not resolve")
 
 
+@UNRESOLVED
 def test_hyper_weights_sum_to_one_across_grids_and_follow_the_evidence():
     first, second = _hand_grid(FLAT_Z), _hand_grid(FLAT_Z + onp.log(3.0))
     fits, w, n_eff = hyper_weights(first)
@@ -775,6 +777,7 @@ def test_hyper_weights_sum_to_one_across_grids_and_follow_the_evidence():
     assert w[6:].sum() / w[:6].sum() == pytest.approx(3.0)
 
 
+@UNRESOLVED
 def test_hyper_weights_leave_out_non_finite_evidence_and_warn_when_peaked():
     log_z = FLAT_Z.copy()
     log_z[0, 0] = onp.nan
@@ -784,6 +787,17 @@ def test_hyper_weights_leave_out_non_finite_evidence_and_warn_when_peaked():
     peaked[1, 0] = 40.0
     with pytest.warns(UserWarning, match="gp_refine"):
         hyper_weights(_hand_grid(peaked))
+
+
+def test_hyper_weights_warn_about_edge_mass_not_about_a_resolved_grid():
+    index = onp.arange(5.0)
+    bump = -0.5 * ((index[:, None] - 2) ** 2 + (index - 2) ** 2) / 0.8**2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        hyper_weights(_hand_grid(bump))
+    # Flat evidence: no cell above 1/2, but 1/8 of the mass on each edge row.
+    with pytest.warns(UserWarning, match="edge mass"):
+        hyper_weights(_hand_grid(onp.zeros((5, 5))))
 
 
 def test_refinement_adds_the_midpoints_and_evaluates_nothing_twice():
@@ -812,6 +826,7 @@ def test_refinement_adds_the_midpoints_and_evaluates_nothing_twice():
     assert same[0] == [1.0, 2.0] and len(calls) == len(before) + len(new)
 
 
+@UNRESOLVED
 def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
     grids = [_hand_grid(FLAT_Z), _hand_grid(FLAT_Z - 1.0, 1.5, "b")]
     counts = {}
@@ -820,12 +835,19 @@ def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
         counts[result] = n
         assert path == "env" and kwargs["priors"] == {"env.flux": "prior"}
         assert kwargs["regularizers"] == ("reg",)
-        return {"images": onp.full((n, npix, npix), 1.0)}
+        return {
+            "latents": onp.zeros((n, 2, 2)),
+            "images": onp.full((n, npix, npix), 1.0),
+        }
 
     monkeypatch.setattr("virgil.ensemble.laplace_samples", fake)
     key, n = jax.random.PRNGKey(0), 4000
     out = hyper_samples(grids, "data", n, key, npix=3, fov_mas=9.0)
-    assert out["images"].shape == (n, 3, 3)
+    assert out["images"].shape == (n, 3, 3) and out["latents"].shape == (
+        n,
+        2,
+        2,
+    )
     for name in ("sigma", "length_mas", "order", "variant"):
         assert out[name].shape == (n,)
     assert sum(counts.values()) == n
@@ -848,6 +870,7 @@ def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
 
 
 @pytest.mark.slow
+@UNRESOLVED
 def test_refined_evidence_grid_feeds_hyper_weights_and_samples():
     data = DATASETS[0]
     draw = draw_groups(data, 1, jax.random.PRNGKey(0), GP_SPEC)[0]
