@@ -692,7 +692,7 @@ CALIBRATION_CASES = pytest.mark.parametrize(
 
 @pytest.mark.slow
 @pytest.mark.full_only
-# raised 2026-12-18 (Ben's ruling): worst 858 s on CI; C6p removes this
+# raised 2026-12-18 (Ben's ruling): worst 858 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(1320)
 @CALIBRATION_CASES
 def test_the_tempered_posterior_is_calibrated(common, rho):
@@ -715,7 +715,7 @@ def test_the_tempered_posterior_is_calibrated(common, rho):
 
 @pytest.mark.slow
 @pytest.mark.full_only
-# raised 2026-12-18 (Ben's ruling): worst 828 s on CI; C6p removes this
+# raised 2026-12-18 (Ben's ruling): worst 828 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(1260)
 @pytest.mark.xfail(
     strict=True,

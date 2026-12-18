@@ -513,7 +513,7 @@ def test_quicklook_notebook(gp_run):
 
 @pytest.mark.slow
 @pytest.mark.full_only
-# raised 2026-12-18 (Ben's ruling): worst 286 s on CI; C6p removes this
+# raised 2026-12-18 (Ben's ruling): worst 286 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(480)
 def test_rings_run_contract_and_recovery(rings_run):
     pipeline, res = rings_run
@@ -549,7 +549,7 @@ def test_rings_run_contract_and_recovery(rings_run):
 
 @pytest.mark.slow
 @pytest.mark.full_only
-# raised 2026-12-18 (Ben's ruling): worst 267 s on CI; C6p removes this
+# raised 2026-12-18 (Ben's ruling): worst 267 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(420)
 def test_rings_posterior_is_folded(rings_run):
     _, res = rings_run
