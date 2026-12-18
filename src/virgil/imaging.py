@@ -4222,11 +4222,11 @@ def _flux_space(problem, z, box):
         for key, kind, shape, sl, flux in spec:
             f = v[sl]
             if kind == "sqrt":
-                f = np.sqrt(np.maximum(f, _FLOOR))
+                f = np.sqrt(f + _FLOOR)  # d/df stays finite at f = 0
             elif kind == "softmax":
                 if flux is not None:
                     out[flux[0]] = flux[1].inv(np.sum(f))
-                f = np.log(np.maximum(f, _FLOOR))
+                f = np.log(f + _FLOOR)
             out[key] = f.reshape(shape)
         return out
 
@@ -4357,6 +4357,8 @@ def _guard(hv, g, m, groups):
     p, rz, alphas, betas = zz.copy(), r @ zz, [], []
     for _ in range(_GUARD_ITERS):
         hp = apply(p)
+        if not onp.isfinite(hp).all():
+            return float("nan"), None, False
         if not p @ hp > 0:
             break
         alphas.append(rz / (p @ hp))
@@ -4419,6 +4421,12 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
     lower, kappa, fired = _guard(
         hv, d[idx], onp.where(diag > 0, diag, 1.0), groups
     )
+    if onp.isnan(lower):
+        return {
+            "guard": "skipped: non-finite Hessian-vector product",
+            "decrement_lower": None,
+            "kappa_est": None,
+        }
     return {
         "guard": "fired" if fired else "passed",
         "decrement_lower": lower,

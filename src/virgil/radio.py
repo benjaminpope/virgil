@@ -2198,7 +2198,13 @@ def fit_staged_nuisances(
             weight=weight,
         )
         if finite
-        else {"images": {}, "nuisances": {}, "converged": False}
+        else {
+            "images": {},
+            "nuisances": {},
+            "z_max": float("nan"),
+            "certified": False,
+            "converged": False,
+        }
     )
     table, flags = {}, {}
     for site, prior in raw.items():

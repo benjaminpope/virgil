@@ -699,8 +699,9 @@ def _decrement(result, priors, term, regs):
 
 
 def test_guard_fires_on_a_soft_mode_displacement_below_z_tol():
-    # An exact decrement of 2 nats along the softest mode of a quadratic
-    # problem: the guard fires, and its bound is below the exact decrement.
+    # An exact decrement of 1 nat along the softest mode of a quadratic
+    # problem: z_max stays below Z_TOL, so the guard alone rejects the point,
+    # and its bound is below the exact decrement.
     start, priors, term, regs, truth = _linear_problem(8, 40)
     problem = _Objective(
         start, priors, (), regs, likelihoods=[term], boxed=True
@@ -711,10 +712,10 @@ def test_guard_fires_on_a_soft_mode_displacement_below_z_tol():
     for _ in range(3):  # Newton to the penalized optimum
         x = x - onp.linalg.solve(jax.hessian(loss)(x), jax.grad(loss)(x))
     values, vecs = onp.linalg.eigh(onp.asarray(jax.hessian(loss)(x)))
-    moved = x + 2.0 / onp.sqrt(values[0]) * vecs[:, 0]
+    moved = x + onp.sqrt(2.0 / values[0]) * vecs[:, 0]
     result = FitResult(start, {"env.pixels": moved.reshape(8, 8)}, {})
     dense, _ = _decrement(result, priors, term, regs)
-    assert dense == pytest.approx(2.0, rel=1e-6)
+    assert dense == pytest.approx(1.0, rel=1e-6)
     at_optimum = kkt_report(
         FitResult(start, {"env.pixels": x.reshape(8, 8)}, {}),
         priors,
@@ -725,9 +726,7 @@ def test_guard_fires_on_a_soft_mode_displacement_below_z_tol():
     assert at_optimum["guard"] == "passed" and at_optimum["certified"]
     report = kkt_report(result, priors, (), regs, likelihoods=[term])
     assert report["guard"] == "fired" and not report["certified"]
-    assert (
-        report["z_max"] < 0.7
-    )  # the diagonal test alone is not what rejects it
+    assert report["z_max"] < Z_TOL  # the diagonal test alone would pass it
     assert report["decrement_lower"] <= dense * (1 + 1e-9)
     assert report["decrement_lower"] > GUARD_NATS
 
@@ -836,3 +835,75 @@ def test_a_fitted_softmax_flux_has_a_z():
     report = kkt_report(FitResult(model, values, {}), priors, data)
     assert "env.flux" in report["nuisances"]
     assert all("z" in e for e in report["nuisances"].values())
+
+
+@pytest.mark.parametrize("kind", ["linear", "sqrt"])
+def test_a_zeroed_lit_pixel_fails_in_every_parametrization(kind):
+    # a dead pixel at exactly 0 is seen through the data's pull in flux units,
+    # not through the parametrization's (zero) gradient at 0
+    n, scale = 10, 24.0
+    disc = _disc(n, 0.5)
+    pixels = disc.copy()
+    assert pixels[5, 5] > 0
+    pixels[5, 5] = 0.0
+    coord = pixels if kind == "linear" else onp.sqrt(pixels)
+    start = _scene(onp.full((n, n), 0.5 / n**2), scale, kind)
+    truth = _scene(disc if kind == "linear" else onp.sqrt(disc), scale, kind)
+    data = DATA.with_model(truth, noise_scale=0.0)
+    report = kkt_report(
+        FitResult(start, {"env.pixels": coord}, {}), image_priors(start), data
+    )
+    assert not report["certified"] and report["z_max"] > 1.0
+    assert report["images"]["env"]["dead_fraction"] > 0.0
+    _TOY[kind] = report["z_max"]
+    if len(_TOY) == 2:
+        assert _TOY["sqrt"] == pytest.approx(_TOY["linear"], rel=1e-6)
+
+
+_TOY = {}
+
+
+def test_a_nonfinite_hessian_product_does_not_pass_the_guard():
+    # entropy curvature ~ 1/f blows up on pixels at ~1e-200
+    n, scale = 10, 24.0
+    root = onp.sqrt(_disc(n, 0.5) + 1e-400)
+    start = _scene(onp.full((n, n), onp.sqrt(0.5) / n), scale, "sqrt")
+    data = DATA.with_model(_scene(onp.sqrt(_disc(n, 0.5)), scale, "sqrt"))
+    report = kkt_report(
+        FitResult(start, {"env.pixels": root}, {}),
+        image_priors(start),
+        data,
+        [MaxEntropy(1.0, path="env")],
+    )
+    assert report["guard"] != "passed" and not report["certified"]
+
+
+def test_a_displaced_pixel_with_a_penalty_still_has_z_of_the_data_diagonal():
+    # with a penalty the optimum is not residual-free; at the penalized
+    # optimum a displacement delta leaves z = sqrt(H^d_jj) delta to first order
+    start, priors, term, regs, truth = _linear_problem(8, 40, weight=1e-1)
+    problem = _Objective(
+        start, priors, (), regs, likelihoods=[term], boxed=True
+    )
+    z = problem.init({"env.pixels": truth})
+    loss = lambda f: problem.loss({**z, "env.pixels": f.reshape(8, 8)})  # noqa: E731
+    x = onp.asarray(truth, float).ravel()
+    for _ in range(3):
+        x = x - onp.linalg.solve(jax.hessian(loss)(x), jax.grad(loss)(x))
+    hd = onp.sum(onp.asarray(term.A) ** 2, axis=0)  # data diagonal of A f - y
+    j, target = 27, 0.05
+    moved = x.copy()
+    moved[j] += target / onp.sqrt(hd[j])
+    h_full = onp.asarray(jax.hessian(loss)(x))
+    z_expected = (
+        onp.abs(h_full[:, j] / onp.sqrt(hd)).max() * target / onp.sqrt(hd[j])
+    )
+    report = kkt_report(
+        FitResult(start, {"env.pixels": moved.reshape(8, 8)}, {}),
+        priors,
+        (),
+        regs,
+        likelihoods=[term],
+    )
+    assert report["path"] == "linear"
+    assert report["z_max"] == pytest.approx(z_expected, rel=1e-6)

@@ -2672,7 +2672,7 @@ doi = "10.1137/0320018"
 verified = true
 verified_via = "crossref"
 used_in = ["virgil.imaging:kkt_report"]
-note = "SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate"
+note = "SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate. Departure: for a softmax image with a fixed flux, H^d is taken along the simplex (the tangent diagonal), the conditional sigma on the constraint surface, not the diagonal in the unnormalized fluxes; it can be up to ~1.5x more lenient per pixel"
 
 [ref.golubmeurant1997]
 authors = "Golub & Meurant"
