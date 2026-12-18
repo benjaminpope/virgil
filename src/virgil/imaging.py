@@ -3010,10 +3010,8 @@ def _draw_chi2(model, data, regularizers, paths, pieces):
 
 
 def _warn_misfit(chi2, chi2_map, expected, n_data):
-    """Warn if the median draw's χ² exceeds ``expected`` (the MAP's plus the
-    Gaussian's mean excess, per draw) by more than ``3 sqrt(2 n_data)``, after
-    allowing the median its standard error (1.25 sd/√n_draws), which dominates
-    for a few draws or a poor MAP fit."""
+    """Warn if the median draw χ² exceeds ``expected`` by over ``3 sqrt(2 n_data)``,
+    less three standard errors of the median (1.25 sd/√draws)."""
     excess = onp.asarray(chi2) - expected
     n = excess.size
     se = 1.2533 * onp.std(excess, ddof=1) / onp.sqrt(n) if n > 1 else onp.inf
