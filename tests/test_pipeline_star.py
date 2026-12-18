@@ -707,7 +707,7 @@ def test_load_removes_a_stale_processed_oifits(data, tmp_path, monkeypatch):
     stale.write_text("an earlier run's data")
     p = SimpleNamespace(processed=data, output=tmp_path)
     monkeypatch.setattr(
-        "virgil.oifits._oidata_tables", lambda d: (None, "no tables")
+        "virgil.oifits.oidata_tables", lambda d: (None, "no tables")
     )
     report = star._load_star(p)
     assert not stale.exists()

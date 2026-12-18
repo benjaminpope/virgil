@@ -51,6 +51,7 @@ EXPECTED = {
     "virgil.crossval": {"*"},
     "virgil.noise_spec": {"*"},
     "virgil.pipeline": {"*"},
+    "virgil.oifits": {"oidata_tables"},
     "virgil.grid_fit": {"optimized_grid"},
     "virgil._cache": {"enable_compilation_cache"},
     "virgil.models": {
