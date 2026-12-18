@@ -181,6 +181,7 @@ def test_changed_flags():
         "src/virgil/tempering.py",
         "src/virgil/pipeline/orbit.py",
         "src/virgil/pipeline/_checks.py",
+        "src/virgil/pipeline/_checks_orbit.py",
         "src/virgil/pipeline/_core.py",
         "tests/test_arcs.py",
         "tests/test_tempering.py",

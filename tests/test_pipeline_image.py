@@ -40,7 +40,7 @@ from virgil.pipeline import (  # noqa: E402
     ConfigMismatchError,
     ImagingPipeline,
     SkyImage,
-    _checks,
+    _checks_image,
     _io,
     cli,
     image,
@@ -239,25 +239,27 @@ def test_quoted_errors_check():
     }
     same = dict(ok, all_equal=True)
     zero = dict(ok, n_bad=3)
-    assert _status(_checks.quoted_errors({"vis": ok, "phi": ok})) == "pass"
-    check = _checks.quoted_errors({"vis": ok, "phi": same})
+    assert (
+        _status(_checks_image.quoted_errors({"vis": ok, "phi": ok})) == "pass"
+    )
+    check = _checks_image.quoted_errors({"vis": ok, "phi": same})
     assert check.status == "warn" and check.value == ["phi"]
     assert "all equal in phi" in check.message
-    check = _checks.quoted_errors({"vis": zero, "phi": ok})
+    check = _checks_image.quoted_errors({"vis": zero, "phi": ok})
     assert (
         check.status == "fail" and "zero or not finite in vis" in check.message
     )
 
 
 def test_effective_parameters_check():
-    f = _checks.effective_parameters
+    f = _checks_image.effective_parameters
     assert f(56, 53.0).status == "warn"  # the 2022 AMI case
     assert "parametric model" in f(56, 53.0).message
     assert f(56, 20.0).status == "pass"
 
 
 def test_short_baselines_check():
-    f = _checks.short_baselines
+    f = _checks_image.short_baselines
     assert f(0.1, 0.5).status == "pass"
     assert f(-1.8, 0.5).status == "warn"  # -3.6 sigma
     big = f(-4.0, 0.5)
@@ -267,7 +269,7 @@ def test_short_baselines_check():
 
 
 def test_edges_check():
-    f = _checks.edges
+    f = _checks_image.edges
     assert f([], 0.003).status == "pass"
     edge = f(["length max"], 0.003)
     assert edge.status == "warn" and "length max" in edge.message
@@ -276,7 +278,7 @@ def test_edges_check():
 
 
 def test_star_check():
-    f = _checks.star_decision
+    f = _checks_image.star_decision
     assert f(None, fixed=True).status == "pass"
     assert f(22.0, decision="on").status == "pass"
     assert f(-9.0, decision="off").status == "pass"
@@ -286,7 +288,7 @@ def test_star_check():
 
 
 def test_orientation_check():
-    f = _checks.orientation
+    f = _checks_image.orientation
     assert f(0.0, closure=False).status == "warn"
     assert f(0.0, closure=False).value == 0.0
     assert f(4.0, closure=True).status == "warn"
@@ -329,11 +331,11 @@ def _reports():
 
 
 def test_ensemble_checks():
-    kept = _checks.ensemble_kept
+    kept = _checks_image.ensemble_kept
     assert kept(5, 8).status == "pass"
     assert kept(2, 4).status == "warn"  # fewer than min_kept
     assert kept(3, 8).status == "warn"  # under half
-    spread = _checks.ensemble_spread
+    spread = _checks_image.ensemble_spread
     assert spread(0.2, 5).status == "pass"
     assert spread(0.8, 5).status == "warn" and spread(0.0, 1).status == "warn"
     assert "excludes hyperparameter uncertainty" in spread(0.2, 5).message

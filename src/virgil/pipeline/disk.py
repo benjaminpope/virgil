@@ -12,29 +12,29 @@ from typing import Callable
 import numpy as onp
 
 from .._precision import in_float64
-from . import _checks, _io
+from . import _checks, _checks_disk, _io
 from ._common import (
-    _overview_plots,
-    _quicklook,
-    _scales_of,
-    _chi2_64,
-    _m2loglike_64,
     _chain_health,
+    _chi2_64,
     _diagnostics,
     _draws,
     _geometry,
     _integer,
     _interior_start,
     _load_report,
+    _m2loglike_64,
     _noise_quantiles,
+    _overview_plots,
     _pick,
     _positive,
     _prior_bounds,
+    _quicklook,
     _run_chains,
     _sampler_checks,
     _sampler_report,
     _save,
     _save_fit,
+    _scales_of,
     _site_summary,
     _validate_common,
     _write_samples,
@@ -2491,7 +2491,7 @@ def _fit_checks(entry, settings, overview, geometry, compare):
     by = {}
     rows = compare["rows"]
     if entry.name == "gp":
-        by["length_scale"] = _checks.length_scale(
+        by["length_scale"] = _checks_disk.length_scale(
             [r["log_evidence"] for r in rows],
             [r["ell_mas"] for r in rows],
             hf,
@@ -2499,18 +2499,18 @@ def _fit_checks(entry, settings, overview, geometry, compare):
             edge=compare["grid"]["on_grid_edge"],
             extended=compare["grid"]["extended"],
         )
-        by["structure_unconstrained"] = _checks.structure_unconstrained(
+        by["structure_unconstrained"] = _checks_disk.structure_unconstrained(
             compare["evidence_spread"],
             compare["profile_correlation"],
             nats=settings["length_scale_nats"],
             minimum=settings["unconstrained_correlation"],
         )
-        by["render_consistency"] = _checks.render_consistency(
+        by["render_consistency"] = _checks_disk.render_consistency(
             compare["render"]["chi2_model"],
             compare["render"]["chi2_render"],
             tolerance=settings["render_tolerance"],
         )
-        by["inner_edge"] = _checks.inner_edge(
+        by["inner_edge"] = _checks_disk.inner_edge(
             compare["inner_fraction"],
             compare["inner_correlation"],
             hf,
@@ -2518,17 +2518,17 @@ def _fit_checks(entry, settings, overview, geometry, compare):
             max_correlation=settings["inner_edge_correlation"],
         )
     else:
-        by["ring_count"] = _checks.ring_count(
+        by["ring_count"] = _checks_disk.ring_count(
             compare["n_best"],
             rows,
             hf,
             nats=settings["ring_count_nats"],
             split=compare["split_counts"],
         )
-    by["outer_edge"] = _checks.outer_edge(
+    by["outer_edge"] = _checks_disk.outer_edge(
         compare["outer_fraction"], hf, warn=settings["outer_edge_fraction"]
     )
-    by["inclination"] = _checks.inclination(
+    by["inclination"] = _checks_disk.inclination(
         compare["inc_deg"],
         compare["pa_sd_deg"],
         geometry["grid"]["n_minima"],
@@ -2566,7 +2566,7 @@ def _fit_checks(entry, settings, overview, geometry, compare):
         ),
     )
     raised = compare["raised_search"]
-    by["absorbed_companion"] = _checks.absorbed_companion(
+    by["absorbed_companion"] = _checks_disk.absorbed_companion(
         compare["residual_search"]["delta_chi2"],
         raised["delta_chi2"] if raised else None,
         compare["degree"],

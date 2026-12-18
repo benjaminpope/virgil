@@ -8,40 +8,40 @@ from typing import NamedTuple
 
 import numpy as onp
 
-from . import _checks, _io
+from .._deprecate import external_stacklevel
+from .._geometry import lattice_alias_limit, separation_pa
+from . import _checks, _checks_binary, _io
 from ._common import (
-    _overview,
-    _quicklook,
     _chain_health,
+    _chi2,
     _corner_trace,
     _diagnostics,
     _draws,
+    _geometry,
     _integer,
-    _load_report,
     _interior_start,
+    _load_report,
     _load_start,
+    _moments,
     _noise_quantiles,
+    _overview,
     _pair,
     _pick,
     _positive,
     _prior_bounds,
     _prior_repr,
+    _quicklook,
     _run_chains,
     _sampler_checks,
     _sampler_report,
+    _save,
     _save_map_correlation,
+    _scales_of,
     _site_summary,
     _validate_common,
     _write_samples,
-    _chi2,
-    _geometry,
-    _moments,
-    _save,
-    _scales_of,
 )
-from .._geometry import lattice_alias_limit, separation_pa
 from ._core import Stage, _Pipeline
-from .._deprecate import external_stacklevel
 
 GLOBAL_NSIGMA_METHOD = "simulated null: Gaussian noise at the quoted errors"
 
@@ -892,7 +892,7 @@ def _fit_checks(fit, companion, load):
     if fit["at_bound"]:
         checks.append(_checks.at_bound(fit["at_bound"], start=True))
     checks.append(
-        _checks.residual_normality(
+        _checks_binary.residual_normality(
             fit["residual_skew"],
             fit["residual_excess_kurtosis"],
             fit["n_residuals"],
@@ -900,7 +900,7 @@ def _fit_checks(fit, companion, load):
     )
     if load:
         checks.append(
-            _checks.field_of_view(
+            _checks_binary.field_of_view(
                 companion["sep_mas"], load["resolution_mas"], load["fov_mas"]
             )
         )
@@ -929,7 +929,7 @@ def _summarize(settings, reports):
         }
         sections["search"] = _pick(search, _SEARCH_KEYS)
         checks.append(
-            _checks.detection(
+            _checks_binary.detection(
                 search["local_nsigma"],
                 search["global_nsigma"],
                 threshold=settings["detection_sigma"],
@@ -938,7 +938,7 @@ def _summarize(settings, reports):
         )
         # The flux axis only seeds the optimizer: not a search boundary.
         checks.append(
-            _checks.grid_edge(
+            _checks_binary.grid_edge(
                 search["peak_index"][:2],
                 search["grid_shape"][:2],
                 ("dra", "ddec"),
