@@ -19,6 +19,7 @@ from .gains import (
     gain_modes,
     offsets_noise,
 )
+from ._noise_scale import NoiseGroups
 from .observables import (
     KINDS,
     DifferentialPhase,
@@ -1297,6 +1298,66 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         if self.cp_noise is not None:
             n += int(np.asarray(self.phi).size)
         return n
+
+    def noise_groups(self, by="kind"):
+        """The noise groups of the data rows (the white residual, without the
+        periodic penalty rows): one group (``by=None``) or one per observable
+        kind (``"vis"``, ``"phi"`` and the kinds of ``extras``).
+
+        !!! warning "Provisional"
+            May change in any 0.4.x release without a deprecation cycle.
+
+        Parameters
+        ----------
+        by : None or "kind"
+            One group, or a group per observable kind.
+
+        Returns
+        -------
+        NoiseGroups
+            Labels, row indices and numbers of independent data.
+
+        Raises
+        ------
+        RuntimeError
+            If the groups do not partition the ``n_independent`` data rows.
+        ValueError
+            For any other ``by``.
+        """
+        if by not in (None, "kind"):
+            raise ValueError(f"Group by None or 'kind', not {by!r}.")
+        n_vis = int(np.asarray(self.vis).size)
+        n_phi = int(np.asarray(self.phi).size)
+        if self.cp_noise is not None:
+            n_phi = int(self.cp_noise.size)
+        # rows from the data's own sizes (as `_observable_blocks` does), n from
+        # the blocks' count of independent data
+        sizes = [("vis", n_vis, n_vis), ("phi", n_phi, n_phi)]
+        sizes += [
+            (b.kind, int(onp.size(b.data())), int(b.n_independent))
+            for b in self.extras
+        ]
+        rows, count, start = {}, {}, 0
+        for kind, n_rows, n in sizes:
+            if n_rows:
+                rows.setdefault(kind, []).append(
+                    onp.arange(start, start + n_rows)
+                )
+                count[kind] = count.get(kind, 0) + n
+            start += n_rows
+        if start != self.n_independent:
+            raise RuntimeError(
+                f"The noise groups have {start} rows, but the data have "
+                f"{self.n_independent} independent observables."
+            )
+        if by is None:
+            rows = {"all": [onp.arange(start)]} if start else {}
+        merged = {k: onp.concatenate(v) for k, v in rows.items()}
+        return NoiseGroups(
+            tuple(merged),
+            tuple(merged.values()),
+            tuple(count.get(k, len(r)) for k, r in merged.items()),
+        ).check()
 
     def flatten_data(self):
         """

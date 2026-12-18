@@ -119,8 +119,9 @@ def main():
         weighting="briggs",
         robust=0.5,
         threshold=3 / onp.sqrt(onp.sum(onp.asarray(data.weight))),
-        usemask="auto-multithresh",
+        usemask="user",
     )
+    assert res.model.sum() > 0.9  # a non-empty, flux-checked model
     beam = res.beam
     lam = 1e6
 
@@ -260,6 +261,54 @@ def main():
     diverging(ax[1, 2], rm - tr, l2, beam=beam, title="RML − truth")
     fig.tight_layout()
     fig.savefig(OUT / "radio_clean_vs_rml.png", dpi=110)
+
+    # --- auto-multithresh on a field-filling source: the warning and the fallback
+    import warnings
+
+    kw = dict(  # natural weights: the MAD rms is then the largest
+        niter=3000,
+        weighting="natural",
+        threshold=3 / onp.sqrt(onp.sum(onp.asarray(data.weight))),
+        usemask="auto-multithresh",
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        empty = clean(data, N, S, **kw)
+    print("warning:", [str(c.message) for c in caught])
+    seeded = clean(data, N, S, seedfallback=True, **kw)
+    assert not empty.mask.any() and caught
+    assert abs(seeded.model.sum() - 1.0) < 0.05, seeded.model.sum()
+    fig, ax = plt.subplots(1, 3, figsize=(14, 4.6))
+    sky(  # nothing was cleaned, so the residual is the natural dirty image
+        ax[0],
+        empty.residual,
+        empty.beam,
+        "dirty image",
+        cmap="magma",
+        marker=True,
+    )
+    sky(
+        ax[1],
+        empty.model,
+        None,
+        "default: empty model",
+        "Jy/pixel",
+        cmap="magma",
+        vmin=0,
+        vmax=float(seeded.model.max()),
+    )
+    sky(
+        ax[2],
+        seeded.model,
+        None,
+        f"seedfallback: {seeded.model.sum():.2f} Jy",
+        "Jy/pixel",
+        cmap="magma",
+        vmin=0,
+        vmax=float(seeded.model.max()),
+    )
+    fig.tight_layout()
+    fig.savefig(OUT / "radio_clean_seedfallback.png", dpi=110)
 
 
 if __name__ == "__main__":
