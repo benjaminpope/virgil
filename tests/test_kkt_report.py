@@ -420,10 +420,12 @@ def test_threshold_is_patched_in_its_new_home(monkeypatch):
         ]
 
     assert converged()
+    # set by hand: monkeypatch's undo differs across versions for a name that
+    # a module __getattr__ serves
+    fitting.KKT_TOL = 0.0
     try:
-        monkeypatch.setattr(fitting, "KKT_TOL", 0.0, raising=False)
         assert converged()  # patching the old name has no effect
     finally:
-        vars(fitting).pop("KKT_TOL", None)  # drop the copy monkeypatch left
+        del fitting.KKT_TOL
     monkeypatch.setattr(imaging, "KKT_TOL", 0.0)
     assert not converged()
