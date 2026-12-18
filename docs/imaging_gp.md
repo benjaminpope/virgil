@@ -118,7 +118,7 @@ print(f"{one.info['method']}: converged {one.info['converged']} in {one.info['st
 ```
 
 ```text
-lm: converged True in 37 steps; chi2 per point 1.023; flux 0.0507 (truth 0.05)
+lm: converged True in 38 steps; chi2 per point 1.021; flux 0.0506 (truth 0.05)
 ```
 
 ## Choosing σ and ℓ from the evidence
@@ -131,6 +131,8 @@ $$\log Z \approx -\tfrac{1}{2}\chi^2 - \tfrac{1}{2}|z|^2 - \tfrac{1}{2}\log\det\
 - The second penalizes latents that wander from the prior.
 - The third is the Occam factor, which penalizes a prior so loose that the data must pin down many parameters. Here J is the Jacobian of the whitened residuals with respect to the latents.
 
+Passing `priors=` with the fit result makes `log_evidence` marginalize the flux in the Laplace approximation, through its log prior density and its block of $J^\top J$; without it the flux stays at its MAP, which gives a profile likelihood in the flux. `virgil.ensemble.evidence_grid` does the same.
+
 The pair with the largest evidence wins. ℓ is gridded in units of the beam, so the same grid suits any data, and each fit starts from the previous one. The grid is wide enough that the maximum lies inside it; if it falls on an edge, extend the grid in that direction. Expect a ridge rather than a sharp peak: a larger σ trades against a longer ℓ, because both let the field carry more structure.
 
 ```python
@@ -141,7 +143,7 @@ for i, length in enumerate(lengths):
     for j, sigma in enumerate(sigmas):
         scene = gp_scene(sigma, length)
         gp[i, j] = previous = fit(scene, image_priors(scene) | flux_prior, data, init=None if previous is None else previous.values)
-        log_z[i, j] = log_evidence(gp[i, j].model, data)
+        log_z[i, j] = log_evidence(gp[i, j], data, priors=image_priors(scene) | flux_prior)
 best = onp.unravel_index(onp.argmax(log_z), log_z.shape)
 
 fig, ax = plt.subplots(figsize=(5.5, 4))
@@ -175,14 +177,14 @@ These simulated data have honest errors. For contrast, the same truth is also si
 ```python
 best_scene = gp_scene(sigmas[best[1]], lengths[best[0]])
 best_fit = gp[best]
-print(f"honest errors: s = {error_scale(best_fit.model, data):.2f}")
+print(f"honest errors: s = {error_scale(best_fit, data, priors=image_priors(best_scene) | flux_prior):.2f}")
 
 overstated = template.with_model(truth, key=jax.random.PRNGKey(1), noise_scale=0.5)
 first = fit(best_scene, image_priors(best_scene) | flux_prior, overstated)
-s = error_scale(first.model, overstated)
+s = error_scale(first, overstated, priors=image_priors(best_scene) | flux_prior)
 rescaled = overstated.with_error_scale(s)
 second = fit(best_scene, image_priors(best_scene) | flux_prior, rescaled)
-print(f"errors overstated twofold: chi2 per point {first.info['chi2_red']:.2f}, s = {s:.2f}; after rescaling, s = {error_scale(second.model, rescaled):.2f}")
+print(f"errors overstated twofold: chi2 per point {first.info['chi2_red']:.2f}, s = {s:.2f}; after rescaling, s = {error_scale(second, rescaled, priors=image_priors(best_scene) | flux_prior):.2f}")
 ```
 
 ```text
@@ -190,7 +192,7 @@ honest errors: s = 1.04
 ```
 
 ```text
-errors overstated twofold: chi2 per point 0.26, s = 0.53; after rescaling, s = 0.98
+errors overstated twofold: chi2 per point 0.26, s = 0.53; after rescaling, s = 0.99
 ```
 
 ## The GP image against maximum entropy
