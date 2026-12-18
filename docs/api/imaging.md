@@ -186,6 +186,7 @@ to maximum entropy (`LCurve.classic_maxent`).
         - LCurve
         - DofDiscrepancy
         - log_evidence
+        - evidence_weights
         - laplace_samples
         - error_scale
         - chi2_by_observable

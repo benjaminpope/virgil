@@ -77,6 +77,7 @@ __provisional__ = (
     "clean",
     "CleanResult",
     "DofDiscrepancy",
+    "evidence_weights",
 )
 
 _HIGHEST = jax.lax.Precision.HIGHEST
@@ -2866,6 +2867,82 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
         - 0.5 * float(logdet_extra)
     )
     return float(-0.5 * chi2 - log_norm - 0.5 * z2 - 0.5 * logdet + extra_term)
+
+
+def evidence_weights(log_z, *axes, log=True):
+    """Normalized weights of a grid of log evidences, for averaging over it.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+
+    ``w ∝ exp(log_z − max) · Δ`` with ``Δ`` the product over ``axes`` of
+    trapezoid cell widths: quadrature of the hyperposterior under a prior that
+    is uniform in the coordinate used. Scales (σ, ℓ) get log-uniform priors, so
+    their widths are in the logarithm; a coordinate that is not a scale, such
+    as the spectral ``order``, needs ``log=False``. A single dominant weight, or
+    appreciable weight on an edge of an axis, means the grid does not resolve
+    the posterior: refine it around its best point.
+
+    Source: Rue, Martino & Chopin (2009), [references](../references.md#rue2009).
+    Their grid is eigen-rotated and equally weighted; this one is rectilinear
+    and geometric, with trapezoid weights, and the evidence is the
+    Gauss–Newton Laplace one of [`log_evidence`][virgil.imaging.log_evidence].
+
+    Parameters
+    ----------
+    log_z : array-like
+        Log evidences on a rectilinear grid, one dimension per axis.
+    *axes : array-like
+        The ascending coordinate values of each dimension (positive for those
+        with ``log=True``).
+    log : bool or sequence of bool, optional
+        Per axis, whether the prior is uniform in the logarithm of the
+        coordinate (the default for all axes) or in the coordinate.
+
+    Returns
+    -------
+    numpy.ndarray
+        Weights of the shape of ``log_z``, summing to 1; non-finite entries
+        of ``log_z`` get 0 (``ValueError`` if none is finite).
+    """
+    log_w = _log_quadrature(log_z, axes, log)
+    if not onp.isfinite(log_w).any():
+        raise ValueError("evidence_weights needs a finite log evidence.")
+    weights = onp.exp(log_w - log_w.max())
+    return weights / weights.sum()
+
+
+def _log_quadrature(log_z, axes, log=True):
+    """``log_z`` plus the log trapezoid cell widths of ``axes``, in log
+    coordinate where ``log`` is true (``-inf`` where ``log_z`` is not finite)."""
+    log_z = onp.asarray(log_z, dtype=float)
+    log_w = onp.where(onp.isfinite(log_z), log_z, -onp.inf)
+    if len(axes) != log_z.ndim:
+        raise ValueError(
+            f"evidence_weights needs one axis per dimension of log_z "
+            f"({log_z.ndim}), not {len(axes)}."
+        )
+    logs = onp.broadcast_to(log, len(axes))
+    for k, x in enumerate(axes):
+        t = onp.asarray(x, dtype=float)
+        t = onp.log(t) if logs[k] else t
+        # NaN (the log of a non-positive value) fails the comparison too.
+        if t.shape != (log_z.shape[k],) or not onp.all(onp.diff(t) > 0):
+            raise ValueError(
+                f"axis {k} must be {log_z.shape[k]} ascending values "
+                "(positive for a log axis)."
+            )
+        gap = onp.diff(t)
+        # Half the gap to each neighbour; a lone point has width 1.
+        cell = (
+            onp.ones(1)
+            if t.size == 1
+            else 0.5 * (onp.r_[0.0, gap] + onp.r_[gap, 0.0])
+        )
+        log_w = log_w + onp.log(cell).reshape(
+            [-1 if i == k else 1 for i in range(log_z.ndim)]
+        )
+    return log_w
 
 
 @eqx.filter_jit
