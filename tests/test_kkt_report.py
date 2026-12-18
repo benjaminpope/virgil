@@ -403,8 +403,27 @@ def test_old_fitting_names_still_resolve():
 
 
 def test_threshold_is_patched_in_its_new_home(monkeypatch):
-    from virgil import imaging
+    # The noiseless optimum of the bounded-linear test, built directly (#674):
+    # pg_rel is rounding, so converged flips only if KKT_TOL is read from imaging.
+    from virgil import fitting, imaging
 
-    assert _report(8, 40.0, TSV_)["converged"]
-    monkeypatch.setattr(imaging, "KKT_W_TOL", 0.0)
-    assert not _report(8, 40.0, TSV_)["converged"]
+    n, scale = 10, 24.0
+    flat = onp.full((n, n), 0.5 / n**2)
+    start, disc = _scene(flat, scale), _disc(n, 0.5)
+    data = DATA.with_model(_scene(disc, scale), noise_scale=0.0)
+    priors = image_priors(start)
+    result = FitResult(start, {"env.pixels": disc}, {})
+
+    def converged():
+        return kkt_report(result, priors, data, start={"env.pixels": flat})[
+            "converged"
+        ]
+
+    assert converged()
+    try:
+        monkeypatch.setattr(fitting, "KKT_TOL", 0.0, raising=False)
+        assert converged()  # patching the old name has no effect
+    finally:
+        vars(fitting).pop("KKT_TOL", None)  # drop the copy monkeypatch left
+    monkeypatch.setattr(imaging, "KKT_TOL", 0.0)
+    assert not converged()
