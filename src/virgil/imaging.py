@@ -34,6 +34,7 @@ checks a fit for this and other common pitfalls.
 """
 
 import dataclasses
+from functools import reduce
 import types
 import warnings
 
@@ -58,10 +59,16 @@ from ._precision import cast_tree, run_in
 from ._flat import _flat_coordinate
 from .angles import is_angle_vector
 from .fitting import (
+    _DIAG_PROBES,
+    _EXACT_DIAG,
     FitResult,
     _box,
+    _gn_diagonal,
+    _gn_params_diagonal,
+    _hessian_diagonal,
     _Objective,
     _projected_norm,
+    _scalar,
     fit,
 )
 from .spectra import flux_at
@@ -3968,13 +3975,11 @@ def diagnose(model, data, regularizers=()):
     return Diagnosis(checks, warns)
 
 
-# Thresholds of ``kkt_report``: kkt_w < 1e-4 and band_limit < 2 gate
-# ``converged``. These are conventions, not derived or validated limits: they
-# were set on one ALMA disc and tested on synthetic images in
-# tests/test_kkt_report.py, where band_limit fails for sharp-edged scenes at
-# 10 mas pixels (not in the suite). KKT_TOL is the relative residual, far below the
-# fits' own stop yet above the float64 noise of a converged fit; band_limit is
-# about 1 at an optimum, so 2 allows twice the hard low-pass's excess power.
+# Legacy statistics of ``kkt_report`` (report-only; the verdict is Z_TOL below).
+# They are conventions, not derived limits: KKT_TOL and KKT_W_TOL mark the
+# relative-residual flags of the old verdict, and BAND_TOL (about 1 at an
+# optimum, so 2 allows twice the hard low-pass's excess power) gates
+# ``converged`` only when ``band_tol=`` is passed.
 KKT_TOL = 1e-3
 BAND_TOL = 2.0
 # _ACTIVE: pixels above 1e-3 of the peak have gradients well resolved against
@@ -4188,6 +4193,391 @@ def _data_band_limit(data, image, b, terms=()):
     return _band_limit(b.reshape(shape), image.pixel_scale_mas, cut)
 
 
+# Level 1 certificate of ``kkt_report``: documented criteria, not fitted to any
+# target. Z_TOL: no free coordinate wants a diagonal Newton step longer than this
+# fraction of its data-only conditional sigma. GUARD_NATS: the soft-mode guard
+# fires when a rigorous lower bound on the Newton decrement exceeds it, which
+# proves the Newton step is longer than 1 sigma in the Hessian norm.
+# _GUARD_ITERS caps the guard's cost (a budget, not a tolerance); _FLOOR keeps
+# an empty pixel differentiable; the probe limits are the relative standard
+# error and count of Bekas et al. (2007).
+Z_TOL = 0.1
+GUARD_NATS = 0.5
+_GUARD_ITERS = 50
+_FLOOR = 1e-200
+_PROBES_MAX, _PROBE_SE = 256, 0.1
+_CONVEX = (TSV, TV, MaxEntropy, Laplacian, StarletL1)
+
+
+def _image_kinds(problem, built):
+    """``{key: (kind, parent, image)}`` of the pixel coordinates of ``built``:
+    kind ``"softmax"``, ``"linear"`` or ``"sqrt"``. A field image has none."""
+    out = {}
+    if not isinstance(built, SourceModel):
+        return out
+    for key in problem.coordinate_keys:
+        parent, _, name = key.rpartition(".")
+        if name not in _IMAGE_COORDS:
+            continue
+        image = built.get(parent) if parent else built
+        if isinstance(image, Image) and name == "log_brightness":
+            out[key] = ("softmax", parent, image)
+        elif isinstance(image, LinearImage) and name == "pixels":
+            out[key] = (image.parametrization, parent, image)
+    return out
+
+
+def _lift_support(problem, kinds):
+    """``problem`` with every image support removed, so that the data's pull on
+    pixels outside it is visible (a function model is left as it is)."""
+    model = problem.model
+    if not isinstance(model, SourceModel):
+        return problem
+    for _, parent, image in kinds.values():
+        if image.support is not None:
+            model = eqx.tree_at(
+                lambda m, p=parent: reduce(getattr, p.split("."), m).support
+                if p
+                else m.support,
+                model,
+                None,
+            )
+    return eqx.tree_at(lambda q: q.model, problem, model)
+
+
+def _flux_space(problem, z, box):
+    """Namespace of ``problem`` at ``z`` with images in absolute flux per pixel
+    (``prob``, ``v``, ``z_of``, ``lo``, ``hi``, ``free``, ``blocks``, ``nuis``)."""
+    lower, upper, offsets = box
+    kinds = _image_kinds(problem, problem.build(z))
+    fkeys = {
+        f"{p}.flux" if p else "flux"
+        for kind, p, _ in kinds.values()
+        if kind == "softmax"
+    } & set(problem.priors)
+    spec, parts, lo, hi, free, blocks, nuis, start = (
+        [],
+        [],
+        [],
+        [],
+        [],
+        {},
+        {},
+        0,
+    )
+    for key in problem.coordinate_keys:
+        if key in fkeys:
+            continue
+        x, off = onp.asarray(z[key], float), offsets[key]
+        sl, flux = slice(start, start + x.size), None
+        start += x.size
+        box_lo, box_hi = lower[off : off + x.size], upper[off : off + x.size]
+        kind, parent, image = kinds.get(key, (None, "", None))
+        ok = onp.ones(x.size, bool)
+        f = x.ravel()
+        if kind is None:
+            nuis[key] = sl
+        else:
+            if image.support is not None:
+                ok = onp.asarray(image.support).ravel() != 0
+            if kind == "softmax":
+                f = float(image.flux) * onp.asarray(image.brightness).ravel()
+                path = f"{parent}.flux" if parent else "flux"
+                flux = (
+                    (path, problem.bijection(problem.priors[path]))
+                    if path in fkeys
+                    else None
+                )
+            else:
+                f = onp.asarray(image.fluxes, float).ravel()
+            if kind != "linear":
+                box_lo, box_hi = onp.zeros(x.size), onp.full(x.size, onp.inf)
+            box_lo = onp.where(ok, box_lo, 0.0)
+            box_hi = onp.where(ok, box_hi, onp.inf)
+            ok = ok & (box_lo < box_hi)
+            blocks[parent or "."] = dict(
+                sl=sl,
+                shape=x.shape,
+                free=ok,
+                fixed=kind == "softmax" and flux is None,
+            )
+        spec.append((key, kind, x.shape, sl, flux))
+        parts.append(onp.asarray(f, float))
+        lo.append(box_lo)
+        hi.append(box_hi)
+        free.append(ok)
+
+    def z_of(v):
+        out = dict(z)
+        for key, kind, shape, sl, flux in spec:
+            f = v[sl]
+            if kind == "sqrt":
+                f = np.sqrt(f + _FLOOR)  # d/df stays finite at f = 0
+            elif kind == "softmax":
+                if flux is not None:
+                    out[flux[0]] = flux[1].inv(np.sum(f))
+                f = np.log(f + _FLOOR)
+            out[key] = f.reshape(shape)
+        return out
+
+    cat = onp.concatenate
+    return types.SimpleNamespace(
+        prob=_lift_support(problem, kinds),
+        v=np.asarray(cat(parts)),
+        z_of=z_of,
+        lo=cat(lo),
+        hi=cat(hi),
+        free=cat(free),
+        blocks=blocks,
+        nuis=nuis,
+    )
+
+
+def _data_diagonal(fs):
+    """``(H, path, approximate)``: data-only Gauss–Newton diagonal by the
+    ``"linear"``, ``"exact"`` or ``"hutchinson"`` path (Bekas 2007)."""
+    prob, v, z_of = fs.prob, fs.v, fs.z_of
+    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
+    scalar = [t for t in prob.likelihoods if _scalar(t)]
+
+    def curv(w):
+        values = prob.constrain(z_of(w))
+        return [t.curvature_params(values) for t in scalar]
+
+    def loss(theta):
+        return sum(t.curvature_loss(p) for t, p in zip(scalar, theta))
+
+    def exact(sel):
+        sel = onp.asarray(sel, int)
+        sub = lambda f: (lambda w: f(v.at[sel].set(w)))  # noqa: E731
+        h = _gn_diagonal(sub(rows), v[sel], None)
+        if scalar:
+            h += np.maximum(
+                _gn_params_diagonal(sub(curv), loss, v[sel], None), 0
+            )
+        return onp.asarray(h)
+
+    pixel = onp.zeros(v.size, bool)
+    sample, rng = [], onp.random.default_rng(0)
+    for b in fs.blocks.values():
+        r, c = b["shape"]
+        pixel[b["sl"]] = True
+        ids = {0, c - 1, c * (r - 1), r * c - 1, (r // 2) * c + c // 2}
+        ids |= set(rng.choice(r * c, min(8, r * c), replace=False).tolist())
+        keep = [i for i in sorted(ids) if b["free"][i]]
+        keep += [i for i in sorted(ids) if not b["free"][i]][:2]
+        sample += [b["sl"].start + i for i in keep]
+    nuis = onp.flatnonzero(~pixel)
+    probe = exact(onp.concatenate([onp.array(sample, int), nuis]))
+    pix = probe[: len(sample)]
+    if len(pix) and pix.min() > 0 and onp.ptp(pix) <= 1e-10 * pix.mean():
+        h = onp.where(pixel, pix.mean(), 0.0)
+        h[nuis] = probe[len(sample) :]
+        return h, "linear", False
+    if v.size <= _EXACT_DIAG:
+        return exact(onp.arange(v.size)), "exact", False
+    if scalar:
+        raise NotImplementedError(
+            "kkt_report cannot certify a scalar-χ² term that is not linear "
+            f"in the image on more than {_EXACT_DIAG} coordinates."
+        )
+    m = jax.eval_shape(rows, v).size
+    _, pull = jax.vjp(rows, v)
+    total = square = onp.zeros(v.size)
+    seen = pixel & fs.free
+    keys = jax.random.split(jax.random.PRNGKey(0), _PROBES_MAX)
+    for n, key in enumerate(keys, 1):
+        q = (
+            onp.asarray(pull(jax.random.rademacher(key, (m,), v.dtype))[0])
+            ** 2
+        )
+        total, square = total + q, square + q * q
+        mean = total / n
+        se = onp.sqrt(onp.maximum(square / n - mean**2, 0) / max(n - 1, 1))
+        live = seen & (mean > 0)
+        if n >= 16 and onp.all(se[live] <= _PROBE_SE * mean[live]):
+            break
+    mean[nuis] = exact(nuis)
+    return mean, "hutchinson", True
+
+
+def _gn_operator(fs):
+    """``x -> JᵀHJ x``: the data's Gauss–Newton Hessian-vector product at
+    ``fs.v``, linearized once (curvature rows and scalar-χ² terms)."""
+    prob, v, z_of = fs.prob, fs.v, fs.z_of
+    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
+    _, push = jax.linearize(rows, v)
+    pull = jax.linear_transpose(push, v)
+    scalar = [t for t in prob.likelihoods if _scalar(t)]
+
+    def curv(w):
+        values = prob.constrain(z_of(w))
+        return [t.curvature_params(values) for t in scalar]
+
+    def loss(theta):
+        return sum(t.curvature_loss(p) for t, p in zip(scalar, theta))
+
+    if scalar:
+        theta, push_p = jax.linearize(curv, v)
+        pull_p = jax.linear_transpose(push_p, v)
+        hess = jax.linearize(jax.grad(loss), theta)[1]
+
+    def op(x):
+        out = pull(push(x))[0]
+        return out + pull_p(hess(push_p(x)))[0] if scalar else out
+
+    return op
+
+
+def _guard(hv, g, m, groups):
+    """``(lower, kappa, fired)``: CG lower bound on the Newton decrement ½ gᵀH⁻¹g
+    (Hestenes & Stiefel 1952); ``groups`` have their mean projected out."""
+
+    def project(x):
+        for idx in groups:
+            x[idx] -= x[idx].mean()
+        return x
+
+    def apply(x):
+        return project(onp.array(hv(x), float))
+
+    g = project(g.copy())
+    x, r = onp.zeros_like(g), g.copy()
+    zz = project(r / m)
+    p, rz, alphas, betas = zz.copy(), r @ zz, [], []
+    for _ in range(_GUARD_ITERS):
+        hp = apply(p)
+        if not onp.isfinite(hp).all():
+            return float("nan"), None, False
+        if not p @ hp > 0:
+            break
+        alphas.append(rz / (p @ hp))
+        x, r = x + alphas[-1] * p, r - alphas[-1] * hp
+        if 0.5 * (g @ x + r @ x) > GUARD_NATS:
+            break
+        zz = project(r / m)
+        new = r @ zz
+        if not new > 0:
+            break
+        betas.append(new / rz)
+        p, rz = zz + betas[-1] * p, new
+    k = len(alphas)
+    lower = 0.5 * (2 * g @ x - x @ apply(x)) if k else 0.0
+    kappa = None
+    if k:
+        main = [
+            1 / alphas[i] + (betas[i - 1] / alphas[i - 1] if i else 0.0)
+            for i in range(k)
+        ]
+        off = [onp.sqrt(betas[i]) / alphas[i] for i in range(k - 1)]
+        eig = onp.linalg.eigvalsh(
+            onp.diag(main) + onp.diag(off, 1) + onp.diag(off, -1)
+        )
+        kappa = float(eig[-1] / eig[0]) if eig[0] > 0 else None
+    return float(lower), kappa, bool(lower > GUARD_NATS)
+
+
+def _soft_mode_guard(fs, d, h, regularizers, face):
+    """The soft-mode guard of ``_certify``: its report entries, for the free
+    face of the pixels (nuisances held fixed)."""
+    if not face.any():
+        return {"guard": "skipped: no free pixel"}
+    if not all(isinstance(r, _CONVEX) for r in regularizers):
+        return {"guard": "skipped: a penalty that is not convex"}
+    prob, v, z_of = fs.prob, fs.v, fs.z_of
+    idx = onp.flatnonzero(face)
+    gn = _gn_operator(fs)
+    penalty = lambda w: prob.penalty(z_of(w))  # noqa: E731
+    pen = jax.linearize(jax.grad(penalty), v)[1] if regularizers else None
+    diag = h[idx]
+    if regularizers:
+        probes = _DIAG_PROBES
+        diag = diag + onp.maximum(
+            onp.asarray(
+                _hessian_diagonal(penalty, v, probes, jax.random.PRNGKey(0))
+            )[idx],
+            0.0,
+        )
+
+    def hv(y):
+        full = np.zeros(v.size).at[idx].set(y)
+        return (gn(full) + (pen(full) if pen else 0.0))[idx]
+
+    groups = [
+        onp.flatnonzero((idx >= b["sl"].start) & (idx < b["sl"].stop))
+        for b in fs.blocks.values()
+        if b["fixed"]
+    ]
+    lower, kappa, fired = _guard(
+        hv, d[idx], onp.where(diag > 0, diag, 1.0), groups
+    )
+    if onp.isnan(lower):
+        return {
+            "guard": "skipped: non-finite Hessian-vector product",
+            "decrement_lower": None,
+            "kappa_est": None,
+        }
+    return {
+        "guard": "fired" if fired else "passed",
+        "decrement_lower": lower,
+        "kappa_est": kappa,
+    }
+
+
+def _certify(problem, z, box, regularizers):
+    """The Level 1 certificate at ``z``: per-image and nuisance ``z`` and the guard."""
+    fs = _flux_space(problem, z, box)
+    d = onp.asarray(jax.grad(lambda w: fs.prob.loss(fs.z_of(w)))(fs.v), float)
+    data_only = eqx.tree_at(lambda q: q.regularizers, fs.prob, ())
+    dd = onp.asarray(
+        jax.grad(lambda w: data_only.loss(fs.z_of(w)))(fs.v), float
+    )
+    h, path, approximate = _data_diagonal(fs)
+    x = onp.asarray(fs.v, float)
+    with onp.errstate(all="ignore"):
+        # no curvature: an unmoved coordinate has z = 0, a pulled one is infinite
+        inf = lambda a: onp.where(a == 0, 0.0, onp.sign(a) * onp.inf)  # noqa: E731
+        step = onp.where(h > 0, d / onp.where(h > 0, h, 1.0), inf(d))
+        pi = x - onp.clip(x - step, fs.lo, fs.hi)
+        zs = onp.where(h > 0, pi * onp.sqrt(h), inf(pi))
+    images, pixel = {}, onp.zeros(x.size, bool)
+    for name, b in fs.blocks.items():
+        sl, ok = b["sl"], b["free"]
+        pixel[sl] = True
+        n, fx = max(int(ok.sum()), 1), x[sl]
+        dark = ok & (fx <= _FROZEN * fx[ok].max(initial=0.0))
+        pull = -dd[sl][~ok] / onp.sqrt(onp.maximum(h[sl][~ok], 1e-300))
+        images[name] = {
+            "z_max": float(onp.max(onp.abs(zs[sl][ok]), initial=0.0)),
+            "z_rms": float(onp.sqrt(onp.sum(zs[sl][ok] ** 2) / n)),
+            "dark_fraction": float(dark.sum() / n),
+            "dead_fraction": float(
+                (dark & (onp.abs(zs[sl]) > Z_TOL)).sum() / n
+            ),
+            "support_pull": float(max(pull.max(initial=0.0), 0.0))
+            if (~ok).any()
+            else None,
+        }
+    live = zs[fs.free]
+    held = ((x <= fs.lo) & (d >= 0)) | ((x >= fs.hi) & (d <= 0))
+    return {
+        "images": images,
+        "nuisances": {
+            k: float(onp.max(onp.abs(zs[sl]), initial=0.0))
+            for k, sl in fs.nuis.items()
+        },
+        "z_max": float("nan")
+        if onp.isnan(live).any()
+        else float(onp.max(onp.abs(live), initial=0.0)),
+        "z_rms": float(onp.sqrt(onp.mean(live**2))) if live.size else 0.0,
+        "path": path,
+        "approximate": approximate,
+        "decrement_lower": None,
+        "kappa_est": None,
+        **_soft_mode_guard(fs, d, h, regularizers, pixel & fs.free & ~held),
+    }
+
+
 def kkt_report(
     result,
     priors,
@@ -4198,57 +4588,59 @@ def kkt_report(
     likelihoods=(),
     start=None,
     weight=None,
+    band_tol=None,
 ):
-    """Convergence certificates of a regularized image fit, not a loss plateau.
+    """The Level 1 convergence certificate of an image fit, not a loss plateau.
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
 
-    Call with a [`FitResult`][virgil.fitting.FitResult] and the ``priors``,
+    Call with the [`FitResult`][virgil.fitting.FitResult] and the ``priors``,
     ``data``, ``regularizers``, ``noise`` and ``likelihoods`` it was fitted
-    with. ``start`` is the starting values (``fit``'s ``init``): the
-    gradient scales and ``pg_rel`` are then relative to those at the start as
-    well, which a fit with no penalty needs (its gradient is zero at the
-    optimum). Without it they use the result alone: the larger of the data and
-    penalty gradients.
+    with. ``"certified"`` (and ``"converged"``) holds when ``z_max`` ≤ ``Z_TOL``
+    = 0.1 and the soft-mode guard has neither fired nor met a non-finite
+    Hessian-vector product (it then reports why it was skipped).
 
-    ``"images"`` holds, by path:
+    **z.** Each free coordinate has ``z_j = π_j (H_jj)^½``: ``π_j`` is the
+    projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
+    diagonal, with images in absolute flux per pixel whatever their
+    parametrization, so ``z`` is in σ of one pixel given the others and does not
+    depend on the start. For a softmax image of fixed flux ``H`` is the curvature
+    along ``e_j - b/F`` (Gill et al. 1981; Nocedal & Wright 2006): within a factor
+    2 of the per-pixel curvature for complex visibilities, unbounded for V², either
+    way. Pixels outside a support are fixed; their
+    ``support_pull`` is reported, never gated. A dark pixel the data want lit
+    gives ``dead_fraction``.
 
-    - [`Image`][virgil.models.Image] (softmax): ``kkt_w``, the rms over pixels above
-      1e-3 of the peak of ``g_I - μ``, the gradient per pixel flux less the
-      multiplier, in units of ``w / F`` (regulariser weight over flux), which
-      gates ``converged`` at ``KKT_W_TOL``. ``kkt_rel``, the rms of
-      ``g - μ`` over pixels above 1e-3 of the peak, with ``g = ∂J/∂b`` for
-      unit-sum ``b`` and ``μ = Σ b g``, over ``|μ|`` plus the rms gradient
-      scale; ``want_grow``, the fraction of pixels below 1e-6 of the peak whose
-      objective would raise them.
-    - ``LinearImage`` ``"sqrt"``: the same with ``g = ∂J/∂flux`` and ``μ = 0``,
-      except that the ``want_grow`` threshold is scaled by ``sqrt(f_peak / f_i)``
-      (the rule is read in x = sqrt(f), so 1/x noise is not a want to grow). It
-      grows without bound as x → 0: a pixel stuck near zero with a large flux
-      gradient is not flagged (a known blind spot). A pixel exactly zero has
-      zero gradient and is not seen to want growth.
-    - ``LinearImage`` ``"linear"``: ``kkt_w``, the rms projected gradient over
-      pixels above 1e-3 of the peak or at a bound with ``g < 0``, in units of
-      ``w / F0`` with ``F0`` the pixel sum; ``pg_rel``, the ∞-norm of the
-      projected gradient over its reference; and ``zero_violation``, the
-      fraction of zero pixels with ``g < 0``. Active bounds are not violations.
-    - A lone ``MaxEntropy``: ``band_limit``, the windowed power of ``ln b``
-      beyond the data's largest spatial frequency over that of its hard
-      low-pass; about 1 at an optimum, a larger value meaning structure the
-      data cannot constrain.
+    **Guard.** Conjugate gradients on the pixel Newton system (at most 50
+    products) bound the Newton decrement below by ``decrement_lower``; above
+    ``GUARD_NATS`` = ½ nat the fit is rejected. It is skipped and reported for
+    a non-convex penalty. ``kappa_est`` above 1/``Z_TOL``² = 100 warns.
 
-    ``"nuisances"`` holds the projected-gradient ∞-norm of every other
-    parameter in its fitted coordinate, and ``grad_rel`` relative to the start
-    gradient. ``"converged"`` is true when every image has ``kkt_w`` below
-    ``KKT_W_TOL`` (``kkt_rel`` or ``pg_rel`` below ``KKT_TOL`` if there is no
-    weight), ``want_grow`` and ``zero_violation`` zero, and ``band_limit``
-    below ``BAND_TOL``; and, given ``start``, every nuisance ``grad_rel`` is
-    below ``NUISANCE_TOL``. Only a plain fitted or fixed image flux is
-    supported; a tied or derived one raises ``NotImplementedError``.
+    **Not proved.** For nonlinear data or a non-convex penalty the certificate
+    is local (a saddle can pass); check ``chi2_red_raw`` and start from more
+    than one image. ``decrement_upper`` is ``None`` (Level 2 is not computed).
 
-    Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7.
+    The report holds ``"images"`` by path (``z_max``, ``z_rms``,
+    ``dark_fraction``, ``dead_fraction``, ``support_pull``), ``"nuisances"``,
+    ``"path"`` (``"linear"``, ``"exact"`` or ``"hutchinson"``; ``approximate``
+    for the last) and the keys named above. The old ``kkt_w``, ``kkt_rel``,
+    ``pg_rel``, ``want_grow``, ``zero_violation`` and ``band_limit`` are report
+    only; ``band_limit`` gates ``converged`` if ``band_tol`` is given. ``start``
+    is ignored with a warning.
+
+    Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7;
+    [Bertsekas (1982)](../references.md#bertsekas1982) (scaled projected step);
+    [Golub & Meurant (1997)](../references.md#golubmeurant1997) (the CG bound).
     """
+    if start is not None:
+        warnings.warn(
+            "kkt_report(start=) is ignored: the certificate is in absolute "
+            "units and does not depend on the start; start= stops working in "
+            "virgil 0.5.",
+            FutureWarning,
+            stacklevel=external_stacklevel(),
+        )
     with run_in("float64"):
         problem = cast_tree(
             _Objective(
@@ -4265,15 +4657,12 @@ def kkt_report(
         z = problem.init(result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
-        z0 = None if start is None else problem.init(start)
-        ref = None if start is None else jax.grad(problem.loss)(z0)
-        pen0 = None if start is None else jax.grad(problem.penalty)(z0)
         lower, upper = _box(problem, z, strict=False)
         keys = problem.coordinate_keys
         offsets = dict(
             zip(keys, onp.cumsum([0] + [onp.size(z[k]) for k in keys]))
         )
-        images, nuisances, verdicts = {}, {}, []
+        images, nuisances = {}, {}
         lone = regularizers[0] if len(regularizers) == 1 else None
         w = weight if weight is not None else getattr(lone, "weight", None)
         w = None if w is None else float(w)
@@ -4292,18 +4681,14 @@ def kkt_report(
             softmax = isinstance(image, Image) and name == "log_brightness"
             linear = isinstance(image, LinearImage) and name == "pixels"
             if not (softmax or linear):
-                top = _peak(grad, ref, key, pen)
+                top = _peak(grad, None, key, pen)
                 box = (lower, upper, offsets[key])
                 nuisances[key] = _nuisance_entry(x, g, box, top)
-                if start is not None:
-                    verdicts.append(
-                        bool(nuisances[key]["grad_rel"] < NUISANCE_TOL)
-                    )
                 continue
             out = {}
-            top = _peak(grad, ref, key, pen)
+            top = _peak(grad, None, key, pen)
             if linear and image.parametrization == "linear":
-                out, ok = _linear_certificate(x, g, image, top, w)
+                out = _linear_certificate(x, g, image, top, w)[0]
             else:
                 d, dp, mu, b, live, scale = _pixel_gradient(
                     problem, z, (grad, pen), key, parent
@@ -4315,15 +4700,6 @@ def kkt_report(
                 )
                 peak = b.max()
                 act = live & (b > _ACTIVE * peak)
-                if (
-                    start is not None
-                ):  # a fit with no penalty has none at its optimum
-                    scale = max(
-                        scale,
-                        _pixel_gradient(problem, z0, (ref, pen0), key, parent)[
-                            5
-                        ],
-                    )
                 rel = (
                     onp.sqrt(onp.mean(d[act] ** 2)) / (abs(mu) + scale)
                     if scale
@@ -4335,7 +4711,6 @@ def kkt_report(
                 out["kind"] = "softmax" if softmax else "sqrt"
                 out["kkt_rel"] = float(rel)
                 out["want_grow"] = float(grow.sum() / max(inside.sum(), 1))
-                ok = rel < KKT_TOL and not grow.any()
                 if w is not None:  # registered statistic, in units of w / F
                     flux = (
                         1.0 if softmax else b.sum()
@@ -4343,7 +4718,6 @@ def kkt_report(
                     out["kkt_w"] = float(
                         onp.sqrt(onp.mean(d[act] ** 2)) / (w / flux)
                     )
-                    ok = out["kkt_w"] < KKT_W_TOL and not grow.any()
                 if (
                     isinstance(lone, MaxEntropy)
                     and (lone.path or "") == parent
@@ -4351,16 +4725,56 @@ def kkt_report(
                     out["band_limit"] = _data_band_limit(
                         problem.data, image, b, problem.likelihoods
                     )
-                    ok = ok and out["band_limit"] < BAND_TOL
             images[parent or "."] = out
-            verdicts.append(bool(ok))
+        cert = _certify(problem, z, (lower, upper, offsets), regularizers)
+        resid = [
+            onp.asarray(r)
+            for r in problem.data_residuals(
+                problem.build(z), problem.constrain(z)
+            )
+        ]
+        size = sum(r.size for r in resid)
+        chi2 = (
+            sum(float(onp.sum(r**2)) for r in resid) / size if size else None
+        )
     if regularizers and not images:
         raise ValueError(
             "kkt_report found no image block: the fitted pixels must be a "
             "'pixels' or 'log_brightness' site of a bare Image or LinearImage."
         )
+    for name, entry in cert.pop("images").items():
+        images[name].update(entry)
+    for key, zscore in cert.pop("nuisances").items():
+        nuisances[key]["z"] = zscore
+    for (
+        key,
+        entry,
+    ) in nuisances.items():  # a fitted softmax flux: its pixels' z
+        owner = images.get(key.rpartition(".")[0] or ".")
+        if "z" not in entry and owner is not None:
+            entry["z"] = owner["z_max"]
+    unsure = cert["guard"] == "fired" or "non-finite" in cert["guard"]
+    certified = bool(cert["z_max"] <= Z_TOL) and not unsure
+    if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
+        warnings.warn(
+            f"kkt_report: kappa_est = {cert['kappa_est']:.3g} is above "
+            f"1/Z_TOL² = {1 / Z_TOL**2:.0f}, so z_max <= Z_TOL says little "
+            "about the distance to the optimum along soft modes.",
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
+    gate = band_tol is None or all(
+        e["band_limit"] < band_tol
+        for e in images.values()
+        if "band_limit" in e
+    )
     return {
         "images": images,
         "nuisances": nuisances,
-        "converged": bool(verdicts) and all(verdicts),
+        **cert,
+        "decrement_upper": None,
+        "level": 1,
+        "certified": certified,
+        "converged": certified and gate,
+        "chi2_red_raw": chi2,
     }
