@@ -197,7 +197,8 @@ def _apply_known_issues(items):
     """Mark each registered test as a non-strict xfail (known_issues.toml)."""
     known = _known_issues()
     for item in items:
-        entry = known.get(item.nodeid)
+        # pytest-xdist's loadgroup appends "@group" to the node id.
+        entry = known.get(re.sub(r"@[^\]]*$", "", item.nodeid))
         if entry is None:
             continue
         kwargs = {"strict": False}

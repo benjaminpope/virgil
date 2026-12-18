@@ -78,7 +78,8 @@ def node_id(classname, name):
 def read_results(directory):
     """``({config: {test id: "p" | "f"}}, {config: [crashed ids]})`` from JUnit.
 
-    A skip (xfail included) is neither. A ``worker 'gwN' crashed while
+    A skip is neither; an xfail is a failure (a known issue's rate is the
+    point of the ledger), an xpass a pass. A ``worker 'gwN' crashed while
     running '<id>'`` failure is the failure of ``<id>``, whatever testcase
     carries it.
     """
@@ -90,17 +91,29 @@ def read_results(directory):
             bad = case.find("failure")
             bad = case.find("error") if bad is None else bad
             tid = node_id(case.get("classname"), case.get("name"))
+            if tid is None and bad is not None:
+                # e.g. a module that fails to import: name is its dotted path
+                tid = (
+                    "::".join(
+                        x
+                        for x in (case.get("classname"), case.get("name"))
+                        if x
+                    )
+                    or None
+                )
             if bad is not None:
                 crash = CRASH.search(
                     (bad.get("message") or "") + (bad.text or "")
                 )
                 if crash:
-                    tid = crash.group(2)
+                    tid = re.sub(r"@[^\]]*$", "", crash.group(2))
                     crashes.setdefault(config, []).append(tid)
                 if tid:
                     out[tid] = "f"
             elif tid and case.find("skipped") is None:
                 out.setdefault(tid, "p")
+            elif tid and case.find("skipped").get("type") == "pytest.xfail":
+                out[tid] = "f"  # an expected failure still failed
     return results, crashes
 
 
@@ -207,27 +220,27 @@ def ledger_lines(ledger, repo, tonight, known, never):
     return lines
 
 
-def fetch_ledger(path):
-    """Download the newest ``nightly-ledger`` artifact into ``path`` (or {})."""
-    runs = json.loads(
+def fetch_ledger():
+    """The newest unexpired ``nightly-ledger`` artifact's content, or {}.
+
+    Looked up by name, whichever run (scheduled or dispatched) uploaded it.
+    """
+    repo = os.environ["GITHUB_REPOSITORY"]
+    found = json.loads(
         gh(
-            "run",
-            "list",
-            "--workflow",
-            "tests.yml",
-            "--limit",
-            "20",
-            "--json",
-            "databaseId",
+            "api",
+            f"repos/{repo}/actions/artifacts?name=nightly-ledger&per_page=10",
         )
-    )
-    for run in runs:
+    )["artifacts"]
+    for artifact in found:
+        if artifact["expired"]:
+            continue
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 gh(
                     "run",
                     "download",
-                    str(run["databaseId"]),
+                    str(artifact["workflow_run"]["id"]),
                     "--name",
                     "nightly-ledger",
                     "--dir",
@@ -329,7 +342,7 @@ def last_green():
 def nightly_ledger(directory, path):
     """Update the ledger file at ``path`` with tonight's JUnit; return the
     lines for the issue (empty if there are no failures)."""
-    ledger = fetch_ledger(path)
+    ledger = fetch_ledger()
     if not ledger:
         replay_history(ledger)
     results, crashes = read_results(directory)

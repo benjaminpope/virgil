@@ -6,6 +6,7 @@ Pure stdlib: nothing here compiles JAX.
 import importlib.util
 import json
 import textwrap
+from types import SimpleNamespace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -102,10 +103,12 @@ def _junit(directory, config, cases):
     folder.mkdir(parents=True)
     out = []
     for classname, name, kind, message in cases:
-        attrs = f'classname="{classname}" name="{name}"' if classname else ""
+        attrs = f'classname="{classname or ""}" name="{name}"' if name else ""
         inner = {
             "pass": "",
             "skip": '<skipped type="pytest.skip" message="s"/>',
+            "xfail": '<skipped type="pytest.xfail" message="x"/>',
+            "error": f'<error message="{message}">{message}</error>',
             "fail": f'<failure message="{message}">{message}</failure>',
         }[kind]
         out.append(f'<testcase {attrs} time="1">{inner}</testcase>')
@@ -115,7 +118,12 @@ def _junit(directory, config, cases):
 
 
 def test_a_crashed_worker_counts_as_a_failure_of_the_named_test(tmp_path):
-    crash = "worker 'gw1' crashed while running '" + TWIN + "'"
+    # Under --dist loadgroup xdist names the test with its "@group" suffix.
+    crash = (
+        "worker 'gw1' crashed while running '"
+        + TWIN
+        + "@pipeline_orbit_cases'"
+    )
     _junit(
         tmp_path,
         CONFIG,
@@ -128,6 +136,83 @@ def test_a_crashed_worker_counts_as_a_failure_of_the_named_test(tmp_path):
     results, crashes = nr.read_results(tmp_path)
     assert results == {CONFIG: {STEADY: "p", TWIN: "f"}}
     assert crashes == {CONFIG: [TWIN]}
+
+
+def test_an_xfail_is_a_failure_and_an_xpass_a_pass(tmp_path):
+    _junit(
+        tmp_path,
+        CONFIG,
+        [
+            ("tests.test_a", "test_steady", "pass", ""),
+            (
+                "tests.test_pipeline_orbit_cases",
+                "test_a_twin_is_labels_free",
+                "xfail",
+                "",
+            ),
+        ],
+    )
+    results, _ = nr.read_results(tmp_path)
+    assert results == {CONFIG: {STEADY: "p", TWIN: "f"}}
+
+
+def test_a_collection_error_is_a_failure_of_the_module(tmp_path):
+    _junit(
+        tmp_path, CONFIG, [("", "tests.test_x", "error", "collection failure")]
+    )
+    results, _ = nr.read_results(tmp_path)
+    assert results == {CONFIG: {"tests.test_x": "f"}}
+
+
+def test_the_ledger_is_fetched_by_artifact_name_whatever_the_event(
+    monkeypatch, tmp_path
+):
+    calls = []
+
+    def fake_gh(*args):
+        calls.append(args)
+        if args[0] == "api":
+            return json.dumps(
+                {
+                    "artifacts": [
+                        {"expired": True, "workflow_run": {"id": 1}},
+                        {"expired": False, "workflow_run": {"id": 2}},
+                    ]
+                }
+            )
+        (tmp_path / "ledger.json").write_text('{"tests": {}}')
+        return ""
+
+    monkeypatch.setattr(nr, "gh", fake_gh)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(
+        nr.tempfile, "TemporaryDirectory", lambda: _Dir(tmp_path)
+    )
+    assert nr.fetch_ledger() == {"tests": {}}
+    assert "name=nightly-ledger" in calls[0][1] and calls[1][2] == "2"
+
+
+class _Dir:
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        return str(self.path)
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_the_registry_applies_to_a_loadgroup_node_id():
+    conftest = _load("virgil_tests_conftest", "tests/conftest.py")
+    marks = []
+    item = SimpleNamespace(
+        nodeid=TWIN + "@pipeline_orbit_cases", add_marker=marks.append
+    )
+    conftest._apply_known_issues([item])
+    assert [m.name for m in marks] == ["xfail"] and marks[0].kwargs[
+        "strict"
+    ] is False
 
 
 def test_tests_that_never_ran_after_a_second_killed_worker_are_reported(
