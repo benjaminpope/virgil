@@ -26,7 +26,10 @@ def _ids(jobs):
     return {j["id"] for j in jobs}
 
 
-FLOORS = {f"ubuntu-latest-py3.11-x640-lowest-shard{k}of2" for k in "12"}
+FLOORS = {
+    f"ubuntu-latest-py3.11-x640-lowest-shard{k}of{ci.FLOOR_SHARDS}"
+    for k in range(1, ci.FLOOR_SHARDS + 1)
+}
 MACOS = {
     f"macos-latest-py3.11-x640-shard{k}of{ci.MACOS_SHARDS}"
     for k in range(1, ci.MACOS_SHARDS + 1)
@@ -563,6 +566,20 @@ def test_nightly_shards_fit_well_inside_the_job_cap(monkeypatch):
         if "shard" in job:
             worst = _worst_shard_minutes(job, monkeypatch)
             assert worst <= 0.6 * 90, (job["id"], round(worst), "min")
+
+
+def test_pull_request_floor_shards_fit_the_30_minute_limit(monkeypatch):
+    """The fast-tier floors (2 workers) outran the pull-request job limit in 2
+    shards (virgil#840: shard 2/2 reached 93% of 30 min at an estimated 61
+    min, about 0.5 real min per estimated min). Keep every shard's estimate
+    under 47 min, which is about 25 real minutes."""
+    jobs = [
+        j for j in _jobs("pull_request", pyproject=True) if j.get("lowest")
+    ]
+    assert jobs and not any(j["full_durations"] for j in jobs)
+    for job in jobs:
+        worst = _worst_shard_minutes(job, monkeypatch)
+        assert worst <= 47, (job["id"], round(worst), "estimated min")
 
 
 def test_full_durations_change_the_packing(monkeypatch):
