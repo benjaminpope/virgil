@@ -4,6 +4,8 @@ Guards the jit-recompile audit: `fit(progress=True)` (the chunked loop) and
 `imaging.diagnose` must not rebuild a kernel per call.
 """
 
+import warnings
+
 import jax
 import numpyro.distributions as dist
 import pytest
@@ -59,6 +61,38 @@ def test_fit_with_progress_compiles_once(method, monkeypatch):
             progress=reports.append,
             **later,
         )
+    assert compiles == []
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "adam"])
+def test_a_bar_with_varying_chunk_lengths_compiles_no_more(
+    method, fake_tqdm, monkeypatch
+):
+    # The chunk length is a traced bound: one step a chunk, doubling to the
+    # cap, a shorter last chunk and a new max_steps all share the kernels.
+    monkeypatch.setattr(virgil.fitting, "_LBFGS_CHUNK", 5)
+    monkeypatch.setattr(virgil.fitting, "_ADAM_CHUNK", 5)
+    data = OIData(ami_grid_record(pitch_m=0.5)).with_model(
+        BinaryModelCartesian(150.0, -80.0, 0.02), key=jax.random.PRNGKey(0)
+    )
+    start = BinaryModelCartesian(60.0, -20.0, 0.005)
+    options = {"max_steps": 12, "gtol": 1e-30}  # never converges early
+    kwargs = {"method": method, "progress": True}
+
+    def run(**changes):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return fit(start, PRIORS, data, **kwargs, **(options | changes))
+
+    run()
+    assert fake_tqdm.made[0].n == 12
+    with count_compiles() as compiles:
+        monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e-9)  # 1
+        run()
+        monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e9)  # x2
+        run()
+        run(max_steps=9)
+        run(max_steps=3)
     assert compiles == []
 
 

@@ -434,3 +434,35 @@ def pytest_sessionfinish(session, exitstatus):
         print("\nCI: test modules skipped on a missing import:")
         print("\n".join(_IMPORT_SKIPS))
         session.exitstatus = 1
+
+
+class FakeTqdm:
+    """Stands in for ``tqdm.auto.tqdm``; ``events`` orders closes and warnings."""
+
+    made, events = [], []
+
+    def __init__(self, total=None, desc=None, leave=True, **_):
+        self.total, self.desc, self.n = total, desc, 0
+        self.postfixes, self.closed = [], False
+        FakeTqdm.made.append(self)
+
+    def update(self, k=1):
+        self.n += k
+
+    def set_postfix(self, postfix, refresh=True):
+        self.postfixes.append(dict(postfix))
+
+    def close(self):
+        self.closed = True
+        FakeTqdm.events.append("close")
+
+
+@pytest.fixture
+def fake_tqdm(monkeypatch):
+    """A progress bar that is a ``FakeTqdm``, as in a terminal."""
+    import virgil._progress
+
+    FakeTqdm.made, FakeTqdm.events = [], []
+    monkeypatch.setattr(virgil._progress, "tqdm", FakeTqdm)
+    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: True)
+    return FakeTqdm
