@@ -2917,10 +2917,21 @@ def _log_quadrature(log_z, axes, log=True):
     coordinate where ``log`` is true (``-inf`` where ``log_z`` is not finite)."""
     log_z = onp.asarray(log_z, dtype=float)
     log_w = onp.where(onp.isfinite(log_z), log_z, -onp.inf)
+    if len(axes) != log_z.ndim:
+        raise ValueError(
+            f"evidence_weights needs one axis per dimension of log_z "
+            f"({log_z.ndim}), not {len(axes)}."
+        )
     logs = onp.broadcast_to(log, len(axes))
     for k, x in enumerate(axes):
         t = onp.asarray(x, dtype=float)
         t = onp.log(t) if logs[k] else t
+        # NaN (the log of a non-positive value) fails the comparison too.
+        if t.shape != (log_z.shape[k],) or not onp.all(onp.diff(t) > 0):
+            raise ValueError(
+                f"axis {k} must be {log_z.shape[k]} ascending values "
+                "(positive for a log axis)."
+            )
         gap = onp.diff(t)
         # Half the gap to each neighbour; a lone point has width 1.
         cell = (

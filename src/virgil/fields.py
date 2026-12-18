@@ -108,9 +108,11 @@ def field_spectrum(shape, pixel_scale_mas, sigma, length_mas, order=2):
         Correlation length ``1/κ`` in milliarcseconds, or the pair
         ``(ℓ_row, ℓ_col)`` for an anisotropic field.
     order : float or array-like, optional
-        Exponent of the spectrum (default 2), any real number. ``order=1``
-        makes the prior exactly a total-squared-variation plus L2 penalty on
-        the field.
+        Exponent of the spectrum (default 2). [`GaussianField`] needs a single
+        number at least 1; ``order=1`` makes the prior exactly a
+        total-squared-variation plus L2 penalty on the field. Orders much above
+        a few overflow ``float32``, since the isotropic form carries ``ℓ^(2·order)``
+        until it is normalized.
 
     Returns
     -------
@@ -225,6 +227,10 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 f"not shape {self.length_mas.shape}."
             )
         self.order = np.asarray(order, dtype=float)
+        if self.order.ndim != 0:
+            raise ValueError(
+                f"order must be a single number, not shape {self.order.shape}."
+            )
         value = concrete(self.order)
         if value is not None and not (
             onp.all(onp.isfinite(value)) and onp.all(value >= 1.0)

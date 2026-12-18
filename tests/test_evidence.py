@@ -1093,6 +1093,18 @@ def test_evidence_weights_in_one_and_three_dimensions_and_a_lone_point():
     assert evidence_weights([-3.0], [2.0]) == pytest.approx([1.0])
 
 
+def test_axes_that_do_not_match_the_grid_are_rejected():
+    with pytest.raises(ValueError, match="one axis per dimension"):
+        evidence_weights(onp.zeros((3, 2)), [1.0, 2.0, 4.0])
+    with pytest.raises(ValueError, match="ascending"):
+        evidence_weights(onp.zeros(4), [1.0, 4.0, 2.0, 8.0])
+    with pytest.raises(ValueError, match="ascending"):
+        evidence_weights(onp.zeros(3), [4.0, 2.0, 1.0])
+    with pytest.raises(ValueError, match="positive"):
+        evidence_weights(onp.zeros(3), [-1.0, 1.0, 2.0])
+    evidence_weights(onp.zeros(3), [-1.0, 1.0, 2.0], log=False)
+
+
 def test_non_finite_evidences_get_no_weight():
     log_z = onp.array([[0.0, onp.nan], [-onp.inf, 1.0]])
     w = evidence_weights(log_z, [1.0, 2.0], [1.0, 2.0])

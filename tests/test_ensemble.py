@@ -835,10 +835,10 @@ def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
         counts[result] = n
         assert path == "env" and kwargs["priors"] == {"env.flux": "prior"}
         assert kwargs["regularizers"] == ("reg",)
-        return {
-            "latents": onp.zeros((n, 2, 2)),
-            "images": onp.full((n, npix, npix), 1.0),
-        }
+        out = {"latents": onp.zeros((n, 2, 2))}
+        if npix is not None:
+            out["images"] = onp.full((n, npix, npix), 1.0)
+        return out
 
     monkeypatch.setattr("virgil.ensemble.laplace_samples", fake)
     key, n = jax.random.PRNGKey(0), 4000
@@ -867,6 +867,11 @@ def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
         start += count
     again = hyper_samples(grids, "data", n, key, npix=3, fov_mas=9.0)
     assert onp.array_equal(out["sigma"], again["sigma"])
+    # Without a common grid the latents are the samples.
+    bare = hyper_samples(grids, "data", n, key)
+    assert bare["latents"].shape == (n, 2, 2) and "images" not in bare
+    with pytest.warns(UserWarning, match="edge mass"):
+        hyper_samples(_hand_grid(onp.zeros((5, 5))), "data", 2, key)
 
 
 @pytest.mark.slow

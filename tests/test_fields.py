@@ -11,7 +11,7 @@ from virgil.coverage import vlti_oidata
 from virgil.fields import GaussianField, field_spectrum
 from virgil.fitting import fit
 from virgil.imaging import diagnose, image_priors
-from virgil.likelihood import numpyro_model, whitened_residuals
+from virgil.likelihood import numpyro_model
 from virgil.models import GaussianDisk, Image, PointSource, System
 
 
@@ -156,6 +156,7 @@ def test_fitting_field_hyperparameters_by_map_warns():
         {"order": 0.5},
         {"order": float("nan")},
         {"order": float("inf")},
+        {"order": (1.5, 2.5)},
         {"mean": onp.zeros((4, 4))},
         {"mean": -onp.ones((4, 4))},
         {"mean_floor": 0.0},
@@ -232,9 +233,10 @@ def test_a_fractional_order_is_a_power_law_with_the_same_normalization():
     assert slope == pytest.approx(-order, abs=1e-4)
 
 
-def test_order_has_a_finite_gradient_through_evaluate():
+@pytest.mark.parametrize("length", [2.0, (1.3, 2.9)])
+def test_order_has_a_finite_gradient_through_evaluate(length):
     field = GaussianField(
-        onp.random.default_rng(1).normal(size=(12, 12)), 1.0, 2.0, order=1.5
+        onp.random.default_rng(1).normal(size=(12, 12)), 1.0, length, order=1.5
     )
 
     def energy(order):
@@ -279,9 +281,12 @@ def test_doubling_sigma_and_halving_the_latents_lowers_the_map_loss():
         field = GaussianField(latent, sigma, 2.0)
         return System(star=PointSource(), env=Image(field, 1.0, flux=0.4))
 
-    def loss(model, latent):
-        resid = whitened_residuals(model, data)
-        return 0.5 * float(np.sum(resid**2)) + 0.5 * float(np.sum(latent**2))
+    def loss(model):
+        priors = image_priors(model) | {
+            "env.log_brightness.sigma": dist.LogUniform(0.1, 10.0)
+        }
+        with pytest.warns(UserWarning, match="hyperparameters of a Gaussian"):
+            return fit(model, priors, data, max_steps=0).info["loss"]
 
     base, scaled = scene(1.0, z), scene(2.0, z / 2)
     assert onp.allclose(
@@ -289,4 +294,4 @@ def test_doubling_sigma_and_halving_the_latents_lowers_the_map_loss():
         scaled.env.log_brightness.evaluate(1.0),
         atol=1e-5,
     )
-    assert loss(scaled, z / 2) < loss(base, z)
+    assert loss(scaled) < loss(base)

@@ -1014,6 +1014,19 @@ def _weighted_fits(grids):
     return fits, weights / total, owner, grids, edge
 
 
+def _warn_if_unresolved(weights, edge):
+    # Half: a cell holding more is wider than the posterior. 5%: the lowest
+    # reported quantile, which an edge heavier than that would set.
+    if weights.max() > 0.5 or edge > 0.05:
+        warnings.warn(
+            f"The grid does not resolve the hyperposterior (largest weight "
+            f"{weights.max():.2f}, edge mass {edge:.2f}). Set "
+            "EnsembleSpec.gp_refine to refine it around the best point.",
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
+
+
 def hyper_weights(grids):
     """Weights of the Gaussian-process fits of evidence grids.
 
@@ -1024,7 +1037,10 @@ def hyper_weights(grids):
     [`evidence_weights`][virgil.imaging.evidence_weights] and all are
     normalized together: a Bayesian model average over the discrete set of
     variants (isotropic, anisotropic) and grids (for example one per
-    ``gp_order``), each with the same prior probability. A mean over the
+    ``gp_order``), each with the same prior probability, under one constant
+    (improper) density in ``log ℓ`` and ``log σ``: a block that spans a larger
+    log-area gets more mass if its evidence is flat, so a grid that is still
+    growing biases the weights, as the warning below flags. A mean over the
     fits' images with these weights integrates over the hyperparameters; it
     is not the ensemble's unweighted window
     ([`gp_members`][virgil.ensemble.gp_members]). Fits with a non-finite
@@ -1033,6 +1049,8 @@ def hyper_weights(grids):
     reported 5% interval ends would be set by the grid), so this warns: set
     ``EnsembleSpec.gp_refine``. A grid can pass and still move under
     refinement; check it by refining once.
+
+    Source: Rue, Martino & Chopin (2009), [references](../references.md#rue2009).
 
     Parameters
     ----------
@@ -1048,15 +1066,7 @@ def hyper_weights(grids):
         The effective number of points, ``1 / Σ w²``.
     """
     fits, weights, _, _, edge = _weighted_fits(grids)
-    # Half: the mass cannot be spread over cells. 5%: the lowest reported quantile.
-    if weights.max() > 0.5 or edge > 0.05:
-        warnings.warn(
-            f"The grid does not resolve the hyperposterior (largest weight "
-            f"{weights.max():.2f}, edge mass {edge:.2f}). Set "
-            "EnsembleSpec.gp_refine to refine it around the best point.",
-            UserWarning,
-            stacklevel=external_stacklevel(),
-        )
+    _warn_if_unresolved(weights, edge)
     return fits, weights, float(1.0 / onp.sum(weights**2))
 
 
@@ -1086,8 +1096,9 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
     key : jax.Array
         A JAX random key.
     npix, fov_mas : int and float, optional
-        Together, also render each draw on a common grid (so an anisotropic
-        fit is rotated as for [`combine`][virgil.ensemble.combine]).
+        Together, also render each draw, the whole model with any star (not
+        the environment alone, as the mean of
+        [`combine`][virgil.ensemble.combine] is), on that grid.
 
     Returns
     -------
@@ -1097,7 +1108,8 @@ def hyper_samples(grids, data, n, key, npix=None, fov_mas=None):
         ``"length_mas"``, ``"order"`` and ``"variant"``. The draws are grouped
         by fit.
     """
-    fits, weights, owner, grids, _ = _weighted_fits(grids)
+    fits, weights, owner, grids, edge = _weighted_fits(grids)
+    _warn_if_unresolved(weights, edge)
     pick, sample = jax.random.split(key)
     chosen = jax.random.choice(
         pick, len(fits), (int(n),), p=onp.asarray(weights, dtype=float)
