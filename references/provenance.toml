@@ -2234,8 +2234,11 @@ title = "Approximate Bayesian inference for latent Gaussian models by using inte
 doi = "10.1111/j.1467-9868.2008.00700.x"
 verified = true
 verified_via = "crossref"
-used_in = []
-role = "bibliography"
+used_in = [
+    "virgil.imaging:evidence_weights",
+    "virgil.ensemble:hyper_weights",
+    "virgil.ensemble:hyper_samples",
+]
 note = "J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells"
 
 [ref.mantel1959]
@@ -2477,8 +2480,8 @@ verified_via = "arxiv"
 authors = "Guardiani et al."
 year = 2022
 title = "Causal, Bayesian, & non-parametric modeling of the SARS-CoV-2 viral load distribution vs. patient's age"
-used_in = ["virgil.fields:MultipoleField"]
-note = "PLoS ONE 17, e0275011; the Matérn amplitude that NIFTy.re cites (Edenhofer et al. 2024); virgil's MultipoleField is its own construction"
+used_in = ["virgil.fields:MultipoleField", "virgil.fields:GaussianField"]
+note = "PLoS ONE 17, e0275011; the Matérn amplitude that NIFTy.re cites (Edenhofer et al. 2024); virgil's MultipoleField is its own construction; precedent for inferring a continuous Matérn slope, as GaussianField's real-valued order allows"
 role = "context"
 bibcode = "2022PLoSO..1775011G"
 arxiv = "2105.13483"

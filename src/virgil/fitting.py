@@ -238,9 +238,9 @@ class _Objective(eqx.Module):
                 ):
                     warnings.warn(
                         f"Fitting {path!r} by MAP: the hyperparameters of a "
-                        "Gaussian field are biased at the MAP (towards a flat "
-                        "field). Fix them, choose them from the evidence, or "
-                        "sample them.",
+                        "Gaussian field are biased at the MAP and not "
+                        "meaningful estimates. Fix them, choose them from "
+                        "the evidence, or sample them.",
                         UserWarning,
                         stacklevel=external_stacklevel(),
                     )
