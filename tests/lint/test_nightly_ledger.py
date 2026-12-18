@@ -23,9 +23,11 @@ nr = _load("nightly_report", ".github/scripts/nightly_report.py")
 durations = _load("update_test_durations", "scripts/update_test_durations.py")
 
 CONFIG = "ubuntu-latest-py3.12-x641-shard1of3"
+BASE = "ubuntu-latest-py3.12-x641"
 TWIN = "tests/test_pipeline_orbit_cases.py::test_a_twin_is_labels_free"
 STEADY = "tests/test_a.py::test_steady"
 BROKEN = "tests/test_a.py::test_broken_since_night_30"
+PIN = "tests/test_a.py::test_pin"
 
 
 def _night(n):
@@ -107,7 +109,7 @@ def _junit(directory, config, cases):
         inner = {
             "pass": "",
             "skip": '<skipped type="pytest.skip" message="s"/>',
-            "xfail": '<skipped type="pytest.xfail" message="x"/>',
+            "xfail": f'<skipped type="pytest.xfail" message="{message}"/>',
             "error": f'<error message="{message}">{message}</error>',
             "fail": f'<failure message="{message}">{message}</failure>',
         }[kind]
@@ -134,11 +136,11 @@ def test_a_crashed_worker_counts_as_a_failure_of_the_named_test(tmp_path):
         ],
     )
     results, crashes = nr.read_results(tmp_path)
-    assert results == {CONFIG: {STEADY: "p", TWIN: "f"}}
+    assert results == {BASE: {STEADY: "p", TWIN: "f"}}
     assert crashes == {CONFIG: [TWIN]}
 
 
-def test_an_xfail_is_a_failure_and_an_xpass_a_pass(tmp_path):
+def test_a_registry_xfail_is_a_failed_night_and_an_inline_pin_a_pass(tmp_path):
     _junit(
         tmp_path,
         CONFIG,
@@ -148,12 +150,18 @@ def test_an_xfail_is_a_failure_and_an_xpass_a_pass(tmp_path):
                 "tests.test_pipeline_orbit_cases",
                 "test_a_twin_is_labels_free",
                 "xfail",
-                "",
+                "known issue #788: blind-grid pool",
+            ),
+            (
+                "tests.test_a",
+                "test_pin",
+                "xfail",
+                "a strict pin, not a registry entry",
             ),
         ],
     )
     results, _ = nr.read_results(tmp_path)
-    assert results == {CONFIG: {STEADY: "p", TWIN: "x"}}
+    assert results == {BASE: {STEADY: "p", TWIN: "x", PIN: "p"}}
 
 
 def test_an_unexpected_failure_of_a_registered_test_is_new():
@@ -166,17 +174,25 @@ def test_an_unexpected_failure_of_a_registered_test_is_new():
 
 
 def test_a_dropped_macos_shard_after_one_crash_keeps_its_baseline():
-    ledger, mac = {}, "macos-latest-py3.11-x640-shard1of4"
+    ledger, mac = {}, "macos-latest-py3.11-x640"
     ids = [f"tests/test_a.py::test_{i}" for i in range(6)]
     nr.update_ledger(
         ledger, "2026-12-01", "a" * 40, {mac: dict.fromkeys(ids, "p")}
     )
     cut = {mac: {ids[0]: "f"}}
     first = nr.update_ledger(
-        ledger, "2026-12-02", "b" * 40, cut, {mac: [ids[0]]}
+        ledger,
+        "2026-12-02",
+        "b" * 40,
+        cut,
+        nr.aborted({f"{mac}-shard1of4": [ids[0]]}),
     )
     again = nr.update_ledger(
-        ledger, "2026-12-03", "c" * 40, cut, {mac: [ids[0]]}
+        ledger,
+        "2026-12-03",
+        "c" * 40,
+        cut,
+        nr.aborted({f"{mac}-shard1of4": [ids[0]]}),
     )
     assert first == again == {mac: ids[1:]}  # the baseline is not shrunk
 
@@ -186,7 +202,7 @@ def test_a_collection_error_is_a_failure_of_the_module(tmp_path):
         tmp_path, CONFIG, [("", "tests.test_x", "error", "collection failure")]
     )
     results, _ = nr.read_results(tmp_path)
-    assert results == {CONFIG: {"tests.test_x": "f"}}
+    assert results == {BASE: {"tests.test_x": "f"}}
 
 
 def test_the_ledger_is_fetched_by_artifact_name_whatever_the_event(
@@ -259,21 +275,48 @@ def test_tests_that_never_ran_after_a_second_killed_worker_are_reported(
     ledger = {}
     ids = [f"tests/test_a.py::test_{i}" for i in range(5)]
     nr.update_ledger(
-        ledger, "2026-12-01", "a" * 40, {CONFIG: dict.fromkeys(ids, "p")}
+        ledger, "2026-12-01", "a" * 40, {BASE: dict.fromkeys(ids, "p")}
     )
-    tonight = {CONFIG: {ids[0]: "f", ids[1]: "f", ids[2]: "p"}}
+    tonight = {BASE: {ids[0]: "f", ids[1]: "f", ids[2]: "p"}}
     never = nr.update_ledger(
-        ledger, "2026-12-02", "b" * 40, tonight, {CONFIG: [ids[0], ids[1]]}
+        ledger,
+        "2026-12-02",
+        "b" * 40,
+        tonight,
+        nr.aborted({CONFIG: [ids[0], ids[1]]}),
     )
-    assert never == {CONFIG: ids[3:]}
+    assert never == {BASE: ids[3:]}
     one = nr.update_ledger(
         ledger,
         "2026-12-03",
         "c" * 40,
-        {CONFIG: {ids[0]: "p"}},
-        {CONFIG: [ids[0]]},
+        {BASE: {ids[0]: "p"}},
+        nr.aborted({CONFIG: [ids[0]]}),
     )
     assert one == {}  # a single crash is a restart, not a dropped shard
+
+
+def test_a_file_moving_between_shards_keeps_its_history_and_is_not_lost():
+    """Full tiers repack shards by timings: the key has no shard."""
+    ledger = {}
+    for night, shard in ((1, "shard1of3"), (2, "shard2of3")):
+        out = {STEADY: "p", f"tests/test_{shard}.py::test_x": "p"}
+        base = nr.base_config(f"ubuntu-latest-py3.12-x641-{shard}")
+        nr.update_ledger(ledger, f"2026-12-0{night}", "a" * 40, {base: out})
+    # tonight STEADY's file moved to shard 3, and both other files are gone
+    # from the shards it ran in; nothing crashed.
+    never = nr.update_ledger(
+        ledger, "2026-12-03", "b" * 40, {BASE: {STEADY: "p"}}
+    )
+    assert never == {}
+    assert len(ledger["tests"][f"{BASE}::{STEADY}"]["history"]) == 3
+
+
+def test_two_shards_with_one_crash_each_are_not_an_aborted_run(tmp_path):
+    crashes = {f"{BASE}-shard1of3": ["a"], f"{BASE}-shard2of3": ["b"]}
+    assert nr.aborted(crashes) == set()
+    crashes[f"{BASE}-shard2of3"].append("c")
+    assert nr.aborted(crashes) == {BASE}
 
 
 def test_a_nameless_testcase_does_not_crash_the_durations_script(tmp_path):

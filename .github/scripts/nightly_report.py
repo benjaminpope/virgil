@@ -13,11 +13,12 @@ deletes the JAX caches of earlier weeks, keeping the store under GitHub's
 last green push, no cache cleaning, no ledger).
 
 The nightly also keeps a failure ledger (``nightly-ledger`` artifact, 90 days):
-per test and configuration the last pass, the first failure since it (so a
+per test and configuration (shards merged) the last pass, the first failure since it (so a
 commit range) and the outcome of each of the last 30 nights. The issue lists
 new failures first and the ones in ``tests/known_issues.toml`` apart. A test
-whose worker crashed counts as failed; with two crashes in a job, the tests
-that job ran last night but not tonight "never ran".
+whose worker crashed counts as failed; when a job loses the rest of its shard
+to crashes, the tests that configuration ran last night but not tonight
+"never ran".
 """
 
 import fnmatch
@@ -75,19 +76,40 @@ def node_id(classname, name):
     return "::".join([path, *parts[module + 1 :], name])
 
 
-def read_results(directory):
-    """``({config: {test id: "p" | "f" | "x"}}, {config: [crashed ids]})``.
+def base_config(job):
+    """A job id without its shard: full tiers repack shards by timings, so a
+    test's history must not depend on which shard it ran in."""
+    return re.sub(r"-shard\d+of\d+$", "", job)
 
-    ``x`` is an xfail (a failure the registry expects: its rate is what a
-    renewal is judged by), ``f`` any other failure, ``p`` a pass (an xpass
-    included). A skip is none of them. A ``worker 'gwN' crashed while
+
+def aborted(crashes):
+    """Configs where some job lost the rest of its shard to crashed workers.
+
+    ``crashes`` is ``{job: [crashed ids]}``. xdist drops the rest of a shard
+    at its cap: 1 crash on macOS (``--max-worker-restart 0``), 2 on Linux.
+    """
+    return {
+        base_config(job)
+        for job, ids in crashes.items()
+        if len(ids) >= (1 if job.startswith("macos-") else 2)
+    }
+
+
+def read_results(directory):
+    """``({config: {test id: "p" | "f" | "x"}}, {job: [crashed ids]})``.
+
+    Results are per configuration, shards merged; crashes per job.
+    ``x`` is an xfail from tests/known_issues.toml (a failure the registry
+    expects: its rate is what a renewal is judged by), ``f`` any other
+    failure, ``p`` a pass (an xpass, and the expected failure of an inline
+    ``strict`` pin, included). Other skips are none of them. A ``worker 'gwN' crashed while
     running '<id>'`` failure is the failure of ``<id>``, whatever testcase
     carries it.
     """
     results, crashes = {}, {}
     for report in sorted(Path(directory).glob("*/*.xml")):
-        config = report.parent.name.removeprefix("junit-")
-        out = results.setdefault(config, {})
+        job = report.parent.name.removeprefix("junit-")
+        out = results.setdefault(base_config(job), {})
         for case in ET.parse(report).getroot().iter("testcase"):
             bad = case.find("failure")
             bad = case.find("error") if bad is None else bad
@@ -108,17 +130,18 @@ def read_results(directory):
                 )
                 if crash:
                     tid = re.sub(r"@[^\]]*$", "", crash.group(2))
-                    crashes.setdefault(config, []).append(tid)
+                    crashes.setdefault(job, []).append(tid)
                 if tid:
                     out[tid] = "f"
             elif tid and case.find("skipped") is None:
                 out.setdefault(tid, "p")
             elif tid and case.find("skipped").get("type") == "pytest.xfail":
-                out[tid] = "x"
+                reason = case.find("skipped").get("message") or ""
+                out[tid] = "x" if reason.startswith("known issue #") else "p"
     return results, crashes
 
 
-def update_ledger(ledger, date, sha, results, crashes=None):
+def update_ledger(ledger, date, sha, results, aborted=()):
     """Add one night's results; return the tests that never ran after crashes.
 
     ``results`` is ``{config: {test id: "p" | "f" | "x"}}``. Per ``config::id``:
@@ -131,15 +154,12 @@ def update_ledger(ledger, date, sha, results, crashes=None):
     ran = ledger.setdefault("ran", {})
     never = {}
     for config, outcome in results.items():
-        # xdist drops the rest of a shard at its crash cap: 1 crash on macOS
-        # (--max-worker-restart 0), 2 on Linux (1 restart).
-        cap = 1 if config.startswith("macos-") else 2
-        aborted = len((crashes or {}).get(config, ())) >= cap
+        cut = config in aborted
         before = set(ran.get(config, ()))
-        if aborted and before - set(outcome):
+        if cut and before - set(outcome):
             never[config] = sorted(before - set(outcome))
         # A shard cut short must not shrink the baseline of the next night.
-        ran[config] = sorted(before | set(outcome) if aborted else outcome)
+        ran[config] = sorted(before | set(outcome) if cut else outcome)
         for tid, res in outcome.items():
             rec = tests.setdefault(
                 f"{config}::{tid}",
@@ -301,7 +321,11 @@ def replay_history(ledger):
                 continue
             results, crashes = read_results(tmp)
         update_ledger(
-            ledger, run["createdAt"][:10], run["headSha"], results, crashes
+            ledger,
+            run["createdAt"][:10],
+            run["headSha"],
+            results,
+            aborted(crashes),
         )
 
 
@@ -362,7 +386,7 @@ def nightly_ledger(directory, path):
     results, crashes = read_results(directory)
     date = time.strftime("%Y-%m-%d", time.gmtime())
     sha = os.environ["GITHUB_SHA"]
-    never = update_ledger(ledger, date, sha, results, crashes)
+    never = update_ledger(ledger, date, sha, results, aborted(crashes))
     Path(path).write_text(json.dumps(ledger))
     return ledger_lines(
         ledger,

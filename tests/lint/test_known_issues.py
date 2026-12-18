@@ -3,6 +3,7 @@
 import ast
 import builtins
 import datetime
+import os
 import subprocess
 import sys
 import tomllib
@@ -13,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "tests" / "known_issues.toml"
 MAX_ENTRIES = 10
+MAX_TERM = datetime.timedelta(days=183)  # six months
 FIELDS = {"test", "configs", "issue", "signed_off", "expires", "reason"}
 OPTIONAL = {"raises"}
 
@@ -55,6 +57,8 @@ def problems(entries, today, max_entries=MAX_ENTRIES):
                 out.append(f"{name}: expires before it was signed off")
             if e["expires"] < today:
                 out.append(f"{name}: expired on {e['expires']}")
+            if e["expires"] > e["signed_off"] + MAX_TERM:
+                out.append(f"{name}: expires over 6 months after sign-off")
     ids = [e.get("test") for e in entries]
     out += [f"{t}: listed twice" for t in set(ids) if ids.count(t) > 1]
     return out
@@ -118,27 +122,53 @@ def test_a_string_for_configs_fails():
     assert problems([_good(configs="ubuntu-latest-*")], TODAY)
 
 
-def _loose_xfails():
-    """Inline xfails that are not strict pins (all of them belong in the registry)."""
-    found = []
-    for path in sorted((ROOT / "tests").glob("test_*.py")):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if not isinstance(node, ast.Call):
-                continue
-            name = ast.unparse(node.func)
-            if name not in ("pytest.mark.xfail", "pytest.xfail"):
-                continue
-            strict = {k.arg: k.value for k in node.keywords}.get("strict")
-            if name == "pytest.xfail" or not (
-                isinstance(strict, ast.Constant) and strict.value is True
-            ):
-                found.append(f"{path.name}:{node.lineno}")
-    return found
+def _collect(tmp_path, source):
+    """Collect a one-file suite under tests/conftest.py as a plugin."""
+    (tmp_path / "test_case.py").write_text(source)
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "tests")}
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-o", "addopts=", "-p", "conftest"]
+        + ["--collect-only", "-q", "-p", "no:cacheprovider", "-W", "ignore"]
+        + ["--rootdir", str(tmp_path), str(tmp_path)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
 
 
-def test_no_inline_xfail_is_non_strict():
-    """AGENTS.md rule 3: a non-strict xfail lives in tests/known_issues.toml."""
-    assert _loose_xfails() == []
+@pytest.mark.parametrize(
+    "mark",
+    [
+        "@pytest.mark.xfail",
+        "@pytest.mark.xfail(strict=False)",
+        "@pytest.mark.xfail(reason='r')",
+        "@mark.xfail(reason='r')",
+        "@alias(reason='r')",
+        "@pytest.mark.parametrize('x', [pytest.param(1, marks=pytest.mark.xfail)])",
+    ],
+)
+def test_an_inline_non_strict_xfail_fails_the_session(tmp_path, mark):
+    body = (
+        "import pytest\nfrom pytest import mark\nalias = pytest.mark.xfail\n"
+        f"{mark}\ndef test_a(x):\n    assert False\n"
+    )
+    run = _collect(tmp_path, body)
+    assert (
+        run.returncode == 4 and "known_issues.toml" in run.stderr + run.stdout
+    )
+
+
+def test_a_strict_xfail_pin_is_allowed(tmp_path):
+    body = (
+        "import pytest\n@pytest.mark.xfail(strict=True, reason='r')\n"
+        "def test_a():\n    assert False\n"
+    )
+    assert _collect(tmp_path, body).returncode == 0
+
+
+def test_an_expiry_over_six_months_after_sign_off_fails():
+    assert problems([_good(expires=datetime.date(2027, 6, 30))], TODAY)
 
 
 def test_the_registry_is_valid_today():

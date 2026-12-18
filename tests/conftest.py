@@ -12,6 +12,7 @@ Tests without the marker are unaffected.
 """
 
 import builtins
+import datetime
 import faulthandler
 import fnmatch
 import gc
@@ -183,14 +184,44 @@ def _known_issues():
     """
     entries = tomllib.loads((HERE / "known_issues.toml").read_text())
     config = os.environ.get("VIRGIL_CI_CONFIG", "")
+    today = datetime.date.today()
     return {
         e["test"]: e
         for e in entries.get("issue", [])
-        if any(
+        # An expired entry stops protecting at once (lint fails too).
+        if e["expires"] >= today
+        and any(
             g == "*" or (config and fnmatch.fnmatchcase(config, g))
             for g in e["configs"]
         )
     }
+
+
+_LOOSE_XFAILS = []
+
+
+def pytest_itemcollected(item):
+    """Note each item carrying an inline non-strict xfail (before any deselection).
+
+    The registry's marks are added later, in ``pytest_collection_modifyitems``,
+    so every one seen here is inline.
+    """
+    default = item.config.getini("xfail_strict")
+    if any(
+        not m.kwargs.get("strict", default) for m in item.iter_markers("xfail")
+    ):
+        _LOOSE_XFAILS.append(item.nodeid)
+
+
+def _reject_loose_xfails():
+    """Fail the session on an inline non-strict xfail (AGENTS.md, rule 3)."""
+    if _LOOSE_XFAILS:
+        raise pytest.UsageError(
+            "non-strict xfail outside tests/known_issues.toml on "
+            + ", ".join(sorted(set(_LOOSE_XFAILS)))
+            + ": register a known failure there (issue, Ben's sign-off, "
+            "expiry); a deterministic pin must be xfail(strict=True)"
+        )
 
 
 def _apply_known_issues(items):
@@ -261,6 +292,7 @@ def pytest_collection_modifyitems(config, items):
                 "tier": tier,
             }
             item.user_properties.append(("validates", json.dumps(claim)))
+    _reject_loose_xfails()
     _apply_known_issues(items)
     _keep_shard(config, items)
 
