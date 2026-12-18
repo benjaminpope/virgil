@@ -1,16 +1,22 @@
 """kkt_report: convergence certificates of image fits (not a loss plateau)."""
 
+import equinox as eqx
 import jax
+import jax.numpy as np
 import numpy as onp
 import numpyro.distributions as dist
 import pytest
 
 from virgil.coverage import ami_grid_record
-from virgil.fitting import FitResult, fit
+from virgil.fields import LatentField
+from virgil.fitting import FitResult, _Objective, fit
 from virgil.imaging import (
+    GUARD_NATS,
     KKT_TOL,
     KKT_W_TOL,
     TSV,
+    Z_TOL,
+    LogSum,
     MaxEntropy,
     _band_limit,
     _linear_certificate,
@@ -18,7 +24,12 @@ from virgil.imaging import (
     image_priors,
     kkt_report,
 )
-from virgil.models import Image, LinearImage, PointSource, System
+from virgil.models import (
+    Image,
+    LinearImage,
+    PointSource,
+    System,
+)
 from virgil.oidata import OIData
 
 MAS = onp.pi / 180 / 3600e3  # radians per milliarcsecond
@@ -120,13 +131,12 @@ def test_bounded_linear_optimum_is_converged_with_active_bounds():
     priors = image_priors(start)
     result = FitResult(start, {"env.pixels": disc}, {})
     assert (disc == 0).any()  # bounds active
-    report = kkt_report(result, priors, data, start={"env.pixels": flat})
+    report = kkt_report(result, priors, data)
     image = report["images"]["env"]
     assert report["converged"], report
-    assert image["pg_rel"] < KKT_TOL
-    assert (
-        image["zero_violation"] == 0.0
-    )  # bound-active zeros are not violations
+    assert image["z_max"] < Z_TOL
+    assert image["zero_violation"] == 0.0 or image["dead_fraction"] == 0.0
+    assert image["dead_fraction"] == 0.0  # bound-active zeros are not dead
 
 
 def test_strictly_active_bounds_are_projected_out():
@@ -238,10 +248,6 @@ def test_frozen_softmax_pixels_want_to_grow():
     image = report["images"]["."]
     assert image["want_grow"] == 4 / 32**2, report
     assert not report["converged"]
-    # With start, the gradient scale is at least the start's rms (data and
-    # penalty far from the optimum), so kkt_rel can only shrink.
-    ref = kkt_report(result, priors, data, reg, start={"log_brightness": eta})
-    assert ref["images"]["."]["kkt_rel"] <= image["kkt_rel"], ref
 
 
 def test_noise_parameters_are_nuisances():
@@ -317,18 +323,24 @@ def test_band_limit_matches_the_diagnosis_reference():
     )
 
 
-# Finding, not tuned away: at 10 mas pixels the sharp-edged disc and ring give
-# band_limit 6.5 and 7.3 (gate 2.0) at a KKT optimum (the ring fit itself
-# stalls), so the over-converged case is not certified. The constants are
-# unchanged; whether the gate or these scenes is at fault is open (#751).
-_COARSE = pytest.mark.xfail(
+# The band_limit gate that rejected these optima at 10 mas pixels (#751) is out of
+# the verdict. The ring fit itself still stalls on L-BFGS until I3 (#701), so
+# its over-converged case is not reached; the strict xfail goes with I3.
+_RING_STALLS = pytest.mark.xfail(
     strict=True,
-    reason="band_limit gate fails at 10 mas pixels; tracked in #751",
+    reason="the ring fit stalls before the certificate (#701); design D-I, I3",
 )
 
 
-@pytest.mark.parametrize("scale", [5.0, pytest.param(10.0, marks=_COARSE)])
-@pytest.mark.parametrize("shape", [_disc, _ring])
+@pytest.mark.parametrize(
+    "shape, scale",
+    [
+        (_disc, 5.0),
+        (_disc, 10.0),
+        (_ring, 5.0),
+        pytest.param(_ring, 10.0, marks=_RING_STALLS),
+    ],
+)
 def test_converged_gate_holds_across_morphology_and_resolution(shape, scale):
     # New scenes (the ring is new): a fit stopped after 5 steps is not
     # converged, an over-converged one is. Thresholds are never adjusted.
@@ -373,14 +385,9 @@ def test_unboxed_fit_with_a_uniform_prior_has_no_box_in_the_certificate(
     )
     result = fit(start, priors, data, method=method)
     assert abs(float(result.values["comp.flux"]) - 1.0) < 1e-6
-    report = kkt_report(
-        result,
-        priors,
-        data,
-        start={"comp.flux": 0.99, "comp.dra": 59.9, "comp.ddec": 30.1},
-    )
+    report = kkt_report(result, priors, data)
     for entry in report["nuisances"].values():
-        assert entry["grad_rel"] < 1e-3, report
+        assert entry["z"] < Z_TOL, report
     assert report["converged"], report
 
 
@@ -404,7 +411,7 @@ def test_old_fitting_names_still_resolve():
 
 def test_threshold_is_patched_in_its_new_home(monkeypatch):
     # The noiseless optimum of the bounded-linear test, built directly (#674):
-    # pg_rel is rounding, so converged flips only if KKT_TOL is read from imaging.
+    # z is rounding, so converged flips only if Z_TOL is read from imaging.
     from virgil import fitting, imaging
 
     n, scale = 10, 24.0
@@ -415,17 +422,385 @@ def test_threshold_is_patched_in_its_new_home(monkeypatch):
     result = FitResult(start, {"env.pixels": disc}, {})
 
     def converged():
-        return kkt_report(result, priors, data, start={"env.pixels": flat})[
-            "converged"
-        ]
+        return kkt_report(result, priors, data)["converged"]
 
     assert converged()
     # set by hand: monkeypatch's undo differs across versions for a name that
     # a module __getattr__ serves
-    fitting.KKT_TOL = 0.0
+    fitting.Z_TOL = -1.0
     try:
         assert converged()  # patching the old name has no effect
     finally:
-        del fitting.KKT_TOL
-    monkeypatch.setattr(imaging, "KKT_TOL", 0.0)
+        del fitting.Z_TOL
+    monkeypatch.setattr(imaging, "Z_TOL", -1.0)
     assert not converged()
+
+
+# ---------------------------------------------------------------------------
+# The Level 1 certificate (design D-I, package I4)
+# ---------------------------------------------------------------------------
+
+
+def _optimum(n=10, scale=24.0, regularizers=()):
+    """A noiseless bounded-linear scene at its exact optimum (the disc)."""
+    start = _scene(onp.full((n, n), 0.5 / n**2), scale)
+    disc = _disc(n, 0.5)
+    data = DATA.with_model(_scene(disc, scale), noise_scale=0.0)
+    result = FitResult(start, {"env.pixels": disc}, {})
+    return result, image_priors(start), data, disc
+
+
+def _dense_z(result, priors, data, key="env.pixels"):
+    """Max |z| of a bounded linear image from dense autodiff and a dense Jacobian."""
+    with jax.enable_x64(True):
+        problem = _Objective(result.model, priors, data, boxed=True)
+        z = problem.init(result.values)
+        x = np.asarray(z[key], float).ravel()
+
+        def at(f):
+            return {**z, key: f.reshape(z[key].shape)}
+
+        g = onp.asarray(jax.grad(lambda f: problem.loss(at(f)))(x))
+        jac = jax.jacfwd(
+            lambda f: problem.curvature_rows(at(f), skip_scalar=True)
+        )
+        h = onp.sum(onp.asarray(jac(x)) ** 2, axis=0)
+        x = onp.asarray(x)
+    pi = x - onp.clip(x - g / h, 0.0, onp.inf)
+    return pi * onp.sqrt(h), h
+
+
+def test_derived_kkt_point_passes_and_reports_the_certificate():
+    result, priors, data, disc = _optimum()
+    report = kkt_report(result, priors, data)
+    image = report["images"]["env"]
+    assert report["certified"] and report["converged"] and report["level"] == 1
+    assert report["path"] == "exact" and not report["approximate"]
+    assert report["z_max"] == image["z_max"] < Z_TOL
+    assert image["dead_fraction"] == 0.0 and image["support_pull"] is None
+    assert report["decrement_upper"] is None
+
+
+def test_z_matches_a_dense_jacobian_on_the_exact_path():
+    result, priors, data, disc = _optimum()
+    pixels = disc.copy()
+    pixels[5, 5] *= 1.5
+    shifted = FitResult(result.model, {"env.pixels": pixels}, {})
+    z, _ = _dense_z(shifted, priors, data)
+    report = kkt_report(shifted, priors, data)
+    assert report["path"] == "exact"
+    # the model's constants are float32, which the dense reference keeps
+    assert report["z_max"] == pytest.approx(onp.abs(z).max(), rel=1e-5)
+
+
+@pytest.mark.parametrize("parametrization", ["softmax", "linear", "sqrt"])
+def test_z_is_invariant_to_the_image_parametrization(parametrization):
+    # F31: one flux image, three parametrizations (the softmax's flux fitted, so
+    # the multiplier is zero for all), at a point that is not an optimum: the
+    # same z to 1e-8.
+    n, scale, flux = 8, 24.0, 0.6
+    rng = onp.random.default_rng(3)
+    eta = onp.log(_disc(n) + 1e-3) + 0.3 * rng.normal(size=(n, n))
+    f = flux * onp.exp(eta) / onp.exp(eta).sum()
+    data = DATA.with_model(
+        _scene(_disc(n, 0.5), scale),
+        noise_scale=1.0,
+        key=jax.random.PRNGKey(2),
+    )
+
+    def report(kind):
+        if kind == "softmax":
+            model = System(
+                star=PointSource(), env=Image(eta, scale, flux=flux)
+            )
+            priors = {
+                **image_priors(model),
+                "env.flux": dist.Uniform(0.01, 5.0),
+            }
+            values = {"env.log_brightness": eta, "env.flux": flux}
+        else:
+            pixels = f if kind == "linear" else onp.sqrt(f)
+            model = _scene(pixels, scale, kind)
+            priors, values = image_priors(model), {"env.pixels": pixels}
+        return kkt_report(FitResult(model, values, {}), priors, data)
+
+    got, ref = report(parametrization), report("linear")
+    for name in ("z_max", "z_rms"):
+        assert got[name] == pytest.approx(ref[name], rel=1e-8)
+    assert got["z_max"] > Z_TOL  # not an optimum
+
+
+def test_start_is_ignored_and_warns():
+    result, priors, data, disc = _optimum()
+    plain = kkt_report(result, priors, data)
+    with pytest.warns(FutureWarning, match="start"):
+        with_start = kkt_report(
+            result, priors, data, start={"env.pixels": disc * 0.5}
+        )
+    assert with_start["z_max"] == plain["z_max"]
+    assert with_start["converged"] == plain["converged"]
+
+
+def test_a_zeroed_lit_pixel_fails_with_a_dead_fraction():
+    result, priors, data, disc = _optimum()
+    pixels = disc.copy()
+    pixels[disc > 0][0]  # a lit pixel exists
+    pixels[5, 5] = 0.0
+    report = kkt_report(
+        FitResult(result.model, {"env.pixels": pixels}, {}), priors, data
+    )
+    assert (
+        not report["converged"]
+        and report["images"]["env"]["dead_fraction"] > 0.0
+    )
+
+
+@pytest.mark.parametrize("target, passes", [(0.5, False), (0.05, True)])
+def test_a_displaced_pixel_has_z_of_h_delta_over_root_h_data(target, passes):
+    # Noise-free data and no penalty: at the optimum the residuals vanish, so
+    # H_jj = H^d_jj and the displaced pixel's z is sqrt(H_jj) delta (no other
+    # pixel exceeds it, by Cauchy-Schwarz).
+    result, priors, data, disc = _optimum()
+    j = (5, 5)
+    assert disc[j] > 0
+    _, h = _dense_z(result, priors, data)
+    pixels = disc.copy()
+    pixels[j] += target / onp.sqrt(h[5 * 10 + 5])
+    report = kkt_report(
+        FitResult(result.model, {"env.pixels": pixels}, {}), priors, data
+    )
+    assert report["converged"] is passes
+    assert report["z_max"] == pytest.approx(target, rel=0.3)
+
+
+def test_an_upper_bound_is_respected():
+    # A pixel held at its upper bound whose gradient pushes it outward is at a
+    # KKT point: bounding it removes its own z from the report.
+    result, priors, data, disc = _optimum()
+    pixels = disc.copy()
+    pixels[5, 5] *= 0.5
+    free = kkt_report(
+        FitResult(result.model, {"env.pixels": pixels}, {}), priors, data
+    )
+    hi = onp.full((10, 10), onp.inf)
+    hi[5, 5] = pixels[5, 5]
+    bounded = {
+        **priors,
+        "env.pixels": dist.Uniform(onp.zeros((10, 10)), hi).to_event(2),
+    }
+    held = kkt_report(
+        FitResult(result.model, {"env.pixels": pixels}, {}), bounded, data
+    )
+    assert held["z_max"] < free["z_max"]
+
+
+def test_support_pull_is_reported_not_gated():
+    # Data from a disc larger than the circular support: the restricted fit is
+    # certified, and the data's pull on flux outside the support is reported.
+    n, scale = 12, 24.0
+    support = onp.zeros((n, n), bool)
+    support[4:7, 5:8] = True
+    support[7, 6] = True
+    start = LinearImage(
+        onp.full((n, n), 0.5 / n**2),
+        scale,
+        support=support,
+        reference_flux=0.5,
+    )
+    model = System(star=PointSource(), env=start)
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    wide = (xx**2 + yy**2 < 2.2**2).astype(float)
+    data = DATA.with_model(
+        _scene(0.5 * wide / wide.sum(), scale), noise_scale=0.0
+    )
+    priors = image_priors(model)
+    result = fit(
+        model, priors, data, method="lbfgsb", gtol=1e-9, max_steps=5000
+    )
+    result = _polish(result, model, priors, data, (), "lbfgsb", 3, 1e-9)
+    report = kkt_report(result, priors, data)
+    image = report["images"]["env"]
+    assert report["certified"], (
+        report["guard"],
+        report["decrement_lower"],
+        report["kappa_est"],
+    )
+    assert image["support_pull"] > Z_TOL
+
+
+class _Linear(eqx.Module):
+    """A likelihood term linear in the pixels: whitened residuals A f - y."""
+
+    A: jax.Array
+    y: jax.Array
+
+    def __call__(self, values):
+        return self.A @ np.ravel(values["env.pixels"]) - self.y
+
+
+def _linear_problem(n, rows, beam=None, weight=1e-3, seed=0):
+    """Pixels fitted to ``rows`` cosine and sine rows (a DFT), its truth and TSV."""
+    rng = onp.random.default_rng(seed)
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    freq = rng.uniform(-0.4, 0.4, (rows, 2))
+    phase = 2 * onp.pi * (freq[:, :1] * xx.ravel() + freq[:, 1:] * yy.ravel())
+    a = onp.concatenate([onp.cos(phase), onp.sin(phase)]) / onp.sqrt(rows)
+    if beam is not None:
+        a = a * beam(xx, yy).ravel()
+    truth = 50.0 + 5.0 * onp.exp(-(xx**2 + yy**2) / (n / 3) ** 2).ravel()
+    start = _scene(onp.full((n, n), truth.mean()), 1.0)
+    regs = [TSV(weight, path="env", beam_mas=1.0)]
+    term = _Linear(np.asarray(a), np.asarray(a @ truth))
+    return start, image_priors(start), term, regs, truth.reshape(n, n)
+
+
+def _linear_report(n=8, rows=40, **kwargs):
+    start, priors, term, regs, truth = _linear_problem(n, rows, **kwargs)
+    result = FitResult(start, {"env.pixels": truth}, {})
+    return kkt_report(result, priors, (), regs, likelihoods=[term])
+
+
+def test_linear_data_take_the_constant_diagonal_path():
+    assert _linear_report()["path"] == "linear"
+
+
+def test_a_pixel_dependent_term_falls_back_to_the_exact_path():
+    window = lambda x, y: 1.0 + 0.5 * onp.exp(-(x**2 + y**2) / 4.0)  # noqa: E731
+    assert _linear_report(beam=window)["path"] == "exact"
+
+
+def test_many_pixels_use_hutchinson_and_say_so():
+    window = lambda x, y: 1.0 + 0.5 * onp.exp(-(x**2 + y**2) / 40.0)  # noqa: E731
+    report = _linear_report(n=33, rows=60, beam=window)
+    assert report["path"] == "hutchinson" and report["approximate"]
+
+
+def _decrement(result, priors, term, regs):
+    """The exact Newton decrement of the pixel block, from dense autodiff."""
+    problem = _Objective(
+        result.model, priors, (), regs, likelihoods=[term], boxed=True
+    )
+    z = problem.init(result.values)
+    x = onp.asarray(z["env.pixels"], float).ravel()
+
+    def loss(f):
+        return problem.loss(
+            {**z, "env.pixels": f.reshape(z["env.pixels"].shape)}
+        )
+
+    g, h = jax.grad(loss)(x), jax.hessian(loss)(x)
+    return float(0.5 * g @ onp.linalg.solve(h, g)), onp.asarray(h)
+
+
+def test_guard_fires_on_a_soft_mode_displacement_below_z_tol():
+    # An exact decrement of 2 nats along the softest mode of a quadratic
+    # problem: the guard fires, and its bound is below the exact decrement.
+    start, priors, term, regs, truth = _linear_problem(8, 40)
+    problem = _Objective(
+        start, priors, (), regs, likelihoods=[term], boxed=True
+    )
+    z = problem.init({"env.pixels": truth})
+    loss = lambda f: problem.loss({**z, "env.pixels": f.reshape(8, 8)})  # noqa: E731
+    x = onp.asarray(truth, float).ravel()
+    for _ in range(3):  # Newton to the penalized optimum
+        x = x - onp.linalg.solve(jax.hessian(loss)(x), jax.grad(loss)(x))
+    values, vecs = onp.linalg.eigh(onp.asarray(jax.hessian(loss)(x)))
+    moved = x + 2.0 / onp.sqrt(values[0]) * vecs[:, 0]
+    result = FitResult(start, {"env.pixels": moved.reshape(8, 8)}, {})
+    dense, _ = _decrement(result, priors, term, regs)
+    assert dense == pytest.approx(2.0, rel=1e-6)
+    at_optimum = kkt_report(
+        FitResult(start, {"env.pixels": x.reshape(8, 8)}, {}),
+        priors,
+        (),
+        regs,
+        likelihoods=[term],
+    )
+    assert at_optimum["guard"] == "passed" and at_optimum["certified"]
+    report = kkt_report(result, priors, (), regs, likelihoods=[term])
+    assert report["guard"] == "fired" and not report["certified"]
+    assert (
+        report["z_max"] < 0.7
+    )  # the diagonal test alone is not what rejects it
+    assert report["decrement_lower"] <= dense * (1 + 1e-9)
+    assert report["decrement_lower"] > GUARD_NATS
+
+
+def test_guard_is_skipped_for_a_non_convex_penalty():
+    start, priors, term, _, truth = _linear_problem(8, 40)
+    result = FitResult(start, {"env.pixels": truth}, {})
+    report = kkt_report(
+        result,
+        priors,
+        (),
+        [LogSum(1e-3, path="env")],
+        likelihoods=[term],
+    )
+    assert (
+        report["guard"].startswith("skipped")
+        and report["decrement_lower"] is None
+    )
+
+
+def test_a_displaced_nuisance_fails():
+    truth = System(
+        star=PointSource(), comp=PointSource(flux=1.0, dra=60.0, ddec=30.0)
+    )
+    data = DATA.with_model(truth)
+    priors = {
+        "comp.flux": dist.Uniform(0.7, 1.3),
+        "comp.dra": dist.Uniform(0.0, 100.0),
+        "comp.ddec": dist.Uniform(0.0, 50.0),
+    }
+    values = {"comp.flux": 1.0, "comp.dra": 60.0, "comp.ddec": 30.0}
+    ok = kkt_report(
+        FitResult(truth, values, {"method": "lbfgs"}), priors, data
+    )
+    assert ok["converged"]
+    off = kkt_report(
+        FitResult(truth, {**values, "comp.dra": 61.0}, {"method": "lbfgs"}),
+        priors,
+        data,
+    )
+    assert not off["converged"] and off["nuisances"]["comp.dra"]["z"] > Z_TOL
+
+
+def test_band_limit_is_out_of_the_verdict_unless_band_tol_is_given():
+    n, scale = 16, 15.0
+    regs = [MaxEntropy(5.0, path="env")]
+    start, priors, data = _problem(n, scale, "sqrt")
+    result = fit(start, priors, data, regs, method="lbfgsb")
+    result = _polish(result, start, priors, data, regs, "lbfgsb", 3, 1e-7)
+    plain = kkt_report(result, priors, data, regs)
+    assert "band_limit" in plain["images"]["env"]
+    gated = kkt_report(result, priors, data, regs, band_tol=0.0)
+    assert gated["certified"] == plain["certified"]
+    assert plain["converged"] == plain["certified"] and not gated["converged"]
+
+
+class _Decoder(eqx.Module):
+    basis: jax.Array
+
+    def __call__(self, latent):
+        return (jax.nn.softplus(latent + 1.0) @ self.basis).reshape(8, 8)
+
+
+def test_an_image_holding_a_latent_field_is_not_a_pixel_block():
+    # 808 review L4: a latent image has no pixel block, so the certificate does
+    # not read its coordinates as pixels (they are scored as nuisances).
+    basis = onp.random.default_rng(0).uniform(0.0, 1.0, (3, 64))
+    model = System(
+        star=PointSource(),
+        env=Image(
+            LatentField(onp.zeros(3), _Decoder(np.asarray(basis))), 24.0
+        ),
+    )
+    priors = image_priors(model)
+    data = DATA.with_model(
+        _scene(_disc(8, 0.5), 24.0), noise_scale=1.0, key=jax.random.PRNGKey(1)
+    )
+    result = fit(model, priors, data, method="lbfgs", max_steps=20)
+    report = kkt_report(result, priors, data)
+    assert report["images"] == {} and report["path"] == "exact"
+    assert all("z" in entry for entry in report["nuisances"].values())
+    assert set(report["nuisances"]) and "decrement_lower" in report

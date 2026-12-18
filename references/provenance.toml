@@ -2663,3 +2663,33 @@ bibcode = "2022A&A...657A..82G"
 arxiv = "2112.07477"
 verified = true
 verified_via = "ads"
+
+[ref.bertsekas1982]
+authors = "Bertsekas"
+year = 1982
+title = "Projected Newton Methods for Optimization Problems with Simple Constraints"
+doi = "10.1137/0320018"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil.imaging:kkt_report"]
+note = "SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate"
+
+[ref.golubmeurant1997]
+authors = "Golub & Meurant"
+year = 1997
+title = "Matrices, moments and quadrature II; How to compute the norm of the error in iterative methods"
+doi = "10.1007/BF02510247"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil.imaging:kkt_report"]
+note = "BIT 37, 687; every conjugate-gradient iterate gives a lower bound on g'H^-1 g (the soft-mode guard of the Level 1 certificate: a rigorous rejection test, valid at any iteration)"
+
+[ref.hestenes1952]
+authors = "Hestenes & Stiefel"
+year = 1952
+title = "Methods of conjugate gradients for solving linear systems"
+doi = "10.6028/jres.049.044"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil.imaging:kkt_report"]
+note = "J. Res. Natl. Bur. Stand. 49, 409; the conjugate-gradient method and the monotone energy bound 2g'x - x'Hx of its iterates"

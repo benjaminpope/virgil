@@ -312,13 +312,13 @@ chi2 = 87.1, G = 19.5 ± 2.1, n = 109, m = -2.43
 
 ### Certifying convergence
 
-A loss that has stopped falling is not a converged fit: the optimizer may have given up on a slope. `kkt_report` tests the optimality conditions directly:
-- **Gradient conditions.** For √I and softmax pixels, the gradient per pixel flux, less its multiplier, is small on the lit pixels (`kkt_rel`, and `kkt_w` in units of w/F). For bounded linear pixels, the projected gradient is small (`pg_rel`) and no pixel at zero wants to grow (`zero_violation`). Active bounds are not violations.
-- **`want_grow`.** The fraction of dark pixels whose objective would raise them: an unfinished fit.
-- **`band_limit`.** For a lone maximum entropy, the power of ln b beyond the data's highest spatial frequency. It is about 1 at an optimum; larger means structure the data cannot constrain.
-- **Nuisances.** The gradient of every other fitted parameter is reported too.
+A loss that has stopped falling is not a converged fit: the optimizer may have given up on a slope. `kkt_report` is a Level 1 certificate. It is certified when
+- **every free coordinate is at its optimum to within the data's own noise:** `z_max <= 0.1`, where `z` is the step a projected diagonal-Newton iteration would still take on that coordinate, in units of its data-only standard error (Bertsekas 1982). It is measured on absolute pixel fluxes, so the same image gives the same `z` as softmax, linear or √I pixels, and a bound that is active is not a violation. `dark_fraction` counts pixels at a bound; `dead_fraction` counts those at a bound that the data want lit. `path` says how the data curvature was found (`"linear"`, `"exact"` or `"hutchinson"`; the last is stochastic, and `approximate` is then true); and
+- **the soft-mode guard stays quiet.** A small diagonal `z` does not rule out a long, shallow valley, in which the diagonal is small and the fit is far from the minimum. For convex penalties the guard bounds the remaining decrease from below (conjugate gradients on the pixel Newton system; Hestenes & Stiefel 1952, Golub & Meurant 1997) and fires above 0.5 nats. `kappa_est` is the condition number it estimates, and `kkt_report` warns when it is above 100.
 
-`converged` is true only when all of these pass (the nuisance gradients only when `start=` is passed). A two-step fit shows what failure looks like.
+What it does not prove: that the optimum is global, or (Level 2, `decrement_upper`, still `None`) how far above the minimum the loss can be. The older statistics (`kkt_rel`, `kkt_w`, `pg_rel`, `zero_violation`, `want_grow`, `band_limit`) are still reported but no longer decide `converged`, except `band_limit` when you pass `band_tol=`. Every other fitted parameter gets its own `z`. `start=` is ignored (it warns, and stops working in 0.5). `fit`'s own `converged` flag keeps its older stopping rule for now.
+
+`converged` is the certificate's verdict. A two-step fit shows what failure looks like.
 
 ```python
 best = [MaxEntropy(choice.weight)]
