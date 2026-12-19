@@ -118,7 +118,7 @@ print(f"{one.info['method']}: converged {one.info['converged']} in {one.info['st
 ```
 
 ```text
-lm: converged True in 37 steps; chi2 per point 1.023; flux 0.0507 (truth 0.05)
+lm: converged True in 38 steps; chi2 per point 1.021; flux 0.0506 (truth 0.05)
 ```
 
 ## Choosing σ and ℓ from the evidence
@@ -131,6 +131,8 @@ $$\log Z \approx -\tfrac{1}{2}\chi^2 - \tfrac{1}{2}|z|^2 - \tfrac{1}{2}\log\det\
 - The second penalizes latents that wander from the prior.
 - The third is the Occam factor, which penalizes a prior so loose that the data must pin down many parameters. Here J is the Jacobian of the whitened residuals with respect to the latents.
 
+Passing `priors=` with the fit result makes `log_evidence` marginalize the flux in the Laplace approximation, through its log prior density and its block of $J^\top J$; without it the flux stays at its MAP, which gives a profile likelihood in the flux. `virgil.ensemble.evidence_grid` does the same.
+
 The pair with the largest evidence wins. ℓ is gridded in units of the beam, so the same grid suits any data, and each fit starts from the previous one. The grid is wide enough that the maximum lies inside it; if it falls on an edge, extend the grid in that direction. Expect a ridge rather than a sharp peak: a larger σ trades against a longer ℓ, because both let the field carry more structure.
 
 ```python
@@ -141,7 +143,7 @@ for i, length in enumerate(lengths):
     for j, sigma in enumerate(sigmas):
         scene = gp_scene(sigma, length)
         gp[i, j] = previous = fit(scene, image_priors(scene) | flux_prior, data, init=None if previous is None else previous.values)
-        log_z[i, j] = log_evidence(gp[i, j].model, data)
+        log_z[i, j] = log_evidence(gp[i, j], data, priors=image_priors(scene) | flux_prior)
 best = onp.unravel_index(onp.argmax(log_z), log_z.shape)
 
 fig, ax = plt.subplots(figsize=(5.5, 4))
@@ -162,6 +164,33 @@ print(f"best: σ = {sigmas[best[1]]}, ℓ = {lengths[best[0]]:.0f} mas; all fits
 best: σ = 4.0, ℓ = 131 mas; all fits converged: True
 ```
 
+The best grid point ignores the rest of the grid. To average over it instead, `evidence_weights(log_z, lengths, sigmas)` turns the log evidences into weights, integrating over log ℓ and log σ with the trapezoid rule (a log-uniform prior on each), which is the prior-times-evidence weighting of integrated nested Laplace approximations (Rue, Martino & Chopin 2009). The weighted intervals below read off how well the data pin each hyperparameter, but this 4 × 4 grid is too coarse for them to be trusted: the largest weight is 0.87, which `hyper_weights` would warn about, and after two rounds of `EnsembleSpec.gp_refine` (see [part 7](imaging_ensemble.md)) the median ℓ falls from 130 to 78 mas and the lower end reaches the grid's edge. Treat the printed intervals as set by the grid. The smoothness `order` can be scanned and weighted too, but it is not a scale, so give it its own flag: `evidence_weights(log_z, lengths, sigmas, orders, log=(True, True, False))`, with each fit built with `GaussianField(..., order=order)`. These weights are experimental and failed a controlled check against joint NUTS on this scene ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in virgil-validation). On a dense 41 × 41 grid they missed all six registered quantiles (the 16, 50 and 84% points of log σ and log ℓ): the median σ is 4.1 against NUTS's 7.5, and the median ℓ 17 against 211 mas. They put 59% of their weight on the lowest-ℓ row, 16 mas, below the 21 mas pixel, where NUTS has none; NUTS chains started there leave it during warm-up. Do not use them for uncertainties; NUTS ([part 5](imaging_sampling.md#what-about-and-l)) is the reference.
+
+```python
+from virgil.imaging import evidence_weights
+
+weights = evidence_weights(log_z, lengths, sigmas)
+
+
+def interval(weights, values, axis):
+    """5, 50 and 95% points of the marginal over one axis, interpolated in log value."""
+    marginal = weights.sum(axis=1 - axis)
+    cdf = onp.cumsum(marginal) - 0.5 * marginal
+    return [float(onp.exp(onp.interp(q, cdf, onp.log(values)))) for q in (0.05, 0.5, 0.95)]
+
+
+for name, values, axis in (("σ", sigmas, 1), ("ℓ (mas)", lengths, 0)):
+    low, mid, high = interval(weights, values, axis)
+    print(f"{name}: {low:.3g} to {high:.3g} (median {mid:.3g})")
+print(f"largest weight {weights.max():.2f}, at the best point: {onp.unravel_index(weights.argmax(), weights.shape) == best}")
+```
+
+```text
+σ: 2.05 to 7.78 (median 3.99)
+ℓ (mas): 65.8 to 255 (median 130)
+largest weight 0.87, at the best point: True
+```
+
 ## Are the error bars right?
 
 The evidence, like the discrepancy principle, trusts the error bars. `error_scale(model, data)` checks them by treating the noise level as one more hyperparameter. Maximizing the evidence over it gives MacKay's re-estimate:
@@ -175,14 +204,14 @@ These simulated data have honest errors. For contrast, the same truth is also si
 ```python
 best_scene = gp_scene(sigmas[best[1]], lengths[best[0]])
 best_fit = gp[best]
-print(f"honest errors: s = {error_scale(best_fit.model, data):.2f}")
+print(f"honest errors: s = {error_scale(best_fit, data, priors=image_priors(best_scene) | flux_prior):.2f}")
 
 overstated = template.with_model(truth, key=jax.random.PRNGKey(1), noise_scale=0.5)
 first = fit(best_scene, image_priors(best_scene) | flux_prior, overstated)
-s = error_scale(first.model, overstated)
+s = error_scale(first, overstated, priors=image_priors(best_scene) | flux_prior)
 rescaled = overstated.with_error_scale(s)
 second = fit(best_scene, image_priors(best_scene) | flux_prior, rescaled)
-print(f"errors overstated twofold: chi2 per point {first.info['chi2_red']:.2f}, s = {s:.2f}; after rescaling, s = {error_scale(second.model, rescaled):.2f}")
+print(f"errors overstated twofold: chi2 per point {first.info['chi2_red']:.2f}, s = {s:.2f}; after rescaling, s = {error_scale(second, rescaled, priors=image_priors(best_scene) | flux_prior):.2f}")
 ```
 
 ```text
@@ -190,7 +219,7 @@ honest errors: s = 1.04
 ```
 
 ```text
-errors overstated twofold: chi2 per point 0.26, s = 0.53; after rescaling, s = 0.98
+errors overstated twofold: chi2 per point 0.26, s = 0.53; after rescaling, s = 0.99
 ```
 
 ## The GP image against maximum entropy
@@ -218,7 +247,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-![imaging_gp output 14.1](generated/imaging_gp_cell014_out01.png)
+![imaging_gp output 16.1](generated/imaging_gp_cell016_out01.png)
 
 ## Summary
 

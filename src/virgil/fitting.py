@@ -18,7 +18,6 @@ coordinates unless told ``flat_coordinates=True``.
 import dataclasses
 import math
 import time
-import types
 import warnings
 
 import equinox as eqx
@@ -33,6 +32,7 @@ from jax.flatten_util import ravel_pytree
 from ._deprecate import renamed
 from ._flat import _base, _flat_coordinate, _FlatBijection
 from ._precision import cast_tree, run_in
+from ._progress import bar
 from ._utils import _per_dataset, _reference, is_flux_param
 from .angles import is_angle_vector, vector_angle, vector_site
 from .likelihood import (
@@ -52,7 +52,25 @@ from .models import (
 from ._deprecate import external_stacklevel
 
 
-__provisional__ = ("gauss_newton_diag", "kkt_report")
+__provisional__ = ("gauss_newton_diag",)
+
+# Names moved to ``imaging`` in 0.4.3; served lazily (``imaging`` imports
+# ``fitting``) and without a warning, as they are provisional. Removed in 0.5.
+_MOVED_TO_IMAGING = (
+    "kkt_report",
+    "KKT_TOL",
+    "KKT_W_TOL",
+    "BAND_TOL",
+    "NUISANCE_TOL",
+)
+
+
+def __getattr__(name):
+    if name in _MOVED_TO_IMAGING:
+        from . import imaging
+
+        return getattr(imaging, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _bijection(distribution):
@@ -220,9 +238,9 @@ class _Objective(eqx.Module):
                 ):
                     warnings.warn(
                         f"Fitting {path!r} by MAP: the hyperparameters of a "
-                        "Gaussian field are biased at the MAP (towards a flat "
-                        "field). Fix them, choose them from the evidence, or "
-                        "sample them.",
+                        "Gaussian field are biased at the MAP and not "
+                        "meaningful estimates. Fix them, choose them from "
+                        "the evidence, or sample them.",
                         UserWarning,
                         stacklevel=external_stacklevel(),
                     )
@@ -835,8 +853,10 @@ def fit(
         Wall-clock budget (s). One that runs out on Adam's or LM's last chunk
         reports ``"limit"``, not ``"time"``.
     progress : callable or True, optional
-        Callback (or ``True``) on ``steps``, ``loss``, ``grad_norm``,
-        ``elapsed`` (``grad_norm`` is NaN for Adam).
+        ``True`` shows a bar (steps of ``max_steps``, time per step, loss and
+        gradient norm; a line about every 30 s in a batch log; a notebook
+        widget needs ``ipywidgets``). A callable is called on ``steps``,
+        ``loss``, ``grad_norm``, ``elapsed`` (``grad_norm`` is NaN for Adam).
     adam_eps : float, optional
         Adam only: ``optax.adam``'s ``eps``.
     ftol_abs : float, optional
@@ -876,7 +896,7 @@ def fit(
         ftol_abs,
     )
     budget = _Budget(time_limit, progress)
-    with run_in(dtype):
+    with run_in(dtype), budget:  # the bar closes on an exception too
         problem = cast_tree(
             _Objective(
                 model,
@@ -934,16 +954,19 @@ def fit(
         rounds, extra = [], {}
         if method == "lbfgsb":
             limit = 20_000 if max_steps is None else max_steps
+            budget.start(limit)
             z, steps, converged, stop, grad_norm, extra = _lbfgsb(
                 problem, z0, traced_scale, limit, gtol, lbfgs_memory, budget
             )
         elif method == "lm":
             limit = 1000 if max_steps is None else max_steps
+            budget.start(limit)
             z, steps, converged, stop = _lm(
                 problem, z0, traced_scale, limit, gtol, cg_steps, budget
             )
         elif method == "lbfgs":
             limit = 20_000 if max_steps is None else max_steps
+            budget.start(limit)
             z, steps, converged, stop, grad_norm, rounds = _lbfgs(
                 problem,
                 z0,
@@ -961,6 +984,7 @@ def fit(
             if precondition:
                 metric, stats = _metric(problem, z0, traced_scale)
                 rounds = [stats]
+            budget.start(limit)
             z, steps, converged, stop, history = _adam_run(
                 problem,
                 z0,
@@ -977,6 +1001,7 @@ def fit(
                 None if metric is None else metric.normalized(),
                 post_step,
             )
+        budget.close()  # before any warning, which would print through the bar
         z = _recentre(problem, z)
         model = problem.build(z)
         values = problem.constrain(z)
@@ -1031,52 +1056,92 @@ def fit(
     )
 
 
+# deliberate: seconds between the exact loss and gradient norm a progress bar
+# computes (each costs a forward pass or a gradient); a display rate, not a fit setting
+_BAR_VALUES_EVERY = 1.0
+
+
 class _Budget:
     """The time limit and progress report of a fit (see ``fit``).
 
-    The clock starts when the budget is made, at the start of ``fit``, so
-    the time to set up and compile the fit counts.
+    The clock starts at the budget's creation. ``start`` opens the bar and ``close`` ends it.
     """
 
     def __init__(self, time_limit=None, progress=None):
         self.time_limit = time_limit
-        if progress is True:
-            progress = lambda r: print(  # noqa: E731
-                f"fit: {r['steps']} steps, loss {r['loss']:.6g}, "
-                f"grad_norm {r['grad_norm']:.3g}, {r['elapsed']:.1f} s",
-                flush=True,
-            )
-        self.progress = progress or None
-        self.start = time.monotonic()
+        self.wants_bar = progress is True
+        self.progress = None if progress is True else progress or None
+        self.began = time.monotonic()
         self._reported = None
+        self._bar = None
+        self._valued = -math.inf
 
     @property
     def chunked(self):
         """Whether the optimizer must stop between chunks of steps."""
-        return self.time_limit is not None or self.progress is not None
+        return (
+            self.time_limit is not None
+            or self.progress is not None
+            or self.wants_bar
+        )
 
-    def check(self, steps, loss_and_gradient):
+    def start(self, total):
+        """Open the bar for ``total`` steps, if there is one."""
+        if self.wants_bar and self._bar is None:
+            self._bar = bar(total, "fit")
+            self._valued = (
+                time.monotonic()
+            )  # a fit under a second has one report
+
+    def close(self):
+        """Close the bar; safe to repeat."""
+        if self._bar is not None:
+            self._bar.close()
+            self._bar = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def check(self, steps, loss_and_gradient, loss=None, gradient=True):
         """Report progress after ``steps`` steps; whether time is up.
 
         ``loss_and_gradient()`` returns the loss and the gradient norm,
-        and is called only to report them.
+        and is called only to report them. A bar calls it at most once per
+        ``_BAR_VALUES_EVERY`` s and shows ``loss`` (free to the caller) in
+        between; ``gradient=False`` leaves the exact values to ``finish``.
         """
-        elapsed = self.finish(steps, loss_and_gradient)
+        elapsed = self._report(steps, loss_and_gradient, loss, gradient, False)
         return self.time_limit is not None and elapsed >= self.time_limit
 
-    def finish(self, steps, loss_and_gradient):
+    def finish(self, steps, loss_and_gradient, loss=None, gradient=True):
         """Report progress at ``steps`` unless just reported; return the elapsed time."""
-        elapsed = time.monotonic() - self.start
+        return self._report(steps, loss_and_gradient, loss, gradient, True)
+
+    def _report(self, steps, loss_and_gradient, loss, gradient, final):
+        now = time.monotonic()
+        elapsed = now - self.began
         if self.progress is not None and self._reported != steps:
             self._reported = steps
-            loss, grad_norm = loss_and_gradient()
+            value, grad_norm = loss_and_gradient()
             self.progress(
                 {
                     "steps": steps,
-                    "loss": loss,
+                    "loss": value,
                     "grad_norm": grad_norm,
                     "elapsed": elapsed,
                 }
+            )
+        elif self._bar is not None:
+            shown = {} if loss is None else {"loss": loss}
+            if final or (gradient and now - self._valued >= _BAR_VALUES_EVERY):
+                self._valued = now
+                value, grad_norm = loss_and_gradient()
+                shown = {"loss": value, "|g|": grad_norm}
+            self._bar.update_to(
+                steps, **{k: v for k, v in shown.items() if math.isfinite(v)}
             )
         return elapsed
 
@@ -2583,6 +2648,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         )
     x0 = onp.clip(x0, lower, upper)
     scale, gtol = np.asarray(scale), float(gtol)
+    constant = float(problem.loss_constant)
 
     def evaluate(x):
         value, grad = _value_and_gradient(problem, z0, scale, np.asarray(x))
@@ -2607,9 +2673,12 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
 
         def report():
             value, grad = evaluate(x)
-            return value * float(scale), float(projected(x, grad))
+            return value * float(scale) + constant, float(projected(x, grad))
 
-        if budget.check(len(trace), report):
+        # A bar shows the iterate's loss, as ``fit`` reports it (with the
+        # constants of its terms), and leaves the gradient to the end.
+        fun = intermediate_result.fun * float(scale) + constant
+        if budget.check(len(trace), report, fun, gradient=False):
             out_of_time.append(True)
             raise StopIteration
 
@@ -2655,6 +2724,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         x0, start_value = x, value
         restarts += 1
     pg = float(projected(x, grad))
+    if budget.wants_bar:  # callables keep their cadence
+        budget.finish(nit, lambda: (value * float(scale) + constant, pg))
     finite = onp.isfinite(value) and onp.all(onp.isfinite(grad))
     converged = bool(finite and pg <= tolerance)
     steps = nit
@@ -2784,6 +2855,8 @@ def _lbfgs_round(
             lambda: _loss_and_gradient(
                 problem, z, scale, _final_gradient(carry, metric)
             ),
+            # the loss the step started from, as Adam's report is
+            value * float(scale) + float(problem.loss_constant),
         ):
             stop = "time"
             break
@@ -2932,9 +3005,15 @@ def _adam_run(
         history.append(new_losses)
         if not onp.isfinite(new_losses[-1]):
             stop = "non-finite"
+            if budget.wants_bar:  # the bar ends at the steps taken
+                budget.finish(steps, lambda: (float(new_losses[-1]), nan))
             break
         if (
-            budget.check(steps, lambda: (float(new_losses[-1]), nan))
+            budget.check(
+                steps,
+                lambda: (float(new_losses[-1]), nan),
+                float(new_losses[-1]),
+            )
             and steps < limit
         ):
             stop = "time"
@@ -2947,407 +3026,3 @@ def _adam_run(
         stop,
         onp.concatenate(history) if history else onp.zeros(0),
     )
-
-
-# Thresholds of ``kkt_report``: kkt_w < 1e-4 and band_limit < 2 gate
-# ``converged``. These are conventions, not derived or validated limits: they
-# were set on one ALMA disc and tested on synthetic images in
-# tests/test_kkt_report.py, where band_limit fails for sharp-edged scenes at
-# 10 mas pixels (not in the suite). KKT_TOL is the relative residual, far below the
-# fits' own stop yet above the float64 noise of a converged fit; band_limit is
-# about 1 at an optimum, so 2 allows twice the hard low-pass's excess power.
-KKT_TOL = 1e-3
-BAND_TOL = 2.0
-# _ACTIVE: pixels above 1e-3 of the peak have gradients well resolved against
-# the unit-sum scale. _FROZEN: below 1e-6 a softmax pixel's eta-gradient is a
-# millionth of an active one's, so L-BFGS cannot move it. _GROW: a frozen pixel
-# counts as wanting flux only if its unmet gradient exceeds 3 times the gradient
-# scale times the tolerance (virgil's margin over the noise on faint pixels).
-_ACTIVE, _FROZEN, _GROW = 1e-3, 1e-6, 3.0
-_IMAGE_COORDS = ("log_brightness", "pixels")
-_FWHM = 2 * onp.sqrt(2 * onp.log(2))  # FWHM over sigma of a Gaussian
-# band_limit windows, in resolution elements (1 / cut): the lit region is the
-# image blurred by 5/3 elements, the window edge is soft over 10/9. Convention:
-# a blur of order one element keeps the support the data can see and drops
-# pixels they cannot.
-_LIT_FWHM, _EDGE_FWHM = 5 / 3, 10 / 9
-# kkt_w: the rms of the weighted KKT residual, in units of w / F. Convention.
-KKT_W_TOL = 1e-4
-NUISANCE_TOL = 1e-3  # grad_rel of a nuisance, relative to the start gradient
-
-
-def _smooth(img, sigma):
-    """``img`` blurred by a Gaussian of ``sigma`` pixels (zero-padded FFT)."""
-    n = img.shape[0]
-    if img.ndim != 2 or img.shape[1] != n:
-        raise ValueError(f"_smooth needs a square image, got {img.shape}.")
-    f = onp.fft.fftfreq(2 * n)
-    gauss = onp.exp(
-        -2 * onp.pi**2 * sigma**2 * (f[:, None] ** 2 + f[None, :] ** 2)
-    )
-    pad = onp.fft.ifft2(onp.fft.fft2(img, s=(2 * n, 2 * n)) * gauss).real
-    return pad[:n, :n]
-
-
-def _band_limit(brightness, pixel_scale_mas, cut):
-    """Fraction of the windowed ``ln b`` power beyond ``cut`` over that of its
-    hard low-pass (``f_eta / f_floor``).
-
-    The window is the lit region (``b`` blurred with a Gaussian of FWHM
-    ``_LIT_FWHM`` resolution elements ``1 / cut``, above 1e-3 of its peak),
-    smoothed with one of FWHM ``_EDGE_FWHM``. Non-finite ``ln b`` (empty pixels)
-    become the finite minimum. The windows are conventions in resolution
-    elements, not validated limits. Images must be square.
-    """
-    b = onp.asarray(brightness, float)
-    if b.ndim != 2 or b.shape[0] != b.shape[1]:
-        raise ValueError(
-            f"band_limit needs a square image, got shape {b.shape}."
-        )
-    n = b.shape[0]
-    step = pixel_scale_mas * onp.pi / 180 / 3.6e6
-    element = 1.0 / (cut * step * _FWHM)  # sigma of one element, in pixels
-    with onp.errstate(divide="ignore"):
-        eta = onp.log(b / b.max())
-    eta = onp.where(onp.isfinite(eta), eta, eta[onp.isfinite(eta)].min())
-    blurred = _smooth(b, _LIT_FWHM * element)
-    mask = blurred >= 1e-3 * blurred.max()
-    window = onp.clip(
-        _smooth(mask.astype(float), _EDGE_FWHM * element), 0.0, 1.0
-    )
-
-    def beyond(img, freq):
-        power = (
-            onp.abs(
-                onp.fft.fft2(
-                    window * (img - img[mask].mean()), s=(2 * n, 2 * n)
-                )
-            )
-            ** 2
-        )
-        return power[freq > cut].sum() / power.sum()
-
-    f = onp.fft.fftfreq(n, step)
-    low = onp.fft.ifft2(
-        onp.fft.fft2(eta) * (onp.hypot(f[:, None], f[None, :]) <= cut)
-    ).real
-    k = onp.fft.fftfreq(2 * n, step)
-    freq = onp.hypot(k[:, None], k[None, :])
-    floor = beyond(low, freq)
-    return beyond(eta, freq) / floor if floor > 0 else float("nan")
-
-
-def _peak(grad, start, key, pen):
-    """The gradient ∞-norm that a certificate is relative to: the start's, or the
-    larger of the data and penalty parts at the result."""
-    if start is not None:
-        top = onp.max(onp.abs(onp.asarray(start[key], float)), initial=0.0)
-    else:
-        g, gp = (onp.asarray(t[key], float) for t in (grad, pen))
-        top = max(
-            onp.max(onp.abs(g - gp), initial=0.0),
-            onp.max(onp.abs(gp), initial=0.0),
-        )
-    return float(top) or 1.0
-
-
-def _pixel_gradient(problem, z, grads, key, parent):
-    """``(d, dp, mu, b, live, scale)`` at ``z`` for a softmax or √I image.
-
-    ``d`` and ``dp`` are the total and penalty gradients per pixel flux, ``mu``
-    the multiplier, ``b`` the pixel fluxes, ``live`` the pixels whose gradient is
-    defined and ``scale`` the rms gradient over the active pixels.
-    """
-    from .models import Image  # CS-E2 moves kkt_report to imaging
-
-    image = problem.build(z)
-    image = image.get(parent) if parent else image
-    g, gp = (onp.asarray(t[key], float).ravel() for t in grads)
-    if isinstance(image, Image):
-        b = onp.asarray(image.brightness, float).ravel()
-        live = b > 0.0
-        # mu = Σ b g = flux dJ/dflux for a unit-sum image: fixed flux, so not
-        # a coordinate (fitted, it is stationary at a converged fit).
-        path = f"{parent}.flux" if parent else "flux"
-        mu = 0.0
-        if path not in problem.priors:
-            if not isinstance(problem.model, SourceModel):
-                raise NotImplementedError(
-                    "kkt_report of a softmax image needs a model template, not a function."
-                )
-            flux = problem.model.get(path)
-            if problem.model.resolved() is not problem.model or not isinstance(
-                flux, (int, float, jax.Array, onp.ndarray)
-            ):
-                raise NotImplementedError(
-                    f"kkt_report needs a plain fitted or fixed {path}, not a tied or derived one."
-                )
-
-            def loss(t):
-                model = problem.model.set([path], [flux * (1.0 + t)])
-                return eqx.tree_at(lambda p: p.model, problem, model).loss(z)
-
-            mu = float(jax.grad(loss)(0.0))
-        scale = onp.where(live, b, 1.0)  # g_eta = b (g_b - mu)
-    else:
-        b = onp.asarray(image.fluxes, float).ravel()
-        x = onp.asarray(z[key], float).ravel()
-        live, mu = x != 0.0, 0.0
-        scale = 2.0 * onp.where(live, x, 1.0)  # f = x²
-    d, dp = (onp.where(live, v / scale, 0.0) for v in (g, gp))
-    act = live & (b > _ACTIVE * b.max())
-    rms = 0.0
-    if act.any():
-        rms = float(onp.sqrt(onp.mean((d[act] - dp[act]) ** 2 + dp[act] ** 2)))
-    return d, dp, mu, b, live, rms
-
-
-# deliberate: kkt_report would exceed the 120-line cap with the nuisance branch inline.
-def _nuisance_entry(x, g, box, top):
-    """Projected-gradient ∞-norm of one nuisance and its ratio to ``top``."""
-    lower, upper, offset = box
-    lo, hi = -onp.inf, onp.inf
-    if lower is not None:
-        lo, hi = (
-            lower[offset : offset + g.size],
-            upper[offset : offset + g.size],
-        )
-    norm = _projected_norm(x, g, lo, hi)
-    return {"grad_norm": norm, "grad_rel": norm / top}
-
-
-# deliberate: kkt_report would exceed the 120-line cap with the growth rule inline.
-def _want_grow(d, b, masks, margin, softmax):
-    """Frozen pixels whose gradient ``d`` says they want flux.
-
-    The rule is ``g_j < mu - 3 scale kkt_rel`` (``margin = scale * kkt_rel``,
-    with ``kkt_rel`` floored at ``KKT_TOL``: a converged fit has ~0). A sqrt
-    pixel moves in x = sqrt(f), where its gradient is 2 x d, so the rule is
-    measured there: faint pixels' noise 1 / x is not read as a want to grow.
-    """
-    inside, live = masks
-    peak = b.max()
-    frozen = inside & live & (b < _FROZEN * peak)
-    reach = 1.0 if softmax else onp.sqrt(peak / onp.where(live, b, peak))
-    return frozen & (d < -_GROW * margin * reach)
-
-
-# deliberate: kkt_report would exceed the 120-line cap with the linear-pixel branch inline.
-def _linear_certificate(x, g, image, top, w):
-    """``(out, ok)``: the certificate of one linear-parametrised pixel array."""
-    lo, hi = (onp.ravel(a) for a in image.bounds())
-    out = {"kind": "linear", "pg_rel": _projected_norm(x, g, lo, hi) / top}
-    zero = (x == 0.0) & (hi > 0.0)
-    bad = zero & (g < -KKT_TOL * top)
-    out["zero_violation"] = float(bad.sum() / max(zero.sum(), 1))
-    ok = out["pg_rel"] < KKT_TOL and not bad.any()
-    if w is not None:  # registered statistic, in units of w / F0
-        pg = x - onp.clip(x - g, lo, hi)
-        sel = (x > _ACTIVE * x.max()) | ((x <= lo) & (g < 0))
-        out["kkt_w"] = float(onp.sqrt(onp.mean(pg[sel] ** 2)) / (w / x.sum()))
-        ok = out["kkt_w"] < KKT_W_TOL and not bad.any()
-    return out, ok
-
-
-# deliberate: kkt_report would exceed the 120-line cap with the band-limit setup inline.
-def _data_band_limit(data, image, b, terms=()):
-    """``_band_limit`` of fluxes ``b`` at the data's largest spatial frequency.
-
-    That is in cycles per radian: OIData ``u, v`` are metres, per ``wavel``;
-    radio ``u, v`` are already wavelengths.
-    """
-    sets = list(data) if isinstance(data, (list, tuple)) else [data]
-    # a radio term holds its own (padded, wavelength) u, v
-    sets += [
-        types.SimpleNamespace(u=t.arrays["u"], v=t.arrays["v"])
-        for t in terms
-        if hasattr(t, "arrays")
-    ]
-    cut = max(
-        float(onp.max(onp.hypot(s.u, s.v) / getattr(s, "wavel", 1.0)))
-        for s in sets
-    )
-    shape = onp.shape(image.brightness)
-    return _band_limit(b.reshape(shape), image.pixel_scale_mas, cut)
-
-
-def kkt_report(
-    result,
-    priors,
-    data,
-    regularizers=(),
-    *,
-    noise=None,
-    likelihoods=(),
-    start=None,
-    weight=None,
-):
-    """Convergence certificates of a regularized image fit, not a loss plateau.
-
-    !!! warning "Provisional"
-        May change in any 0.4.x release without a deprecation cycle.
-
-    Call with a [`FitResult`][virgil.fitting.FitResult] and the ``priors``,
-    ``data``, ``regularizers``, ``noise`` and ``likelihoods`` it was fitted
-    with. ``start`` is the starting values (``fit``'s ``init``): the
-    gradient scales and ``pg_rel`` are then relative to those at the start as
-    well, which a fit with no penalty needs (its gradient is zero at the
-    optimum). Without it they use the result alone: the larger of the data and
-    penalty gradients.
-
-    ``"images"`` holds, by path:
-
-    - [`Image`][virgil.models.Image] (softmax): ``kkt_w``, the rms over pixels above
-      1e-3 of the peak of ``g_I - μ``, the gradient per pixel flux less the
-      multiplier, in units of ``w / F`` (regulariser weight over flux), which
-      gates ``converged`` at ``KKT_W_TOL``. ``kkt_rel``, the rms of
-      ``g - μ`` over pixels above 1e-3 of the peak, with ``g = ∂J/∂b`` for
-      unit-sum ``b`` and ``μ = Σ b g``, over ``|μ|`` plus the rms gradient
-      scale; ``want_grow``, the fraction of pixels below 1e-6 of the peak whose
-      objective would raise them.
-    - ``LinearImage`` ``"sqrt"``: the same with ``g = ∂J/∂flux`` and ``μ = 0``,
-      except that the ``want_grow`` threshold is scaled by ``sqrt(f_peak / f_i)``
-      (the rule is read in x = sqrt(f), so 1/x noise is not a want to grow). It
-      grows without bound as x → 0: a pixel stuck near zero with a large flux
-      gradient is not flagged (a known blind spot). A pixel exactly zero has
-      zero gradient and is not seen to want growth.
-    - ``LinearImage`` ``"linear"``: ``kkt_w``, the rms projected gradient over
-      pixels above 1e-3 of the peak or at a bound with ``g < 0``, in units of
-      ``w / F0`` with ``F0`` the pixel sum; ``pg_rel``, the ∞-norm of the
-      projected gradient over its reference; and ``zero_violation``, the
-      fraction of zero pixels with ``g < 0``. Active bounds are not violations.
-    - A lone ``MaxEntropy``: ``band_limit``, the windowed power of ``ln b``
-      beyond the data's largest spatial frequency over that of its hard
-      low-pass; about 1 at an optimum, a larger value meaning structure the
-      data cannot constrain.
-
-    ``"nuisances"`` holds the projected-gradient ∞-norm of every other
-    parameter in its fitted coordinate, and ``grad_rel`` relative to the start
-    gradient. ``"converged"`` is true when every image has ``kkt_w`` below
-    ``KKT_W_TOL`` (``kkt_rel`` or ``pg_rel`` below ``KKT_TOL`` if there is no
-    weight), ``want_grow`` and ``zero_violation`` zero, and ``band_limit``
-    below ``BAND_TOL``; and, given ``start``, every nuisance ``grad_rel`` is
-    below ``NUISANCE_TOL``. Only a plain fitted or fixed image flux is
-    supported; a tied or derived one raises ``NotImplementedError``.
-
-    Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7.
-    """
-    # deliberate: imaging imports fitting; CS-E2 moves kkt_report to imaging
-    from .imaging import MaxEntropy
-    from .models import Image, LinearImage
-
-    with run_in("float64"):
-        problem = cast_tree(
-            _Objective(
-                result.model,
-                priors,
-                data,
-                regularizers,
-                noise,
-                likelihoods,
-                boxed=result.info.get("method", "lbfgsb") == "lbfgsb",
-            ),
-            "float64",
-        )
-        z = problem.init(result.values)
-        grad = jax.grad(problem.loss)(z)
-        pen = jax.grad(problem.penalty)(z)
-        z0 = None if start is None else problem.init(start)
-        ref = None if start is None else jax.grad(problem.loss)(z0)
-        pen0 = None if start is None else jax.grad(problem.penalty)(z0)
-        lower, upper = _box(problem, z, strict=False)
-        keys = problem.coordinate_keys
-        offsets = dict(
-            zip(keys, onp.cumsum([0] + [onp.size(z[k]) for k in keys]))
-        )
-        images, nuisances, verdicts = {}, {}, []
-        lone = regularizers[0] if len(regularizers) == 1 else None
-        w = weight if weight is not None else getattr(lone, "weight", None)
-        w = None if w is None else float(w)
-        # a function model: the image is read off the model it builds at the result
-        model = problem.model
-        if callable(model) and not isinstance(model, SourceModel):
-            model = problem.build(z)
-        for key in keys:
-            parent, _, name = key.rpartition(".")
-            g = onp.asarray(grad[key], float).ravel()
-            x = onp.asarray(z[key], float).ravel()
-            # Error terms (``noise.<term>``) and function models have no image.
-            image = None
-            if isinstance(model, SourceModel) and name in _IMAGE_COORDS:
-                image = model.get(parent) if parent else model
-            softmax = isinstance(image, Image) and name == "log_brightness"
-            linear = isinstance(image, LinearImage) and name == "pixels"
-            if not (softmax or linear):
-                top = _peak(grad, ref, key, pen)
-                box = (lower, upper, offsets[key])
-                nuisances[key] = _nuisance_entry(x, g, box, top)
-                if start is not None:
-                    verdicts.append(
-                        bool(nuisances[key]["grad_rel"] < NUISANCE_TOL)
-                    )
-                continue
-            out = {}
-            top = _peak(grad, ref, key, pen)
-            if linear and image.parametrization == "linear":
-                out, ok = _linear_certificate(x, g, image, top, w)
-            else:
-                d, dp, mu, b, live, scale = _pixel_gradient(
-                    problem, z, (grad, pen), key, parent
-                )
-                inside = (
-                    onp.ones(b.shape, bool)
-                    if image.support is None
-                    else onp.asarray(image.support).ravel() != 0
-                )
-                peak = b.max()
-                act = live & (b > _ACTIVE * peak)
-                if (
-                    start is not None
-                ):  # a fit with no penalty has none at its optimum
-                    scale = max(
-                        scale,
-                        _pixel_gradient(problem, z0, (ref, pen0), key, parent)[
-                            5
-                        ],
-                    )
-                rel = (
-                    onp.sqrt(onp.mean(d[act] ** 2)) / (abs(mu) + scale)
-                    if scale
-                    else 0.0
-                )
-                grow = _want_grow(
-                    d, b, (inside, live), scale * max(rel, KKT_TOL), softmax
-                )
-                out["kind"] = "softmax" if softmax else "sqrt"
-                out["kkt_rel"] = float(rel)
-                out["want_grow"] = float(grow.sum() / max(inside.sum(), 1))
-                ok = rel < KKT_TOL and not grow.any()
-                if w is not None:  # registered statistic, in units of w / F
-                    flux = (
-                        1.0 if softmax else b.sum()
-                    )  # d is per unit-sum b for softmax
-                    out["kkt_w"] = float(
-                        onp.sqrt(onp.mean(d[act] ** 2)) / (w / flux)
-                    )
-                    ok = out["kkt_w"] < KKT_W_TOL and not grow.any()
-                if (
-                    isinstance(lone, MaxEntropy)
-                    and (lone.path or "") == parent
-                ):
-                    out["band_limit"] = _data_band_limit(
-                        problem.data, image, b, problem.likelihoods
-                    )
-                    ok = ok and out["band_limit"] < BAND_TOL
-            images[parent or "."] = out
-            verdicts.append(bool(ok))
-    if regularizers and not images:
-        raise ValueError(
-            "kkt_report found no image block: the fitted pixels must be a "
-            "'pixels' or 'log_brightness' site of a bare Image or LinearImage."
-        )
-    return {
-        "images": images,
-        "nuisances": nuisances,
-        "converged": bool(verdicts) and all(verdicts),
-    }

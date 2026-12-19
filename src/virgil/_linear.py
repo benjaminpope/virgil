@@ -37,6 +37,8 @@ __all__ = [
     "LinearMarginal",
     "arrow_at",
     "arrow_problem",
+    "arrow_solve",
+    "arrow_split",
     "posterior",
     "whiten_blocks",
     "whiten_cholesky",
@@ -231,6 +233,113 @@ def arrow_at(problem, scale2, trace=False):
     tr = np.sum(np.diagonal(inv_b, axis1=1, axis2=2))
     tr = tr + np.trace(_solve_spd(chol_s, z + eye_s))
     return chi2, norm, r2, tr
+
+
+class ArrowSplit(NamedTuple):
+    """An `ArrowProblem` whose Gram sums are split by noise group."""
+
+    problem: ArrowProblem
+    group: jax.Array  # (n,) group of each row of x
+    gram_bb: jax.Array  # (n_group, n_block, n_mode, n_mode)
+    gram_bs: jax.Array  # (n_group, n_block, n_mode, n_span)
+    gram_ss: jax.Array  # (n_group, n_span, n_span): every row
+    gram_out: jax.Array  # (n_group, n_span, n_span): rows outside the blocks
+
+
+def arrow_split(problem, group, n_group):
+    """Split the Gram sums of ``problem`` over ``n_group`` noise groups.
+
+    ``group`` (n,) gives each row's group. Rows of group g carry the
+    precision ``β_g``, so the sums at any β are ``Σ_g β_g (split)_g``.
+    """
+    p, hi = problem, jax.lax.Precision.HIGHEST
+    group = np.asarray(group)
+    hot = (group[:, None] == np.arange(n_group)[None]).astype(p.x.dtype)
+    hot_b = hot.at[p.rows].get(mode="fill", fill_value=0)
+    s_b = p.spanning.at[p.rows].get(mode="fill", fill_value=0)
+    outside = np.ones(p.x.shape[0], p.x.dtype).at[p.rows].set(0, mode="drop")
+    span = p.spanning
+    return ArrowSplit(
+        problem=p,
+        group=group,
+        gram_bb=np.einsum(
+            "brm,brn,brg->gbmn", p.local, p.local, hot_b, precision=hi
+        ),
+        gram_bs=np.einsum(
+            "brm,brk,brg->gbmk", p.local, s_b, hot_b, precision=hi
+        ),
+        gram_ss=np.einsum("nk,nl,ng->gkl", span, span, hot, precision=hi),
+        gram_out=np.einsum(
+            "nk,nl,ng->gkl", span, span, hot * outside[:, None], precision=hi
+        ),
+    )
+
+
+def arrow_solve(split, beta, v):
+    """Fit the columns Ũ out of ``v`` (n, q) with row precisions ``β_group``.
+
+    With ``A = I + ŨᵀBŨ`` and ``y = A⁻¹ŨᵀB v`` (the minimizer of
+    ``‖v - Ũy‖²_B + ‖y‖²``), returns ``(v - Ũy, lev)``, where
+    ``lev_g = β_g tr(A⁻¹ Ũ_gᵀŨ_g) = ∂ log det A / ∂ ln β_g`` is the leverage
+    of the columns in group g. The Schur form follows `arrow_at`.
+    """
+    p, hi = split.problem, jax.lax.Precision.HIGHEST
+    beta = np.asarray(beta, v.dtype)
+    n_mode, n_span, q = p.gram_bb.shape[1], p.gram_out.shape[0], v.shape[1]
+    w = beta[split.group]
+    w_b = w.at[p.rows].get(mode="fill", fill_value=0)
+    s_b = p.spanning.at[p.rows].get(mode="fill", fill_value=0)
+    eye = np.eye(n_mode, dtype=v.dtype)
+    gbb = np.einsum("g,gbmn->bmn", beta, split.gram_bb, precision=hi)
+    gbs = np.einsum("g,gbmk->bmk", beta, split.gram_bs, precision=hi)
+    chol_b = np.linalg.cholesky(gbb + eye)
+
+    def rows_dot(r):  # Ũ_bᵀ B r, (n_block, n_mode, q)
+        r_b = r.at[p.rows].get(mode="fill", fill_value=0)
+        return np.einsum("brm,br,brq->bmq", p.local, w_b, r_b, precision=hi)
+
+    def by_block(y_b):
+        fit_b = np.einsum("brm,bmq->brq", p.local, y_b, precision=hi)
+        return np.zeros_like(v).at[p.rows].add(fit_b, mode="drop")
+
+    sol = jax.vmap(_solve_spd)(chol_b, np.concatenate([rows_dot(v), gbs], -1))
+    m_g, m_gs = sol[..., :q], sol[..., q:]
+    z = s_b - np.einsum("brm,bmk->brk", p.local, m_gs, precision=hi)
+    eye_s = np.eye(n_span, dtype=v.dtype)
+    schur = (
+        eye_s
+        + np.einsum("g,gkl->kl", beta, split.gram_out, precision=hi)
+        + np.einsum("brk,br,brl->kl", z, w_b, z, precision=hi)
+        + np.einsum("bmk,bml->kl", m_gs, m_gs, precision=hi)
+    )
+    chol_s = np.linalg.cholesky(schur)
+    rhs_s = np.matmul(
+        p.spanning.T, w[:, None] * (v - by_block(m_g)), precision=hi
+    )
+    y_s = _solve_spd(chol_s, rhs_s)
+    y_b = m_g - np.einsum("bmk,kq->bmq", m_gs, y_s, precision=hi)
+    # One refinement step, the residual formed in row space (as `arrow_at`).
+    r = v - by_block(y_b) - np.matmul(p.spanning, y_s, precision=hi)
+    w_b2 = jax.vmap(_solve_spd)(chol_b, rows_dot(r) - y_b)
+    g_s = np.matmul(p.spanning.T, w[:, None] * r, precision=hi) - y_s
+    d_s = _solve_spd(
+        chol_s, g_s - np.einsum("bmk,bmq->kq", gbs, w_b2, precision=hi)
+    )
+    y_s = y_s + d_s
+    y_b = y_b + w_b2 - np.einsum("bmk,kq->bmq", m_gs, d_s, precision=hi)
+    inv_b = jax.vmap(lambda c: _solve_spd(c, eye))(chol_b)
+    inv_s = _solve_spd(chol_s, eye_s)
+    m_inv = np.einsum("bmk,kl->bml", m_gs, inv_s, precision=hi)
+    lev = (
+        np.einsum("bmn,gbmn->g", inv_b, split.gram_bb, precision=hi)
+        + np.einsum(
+            "bml,bnl,gbmn->g", m_inv, m_gs, split.gram_bb, precision=hi
+        )
+        - 2 * np.einsum("bml,gbml->g", m_inv, split.gram_bs, precision=hi)
+        + np.einsum("kl,gkl->g", inv_s, split.gram_ss, precision=hi)
+    )
+    fit = by_block(y_b) + np.matmul(p.spanning, y_s, precision=hi)
+    return v - fit, beta * lev
 
 
 def whiten_rank_one(x, U):

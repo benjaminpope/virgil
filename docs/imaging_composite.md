@@ -172,19 +172,20 @@ plt.show()
 
 χ² cannot tell the two models apart: an image is flexible enough to absorb an unresolved companion, so both fit the data about equally well. The prior can. A knot of bright pixels is improbable under a smooth GP prior because it needs large latents, whereas a point source costs only three parameters.
 
-The evidence weighs both effects. `log_evidence` computes it for the image, with the other parameters (here the stars) held at their best-fit values. That leaves out the Occam penalty for the companion's three extra parameters, a few units of log evidence, so differences much larger than that are decisive.
+The evidence weighs both effects. `log_evidence` computes it for the image. Passing each fit's result and the priors it was fitted with, as below, also marginalizes the stars' parameters and the image flux in the Laplace approximation, so the companion's three extra parameters pay their Occam penalty. Without `priors=` they would be held at their best-fit values, which leaves that penalty out and cannot compare scenes with different numbers of parameters.
 
 ```python
-for name, r in (("one star", single_fit), ("binary", binary_fit)):
-    print(f"{name:9s}: chi2 {r.info['chi2_red'] * sum(r.info['ndata']):8.1f}, |z|² {float(jnp.sum(r.values['env.log_brightness.latent'] ** 2)):7.1f}, log evidence {log_evidence(r.model, data):8.1f}")
+single_priors = image_priors(single) | {"env.flux": dist.LogUniform(1e-3, 2.0)}
+for name, r, p in (("one star", single_fit, single_priors), ("binary", binary_fit, priors)):
+    print(f"{name:9s}: chi2 {r.info['chi2_red'] * sum(r.info['ndata']):8.1f}, |z|² {float(jnp.sum(r.values['env.log_brightness.latent'] ** 2)):7.1f}, log evidence {log_evidence(r, data, priors=p):8.1f}")
 ```
 
 ```text
-one star : chi2    506.6, |z|²    67.4, log evidence   -421.8
+one star : chi2    506.6, |z|²    67.4, log evidence   -427.2
 ```
 
 ```text
-binary   : chi2    501.9, |z|²    19.4, log evidence   -388.9
+binary   : chi2    501.9, |z|²    19.4, log evidence   -407.9
 ```
 
 ## Summary
