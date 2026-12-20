@@ -260,7 +260,7 @@ class GainModes(eqx.Module):
             n_new,
             self.include_extras,
             self.wavel_ref,
-            self.declared or self.groups,
+            self.groups if self.declared is None else self.declared,
         )
 
     def with_corrflux(self, data):
@@ -432,9 +432,10 @@ def gain_modes(
         to ``data.vis``.
     wavel_ref : float, optional
         The reference wavelength of the chromatic shapes, in the units of
-        ``data.wavel`` (default: the median of the data's wavelengths). Give
-        the full data's value when building gains after selecting, so that
-        the order of the two does not matter.
+        ``data.wavel`` (default: the median wavelength of the samples the
+        gains act on). Give the full data's value
+        (``full.with_gains(...).gains.wavel_ref``) when building gains after
+        selecting, so that the order of the two does not matter.
 
     Returns
     -------
@@ -468,7 +469,12 @@ def gain_modes(
             index
         ]
         if wavel_ref is None:
-            wavel_ref = float(onp.median(wavel))
+            wavel_ref = onp.median(wavel)
+        wavel_ref = float(wavel_ref)
+        if not (onp.isfinite(wavel_ref) and wavel_ref > 0):
+            raise ValueError(
+                f"wavel_ref must be positive and finite, not {wavel_ref}."
+            )
         chrom = (wavel_ref / wavel) ** 2
         ids = {
             name: add_group(name, w)
@@ -696,7 +702,11 @@ def _pack(
         int(n_vis),
         bool(include_extras),
         wavel_ref,
-        tuple(groups) if declared is None else tuple(declared),
+        tuple(
+            g
+            for g in (groups if declared is None else declared)
+            if not g.startswith("_")
+        ),
     )
 
 
@@ -957,7 +967,7 @@ class ClosureOffsets(eqx.Module):
             spanning_cols,
             (names, widths, self.scale_penalty),
             (cp_noise, n_new),
-            self.declared or self.groups_present,
+            self.groups_present if self.declared is None else self.declared,
         )
 
 

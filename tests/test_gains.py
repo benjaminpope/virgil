@@ -486,9 +486,26 @@ def test_subset_prunes_empty_groups_but_keeps_declared_terms():
     assert float(fixed) == pytest.approx(
         float(model_loglike(TRUTH, rebuilt)), rel=1e-6
     )
+    # The pruned term is irrelevant: the surviving width is what counts.
+    other = model_loglike(
+        TRUTH, first, vis_gain_modes=0.0, vis_gain_telescope=0.02
+    )
+    assert float(fixed) == pytest.approx(float(other), rel=1e-6)
     parts = gains.split_by_epoch()
     assert sum(float(model_loglike(TRUTH, p)) for p in parts) == pytest.approx(
         float(model_loglike(TRUTH, gains)), rel=1e-6
     )
     with pytest.raises(ValueError, match="no modes"):
         model_loglike(TRUTH, first, vis_gain_chromatic=0.01)
+
+
+def test_wavel_ref_is_a_checked_float_and_jits():
+    data = _data()
+    ref = np.median(data.wavel)  # a jax array: stored as a hashable float
+    gains = data.with_gains(chromatic=0.02, wavel_ref=ref)
+    assert type(gains.gains.wavel_ref) is float
+    loglike = jax.jit(lambda d: model_loglike(TRUTH, d))(gains)
+    assert onp.isfinite(float(loglike))
+    for bad in (0.0, -1e-6, float("nan")):
+        with pytest.raises(ValueError, match="wavel_ref"):
+            data.with_gains(chromatic=0.02, wavel_ref=bad)

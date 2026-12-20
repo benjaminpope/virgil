@@ -829,7 +829,21 @@ def test_subset_prunes_empty_groups_but_keeps_declared_terms():
     loglike = model_loglike(
         TRUTH, second, phi_offset_modes=0.5, phi_offset_triangle=0.01
     )
-    assert onp.isfinite(float(loglike))
+    other = model_loglike(
+        TRUTH, second, phi_offset_modes=0.0, phi_offset_triangle=0.01
+    )
+    assert float(loglike) == pytest.approx(float(other), rel=1e-6)
+    rebuilt = two_epoch.split_by_epoch()[1].with_closure_offsets(
+        triangle=0.015
+    )
+    assert float(loglike) == pytest.approx(
+        float(model_loglike(TRUTH, rebuilt, phi_offset_triangle=0.01)),
+        rel=1e-6,
+    )
+    parts = with_off.split_by_epoch()
+    assert sum(float(model_loglike(TRUTH, p)) for p in parts) == pytest.approx(
+        float(model_loglike(TRUTH, with_off)), rel=1e-6
+    )
     with pytest.raises(ValueError, match="no modes"):
         model_loglike(TRUTH, second, phi_offset_baseline=0.01)
 

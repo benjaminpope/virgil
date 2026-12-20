@@ -2048,8 +2048,9 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             [`marginal_loglike`][virgil.epochs.marginal_loglike] when both ``vis``
             and amplitude extras are present).
         wavel_ref : float, optional
-            Reference wavelength of the chromatic shapes (default: the median of
-            these data). Give the full data's value when selecting first, so
+            Reference wavelength of the chromatic shapes (default: the median
+            wavelength of the samples the gains act on). Give
+            ``full.with_gains(...).gains.wavel_ref`` when selecting first, so
             that ``with_gains`` and ``select`` commute.
 
         Returns
