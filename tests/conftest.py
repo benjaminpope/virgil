@@ -113,7 +113,7 @@ def pytest_configure(config):
         "markers",
         "acceptance: integration tests too heavy for the PR integration-file gate or for "
         "pushes to main; only the full-ci label, dispatch and the nightly "
-        "run them",
+        "run them. Always pair it with `integration` (tests/lint checks)",
     )
     config.addinivalue_line(
         "markers",

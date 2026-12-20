@@ -243,8 +243,8 @@ def test_changed_source_globs():
     )
 
 
-def _integration_test_files():
-    """{file name: has an integration test that is not `acceptance`}, by AST scan."""
+def _test_marks():
+    """{file name: [decorator and module mark text of each test]}, by AST scan."""
     import ast
 
     def marks(node):
@@ -273,12 +273,34 @@ def _integration_test_files():
                 ]
             elif isinstance(node, ast.FunctionDef):
                 tests.append(marks(node))
-        out[path.name] = any(
-            "mark.integration" in (m := module_marks + " " + t)
-            and "acceptance" not in m
-            for t in tests
-        )
+        out[path.name] = [module_marks + " " + t for t in tests]
     return out
+
+
+def _integration_test_files():
+    """{file name: has an integration test that is not `acceptance`}."""
+    return {
+        name: any(
+            "mark.integration" in m and "mark.acceptance" not in m
+            for m in marks
+        )
+        for name, marks in _test_marks().items()
+    }
+
+
+def test_acceptance_tests_are_also_integration():
+    """Every tier selects `acceptance` tests by their `integration` mark.
+
+    The fast-tier `-m "not integration"` and the per-test budget see only that
+    mark, so an `acceptance` test without it would run in every pull request.
+    """
+    bare = [
+        name
+        for name, marks in _test_marks().items()
+        for m in marks
+        if "mark.acceptance" in m and "mark.integration" not in m
+    ]
+    assert not bare, f"acceptance without integration in {sorted(set(bare))}"
 
 
 def test_integration_file_globs_match_runnable_integration_tests():
