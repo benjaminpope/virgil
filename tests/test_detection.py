@@ -1150,6 +1150,32 @@ def test_rescale_errors_handles_nuisance_data(name):
     assert again["phi"] == pytest.approx(1.0, abs=1e-6)
 
 
+@pytest.mark.parametrize("name", ["gains", "offsets", "extras+gains"])
+def test_rescale_errors_with_finite_nuisance_widths_matches_dense_ml(name):
+    # The nuisance moves ŝ: the factors equal the dense maximum of
+    # N(x; 0, diag(s²) + ŨŨᵀ) written out in tests/test_noise_scale.py (not
+    # the arrow code), and the factors are not the plain χ²/N.
+    from tests.test_noise_scale import (
+        _fixture_problem,
+        _oracle_from_wp,
+    )
+
+    with jax.enable_x64(True):
+        data, model, wp = _fixture_problem(name)
+        scaled, factors, report = rescale_errors(model, data, full=True)
+        assert report["converged"]
+        s = onp.array([factors[k] for k in wp.groups.labels])
+        onp.testing.assert_allclose(s, _oracle_from_wp(wp, s), rtol=1e-8)
+        plain = onp.array(
+            [onp.sqrt(g["chi2"] / g["n"]) for g in report["groups"].values()]
+        )
+        assert onp.max(onp.abs(s / plain - 1)) > 1e-3
+        # idempotent with the nuisance widths held fixed
+        again = rescale_errors(model, scaled)[1]
+        for k in wp.groups.labels:
+            assert again[k] == pytest.approx(1.0, abs=1e-6)
+
+
 def test_rescale_errors_does_not_rescale_unconverged_scales(monkeypatch):
     data = TEMPLATE.with_model(NULL, key=jax.random.PRNGKey(0))
     real = detection.group_scales
