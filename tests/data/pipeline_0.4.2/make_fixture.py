@@ -34,7 +34,9 @@ from virgil.pipeline import (
 
 out = Path(sys.argv[1])
 shutil.rmtree(out, ignore_errors=True)
-EMPTY_NOTEBOOK = '{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}\n'
+EMPTY_NOTEBOOK = (
+    '{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}\n'
+)
 QL = {"quicklook_execute": False}
 KEY = jax.random.PRNGKey(3)
 
