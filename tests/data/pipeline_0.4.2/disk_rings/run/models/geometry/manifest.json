@@ -1,0 +1,131 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "class": "System",
+  "module": "virgil.models",
+  "params": [
+    "inc",
+    "pa",
+    "r1",
+    "s1",
+    "f1"
+  ],
+  "value_keys": [
+    "f1",
+    "inc",
+    "pa",
+    "pa_vec",
+    "r1",
+    "s1"
+  ],
+  "spec": {
+    "$module": {
+      "module": "virgil.models",
+      "class": "System",
+      "fields": {
+        "names": {
+          "$tuple": [
+            "star",
+            "ring1"
+          ]
+        },
+        "parts": {
+          "$tuple": [
+            {
+              "$module": {
+                "module": "virgil.models",
+                "class": "PointSource",
+                "fields": {
+                  "flux": {
+                    "$array": "leaf_0",
+                    "kind": "jax"
+                  },
+                  "dra": {
+                    "$array": "leaf_1",
+                    "kind": "jax"
+                  },
+                  "ddec": {
+                    "$array": "leaf_2",
+                    "kind": "jax"
+                  }
+                }
+              }
+            },
+            {
+              "$module": {
+                "module": "virgil.models",
+                "class": "MultipoleDisk",
+                "fields": {
+                  "flux": {
+                    "$array": "leaf_3",
+                    "kind": "jax"
+                  },
+                  "dra": {
+                    "$array": "leaf_4",
+                    "kind": "jax"
+                  },
+                  "ddec": {
+                    "$array": "leaf_5",
+                    "kind": "jax"
+                  },
+                  "profile": {
+                    "$module": {
+                      "module": "virgil.models",
+                      "class": "GaussianRing",
+                      "fields": {
+                        "rule_x": {
+                          "$array": "leaf_6",
+                          "kind": "jax"
+                        },
+                        "rule_w": {
+                          "$array": "leaf_7",
+                          "kind": "jax"
+                        },
+                        "radius": {
+                          "$array": "leaf_8",
+                          "kind": "jax"
+                        },
+                        "sigma": {
+                          "$array": "leaf_9",
+                          "kind": "jax"
+                        }
+                      }
+                    }
+                  },
+                  "harmonics": null,
+                  "height": null,
+                  "inc": {
+                    "$array": "leaf_10",
+                    "kind": "jax"
+                  },
+                  "pa": {
+                    "$array": "leaf_11",
+                    "kind": "jax"
+                  },
+                  "blur_fwhm": null,
+                  "spectral_index": null,
+                  "wavel0": null,
+                  "frozen": null,
+                  "n_r": 32
+                }
+              }
+            }
+          ]
+        },
+        "flux": {
+          "$array": "leaf_12",
+          "kind": "jax"
+        },
+        "dra": {
+          "$array": "leaf_13",
+          "kind": "jax"
+        },
+        "ddec": {
+          "$array": "leaf_14",
+          "kind": "jax"
+        }
+      }
+    }
+  },
+  "rebuildable": true,
+  "error": null
+}

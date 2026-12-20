@@ -1,0 +1,11 @@
+{
+  "field_requested_mas": 8.824914268025145,
+  "pixel_scale_mas": 0.8722029990477093,
+  "npix": 11,
+  "beam": {
+    "major_mas": 3.4571875788996587,
+    "minor_mas": 1.76647939945696,
+    "pa_deg": 146.6014458732874
+  },
+  "warnings": []
+}

@@ -1,0 +1,90 @@
+{
+  "winner": {
+    "n": 0,
+    "p": 0.999898039540395,
+    "log_z": -148.58159743236945,
+    "elements": {
+      "period": 13.035632725403495,
+      "dt_peri": -0.47629985954000437,
+      "ecc": 0.3255858472056768,
+      "inc": 48.599286487846584,
+      "omega": 60.54777526089162,
+      "Omega": 120.64825636435405,
+      "a_mas": 10.095595281924414,
+      "flux": 0.295545420279181
+    },
+    "flipped": false,
+    "flags": [
+      "near-prior-bound",
+      "low-ess"
+    ]
+  },
+  "runner_up": {
+    "n": 1,
+    "p": 0.0001019604596048656,
+    "log_z": -157.77242093748026
+  },
+  "delta_log_z": 9.190823505110814,
+  "labels_free": false,
+  "no_orbit": {
+    "delta_log_z": 146.19103895701983,
+    "log_like_single_star": -294.7726363893893,
+    "threshold": 10.0,
+    "verdict": "orbit"
+  },
+  "sampled": [
+    0
+  ],
+  "table": [
+    {
+      "rank": 0,
+      "n": 0,
+      "period": 13.035632725403495,
+      "p_lo": 10.200000000011642,
+      "p_hi": 20.400000000023283,
+      "log_z": -148.58159743236945,
+      "delta_log_z": 0.0,
+      "p": 0.999898039540395,
+      "chi2_red": 0.8417823309417344,
+      "labels_free": false,
+      "flags": [
+        "near-prior-bound",
+        "low-ess"
+      ]
+    },
+    {
+      "rank": 1,
+      "n": 1,
+      "period": 10.20000000001164,
+      "p_lo": 3.4000000000038804,
+      "p_hi": 10.200000000011642,
+      "log_z": -157.77242093748026,
+      "delta_log_z": -9.190823505110814,
+      "p": 0.0001019604596048656,
+      "chi2_red": 1.0572331310459826,
+      "labels_free": false,
+      "flags": [
+        "near-prior-bound",
+        "laplace-is-differ",
+        "low-ess"
+      ]
+    },
+    {
+      "rank": 2,
+      "n": 2,
+      "period": null,
+      "p_lo": 2.0809997695667874,
+      "p_hi": 3.4000000000038804,
+      "log_z": null,
+      "delta_log_z": null,
+      "p": 0.0,
+      "chi2_red": null,
+      "labels_free": false,
+      "flags": [
+        "hessian-not-positive-definite",
+        "no-valid-mode"
+      ]
+    }
+  ],
+  "warnings": []
+}

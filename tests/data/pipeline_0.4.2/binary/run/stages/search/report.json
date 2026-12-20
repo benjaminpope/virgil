@@ -1,0 +1,67 @@
+{
+  "delta_chi2": 112901.8515625,
+  "log_bayes_factor": 56441.203125,
+  "max_snr": 331.21624755859375,
+  "dra_mas": 100.00000762939453,
+  "ddec_mas": 100.00000762939453,
+  "flux": 0.009636345319449902,
+  "local_nsigma": 12.949953079223633,
+  "global_nsigma": 1.5341205443525463,
+  "global_nsigma_method": "simulated null: Gaussian noise at the quoted errors",
+  "false_alarm_probability": 0.0625,
+  "n_null_above": 0,
+  "global_nsigma_is_lower_bound": true,
+  "n_null": 15,
+  "max_sep_mas": 300.0,
+  "alias_cap_mas": null,
+  "grid_step_mas": 50.0,
+  "grid_step_wanted_mas": 47.04434753701772,
+  "grid_shape": [
+    13,
+    13,
+    6
+  ],
+  "peak_index": [
+    8,
+    8,
+    3
+  ],
+  "chi2_null": 123584.31745562615,
+  "n_independent": 36,
+  "warnings": [
+    {
+      "stage": "search",
+      "category": "UserWarning",
+      "message": "max_grid=13 coarsens the grid step from 47 to 50 mas; raise max_grid (or grid_step_mas) for a finer search."
+    },
+    {
+      "stage": "search",
+      "category": "CheckWarning",
+      "message": "detection_statistics(): the optimizer did not converge at 3 of 169 grid positions (1.8%); values there may be inaccurate.",
+      "check": "convergence",
+      "counts": {
+        "failed": 3,
+        "total": 169
+      }
+    },
+    {
+      "stage": "search",
+      "category": "CheckWarning",
+      "message": "detection_statistics(): the flux axis does not resolve the likelihood peak (0.002 steps across its FWHM, under 2), so log_bayes_factor is inaccurate; refine the flux axis near the best flux.",
+      "check": "flux_axis_resolution",
+      "counts": {
+        "steps": 0.002004939131438732
+      }
+    },
+    {
+      "stage": "search",
+      "category": "CheckWarning",
+      "message": "optimized_flux_grid(): the optimizer did not converge at 3 of 169 grid positions (1.8%); values there may be inaccurate.",
+      "check": "convergence",
+      "counts": {
+        "failed": 3,
+        "total": 169
+      }
+    }
+  ]
+}

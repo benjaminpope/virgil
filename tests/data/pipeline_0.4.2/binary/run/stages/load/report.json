@@ -1,0 +1,16 @@
+{
+  "n_vis": 21,
+  "n_phi": 35,
+  "n_independent": 36,
+  "closure_phases": true,
+  "baseline_min_m": 1.3200000120514273,
+  "baseline_max_m": 5.280005046554468,
+  "wavel_min_m": 4.816999989998294e-06,
+  "wavel_max_m": 4.816999989998294e-06,
+  "resolution_mas": 94.08869507403544,
+  "fov_mas": 752.7102731500228,
+  "lambda_over_b_mas": 188.17739014807088,
+  "data_sha256": "c3217351d35ac3ba",
+  "processed_oifits_skipped": null,
+  "warnings": []
+}

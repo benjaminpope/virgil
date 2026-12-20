@@ -1,0 +1,34 @@
+{
+  "chi2": 20.89025246289762,
+  "chi2_reduced": 0.7737130541813934,
+  "n_by_observable": {
+    "vis": 18,
+    "phi": 9,
+    "total": 27
+  },
+  "chi2_red_by_observable": {
+    "vis": 0.9841891462367194,
+    "phi": 0.3527608700707409,
+    "total": 0.7737130541813934
+  },
+  "short_baseline_mean": -0.08297164135223473,
+  "short_baseline_error": 0.5,
+  "flip_dchi2": 32.24396514892578,
+  "edge_flux": 0.04569524526596069,
+  "chi2_red_mixture": {
+    "vis": 0.9841896756345947,
+    "phi": 0.3527615220441176
+  },
+  "star_fraction": 0.5789416873781363,
+  "n_members": 2,
+  "n_kept": 2,
+  "dropped": {},
+  "spread": 0.04287132993340492,
+  "warnings": [
+    {
+      "stage": "combine",
+      "category": "UserWarning",
+      "message": "Only 2 of 2 members were kept (fewer than min_kept=3), so the spread is not a useful map. Look at Ensemble.summary() for where they were dropped."
+    }
+  ]
+}

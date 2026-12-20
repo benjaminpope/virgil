@@ -1,0 +1,166 @@
+{
+  "names": [
+    "uniform",
+    "limb_darkened"
+  ],
+  "best": "limb_darkened",
+  "n_independent": 81,
+  "diam_range_mas": [
+    0.2547217667191538,
+    54.23567173612346
+  ],
+  "diam_bounds_mas": [
+    0.2547217667191538,
+    8.814675107877612
+  ],
+  "rivals": [],
+  "scan_diam_mas": 5.637053827346945,
+  "models": {
+    "uniform": {
+      "params": {
+        "diam": 5.637053827346945
+      },
+      "converged": true,
+      "chi2": 255.10252020520582,
+      "chi2_fitted": 255.10252020520582,
+      "m2loglike": -157.98994771013835,
+      "first_null": 1.2196701192855834,
+      "diam_bounds_mas": [
+        0.2547217667191538,
+        8.814675107877612
+      ],
+      "lobes": [
+        {
+          "diam_bounds_mas": [
+            0.2547217667191538,
+            8.814675107877612
+          ],
+          "diam_mas": 5.637053827346945,
+          "chi2": 255.10252020520582,
+          "chi2_reduced": 3.149413829693899,
+          "m2loglike": -157.98994771013835,
+          "delta_m2loglike": 0.0,
+          "delta_chi2": 0.0
+        },
+        {
+          "diam_bounds_mas": [
+            8.814675107877612,
+            54.23567173612346
+          ],
+          "diam_mas": 13.781311714117622,
+          "chi2": 25933.5596816244,
+          "chi2_reduced": 320.1674034768444,
+          "m2loglike": 25520.467213709053,
+          "delta_m2loglike": 25678.457161419192,
+          "delta_chi2": 25678.457161419192
+        }
+      ],
+      "chi2_reduced": 3.149413829693899,
+      "error_scales": null,
+      "at_bound": [],
+      "priors": {
+        "diam": "LogUniform(low=0.2547217667191538, high=8.814675107877612)"
+      },
+      "prior_std": {}
+    },
+    "limb_darkened": {
+      "params": {
+        "diam": 6.097733974456787,
+        "q1": 0.4980028569698334,
+        "q2": 0.49942460656166077,
+        "u1": 0.7048810720443726,
+        "u2": 0.0008121024584397674
+      },
+      "converged": false,
+      "chi2": 121.09104575872466,
+      "chi2_fitted": 121.09104575872466,
+      "m2loglike": -292.00142215661947,
+      "first_null": 1.344756190419197,
+      "diam_bounds_mas": [
+        0.2547217667191538,
+        8.814675107877612
+      ],
+      "lobes": [
+        {
+          "diam_bounds_mas": [
+            0.2547217667191538,
+            8.814675107877612
+          ],
+          "diam_mas": 6.097733974456787,
+          "chi2": 121.09104575872466,
+          "chi2_reduced": 1.4949511822064774,
+          "m2loglike": -292.00142215661947,
+          "delta_m2loglike": 0.0,
+          "delta_chi2": 0.0
+        },
+        {
+          "diam_bounds_mas": [
+            8.814675107877612,
+            54.23567173612346
+          ],
+          "diam_mas": 8.814678192138672,
+          "chi2": 6297.490885456446,
+          "chi2_reduced": 77.74680105501785,
+          "m2loglike": 5884.3984175411,
+          "delta_m2loglike": 6176.3998396977195,
+          "delta_chi2": 6176.3998396977195
+        }
+      ],
+      "chi2_reduced": 1.4949511822064774,
+      "error_scales": null,
+      "at_bound": [],
+      "priors": {
+        "diam": "LogUniform(low=0.2547217667191538, high=8.814675107877612)",
+        "q1": "Uniform(low=0.0, high=1.0)",
+        "q2": "Uniform(low=0.0, high=1.0)"
+      },
+      "prior_std": {
+        "q1": 0.28867512941360474,
+        "q2": 0.28867512941360474
+      },
+      "shape_ratio": {
+        "q1": 0.8937575281515989,
+        "q2": 0.8335779246174643
+      }
+    }
+  },
+  "comparison": {
+    "simple": "uniform",
+    "complex": "limb_darkened",
+    "delta_m2loglike": 134.01147444648112,
+    "delta_chi2": 134.01147444648112,
+    "n_extra_params": 2,
+    "bic_penalty": 8.788898309344878,
+    "unidentified": false,
+    "shape_ratio": {
+      "q1": 0.8937575281515989,
+      "q2": 0.8335779246174643
+    },
+    "constrained": false,
+    "preferred": "limb_darkened"
+  },
+  "comparisons": [
+    {
+      "simple": "uniform",
+      "complex": "limb_darkened",
+      "delta_m2loglike": 134.01147444648112,
+      "delta_chi2": 134.01147444648112,
+      "n_extra_params": 2,
+      "bic_penalty": 8.788898309344878,
+      "unidentified": false,
+      "shape_ratio": {
+        "q1": 0.8937575281515989,
+        "q2": 0.8335779246174643
+      },
+      "constrained": false,
+      "preferred": "limb_darkened"
+    }
+  ],
+  "warnings": [
+    {
+      "stage": "fit",
+      "category": "RuntimeWarning",
+      "message": "fit(method='lm') did not converge in 1000 steps, the step limit; raise max_steps."
+    }
+  ]
+}

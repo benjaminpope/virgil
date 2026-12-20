@@ -1,0 +1,6 @@
+[
+  [
+    "RuntimeWarning",
+    "fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps."
+  ]
+]

@@ -1,0 +1,309 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "disk",
+  "stability": "provisional",
+  "status": "complete",
+  "worst_check": "warn",
+  "data": {
+    "n_vis": 90,
+    "n_phi": 60,
+    "n_independent": 135,
+    "closure_phases": true,
+    "wavel_min_m": 1.6000000186977559e-06,
+    "wavel_max_m": 2.4000000848900527e-06,
+    "baseline_min_m": 38.56546461071569,
+    "baseline_max_m": 130.0679311535316,
+    "resolution_mas": 1.2686589650698936,
+    "fov_mas": 12.83623981974049
+  },
+  "model": {
+    "name": "gp",
+    "label": "Gaussian-process disk",
+    "resolution_mas": 1.2686589650698936,
+    "r_in_mas": 1.2686589650698936,
+    "r_out_mas": 12.0,
+    "n_r_rings": 32,
+    "n_r_gp": 24,
+    "n_channels": 5,
+    "colour": true,
+    "wavel0_m": 1.9999999949504854e-06,
+    "ell_mas": [
+      2.197381784978805,
+      6.592145354936416
+    ],
+    "star": {
+      "shape": "point source",
+      "diameter_mas": null,
+      "spectrum": "grey"
+    }
+  },
+  "geometry": {
+    "inc_deg": 49.01747131347656,
+    "pa_deg": 37.42597198486328,
+    "r_mas": 5.060390472412109,
+    "sigma_mas": 1.2472625970840454,
+    "flux": 0.45889967679977417,
+    "chi2_reduced": 8.381669420614674,
+    "converged": true,
+    "gp_sigma": 1.5040927242408093,
+    "laplace_sd": {
+      "inc": 0.7422075142052998,
+      "pa": 1.7640659285597318,
+      "r1": 0.03291681930843979,
+      "s1": 0.02534258284485377,
+      "f1": 0.0017086296164509002
+    },
+    "grid": {
+      "shape": [
+        5,
+        6
+      ],
+      "best_index": [
+        1,
+        1
+      ],
+      "n_minima": 1,
+      "rivals": []
+    }
+  },
+  "profile": {
+    "candidates": [
+      {
+        "name": "gp_ell0",
+        "ell_mas": 2.197381784978805,
+        "ell_equivalent_mas": 1.2686589650698936,
+        "ell_halffringes": 1.0,
+        "chi2": 140.34189879794693,
+        "chi2_reduced": 1.0395696207255327,
+        "chi2_rescaled": 120.2781298863825,
+        "n_free": 73,
+        "converged": true,
+        "steps": 16,
+        "planet": true,
+        "log_evidence": -88.33781464984753,
+        "ell_index": 0
+      },
+      {
+        "name": "gp_ell1",
+        "ell_mas": 6.592145354936416,
+        "ell_equivalent_mas": 3.805976895209681,
+        "ell_halffringes": 3.0,
+        "chi2": 148.11739940035616,
+        "chi2_reduced": 1.0971659214841196,
+        "chi2_rescaled": 126.9420177160226,
+        "n_free": 73,
+        "converged": true,
+        "steps": 14,
+        "planet": true,
+        "log_evidence": -98.16379781188644,
+        "ell_index": 1
+      },
+      {
+        "name": "gp_ell2",
+        "ell_mas": 1.0986908924894025,
+        "ell_equivalent_mas": 0.6343294825349468,
+        "ell_halffringes": 0.5,
+        "chi2": 137.45686522984647,
+        "chi2_reduced": 1.0181990017025664,
+        "chi2_rescaled": 117.80555081197399,
+        "n_free": 73,
+        "converged": true,
+        "steps": 20,
+        "planet": true,
+        "log_evidence": -89.5127517967164,
+        "ell_index": 2
+      }
+    ]
+  },
+  "chi2": {
+    "n_independent": 135,
+    "error_scale": "rescale",
+    "error_scale_factor": 1.0801904680144392,
+    "reduced": {
+      "gp_ell0": 1.0395696207255327
+    },
+    "error_scales": {
+      "mackay": 1.0801904680144392
+    }
+  },
+  "compare": {
+    "best": "gp_ell0",
+    "rows": [
+      {
+        "name": "gp_ell0",
+        "ell_mas": 2.197381784978805,
+        "ell_equivalent_mas": 1.2686589650698936,
+        "ell_halffringes": 1.0,
+        "chi2": 140.34189879794693,
+        "chi2_reduced": 1.0395696207255327,
+        "chi2_rescaled": 120.2781298863825,
+        "n_free": 73,
+        "converged": true,
+        "steps": 16,
+        "planet": true,
+        "log_evidence": -88.33781464984753,
+        "ell_index": 0
+      },
+      {
+        "name": "gp_ell1",
+        "ell_mas": 6.592145354936416,
+        "ell_equivalent_mas": 3.805976895209681,
+        "ell_halffringes": 3.0,
+        "chi2": 148.11739940035616,
+        "chi2_reduced": 1.0971659214841196,
+        "chi2_rescaled": 126.9420177160226,
+        "n_free": 73,
+        "converged": true,
+        "steps": 14,
+        "planet": true,
+        "log_evidence": -98.16379781188644,
+        "ell_index": 1
+      },
+      {
+        "name": "gp_ell2",
+        "ell_mas": 1.0986908924894025,
+        "ell_equivalent_mas": 0.6343294825349468,
+        "ell_halffringes": 0.5,
+        "chi2": 137.45686522984647,
+        "chi2_reduced": 1.0181990017025664,
+        "chi2_rescaled": 117.80555081197399,
+        "n_free": 73,
+        "converged": true,
+        "steps": 20,
+        "planet": true,
+        "log_evidence": -89.5127517967164,
+        "ell_index": 2
+      }
+    ],
+    "residual_search": {
+      "delta_chi2": 3.2794395432195205,
+      "dra_mas": 5.708965342814521,
+      "ddec_mas": -9.514942238024203,
+      "flux": 0.0023560626832312397
+    },
+    "raised_search": null
+  },
+  "disk": {
+    "model": "gp",
+    "best": "gp_ell0",
+    "ell_mas": 2.197381784978805,
+    "flux": 0.4027041494846344,
+    "on_grid_edge": null,
+    "grid_extended": "low",
+    "inc_deg": 48.898773193359375,
+    "pa_deg": 30.923988342285156,
+    "companion": {
+      "dra_mas": -6.0307936668396,
+      "ddec_mas": -2.954559564590454,
+      "flux": 0.05165698379278183,
+      "spectral_index": 0.0993937999010086,
+      "detection_delta_chi2": 238.62759848331257
+    }
+  },
+  "warnings": [
+    {
+      "stage": "overview",
+      "category": "UserWarning",
+      "message": "suggest_n_r wants 32 radial nodes but the profile cannot build that many; using 16: the Hankel quadrature may be under-resolved on the longest baselines."
+    },
+    {
+      "stage": "profile",
+      "category": "ComplexWarning",
+      "message": "Casting complex values to real discards the imaginary part"
+    },
+    {
+      "stage": "profile",
+      "category": "RuntimeWarning",
+      "message": "fit(method='lm') did not converge in 25 steps, the step limit; raise max_steps."
+    }
+  ],
+  "checks": [
+    {
+      "name": "chi2_reduced",
+      "status": "pass",
+      "value": 1.0395696207255327,
+      "threshold": 2.0,
+      "message": "χ²/N = 1.04 for the Gaussian-process disk fit on quoted errors: consistent with the quoted errors."
+    },
+    {
+      "name": "error_scale",
+      "status": "pass",
+      "value": 1.0801904680144392,
+      "threshold": 2.0,
+      "message": "Estimated error scales mackay = 1.08: close to the quoted errors."
+    },
+    {
+      "name": "length_scale",
+      "status": "pass",
+      "value": 9.82598316203891,
+      "threshold": 3.0,
+      "message": "The evidence prefers one length scale by 9.8 nats (best ℓ = 2.2 mas, a squared-exponential length of 1.27 mas, 1× the half-fringe)."
+    },
+    {
+      "name": "structure_unconstrained",
+      "status": "pass",
+      "value": 0.9813761454687199,
+      "threshold": 0.8,
+      "message": "The radial profile is stable across ℓ (smallest correlation 0.98) or the evidence separates the lengths."
+    },
+    {
+      "name": "inner_edge",
+      "status": "pass",
+      "value": 0.008509250357747078,
+      "threshold": [
+        0.1,
+        0.9
+      ],
+      "message": "0.85 per cent of the light is within one half-fringe of the inner edge (correlation with the flux 0.38)."
+    },
+    {
+      "name": "outer_edge",
+      "status": "pass",
+      "value": 0.008124507081385492,
+      "threshold": 0.01,
+      "message": "0.81 per cent of the light is within one half-fringe of the outer edge."
+    },
+    {
+      "name": "inclination",
+      "status": "pass",
+      "value": 48.898773193359375,
+      "threshold": 15.0,
+      "message": "Inclination 48.9° with a single minimum of the geometry grid."
+    },
+    {
+      "name": "absorbed_companion",
+      "status": "pass",
+      "value": 3.2794395432195205,
+      "threshold": 25.0,
+      "message": "No significant point source remains in the residuals (Δχ² = 3.28)."
+    },
+    {
+      "name": "render_consistency",
+      "status": "pass",
+      "value": 1.010261004875905,
+      "threshold": 0.1,
+      "message": "On the reference channel with the disk's colour removed, on the rescaled errors if any (not the summary's χ²/N): χ²/N is 1.07 for the model and 1.08 for its rendered image."
+    },
+    {
+      "name": "at_bound",
+      "status": "pass",
+      "value": [],
+      "threshold": null,
+      "message": "No fitted parameter sits at a prior bound."
+    },
+    {
+      "name": "laplace_pd",
+      "status": "pass",
+      "value": 0,
+      "threshold": 0,
+      "message": "The Laplace covariance is positive definite."
+    },
+    {
+      "name": "stage_warnings",
+      "status": "warn",
+      "value": 3,
+      "threshold": 0,
+      "message": "3 warning(s) were raised inside the stages: suggest_n_r wants 32 radial nodes but the profile cannot build that many; using 16: the Hankel quadrature may be under-resolved on the longest baselines.; Casting complex values to real discards the imaginary part; fit(method='lm') did not converge in 25 steps, the step limit; raise max_steps.. See the 'warnings' list of summary.json."
+    }
+  ]
+}

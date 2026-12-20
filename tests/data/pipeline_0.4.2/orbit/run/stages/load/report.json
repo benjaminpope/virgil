@@ -1,0 +1,46 @@
+{
+  "n_nights": 3,
+  "n_datasets": 3,
+  "n_vis": 54,
+  "n_phi": 36,
+  "n_independent": 81,
+  "closure_phases": true,
+  "span_days": 5.100000000005821,
+  "baseline_min_m": 60.20797066816152,
+  "baseline_max_m": 107.70329906686746,
+  "wavel_min_m": 2.1999999262334313e-06,
+  "wavel_max_m": 2.1999999262334313e-06,
+  "resolution_mas": 2.1066325844226674,
+  "fov_mas": 7.536918343074616,
+  "lambda_over_b_mas": 4.213265168845335,
+  "nights": [
+    {
+      "dataset": "mjd60000",
+      "night": "mjd60000",
+      "mjd": 60000.04166666791,
+      "spread_days": 0.0416666679084301,
+      "n_vis": 18,
+      "n_phi": 12
+    },
+    {
+      "dataset": "mjd60002",
+      "night": "mjd60002",
+      "mjd": 60002.4416666679,
+      "spread_days": 0.04166666791570606,
+      "n_vis": 18,
+      "n_phi": 12
+    },
+    {
+      "dataset": "mjd60005",
+      "night": "mjd60005",
+      "mjd": 60005.141666667914,
+      "spread_days": 0.04166666791570606,
+      "n_vis": 18,
+      "n_phi": 12
+    }
+  ],
+  "excluded": {},
+  "data_sha256": "35d0051838db8cd6445788d6bc1283030467b91162a013d9b9e261889e57230f",
+  "processed_oifits_skipped": "one OIFITS per night is not written",
+  "warnings": []
+}

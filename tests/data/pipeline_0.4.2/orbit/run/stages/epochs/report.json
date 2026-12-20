@@ -1,0 +1,58 @@
+{
+  "half_width_mas": 14.0,
+  "grid_points": 25,
+  "grid_step_mas": 1.1666666666666667,
+  "grid_step_wanted_mas": 1.0533162922113337,
+  "edge_nights": [],
+  "nights": [
+    {
+      "dataset": "mjd60000",
+      "mjd": 60000.04166666791,
+      "dra_mas": 8.277467005911264,
+      "ddec_mas": -1.2587963475299437,
+      "sep_mas": 8.372635682896057,
+      "flux": 0.33871758893216464,
+      "gap_marginal": 21.69341819546738,
+      "chi2_raw": 1.826456250549012,
+      "edge": false,
+      "flags": []
+    },
+    {
+      "dataset": "mjd60002",
+      "mjd": 60002.4416666679,
+      "dra_mas": -1.7065368759690551,
+      "ddec_mas": -4.339712839210059,
+      "sep_mas": 4.663193716311478,
+      "flux": 0.2925937567317448,
+      "gap_marginal": 17.941342932709148,
+      "chi2_raw": 24.74288959584572,
+      "edge": false,
+      "flags": []
+    },
+    {
+      "dataset": "mjd60005",
+      "mjd": 60005.141666667914,
+      "dra_mas": -9.188418727587603,
+      "ddec_mas": 5.832737161072196,
+      "sep_mas": 10.883375464608172,
+      "flux": 0.2989720332479328,
+      "gap_marginal": 28.969250622999617,
+      "chi2_raw": 4.533114699251842,
+      "edge": false,
+      "flags": []
+    }
+  ],
+  "flagged": {},
+  "warnings": [
+    {
+      "stage": "epochs",
+      "category": "UserWarning",
+      "message": "Raw chi2/N on the quoted errors exceeds 4 (errors underestimated by more than 2) in mjd60002 (24.7), mjd60005 (4.5): fit error scales for these datasets, and do not read a rescaled chi2/N of 1 as a good fit."
+    },
+    {
+      "stage": "epochs",
+      "category": "UserWarning",
+      "message": "max_grid=25 coarsens the position grid step from 1.05 to 1.17 mas; raise max_grid (or grid_step_mas) for a finer search."
+    }
+  ]
+}

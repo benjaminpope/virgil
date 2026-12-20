@@ -1,0 +1,142 @@
+{
+  "candidates": [
+    {
+      "name": "gp_ell0",
+      "ell_mas": 2.197381784978805,
+      "ell_equivalent_mas": 1.2686589650698936,
+      "ell_halffringes": 1.0,
+      "chi2": 140.34189879794693,
+      "chi2_reduced": 1.0395696207255327,
+      "chi2_rescaled": 120.2781298863825,
+      "n_free": 73,
+      "converged": true,
+      "steps": 16,
+      "planet": true,
+      "log_evidence": -88.33781464984753,
+      "ell_index": 0
+    },
+    {
+      "name": "gp_ell1",
+      "ell_mas": 6.592145354936416,
+      "ell_equivalent_mas": 3.805976895209681,
+      "ell_halffringes": 3.0,
+      "chi2": 148.11739940035616,
+      "chi2_reduced": 1.0971659214841196,
+      "chi2_rescaled": 126.9420177160226,
+      "n_free": 73,
+      "converged": true,
+      "steps": 14,
+      "planet": true,
+      "log_evidence": -98.16379781188644,
+      "ell_index": 1
+    },
+    {
+      "name": "gp_ell2",
+      "ell_mas": 1.0986908924894025,
+      "ell_equivalent_mas": 0.6343294825349468,
+      "ell_halffringes": 0.5,
+      "chi2": 137.45686522984647,
+      "chi2_reduced": 1.0181990017025664,
+      "chi2_rescaled": 117.80555081197399,
+      "n_free": 73,
+      "converged": true,
+      "steps": 20,
+      "planet": true,
+      "log_evidence": -89.5127517967164,
+      "ell_index": 2
+    }
+  ],
+  "searches": [
+    {
+      "delta_chi2": 238.62759848331257,
+      "dra_mas": -6.343294825349468,
+      "ddec_mas": -2.5373179301397872,
+      "flux": 0.017280265869671876
+    }
+  ],
+  "geometry_search": [
+    {
+      "inc_deg": 49.01747131347656,
+      "pa_deg": 37.42597198486328,
+      "chi2_reduced": 6.555995855773602
+    },
+    {
+      "inc_deg": 30.0,
+      "pa_deg": 0.0,
+      "chi2_reduced": 9.519056149683289
+    },
+    {
+      "inc_deg": 30.0,
+      "pa_deg": 45.0,
+      "chi2_reduced": 8.937977717123397
+    },
+    {
+      "inc_deg": 30.0,
+      "pa_deg": 90.0,
+      "chi2_reduced": 11.550351969530688
+    },
+    {
+      "inc_deg": 30.0,
+      "pa_deg": 135.0,
+      "chi2_reduced": 12.259333368225553
+    },
+    {
+      "inc_deg": 50.0,
+      "pa_deg": 0.0,
+      "chi2_reduced": 9.802351740083152
+    },
+    {
+      "inc_deg": 50.0,
+      "pa_deg": 45.0,
+      "chi2_reduced": 6.705749982149874
+    },
+    {
+      "inc_deg": 50.0,
+      "pa_deg": 90.0,
+      "chi2_reduced": 13.787900346684685
+    },
+    {
+      "inc_deg": 50.0,
+      "pa_deg": 135.0,
+      "chi2_reduced": 16.37248060152274
+    },
+    {
+      "inc_deg": 70.0,
+      "pa_deg": 0.0,
+      "chi2_reduced": 23.711778650297205
+    },
+    {
+      "inc_deg": 70.0,
+      "pa_deg": 45.0,
+      "chi2_reduced": 16.399307659466846
+    },
+    {
+      "inc_deg": 70.0,
+      "pa_deg": 90.0,
+      "chi2_reduced": 21.13837039717044
+    },
+    {
+      "inc_deg": 70.0,
+      "pa_deg": 135.0,
+      "chi2_reduced": 36.652419797365525
+    }
+  ],
+  "error_scale_factor": 1.0801904680144392,
+  "grid": {
+    "first_best_on_edge": "low",
+    "extended": "low",
+    "on_grid_edge": null
+  },
+  "warnings": [
+    {
+      "stage": "profile",
+      "category": "ComplexWarning",
+      "message": "Casting complex values to real discards the imaginary part"
+    },
+    {
+      "stage": "profile",
+      "category": "RuntimeWarning",
+      "message": "fit(method='lm') did not converge in 25 steps, the step limit; raise max_steps."
+    }
+  ]
+}

@@ -1,0 +1,261 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "binary",
+  "class": "BinaryPipeline",
+  "stability": "provisional",
+  "status": "complete",
+  "error": null,
+  "config": {
+    "sigma": 3.0,
+    "detection_sigma": 1.5,
+    "n_null": 15,
+    "max_sep_mas": 300.0,
+    "fov_fraction": 1.0,
+    "grid_step_mas": null,
+    "max_grid": 13,
+    "flux_range": [
+      0.0001,
+      0.2
+    ],
+    "n_flux": 6,
+    "wavel_range": null,
+    "error_floor": null,
+    "error_scale": "quoted",
+    "num_warmup": 30,
+    "num_samples": 30,
+    "num_chains": 2,
+    "chain_method": "vectorized",
+    "seed": 0,
+    "batch_size": null,
+    "limit_bins": 20,
+    "limit_method": "ruffio",
+    "quicklook_execute": false
+  },
+  "model": {
+    "class": "BinaryModelAngular",
+    "digest": "9480829ce9008aec46ff03929df465b638c83b26ed98708b0efb5393a3acf11a"
+  },
+  "inputs": {
+    "data_sha256": "c3217351d35ac3ba",
+    "files": [
+      {
+        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/binary/input/binary.oifits",
+        "sha256": "e194f22a807ae3308c8849c2066f94c699fe57eb7a2f8b2b0c2721e4e8f9498b"
+      }
+    ]
+  },
+  "provenance": {
+    "virgil": "0.4.2",
+    "jax": "0.12.1",
+    "jaxlib": "0.12.1",
+    "numpyro": "0.22.0",
+    "numpy": "2.5.5",
+    "equinox": "0.13.8",
+    "zodiax": "0.5.0",
+    "h5py": "3.16.0",
+    "python": "3.12.12",
+    "platform": "macOS-26.7.3-arm64-arm-64bit",
+    "backend": "cpu",
+    "x64": false
+  },
+  "stages": {
+    "load": {
+      "status": "complete",
+      "started": "2026-12-20T04:10:11+00:00",
+      "finished": "2026-12-20T04:10:11+00:00",
+      "seconds": 0.014,
+      "outputs": [
+        "stages/load/report.json"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "overview": {
+      "status": "complete",
+      "started": "2026-12-20T04:10:11+00:00",
+      "finished": "2026-12-20T04:10:11+00:00",
+      "seconds": 0.309,
+      "outputs": [
+        "plots/overview_data.png",
+        "plots/overview_uv.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "search": {
+      "status": "complete",
+      "started": "2026-12-20T04:10:11+00:00",
+      "finished": "2026-12-20T04:10:16+00:00",
+      "seconds": 5.172,
+      "outputs": [
+        "grids.h5",
+        "plots/search_delta_chi2.png",
+        "plots/search_snr.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "limits": {
+      "status": "complete",
+      "started": "2026-12-20T04:10:17+00:00",
+      "finished": "2026-12-20T04:10:17+00:00",
+      "seconds": 0.697,
+      "outputs": [
+        "plots/limits_map.png",
+        "plots/limits_contrast_curve.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "fit": {
+      "status": "complete",
+      "started": "2026-12-20T04:10:17+00:00",
+      "finished": "2026-12-20T04:10:19+00:00",
+      "seconds": 2.135,
+      "outputs": [
+        "models/best/manifest.json",
+        "models/best/values.npz",
+        "models/best/info.json",
+        "plots/fit_correlation.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "posterior": {
+      "status": "complete",
+      "started": "2026-12-20T04:10:19+00:00",
+      "finished": "2026-12-20T04:10:26+00:00",
+      "seconds": 6.447,
+      "outputs": [
+        "samples.h5",
+        "plots/posterior_corner.png",
+        "plots/posterior_trace.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "quicklook": {
+      "status": "complete",
+      "started": "2026-12-20T04:10:26+00:00",
+      "finished": "2026-12-20T04:10:26+00:00",
+      "seconds": 0.019,
+      "outputs": [
+        "quicklook.ipynb"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    }
+  },
+  "created": "2026-12-20T04:10:11+00:00",
+  "updated": "2026-12-20T04:10:26+00:00",
+  "files": {
+    "data/processed.oifits": "e194f22a807ae3308c8849c2066f94c699fe57eb7a2f8b2b0c2721e4e8f9498b",
+    "grids.h5": "161883e473cfae4c8d0f5b3faff37cd053e975c979cda3c7bd5eb8d327cb9ead",
+    "models/best/info.json": "08f11766a32c5b616d17c69dc233b5bc7296b23a3380e813ebcc7b9d1a5aa4a8",
+    "models/best/manifest.json": "42d02b323f5f9ff5d8be54e735619d887a070c4db23365b5876f9357421b6291",
+    "models/best/values.npz": "6849d4b9ce33dcb7400de5d7d006dbfe3b4f0454c230bc3d21160bc9c6e68e42",
+    "plots/fit_correlation.png": "8df86c3d14724963d914806547f02ab8d20452e7c22dd77c983c1c433c0cdc22",
+    "plots/limits_contrast_curve.png": "1dff63bfd2421d43ae970e0dcb2588d173a209195f262b1c49dab163bb5963e7",
+    "plots/limits_map.png": "7d323f78bb43fec83eb3a8e08ea4f861b30595f9c5d226d455eff371c7566650",
+    "plots/overview_data.png": "9f1968d802751cd7e31621c50d8d1faa0d175582e211c2bd6201ae058649dce4",
+    "plots/overview_uv.png": "42161d6d5742badb75e04c0b640e09ff959cf5f35f82879ac61b649373f6a1fc",
+    "plots/posterior_corner.png": "a1c861345692c777e361c72e61a7078e6765110175279b2c313ceaa75f1b84d1",
+    "plots/posterior_trace.png": "fc08cdfe801244e02079f0a1d7ad3d84c147536804c39435efbb7bfbd73d02ea",
+    "plots/search_delta_chi2.png": "913769439c24234decbc836609d1027caa890deebef14362878e125ce622e5cf",
+    "plots/search_snr.png": "a87a526320c7ae8f13e3eb9c4438c48c407f2e598e459ad9c8a4347f3f8826b6",
+    "quicklook.ipynb": "a7044ea700d425819a101143425306a1290174e212965631e7da0aecd8344123",
+    "samples.h5": "2633ce52bd7baa4113ffe5c4fa7b65e2513902562fea5a1d74304c2ab8fa7d1b",
+    "stages/fit/report.json": "b4ad27e8e8c9f18cdd22e4db27020526b366d7c1c1485b8265c15482d2aac819",
+    "stages/limits/report.json": "f4c8886f3cb6be488ae3f0ef336d03b1d2417c08d6ec1df2dd254d2ebdfbe8bc",
+    "stages/load/report.json": "77233395aa953434e5d93138e71cee8c97c873dee0b975fadd8d60c4bffd1059",
+    "stages/overview/report.json": "09d5ba180584956ecc2564eb86b85c742d4e072e399255144c920c2587d5e11e",
+    "stages/posterior/report.json": "5ae7c4eb346aecb5ea1c6bf34fbd1c4e49d27f981f291d97dc1f8fc51a3b06ee",
+    "stages/quicklook/report.json": "b796a8b1266d44e277ca1470675c12ad2b92b22a6cd541d1238fd3cf665b192e",
+    "stages/search/report.json": "e51d4928e31d71025c296b4481235cf9fe060a3666fba06344bd0b704942d75b",
+    "summary.json": "0f3cb7a70232f7f439abf44614ded9d6a730daa986abc48b38cd439bfa66a641"
+  }
+}

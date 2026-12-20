@@ -1,0 +1,126 @@
+{
+  "p_range": [
+    2.0809997695667874,
+    20.400000000023283
+  ],
+  "window_capped": null,
+  "n_bands": 3,
+  "failed_bands": [],
+  "t_ref": 60002.5,
+  "span_days": 5.100000000005821,
+  "primary_diam": null,
+  "primary_resolved": false,
+  "primary_diam_estimate": 0.0,
+  "primary_at_grid_edge": false,
+  "tempering": {
+    "f": null,
+    "f_raw": null,
+    "blocks": null,
+    "out_of_range": false
+  },
+  "outliers": {
+    "kind": "mixture",
+    "probability": {
+      "mjd60000": 9.770110525515103e-26,
+      "mjd60002": 7.927890900025964e-33,
+      "mjd60005": 2.560391094407552e-31
+    }
+  },
+  "night_flags": {},
+  "labels_free": false,
+  "period_bound": false,
+  "period_at_lower_bound": false,
+  "unseeded": [],
+  "short_arc": {
+    "kept": [
+      0,
+      1,
+      2
+    ],
+    "excluded": [],
+    "readmitted": [],
+    "velocities": 3
+  },
+  "chi2": {
+    "nights": {
+      "mjd60000": {
+        "chi2": 14.306768208686348,
+        "n": 27,
+        "chi2_per_n": 0.5298803040254203,
+        "vis_amp": 0.9999851815525013
+      },
+      "mjd60002": {
+        "chi2": 29.919056460508997,
+        "n": 27,
+        "chi2_per_n": 1.108113202241074,
+        "vis_amp": 0.9936857986596609
+      },
+      "mjd60005": {
+        "chi2": 23.951944136512935,
+        "n": 27,
+        "chi2_per_n": 0.8871090420930717,
+        "vis_amp": 0.9921391655580903
+      }
+    },
+    "chi2": 68.17776880570828,
+    "n": 81
+  },
+  "bands": [
+    {
+      "rank": 0,
+      "n": 0,
+      "period": 13.035632725403495,
+      "p_lo": 10.200000000011642,
+      "p_hi": 20.400000000023283,
+      "log_z": -148.58159743236945,
+      "delta_log_z": 0.0,
+      "p": 0.999898039540395,
+      "chi2_red": 0.8417823309417344,
+      "labels_free": false,
+      "flags": [
+        "near-prior-bound",
+        "low-ess"
+      ]
+    },
+    {
+      "rank": 1,
+      "n": 1,
+      "period": 10.20000000001164,
+      "p_lo": 3.4000000000038804,
+      "p_hi": 10.200000000011642,
+      "log_z": -157.77242093748026,
+      "delta_log_z": -9.190823505110814,
+      "p": 0.0001019604596048656,
+      "chi2_red": 1.0572331310459826,
+      "labels_free": false,
+      "flags": [
+        "near-prior-bound",
+        "laplace-is-differ",
+        "low-ess"
+      ]
+    },
+    {
+      "rank": 2,
+      "n": 2,
+      "period": null,
+      "p_lo": 2.0809997695667874,
+      "p_hi": 3.4000000000038804,
+      "log_z": null,
+      "delta_log_z": null,
+      "p": 0.0,
+      "chi2_red": null,
+      "labels_free": false,
+      "flags": [
+        "hessian-not-positive-definite",
+        "no-valid-mode"
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "stage": "search",
+      "category": "UserWarning",
+      "message": "fit_orbit_aliases(): the period window starts at 2.08 d, 10.4 nights' length: a shorter period would move the companion by more than half the resolution during a night (field 8.37 mas). Set period_range to search shorter periods."
+    }
+  ]
+}

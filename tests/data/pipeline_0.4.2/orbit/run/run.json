@@ -1,0 +1,276 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "orbit",
+  "class": "OrbitPipeline",
+  "stability": "provisional",
+  "status": "complete",
+  "error": null,
+  "config": {
+    "gap_days": 0.5,
+    "exclude": {},
+    "flag_nights": true,
+    "flag_sep_blocks": false,
+    "outlier": "mixture",
+    "batch_size": null,
+    "memory_budget": null,
+    "coarse_nats": 30.0,
+    "n_peaks": 5,
+    "max_sep_mas": 14.0,
+    "grid_step_mas": null,
+    "max_grid": 25,
+    "period_range": null,
+    "a_range": [
+      1.0,
+      30.0
+    ],
+    "flux_range": [
+      0.01,
+      1.0
+    ],
+    "ecc_max": 0.9,
+    "s_max": null,
+    "primary_diam": "auto",
+    "vis_amp": true,
+    "sign_free": true,
+    "flip_flux": true,
+    "temper": false,
+    "n_bands_max": 200,
+    "n_candidates": 10,
+    "n_refine": 2,
+    "max_steps": 200,
+    "n_is": 200,
+    "alias_nats": 10.0,
+    "no_orbit_nats": 10.0,
+    "posterior_p_min": 0.05,
+    "max_modes": 3,
+    "num_warmup": 60,
+    "num_samples": 60,
+    "num_chains": 2,
+    "chain_method": "vectorized",
+    "posterior_max_tree_depth": 8,
+    "posterior_max_hours": 12.0,
+    "seed": 0,
+    "quicklook_execute": false
+  },
+  "model": {
+    "class": "OrbitalBinary",
+    "digest": null
+  },
+  "inputs": {
+    "data_sha256": "35d0051838db8cd6445788d6bc1283030467b91162a013d9b9e261889e57230f",
+    "files": [
+      {
+        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/orbit/input/n0.oifits",
+        "sha256": "d71d1370dcdda9177c9cfb0d0fe8f91994689f9b35a85f66c8a9dc20a72ee600",
+        "nights": [
+          "mjd60000"
+        ],
+        "datasets": [
+          "mjd60000"
+        ]
+      },
+      {
+        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/orbit/input/n1.oifits",
+        "sha256": "7b24c35787b2a4b54209c35b083cf45ef4216d7fee52f6ba000d5e1dbfc7ea92",
+        "nights": [
+          "mjd60002"
+        ],
+        "datasets": [
+          "mjd60002"
+        ]
+      },
+      {
+        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/orbit/input/n2.oifits",
+        "sha256": "9db288f9979e7a0b464574457fcd6e8ba3fb67871821e2a41cf40d32dba593c7",
+        "nights": [
+          "mjd60005"
+        ],
+        "datasets": [
+          "mjd60005"
+        ]
+      }
+    ]
+  },
+  "provenance": {
+    "virgil": "0.4.2",
+    "jax": "0.12.1",
+    "jaxlib": "0.12.1",
+    "numpyro": "0.22.0",
+    "numpy": "2.5.5",
+    "equinox": "0.13.8",
+    "zodiax": "0.5.0",
+    "h5py": "3.16.0",
+    "python": "3.12.12",
+    "platform": "macOS-26.7.3-arm64-arm-64bit",
+    "backend": "cpu",
+    "x64": false
+  },
+  "stages": {
+    "load": {
+      "status": "complete",
+      "started": "2026-12-20T04:12:45+00:00",
+      "finished": "2026-12-20T04:12:45+00:00",
+      "seconds": 0.002,
+      "outputs": [
+        "stages/load/report.json"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "epochs": {
+      "status": "complete",
+      "started": "2026-12-20T04:12:45+00:00",
+      "finished": "2026-12-20T04:12:48+00:00",
+      "seconds": 2.936,
+      "outputs": [
+        "stages/epochs/positions.json"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "search": {
+      "status": "complete",
+      "started": "2026-12-20T04:12:48+00:00",
+      "finished": "2026-12-20T04:13:05+00:00",
+      "seconds": 16.467,
+      "outputs": [
+        "stages/search/aliases.json",
+        "plots/search_bands.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "modes": {
+      "status": "complete",
+      "started": "2026-12-20T04:13:05+00:00",
+      "finished": "2026-12-20T04:13:05+00:00",
+      "seconds": 0.38,
+      "outputs": [
+        "plots/modes_sky.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "posterior": {
+      "status": "complete",
+      "started": "2026-12-20T04:13:05+00:00",
+      "finished": "2026-12-20T04:13:16+00:00",
+      "seconds": 10.425,
+      "outputs": [
+        "samples.h5",
+        "plots/posterior_corner.png",
+        "plots/posterior_trace.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "quicklook": {
+      "status": "complete",
+      "started": "2026-12-20T04:13:16+00:00",
+      "finished": "2026-12-20T04:13:16+00:00",
+      "seconds": 0.003,
+      "outputs": [
+        "quicklook.ipynb"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    }
+  },
+  "created": "2026-12-20T04:12:45+00:00",
+  "updated": "2026-12-20T04:13:16+00:00",
+  "files": {
+    "plots/modes_sky.png": "89da63b5dc7dcefcc9773640f2c23a6c8fecbddfd55778f09ab6272316580a69",
+    "plots/posterior_corner.png": "b377918919e261b79f29c5242ac4250d071f6a619b2c6c2306067d42e276f0cb",
+    "plots/posterior_trace.png": "300744c7389ac07c88aae069aaee423023635feb9b377adfb01a63e4ac9be32c",
+    "plots/search_bands.png": "311073a62c17e9fed448ab1501ecaf67521b31a3dd0bd6e832ff8d43b93888cf",
+    "quicklook.ipynb": "6c3b0dfdf96ede1cf9f0ed4859edba31d0aa55adf58d0061600ae069b8e0898f",
+    "samples.h5": "5bd52cca6b4ce7e021db9a755d886d1d0506a3d641d516e5106712557c544a89",
+    "stages/epochs/positions.json": "2a2e460991eb60bb8cadd115051f29c801573deff8377388418bfd1e8b654f63",
+    "stages/epochs/report.json": "e12cfb9e23789550e73c0e84286ca0d64948a00b7e519eb6de9505da2f906f42",
+    "stages/load/report.json": "30c0cfc7e33d7d7e4aaa5de05c6eafdcb0f7f1fd6186b7bf912ba7167d8714f7",
+    "stages/modes/report.json": "138dacab8db1a57312d331e247f0136d2f8e1250db94d996b73cdeaa77b5bc7f",
+    "stages/posterior/report.json": "dbe8b71d3567c443f0e3d4d82e05349d4310833825565a8b5d356c7e70e39ddb",
+    "stages/quicklook/report.json": "b796a8b1266d44e277ca1470675c12ad2b92b22a6cd541d1238fd3cf665b192e",
+    "stages/search/aliases.json": "29507c6c835ecda60d99c4e36e7af7c1f81e035e950b3e0b5f578d85a74f2d2b",
+    "stages/search/bands/band_0.json": "563a1e54e68b73fcfa0e526fe6d557c21f1d47338057c1646a1797fe9186e2ac",
+    "stages/search/bands/band_0.pkl": "8874e6889e061b9e7a375b3618ae06953da8b266dbd629cdcf60cb829cfcb7a1",
+    "stages/search/bands/band_1.json": "6c27602f85386383a4d72774df16e106b01ea9aca430441a99dd1483bfd7082b",
+    "stages/search/bands/band_1.pkl": "b9564f1a025f9828025b50b5be90ca60fb25a08ffb326b32470f71500fb9bc26",
+    "stages/search/bands/band_2.json": "0848382bd718af3f845b6db3cedee89119d9a49b64d3005f889826ebfe962bdd",
+    "stages/search/bands/band_2.pkl": "3630f419d41b4be60fa7843c8b3dbfddb51df325b497705de2fc66cf3726b235",
+    "stages/search/report.json": "d72135cf850619647bdb3ce4cfa18d285f420caa6f37e77e34755252637a810e",
+    "summary.json": "46911158a78407fb710c6d895a18ebccdcbc63f7fad0aa0f3bc04051ac75ceb1"
+  }
+}

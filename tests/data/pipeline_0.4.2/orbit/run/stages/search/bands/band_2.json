@@ -1,0 +1,66 @@
+{
+ "n": 2,
+ "p_lo": 2.0809997695667874,
+ "p_hi": 3.4000000000038804,
+ "modes": [
+  {
+   "x": [
+    1.223775431623257,
+    0.32019957934335175,
+    0.8519692176939847,
+    0.1977036471592227,
+    262.5532864599985,
+    102.16320657140216,
+    2.5968310021448726,
+    -1.2110183073679281
+   ],
+   "loglike": -219.8383397160901,
+   "log_z_laplace": null,
+   "log_z_is": null,
+   "ess": 0.0,
+   "flags": [
+    "hessian-not-positive-definite"
+   ],
+   "log_z": null
+  },
+  {
+   "x": [
+    1.223775431623257,
+    -0.12719152037550446,
+    0.0,
+    0.8713865201226738,
+    143.03132483488196,
+    19.604859037618894,
+    1.5336385794470109,
+    -1.211185715387102
+   ],
+   "loglike": -220.26362597081376,
+   "log_z_laplace": null,
+   "log_z_is": null,
+   "ess": 0.0,
+   "flags": [
+    "hessian-not-positive-definite"
+   ],
+   "log_z": null
+  }
+ ],
+ "log_z": null,
+ "log_z_is": null,
+ "ess": 0.0,
+ "flagged": true,
+ "flags": [
+  "hessian-not-positive-definite",
+  "no-valid-mode"
+ ],
+ "p": null,
+ "best": {},
+ "chi2_red": null,
+ "epochs": [],
+ "flipped": false,
+ "labels_free": false,
+ "error": "",
+ "n_starts_failed": 0,
+ "t_ref": null,
+ "primary_diam": null,
+ "vis_amp": null
+}

@@ -1,0 +1,22 @@
+{
+  "params": {
+    "sep": 144.7782440185547,
+    "pa": 56.376136779785156,
+    "flux": 0.010043144226074219
+  },
+  "converged": true,
+  "chi2": 39.62037651191712,
+  "n_independent": 36,
+  "chi2_reduced": 1.10056601421992,
+  "error_scales": null,
+  "residual_skew": 0.06013842946440696,
+  "residual_excess_kurtosis": -0.4097751675202379,
+  "n_residuals": 36,
+  "at_bound": [],
+  "priors": {
+    "dra": "Uniform(low=-300.0, high=300.0)",
+    "ddec": "Uniform(low=-300.0, high=300.0)",
+    "flux": "LogUniform(low=0.0001, high=0.2)"
+  },
+  "warnings": []
+}

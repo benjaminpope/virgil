@@ -1,0 +1,94 @@
+{
+  "n_independent": 135,
+  "chi2": 140.34189879794693,
+  "chi2_reduced": 1.0395696207255327,
+  "error_scales": {
+    "mackay": 1.0801904680144392
+  },
+  "error_scale_factor": 1.0801904680144392,
+  "at_bound": [],
+  "degree": 1,
+  "outer_fraction": 0.008124507081385492,
+  "best": "gp_ell0",
+  "ell_mas": 2.197381784978805,
+  "rows": [
+    {
+      "name": "gp_ell0",
+      "ell_mas": 2.197381784978805,
+      "ell_equivalent_mas": 1.2686589650698936,
+      "ell_halffringes": 1.0,
+      "chi2": 140.34189879794693,
+      "chi2_reduced": 1.0395696207255327,
+      "chi2_rescaled": 120.2781298863825,
+      "n_free": 73,
+      "converged": true,
+      "steps": 16,
+      "planet": true,
+      "log_evidence": -88.33781464984753,
+      "ell_index": 0
+    },
+    {
+      "name": "gp_ell1",
+      "ell_mas": 6.592145354936416,
+      "ell_equivalent_mas": 3.805976895209681,
+      "ell_halffringes": 3.0,
+      "chi2": 148.11739940035616,
+      "chi2_reduced": 1.0971659214841196,
+      "chi2_rescaled": 126.9420177160226,
+      "n_free": 73,
+      "converged": true,
+      "steps": 14,
+      "planet": true,
+      "log_evidence": -98.16379781188644,
+      "ell_index": 1
+    },
+    {
+      "name": "gp_ell2",
+      "ell_mas": 1.0986908924894025,
+      "ell_equivalent_mas": 0.6343294825349468,
+      "ell_halffringes": 0.5,
+      "chi2": 137.45686522984647,
+      "chi2_reduced": 1.0181990017025664,
+      "chi2_rescaled": 117.80555081197399,
+      "n_free": 73,
+      "converged": true,
+      "steps": 20,
+      "planet": true,
+      "log_evidence": -89.5127517967164,
+      "ell_index": 2
+    }
+  ],
+  "inner_fraction": 0.008509250357747078,
+  "inner_correlation": 0.375192815348353,
+  "evidence_spread": 9.82598316203891,
+  "profile_correlation": 0.9813761454687199,
+  "render": {
+    "chi2_model": 1.0735999770775475,
+    "chi2_render": 1.0846161916771118,
+    "npix": 38
+  },
+  "grid": {
+    "first_best_on_edge": "low",
+    "extended": "low",
+    "on_grid_edge": null
+  },
+  "inc_deg": 48.898773193359375,
+  "pa_deg": 30.923988342285156,
+  "pa_sd_deg": 1.7640659285597318,
+  "flux": 0.4027041494846344,
+  "residual_search": {
+    "delta_chi2": 3.2794395432195205,
+    "dra_mas": 5.708965342814521,
+    "ddec_mas": -9.514942238024203,
+    "flux": 0.0023560626832312397
+  },
+  "raised_search": null,
+  "companion": {
+    "dra_mas": -6.0307936668396,
+    "ddec_mas": -2.954559564590454,
+    "flux": 0.05165698379278183,
+    "spectral_index": 0.0993937999010086,
+    "detection_delta_chi2": 238.62759848331257
+  },
+  "warnings": []
+}

@@ -1,0 +1,518 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "orbit",
+  "stability": "provisional",
+  "status": "complete",
+  "worst_check": "fail",
+  "data": {
+    "n_nights": 3,
+    "n_datasets": 3,
+    "n_vis": 54,
+    "n_phi": 36,
+    "n_independent": 81,
+    "closure_phases": true,
+    "span_days": 5.100000000005821,
+    "wavel_min_m": 2.1999999262334313e-06,
+    "wavel_max_m": 2.1999999262334313e-06,
+    "baseline_min_m": 60.20797066816152,
+    "baseline_max_m": 107.70329906686746,
+    "resolution_mas": 2.1066325844226674,
+    "fov_mas": 7.536918343074616,
+    "excluded": {}
+  },
+  "nights": [
+    {
+      "dataset": "mjd60000",
+      "mjd": 60000.04166666791,
+      "sep_mas": 8.372635682896057,
+      "flux": 0.33871758893216464,
+      "gap_marginal": 21.69341819546738,
+      "edge": false,
+      "flags": [],
+      "chi2_per_n": 0.5298803040254203
+    },
+    {
+      "dataset": "mjd60002",
+      "mjd": 60002.4416666679,
+      "sep_mas": 4.663193716311478,
+      "flux": 0.2925937567317448,
+      "gap_marginal": 17.941342932709148,
+      "edge": false,
+      "flags": [],
+      "chi2_per_n": 1.108113202241074
+    },
+    {
+      "dataset": "mjd60005",
+      "mjd": 60005.141666667914,
+      "sep_mas": 10.883375464608172,
+      "flux": 0.2989720332479328,
+      "gap_marginal": 28.969250622999617,
+      "edge": false,
+      "flags": [],
+      "chi2_per_n": 0.8871090420930717
+    }
+  ],
+  "chi2": {
+    "n_independent": 81,
+    "best_orbit_reduced": 0.8417008494531887,
+    "nights": {
+      "mjd60000": {
+        "chi2": 14.306768208686348,
+        "n": 27,
+        "chi2_per_n": 0.5298803040254203,
+        "vis_amp": 0.9999851815525013
+      },
+      "mjd60002": {
+        "chi2": 29.919056460508997,
+        "n": 27,
+        "chi2_per_n": 1.108113202241074,
+        "vis_amp": 0.9936857986596609
+      },
+      "mjd60005": {
+        "chi2": 23.951944136512935,
+        "n": 27,
+        "chi2_per_n": 0.8871090420930717,
+        "vis_amp": 0.9921391655580903
+      }
+    }
+  },
+  "search": {
+    "p_range": [
+      2.0809997695667874,
+      20.400000000023283
+    ],
+    "window_capped": null,
+    "n_bands": 3,
+    "failed_bands": [],
+    "t_ref": 60002.5,
+    "span_days": 5.100000000005821,
+    "primary_diam": null,
+    "primary_resolved": false,
+    "primary_diam_estimate": 0.0,
+    "tempering": {
+      "f": null,
+      "f_raw": null,
+      "blocks": null,
+      "out_of_range": false
+    },
+    "outliers": {
+      "kind": "mixture",
+      "probability": {
+        "mjd60000": 9.770110525515103e-26,
+        "mjd60002": 7.927890900025964e-33,
+        "mjd60005": 2.560391094407552e-31
+      }
+    },
+    "night_flags": {},
+    "labels_free": false,
+    "period_bound": false,
+    "period_at_lower_bound": false,
+    "unseeded": [],
+    "short_arc": {
+      "kept": [
+        0,
+        1,
+        2
+      ],
+      "excluded": [],
+      "readmitted": [],
+      "velocities": 3
+    }
+  },
+  "modes": {
+    "winner": {
+      "n": 0,
+      "p": 0.999898039540395,
+      "log_z": -148.58159743236945,
+      "elements": {
+        "period": 13.035632725403495,
+        "dt_peri": -0.47629985954000437,
+        "ecc": 0.3255858472056768,
+        "inc": 48.599286487846584,
+        "omega": 60.54777526089162,
+        "Omega": 120.64825636435405,
+        "a_mas": 10.095595281924414,
+        "flux": 0.295545420279181
+      },
+      "flipped": false,
+      "flags": [
+        "near-prior-bound",
+        "low-ess"
+      ]
+    },
+    "runner_up": {
+      "n": 1,
+      "p": 0.0001019604596048656,
+      "log_z": -157.77242093748026
+    },
+    "delta_log_z": 9.190823505110814,
+    "labels_free": false,
+    "no_orbit": {
+      "delta_log_z": 146.19103895701983,
+      "log_like_single_star": -294.7726363893893,
+      "threshold": 10.0,
+      "verdict": "orbit"
+    },
+    "sampled": [
+      0
+    ],
+    "table": [
+      {
+        "rank": 0,
+        "n": 0,
+        "period": 13.035632725403495,
+        "p_lo": 10.200000000011642,
+        "p_hi": 20.400000000023283,
+        "log_z": -148.58159743236945,
+        "delta_log_z": 0.0,
+        "p": 0.999898039540395,
+        "chi2_red": 0.8417823309417344,
+        "labels_free": false,
+        "flags": [
+          "near-prior-bound",
+          "low-ess"
+        ]
+      },
+      {
+        "rank": 1,
+        "n": 1,
+        "period": 10.20000000001164,
+        "p_lo": 3.4000000000038804,
+        "p_hi": 10.200000000011642,
+        "log_z": -157.77242093748026,
+        "delta_log_z": -9.190823505110814,
+        "p": 0.0001019604596048656,
+        "chi2_red": 1.0572331310459826,
+        "labels_free": false,
+        "flags": [
+          "near-prior-bound",
+          "laplace-is-differ",
+          "low-ess"
+        ]
+      },
+      {
+        "rank": 2,
+        "n": 2,
+        "period": null,
+        "p_lo": 2.0809997695667874,
+        "p_hi": 3.4000000000038804,
+        "log_z": null,
+        "delta_log_z": null,
+        "p": 0.0,
+        "chi2_red": null,
+        "labels_free": false,
+        "flags": [
+          "hessian-not-positive-definite",
+          "no-valid-mode"
+        ]
+      }
+    ]
+  },
+  "orbit": {
+    "n": 0,
+    "verdict": "orbit",
+    "source": "posterior",
+    "elements": {
+      "period": {
+        "median": 13.090232219388916,
+        "q16": 12.599016619688031,
+        "q84": 13.788102875449106,
+        "r_hat": 1.0003572028809051,
+        "ess_bulk": 35.63400869362904
+      },
+      "dt_peri": {
+        "median": -0.47349683929997255,
+        "q16": -0.49614379507373935,
+        "q84": -0.4507432366692136,
+        "r_hat": 1.000674576589456,
+        "ess_bulk": 36.81623425140086
+      },
+      "ecc": {
+        "median": 0.32746773864378664,
+        "q16": 0.30824437658139753,
+        "q84": 0.3524388462139513,
+        "r_hat": 0.999849697454864,
+        "ess_bulk": 35.870335713292675
+      },
+      "inc": {
+        "median": 48.49218485862512,
+        "q16": 47.14644518902897,
+        "q84": 49.476316048842314,
+        "r_hat": 1.0004898580444246,
+        "ess_bulk": 38.18630393162307
+      },
+      "omega": {
+        "median": 60.514664013069705,
+        "q16": 60.09226446389038,
+        "q84": 60.97494156114907,
+        "r_hat": 1.0014423827443393,
+        "ess_bulk": 31.44413872668141
+      },
+      "Omega": {
+        "median": 120.73870611136553,
+        "q16": 120.14962446935124,
+        "q84": 121.49187467842984,
+        "r_hat": 0.9990465971132528,
+        "ess_bulk": 45.99435414787831
+      },
+      "a_mas": {
+        "median": 10.106063240620418,
+        "q16": 10.024273919894558,
+        "q84": 10.236225252472135,
+        "r_hat": 1.0011470735802168,
+        "ess_bulk": 37.537030345784714
+      },
+      "flux": {
+        "median": 0.2956129612453813,
+        "q16": 0.2938256742176577,
+        "q84": 0.2972134144531459,
+        "r_hat": 1.0398302250650393,
+        "ess_bulk": 87.32995187493839
+      }
+    }
+  },
+  "posterior": {
+    "modes": [
+      {
+        "n": 0,
+        "params": {
+          "period": {
+            "median": 13.090232219388916,
+            "q16": 12.599016619688031,
+            "q84": 13.788102875449106,
+            "r_hat": 1.0003572028809051,
+            "ess_bulk": 35.63400869362904
+          },
+          "dt_peri": {
+            "median": -0.47349683929997255,
+            "q16": -0.49614379507373935,
+            "q84": -0.4507432366692136,
+            "r_hat": 1.000674576589456,
+            "ess_bulk": 36.81623425140086
+          },
+          "ecc": {
+            "median": 0.32746773864378664,
+            "q16": 0.30824437658139753,
+            "q84": 0.3524388462139513,
+            "r_hat": 0.999849697454864,
+            "ess_bulk": 35.870335713292675
+          },
+          "inc": {
+            "median": 48.49218485862512,
+            "q16": 47.14644518902897,
+            "q84": 49.476316048842314,
+            "r_hat": 1.0004898580444246,
+            "ess_bulk": 38.18630393162307
+          },
+          "omega": {
+            "median": 60.514664013069705,
+            "q16": 60.09226446389038,
+            "q84": 60.97494156114907,
+            "r_hat": 1.0014423827443393,
+            "ess_bulk": 31.44413872668141
+          },
+          "Omega": {
+            "median": 120.73870611136553,
+            "q16": 120.14962446935124,
+            "q84": 121.49187467842984,
+            "r_hat": 0.9990465971132528,
+            "ess_bulk": 45.99435414787831
+          },
+          "a_mas": {
+            "median": 10.106063240620418,
+            "q16": 10.024273919894558,
+            "q84": 10.236225252472135,
+            "r_hat": 1.0011470735802168,
+            "ess_bulk": 37.537030345784714
+          },
+          "flux": {
+            "median": 0.2956129612453813,
+            "q16": 0.2938256742176577,
+            "q84": 0.2972134144531459,
+            "r_hat": 1.0398302250650393,
+            "ess_bulk": 87.32995187493839
+          }
+        },
+        "r_hat_max": 1.0398302250650393,
+        "ess_bulk_min": 31.44413872668141,
+        "divergence_fraction": 0.0,
+        "prior_bound_fraction": {
+          "log_period": 0.0,
+          "log_a": 0.0,
+          "log_flux": 0.0,
+          "ecc": 0.0
+        },
+        "log_period_lower": 2.3223877202913665,
+        "optimum_gap": 0.0,
+        "sampler": {
+          "mass": "laplace",
+          "mass_adapted": false,
+          "step_size": 0.29333771324808505,
+          "tree_depth_max": 8,
+          "tree_depth_cap_fraction": 0.016666666666666666,
+          "n_gradients_sampling": 3160,
+          "seconds": 9.131001624977216,
+          "budget_exhausted": false,
+          "token_run": false
+        },
+        "converged": false
+      }
+    ],
+    "converged": false,
+    "budget_exhausted": false,
+    "num_chains": 2,
+    "num_samples": 60,
+    "num_warmup": 60,
+    "r_hat_max": 1.0398302250650393,
+    "ess_bulk_min": 31.44413872668141,
+    "divergence_fraction": 0.0,
+    "optimum_gap_max": 0.0
+  },
+  "warnings": [
+    {
+      "stage": "epochs",
+      "category": "UserWarning",
+      "message": "Raw chi2/N on the quoted errors exceeds 4 (errors underestimated by more than 2) in mjd60002 (24.7), mjd60005 (4.5): fit error scales for these datasets, and do not read a rescaled chi2/N of 1 as a good fit."
+    },
+    {
+      "stage": "epochs",
+      "category": "UserWarning",
+      "message": "max_grid=25 coarsens the position grid step from 1.05 to 1.17 mas; raise max_grid (or grid_step_mas) for a finer search."
+    },
+    {
+      "stage": "search",
+      "category": "UserWarning",
+      "message": "fit_orbit_aliases(): the period window starts at 2.08 d, 10.4 nights' length: a shorter period would move the companion by more than half the resolution during a night (field 8.37 mas). Set period_range to search shorter periods."
+    }
+  ],
+  "checks": [
+    {
+      "name": "chi2",
+      "status": "pass",
+      "value": 0.8417008494531887,
+      "threshold": 2.0,
+      "message": "χ²/N = 0.842 for the best-fit orbit on quoted errors: consistent with the quoted errors."
+    },
+    {
+      "name": "night_flags",
+      "status": "pass",
+      "value": 0,
+      "threshold": null,
+      "message": "None of the 3 nights is flagged."
+    },
+    {
+      "name": "labels_free",
+      "status": "pass",
+      "value": false,
+      "threshold": null,
+      "message": "The labels of the stars are determined by the data."
+    },
+    {
+      "name": "bands_failed",
+      "status": "pass",
+      "value": 0,
+      "threshold": 0,
+      "message": "Every alias band was evaluated."
+    },
+    {
+      "name": "alias_ambiguity",
+      "status": "warn",
+      "value": 9.190823505110814,
+      "threshold": 10.0,
+      "message": "The best alias band beats the runner-up (N = 1) by 9.19 nats: the runner-up alias is not excluded; confirm it with more epochs or another instrument."
+    },
+    {
+      "name": "winner_flags",
+      "status": "warn",
+      "value": [
+        "near-prior-bound",
+        "low-ess"
+      ],
+      "threshold": null,
+      "message": "The winning band's evidence carries near-prior-bound, low-ess: its log Z, and so the margin over the runner-up, is less reliable."
+    },
+    {
+      "name": "tempering",
+      "status": "pass",
+      "value": null,
+      "threshold": [
+        0.5,
+        2.0
+      ],
+      "message": "The likelihood is not tempered."
+    },
+    {
+      "name": "primary_resolved",
+      "status": "pass",
+      "value": 0.0,
+      "threshold": null,
+      "message": "The primary's size is not at the edge of the diameters tried."
+    },
+    {
+      "name": "no_orbit",
+      "status": "pass",
+      "value": 146.19103895701983,
+      "threshold": 10.0,
+      "message": "The best orbit beats a single star by 146 nats: the orbit is clearly preferred."
+    },
+    {
+      "name": "period_bound",
+      "status": "pass",
+      "value": false,
+      "threshold": [
+        2.0809997695667874,
+        20.400000000023283
+      ],
+      "message": "The period is inside its window (2.08 to 20.4 d)."
+    },
+    {
+      "name": "prior_bound",
+      "status": "pass",
+      "value": 0.0,
+      "threshold": 0.05,
+      "message": "No posterior mass piles up at a prior bound."
+    },
+    {
+      "name": "r_hat",
+      "status": "warn",
+      "value": 1.0398302250650393,
+      "threshold": 1.01,
+      "message": "Largest R-hat 1.0398: run longer chains to be sure."
+    },
+    {
+      "name": "ess",
+      "status": "fail",
+      "value": 31.44413872668141,
+      "threshold": 400.0,
+      "message": "Smallest bulk ESS 31: too few independent samples."
+    },
+    {
+      "name": "divergences",
+      "status": "pass",
+      "value": 0.0,
+      "threshold": 0.01,
+      "message": "Divergent transitions: 0 per cent: none."
+    },
+    {
+      "name": "mode_converged",
+      "status": "pass",
+      "value": 0.0,
+      "threshold": 1.0,
+      "message": "The search's best mode is an optimum of the sampled density."
+    },
+    {
+      "name": "sampler_budget",
+      "status": "pass",
+      "value": false,
+      "threshold": null,
+      "message": "Time budget: sampling ran to its full length."
+    },
+    {
+      "name": "stage_warnings",
+      "status": "warn",
+      "value": 3,
+      "threshold": 0,
+      "message": "3 warning(s) were raised inside the stages: Raw chi2/N on the quoted errors exceeds 4 (errors underestimated by more than 2) in mjd60002 (24.7), mjd60005 (4.5): fit error scales for these datasets, and do not read a rescaled chi2/N of 1 as a good fit.; max_grid=25 coarsens the position grid step from 1.05 to 1.17 mas; raise max_grid (or grid_step_mas) for a finer search.; fit_orbit_aliases(): the period window starts at 2.08 d, 10.4 nights' length: a shorter period would move the companion by more than half the resolution during a night (field 8.37 mas). Set period_range to search shorter periods.. See the 'warnings' list of summary.json."
+    }
+  ]
+}
