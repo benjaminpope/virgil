@@ -1,6 +1,6 @@
 """Golden blind runs: a resolved primary and a highly eccentric orbit.
 
-A blind run takes minutes, so each is marked slow; one file per group keeps the
+A blind run takes minutes, so each is marked integration; one file per group keeps the
 CI shards balanced (the files are packed whole, tests/conftest.py).
 """
 

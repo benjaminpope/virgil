@@ -7,11 +7,11 @@ N = 27 independent data. The grid is 11 pixels on a side, the evidence grid a
 single point and every fit is capped at 20 steps, so these tests check the
 plumbing and the contract, not the optimizer. The pipeline's stages are run
 progressively (``run(through=...)`` resumes), so that the time of the compiles
-is shared among a few tests, which are all marked slow: whichever of them
+is shared among a few tests, which are all marked integration: whichever of them
 runs first pays for the compiles (30-35 s cold on a CI runner, over the budget).
 The fits that are not needed for the fast tier,
 the star-free scene, a classical regularizer and the executed quicklook, are
-marked slow.
+marked integration.
 """
 
 import json

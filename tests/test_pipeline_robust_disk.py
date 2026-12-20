@@ -14,7 +14,7 @@ settings, the golden runs and one resume. Here:
 
 The real runs use the ``tiny`` problem of the sibling file (three channels,
 two hour angles, one ring count, one length scale). Those that take more than
-about 30 s are marked slow.
+about 30 s are marked integration.
 """
 
 import json

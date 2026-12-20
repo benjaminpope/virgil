@@ -29,7 +29,7 @@ def test_every_test_file_has_a_recorded_duration(name):
     )
 
 
-def test_files_with_only_full_only_tests_cost_nothing_outside_the_full_tiers():
+def test_files_with_only_acceptance_tests_cost_nothing_outside_the_full_tiers():
     """Main and the gate skip `acceptance` tests: a file made only of them
     must have a 0.0 timing in test_durations.json."""
     spec = importlib.util.spec_from_file_location(

@@ -74,7 +74,8 @@ def test_pull_request_touching_test_file_adds_only_its_integration_tests():
     jobs = _jobs("pull_request", extra_integration=["test_sampling.py"])
     assert _ids(jobs) == GATE
     assert all(
-        not j["integration"] and j["orbit_integration"] == "test_sampling.py" for j in jobs
+        not j["integration"] and j["orbit_integration"] == "test_sampling.py"
+        for j in jobs
     )
     # Combining orbit_integration with extra_integration preserves order without duplicates.
     combined = _jobs(
@@ -288,7 +289,9 @@ def test_integration_file_globs_match_runnable_integration_tests():
     """
     import fnmatch
 
-    integration = {name for name, ok in _integration_test_files().items() if ok}
+    integration = {
+        name for name, ok in _integration_test_files().items() if ok
+    }
     for glob in ci.ORBIT_INTEGRATION_FILES.split():
         assert any(fnmatch.fnmatch(n, glob) for n in integration), glob
 
@@ -297,7 +300,9 @@ def test_integration_tests_follow_their_module():
     """A change to src/virgil/<m>.py reaches the integration tests named for <m>."""
     import fnmatch
 
-    integration = {name for name, ok in _integration_test_files().items() if ok}
+    integration = {
+        name for name, ok in _integration_test_files().items() if ok
+    }
     for path in (ROOT / "src" / "virgil").glob("*.py"):
         if path.stem == "__init__":
             continue
@@ -509,7 +514,11 @@ def test_integration_orbit_tests_are_never_dropped_on_nightly_or_main():
     main, dispatch, full-ci and the nightly already run every integration test, so
     none of those sets ``orbit_integration``."""
     for event in ("push", "schedule", "workflow_dispatch"):
-        jobs = _jobs(event, orbit_integration=True, extra_integration=["test_sampling.py"])
+        jobs = _jobs(
+            event,
+            orbit_integration=True,
+            extra_integration=["test_sampling.py"],
+        )
         assert not any(j.get("orbit_integration") for j in jobs), event
     full_pr = _jobs(
         "pull_request",

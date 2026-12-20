@@ -657,7 +657,7 @@ def test_a_failing_model_that_was_not_selected_warns_and_is_named(completed):
 
 # The shared full run costs ~15 s warm and over 30 s on a cold CI runner, so
 # the tests that build on it (``completed``, ``stubbed``, ``unconverged``)
-# belong to the slow tier; the rest of the module stays in the fast one.
+# belong to the integration tier; the rest of the module stays in the fast one.
 for _name, _test in list(globals().items()):
     if _name.startswith("test_") and {
         "completed",

@@ -7,12 +7,12 @@ are deliberately small, a coarse geometry grid, two ring counts, two
 length scales and a few NUTS steps: these tests check the plumbing and the
 contract, not the sampler.
 
-The full runs and the fits that take a minute or more are marked slow (they
+The full runs and the fits that take a minute or more are marked integration (they
 run on pushes to main, nightly, and on a pull request that changes the disk
 pipeline or this file). On other pull requests the ``test_smoke_*`` tests run
 a tiny problem: the rings model through the profile stage and a reload, the GP
 through the profile stage, and the ring back-fit. The compare and posterior
-stages, the quicklook, harmonics and the companion search run in the slow
+stages, the quicklook, harmonics and the companion search run in the integration
 tier: each stage's JIT compile alone takes several seconds on a CI runner.
 """
 

@@ -503,7 +503,7 @@ def test_the_corner_and_trace_figures_survive_draws_that_never_move(tmp_path):
 
 # The shared full run costs ~15 s warm and over 30 s on a cold CI runner, so
 # the tests that build on it (``completed``, ``stubbed``, ``unconverged``)
-# belong to the slow tier; the rest of the module stays in the fast one.
+# belong to the integration tier; the rest of the module stays in the fast one.
 for _name, _test in list(globals().items()):
     if _name.startswith("test_") and {
         "completed",

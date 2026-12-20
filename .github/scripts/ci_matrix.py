@@ -8,28 +8,28 @@ lock-upgrade.yml uses; an empty ``TIER`` leaves a dispatch full.)
 
 prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 
-| tier    | trigger                      | jobs                                    |
-|---------|------------------------------|-----------------------------------------|
-| gate    | pull request                 | py3.12 float32 and float64, 3 shards    |
-|         |                              | each, no integration tests; a PR touching      |
-|         |                              | tests/test_*.py adds that file's        |
-|         |                              | non-`acceptance` integration tests; touching a  |
-|         |                              | src/virgil module adds those of its     |
-|         |                              | test_<module>*.py files; touching the   |
-|         |                              | orbit modules or pipeline core/disk     |
-|         |                              | adds their integration tests; changing         |
-|         |                              | pyproject.toml adds the floors          |
-| main    | push to main                 | the gate, with the integration tests except    |
-|         |                              | the `acceptance` ones                    |
-|         | dispatch with `tier=main`    | the same (the daily lock-upgrade PR)    |
-| full    | `full-ci` label, dispatch    | main + the `acceptance` tests in 9       |
-|         |                              | float32 and 6 float64 shards, macOS     |
-|         |                              | py3.11 (fast tier, 4 shards of 1        |
-|         |                              | worker), py3.13 and the floors (the     |
-|         |                              | last two fast tier, 2 shards each)      |
-| nightly | daily schedule               | full, all with integration tests except macOS  |
-|         |                              | (fast tier); py3.13 and the floors in 6 |
-|         |                              | shards each (31 jobs in all)            |
+| tier    | trigger                   | jobs                                           |
+|---------|---------------------------|------------------------------------------------|
+| gate    | pull request              | py3.12 float32 and float64, 3 shards           |
+|         |                           | each, no integration tests; a PR touching      |
+|         |                           | tests/test_*.py adds that file's               |
+|         |                           | non-`acceptance` integration tests; touching a |
+|         |                           | src/virgil module adds those of its            |
+|         |                           | test_<module>*.py files; touching the          |
+|         |                           | orbit modules or pipeline core/disk            |
+|         |                           | adds their integration tests; changing         |
+|         |                           | pyproject.toml adds the floors                 |
+| main    | push to main              | the gate, with the integration tests except    |
+|         |                           | the `acceptance` ones                          |
+|         | dispatch with `tier=main` | the same (the daily lock-upgrade PR)           |
+| full    | `full-ci` label, dispatch | main + the `acceptance` tests in 9             |
+|         |                           | float32 and 6 float64 shards, macOS            |
+|         |                           | py3.11 (fast tier, 4 shards of 1               |
+|         |                           | worker), py3.13 and the floors (the            |
+|         |                           | last two fast tier, 2 shards each)             |
+| nightly | daily schedule            | full, all with integration tests except macOS  |
+|         |                           | (fast tier); py3.13 and the floors in 6        |
+|         |                           | shards each (31 jobs in all)                   |
 
 The per-test time budget (``VIRGIL_TEST_BUDGET``, tests/conftest.py) is on in
 the gate tier only (including a gate PR's few changed-file integration tests); the
@@ -141,7 +141,11 @@ def choose(
         list(
             dict.fromkeys(
                 (
-                    *(ORBIT_INTEGRATION_FILES.split() if orbit_integration else ()),
+                    *(
+                        ORBIT_INTEGRATION_FILES.split()
+                        if orbit_integration
+                        else ()
+                    ),
                     *extra_integration,
                 )
             )
@@ -263,7 +267,9 @@ def main():
             text=True,
         ).stdout.split()
         pyproject, orbit_integration = changed_flags(files)
-        extra_integration = changed_test_files(files) + changed_source_globs(files)
+        extra_integration = changed_test_files(files) + changed_source_globs(
+            files
+        )
     matrix = choose(
         "schedule" if nightly else event,
         os.environ.get("FULL_CI") == "true",

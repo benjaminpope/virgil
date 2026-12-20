@@ -682,7 +682,7 @@ def _median_offsets(common, rho, temper, n_seeds=20):
 # Each outlier-mixture fit scores a position grid on every night, so the 20
 # seeds of one case take minutes: the tempered and the untempered half are
 # separate tests, each under the 300 s test timeout on a CI runner. They are
-# full_only: a pull request editing this file would otherwise run them (a CI
+# acceptance: a pull request editing this file would otherwise run them (a CI
 # runner is over 5x slower than the laptop). Orbit mixture v2 PR A makes the
 # outlier integral cheaper, after which they may return to the PR tier.
 CALIBRATION_CASES = pytest.mark.parametrize(
