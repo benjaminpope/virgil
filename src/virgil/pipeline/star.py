@@ -11,38 +11,38 @@ import numpy as onp
 
 from .._precision import in_float64
 from .._utils import rad2mas
-from . import _checks, _io
+from . import _checks, _checks_star, _io
 from ._common import (
-    _overview,
-    _quicklook,
-    _scales_of,
-    _chi2_64,
-    _m2loglike_64,
     _chain_health,
+    _chi2,
+    _chi2_64,
     _corner_trace,
     _diagnostics,
     _draws,
+    _geometry,
     _integer,
     _load_report,
     _load_start,
+    _m2loglike_64,
+    _m2loglike_grid,
     _noise_quantiles,
+    _overview,
     _pair,
     _pick,
     _prior_bounds,
     _prior_repr,
+    _quicklook,
+    _refine_diameter,
     _run_chains,
     _sampler_checks,
     _sampler_report,
-    _save_map_correlation,
+    _save,
     _save_fit,
+    _save_map_correlation,
+    _scales_of,
     _site_summary,
     _validate_common,
     _write_samples,
-    _chi2,
-    _geometry,
-    _m2loglike_grid,
-    _refine_diameter,
-    _save,
 )
 from ._core import Stage, _Pipeline
 
@@ -422,7 +422,7 @@ class StarPipeline(_Pipeline):
         }
         if load:
             null = fit["models"][best]["first_null"]
-            check = _checks.resolution_regime(
+            check = _checks_star.resolution_regime(
                 diam, load["freq_max_per_rad"], first_null=null
             )
             sections["resolution"] = {
@@ -432,7 +432,7 @@ class StarPipeline(_Pipeline):
                 "first_null_fraction": check.value,
             }
             checks.append(check)
-        checks.append(_checks.multimodal(fit["models"][best]["lobes"]))
+        checks.append(_checks_star.multimodal(fit["models"][best]["lobes"]))
         if post:
             entry = registry[best]
             if entry.shape:  # the posterior's width against the prior's
@@ -456,7 +456,9 @@ class StarPipeline(_Pipeline):
                     },
                 }
                 checks.append(
-                    _checks.prior_constrained(entry.constrained_check, ratios)
+                    _checks_star.prior_constrained(
+                        entry.constrained_check, ratios
+                    )
                 )
             sections["posterior"] = _pick(post, _POSTERIOR_KEYS)
             checks += _model_sampler_checks(post["models"], best)
@@ -541,7 +543,7 @@ def _first_null(model, diam_mas, n=_NULL_POINTS):
     vis = onp.real(onp.asarray(model.model(grid, 0.0 * grid, 1.0)))
     flips = onp.flatnonzero(onp.sign(vis[1:]) * onp.sign(vis[:-1]) < 0)
     if not flips.size:
-        return _checks.FIRST_NULL
+        return _checks_star.FIRST_NULL
     i = int(flips[0])
     frac = vis[i] / (vis[i] - vis[i + 1])
     return float((grid[i] + frac * (grid[i + 1] - grid[i])) / scale)
@@ -870,7 +872,7 @@ def _compare(registry, reports, child, n):
     parent = registry[child].parent
     gain = reports[parent]["m2loglike"] - reports[child]["m2loglike"]
     n_extra = registry[child].n_params - registry[parent].n_params
-    penalty = _checks.bic_penalty(n_extra, n)
+    penalty = _checks_star.bic_penalty(n_extra, n)
     # Unidentified: the parent's diameter is on the lower edge of the whole
     # range (an unresolved star), where the likelihood-ratio regularity
     # conditions fail and the child's shape parameters are unidentified, so the
@@ -888,7 +890,7 @@ def _compare(registry, reports, child, n):
     # The expected shape_ratio (`_shape_ratios`) does not change the preference, which the gain
     # decides; but a child the data cannot constrain is not sampled when it is
     # not selected: "constrained" is false when any ratio is at or above
-    # `_checks.PRIOR_DOMINATES` (or not finite).
+    # `_checks_star.PRIOR_DOMINATES` (or not finite).
     ratios = reports[child].get("shape_ratio") or {}
     return {
         "simple": parent,
@@ -900,7 +902,7 @@ def _compare(registry, reports, child, n):
         "unidentified": unidentified,
         "shape_ratio": ratios,
         "constrained": all(
-            math.isfinite(r) and r < _checks.PRIOR_DOMINATES
+            math.isfinite(r) and r < _checks_star.PRIOR_DOMINATES
             for r in ratios.values()
         ),
         "preferred": child if gain > penalty and not unidentified else parent,
@@ -937,7 +939,7 @@ def _shape_ratios(data, entry, diam, prior_std):
     # centrosymmetric disk is 0 or π and carries no shape), with 1 / σ_prior²
     # added to the shape block (a Gaussian stand-in for the uniform prior). A
     # ratio near 1 means the likelihood adds nothing to
-    # the prior; at `_checks.PRIOR_DOMINATES` = 0.8 the likelihood alone has
+    # the prior; at `_checks_star.PRIOR_DOMINATES` = 0.8 the likelihood alone has
     # σ_L = 1.33 σ_prior, so a prior-sized change of the shape moves χ² by
     # 1 / 1.33² = 0.56: not detectable. Below it the shape is measured; far
     # above (the 4 mas star observed with 3 wavelengths × 3 hour angles at
@@ -1303,7 +1305,7 @@ def _fit_checks(fit, registry):
     for comparison in fit["comparisons"]:
         simple, complex_ = comparison["simple"], comparison["complex"]
         checks.append(
-            _checks.model_gain(
+            _checks_star.model_gain(
                 registry[complex_].gain_check,
                 reports[simple]["m2loglike"],
                 reports[complex_]["m2loglike"],
@@ -1322,7 +1324,7 @@ def _fit_checks(fit, registry):
                     f"{registry[complex_].check_stem or complex_}_not_sampled",
                     "warn",
                     max(ratios.values(), default=0.0),
-                    _checks.PRIOR_DOMINATES,
+                    _checks_star.PRIOR_DOMINATES,
                     f"The {registry[complex_].label} is not sampled: the "
                     "data cannot constrain its shape (expected "
                     f"σ_posterior/σ_prior: {listing}), so it lies on a thin "

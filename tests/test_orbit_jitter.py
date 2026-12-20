@@ -182,19 +182,9 @@ def test_fit_chi2_reports_quoted_and_total_errors():
     assert out["jitter"] == pytest.approx(5 * SIGMA, rel=1e-6)
 
 
-_SEED0_XFAIL = pytest.mark.xfail(
-    strict=False,
-    raises=AssertionError,
-    reason="seed 0: alias cell 6 (P 11.37-11.72 d, beside the true cell) has "
-    "importance-sampling ESS 5.06 and a likelihood-peak bound too loose to "
-    "prove it negligible, so position_cells marks the system failed and p_pos "
-    "is NaN (virgil#778, planned for 0.4.3)",
-)
-
-
 @pytest.mark.slow
 @pytest.mark.full_only
-@pytest.mark.parametrize("seed", [pytest.param(0, marks=_SEED0_XFAIL), 1, 2])
+@pytest.mark.parametrize("seed", [0, 1, 2])
 @x64
 @pytest.mark.timeout(1800)
 def test_the_period_is_calibrated_with_injected_jitter_end_to_end(seed):
@@ -203,7 +193,7 @@ def test_the_period_is_calibrated_with_injected_jitter_end_to_end(seed):
     posterior draws and the posterior median jitter is within a factor 3 of the
     truth. Seed 0 currently fails on the alias cell next to the true one
     (importance ESS 5.06, 42 nats below the true cell, bound too loose to
-    discard it): virgil#778, hence the xfail."""
+    discard it): virgil#778, a known issue (tests/known_issues.toml)."""
     j_true = 5 * SIGMA
     rng = onp.random.default_rng(seed)
     times = _two_season_times(rng, 10)
@@ -236,6 +226,8 @@ def test_the_period_is_calibrated_with_injected_jitter_end_to_end(seed):
 
 @pytest.mark.slow
 @x64
+# raised 2026-12-18 (Ben's ruling): worst 294 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
+@pytest.mark.timeout(480)
 def test_one_cell_fit_with_marginal_jitter_recovers_the_jitter_scale():
     """The marginal ``position_leg`` of the true cell (8 nights, jitter 3 sigma)
     finishes with finite evidence and draws of ``σ_J`` inside the prior range,

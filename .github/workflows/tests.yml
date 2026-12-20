@@ -140,6 +140,8 @@ jobs:
           VIRGIL_SLOW_FILES: ${{ matrix.orbit_slow }}
           # Pack the shards by the timings that include `full_only` tests.
           VIRGIL_FULL_DURATIONS: ${{ matrix.full_durations && '1' || '' }}
+          # The matrix id, for the `configs` of tests/known_issues.toml.
+          VIRGIL_CI_CONFIG: ${{ matrix.id }}
           # Seconds per test not marked slow (tests/conftest.py), whenever any
           # warm cache for this job and JAX version is restored (including
           # when PR file changes fall back to the job+JAX restore-key).
@@ -147,6 +149,10 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             nproc; free -m; df -h .
+            # tests/conftest.py: a stack dump before each test's own timeout,
+            # then mem_sampler.sh prints it with a py-spy native stack.
+            export VIRGIL_TEST_TRACE=1
+            uv tool install py-spy || echo "py-spy not installed: no native stacks"
             .github/scripts/mem_sampler.sh &
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
@@ -186,6 +192,17 @@ jobs:
       - name: kernel log
         if: always() && runner.os == 'Linux'
         run: sudo dmesg | grep -iE "oom|killed process" | tail -20 || true
+
+      # Also in the Test Suite step's log as it happens (mem_sampler.sh).
+      - name: hang stacks
+        if: always() && runner.os == 'Linux'
+        run: |
+          for f in native-*.txt; do [ -f "$f" ] && { echo "=== $f"; cat "$f"; }; done || true
+
+      - name: upload hang stacks
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with: {name: "hang-${{ matrix.id }}", path: "native-*.txt\ntest-hang-*.log", retention-days: 14, if-no-files-found: ignore}
 
       - name: macOS memory-kill evidence
         if: (failure() || cancelled()) && runner.os == 'macOS'
@@ -266,13 +283,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {pattern: "junit-*", path: junit}
-      - name: open, update or close the issue, clean the caches
+      - name: open, update or close the issue, update the ledger, clean the caches
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RESULT: ${{ needs.build.result == 'success' && needs.package.result == 'success' && 'success' || 'failure' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          LEDGER: ledger.json  # the failure ledger, carried between nights
         run: python3 .github/scripts/nightly_report.py junit
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: nightly-ledger, path: ledger.json, retention-days: 90, if-no-files-found: ignore}
 
   # A red push to main opens (or adds to) one issue labelled `red-main`
   # naming the failing tests; the next green push closes it. A failure in

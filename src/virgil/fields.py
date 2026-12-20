@@ -109,9 +109,12 @@ def field_spectrum(shape, pixel_scale_mas, sigma, length_mas, order=2):
     length_mas : float or array-like, shape () or (2,)
         Correlation length ``1/κ`` in milliarcseconds, or the pair
         ``(ℓ_row, ℓ_col)`` for an anisotropic field.
-    order : int, optional
-        Exponent of the spectrum (default 2). ``order=1`` makes the prior
-        exactly a total-squared-variation plus L2 penalty on the field.
+    order : float or array-like, optional
+        Exponent of the spectrum (default 2). [`GaussianField`] needs a single
+        number at least 1; ``order=1`` makes the prior exactly a
+        total-squared-variation plus L2 penalty on the field. Orders much above
+        a few overflow ``float32``, since the isotropic form carries ``ℓ^(2·order)``
+        until it is normalized.
 
     Returns
     -------
@@ -120,6 +123,7 @@ def field_spectrum(shape, pixel_scale_mas, sigma, length_mas, order=2):
     """
     _check_positive("pixel_scale_mas", pixel_scale_mas)
     _check_positive("length_mas", length_mas)
+    order = np.asarray(order, dtype=float)  # an array, so grad flows to it
     eigen = [
         (2.0 / pixel_scale_mas * np.sin(np.pi * np.arange(n) / (2 * n))) ** 2
         for n in shape
@@ -127,13 +131,13 @@ def field_spectrum(shape, pixel_scale_mas, sigma, length_mas, order=2):
     length_mas = np.asarray(length_mas)
     if length_mas.ndim == 0:
         laplacian = eigen[0][:, None] + eigen[1][None, :]
-        spectrum = (length_mas**-2.0 + laplacian) ** (-float(order))
+        spectrum = (length_mas**-2.0 + laplacian) ** (-order)
     elif length_mas.shape == (2,):
         stretched = (
             length_mas[0] ** 2 * eigen[0][:, None]
             + length_mas[1] ** 2 * eigen[1][None, :]
         )
-        spectrum = (1.0 + stretched) ** (-float(order))
+        spectrum = (1.0 + stretched) ** (-order)
     else:
         raise ValueError(
             "length_mas must be one length or a pair (row, column), not "
@@ -152,13 +156,19 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     positive template ``μ``. With a standard-normal prior on ``latent`` (from
     [`image_priors`][virgil.imaging.image_priors]) it is a Gaussian process of
     standard deviation ``sigma`` and correlation length ``length_mas``;
-    ``latent = 0`` gives the floored template. Fix ``sigma`` and ``length_mas``
-    or sample them: their MAP values are biased (``fit`` warns).
+    ``latent = 0`` gives the floored template. Fix ``sigma``, ``length_mas``
+    and ``order``, choose them from the evidence, or sample them: their MAP
+    values are not meaningful estimates (``fit`` warns). In these whitened
+    coordinates the latents scale as ``1/sigma`` at a fixed image, so the MAP
+    drifts to large ``sigma``: a weak prior and an overfitted image. ``order``
+    is real: the high-frequency slope is ``-2 order`` and the Matérn
+    smoothness ``ν = order - 1`` in two dimensions.
     See [Gaussian processes and IFT](../gp_and_ift.md).
 
     Source: whitened latents as in Edenhofer et al. (2024),
     [references](../references.md#edenhofer2024); the DCT basis is virgil's own
-    (see the module docstring).
+    (see the module docstring); a sampled slope follows NIFTy.re's Matérn
+    model, Guardiani et al. (2022), [references](../references.md#guardiani2022).
 
     Parameters
     ----------
@@ -170,8 +180,8 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         Correlation length in mas (default 1), or a pair ``(ℓ_row, ℓ_col)``
         along the image's vertical and horizontal axes (with the Image's
         ``rotation_deg`` at a structure's position angle: along and across it).
-    order : int, optional
-        Exponent of the spectrum (default 2).
+    order : float or array-like, optional
+        Exponent of the spectrum, real and at least 1 (default 2).
     mean, mean_floor : optional
         Positive template image of the same shape (default flat), and its
         floor as a fraction of its peak (default 1e-3).
@@ -185,13 +195,17 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     """
 
     # Names that `fit` warns about when MAP-fitted (the MAP biases them).
-    hyperparameters: ClassVar[tuple[str, ...]] = ("sigma", "length_mas")
+    hyperparameters: ClassVar[tuple[str, ...]] = (
+        "sigma",
+        "length_mas",
+        "order",
+    )
 
     latent: jax.Array
     sigma: jax.Array
     length_mas: jax.Array
+    order: jax.Array
     mean: jax.Array | None
-    order: int = eqx.field(static=True)
     mean_floor: float = eqx.field(static=True)
 
     def __init__(
@@ -221,9 +235,18 @@ class GaussianField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 "length_mas must be one length or a pair (row, column), "
                 f"not shape {self.length_mas.shape}."
             )
-        self.order = int(order)
-        if self.order < 1:
-            raise ValueError(f"order must be a positive integer, not {order}.")
+        self.order = np.asarray(order, dtype=float)
+        if self.order.ndim != 0:
+            raise ValueError(
+                f"order must be a single number, not shape {self.order.shape}."
+            )
+        value = concrete(self.order)
+        if value is not None and not (
+            onp.all(onp.isfinite(value)) and onp.all(value >= 1.0)
+        ):
+            raise ValueError(
+                f"order must be finite and at least 1, not {value}."
+            )
         self.mean, self.mean_floor = _check_template(
             mean, self.latent.shape, "latent has shape", mean_floor
         )

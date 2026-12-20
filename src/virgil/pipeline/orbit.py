@@ -13,7 +13,10 @@ from pathlib import Path
 
 import numpy as onp
 
-from . import _checks, _io
+from .._deprecate import external_stacklevel, keyword_only
+from .._geometry import lattice_alias_limit
+from .._precision import run_in
+from . import _checks, _checks_orbit, _io
 from ._common import (
     _bound_samples,
     _chain_health,
@@ -35,9 +38,6 @@ from ._common import (
     _write_samples,
 )
 from ._core import Stage, _Pipeline
-from .._deprecate import external_stacklevel, keyword_only
-from .._geometry import lattice_alias_limit
-from .._precision import run_in
 
 # Grid step of the per-night position search, as a fraction of the finest
 # fringe spacing λ/B_max (Nyquist is one half).
@@ -1123,9 +1123,8 @@ def _sample_band(  # deliberate: named step
     import numpyro
     import numpyro.distributions as dist
 
-    from ._common import _deadline_factor, _interior_start
-
     from ..aliases import _band_target, _loglike, _physical
+    from ._common import _deadline_factor, _interior_start
 
     s = p.settings
     late = deadline is not None and time.monotonic() >= deadline
@@ -1467,30 +1466,34 @@ def _summarize(settings, reports):
         )
     if epochs:
         checks.append(
-            _checks.night_flags(epochs["flagged"], len(epochs["nights"]))
+            _checks_orbit.night_flags(epochs["flagged"], len(epochs["nights"]))
         )
     if search:
-        checks.append(_checks.labels_free(search["labels_free"]))
+        checks.append(_checks_orbit.labels_free(search["labels_free"]))
         checks.append(
-            _checks.bands_failed(search["failed_bands"], search["n_bands"])
+            _checks_orbit.bands_failed(
+                search["failed_bands"], search["n_bands"]
+            )
         )
     if modes:
         sections["modes"] = _pick(modes, _MODES_KEYS, strict=False)
         runner = modes["runner_up"]
         checks.append(
-            _checks.alias_ambiguity(
+            _checks_orbit.alias_ambiguity(
                 modes["delta_log_z"],
                 None if runner is None else runner["n"],
                 warn=settings["alias_nats"],
                 n_failed=len(search["failed_bands"]) if search else 0,
             )
         )
-        checks.append(_checks.winner_flags(modes["winner"]["flags"]))
+        checks.append(_checks_orbit.winner_flags(modes["winner"]["flags"]))
     if search:
         t = search["tempering"]
-        checks.append(_checks.tempering(t["out_of_range"], t["f"], t["f_raw"]))
         checks.append(
-            _checks.primary_resolved(
+            _checks_orbit.tempering(t["out_of_range"], t["f"], t["f_raw"])
+        )
+        checks.append(
+            _checks_orbit.primary_resolved(
                 search["primary_resolved"],
                 search["primary_diam_estimate"],
                 search["primary_at_grid_edge"],
@@ -1498,14 +1501,14 @@ def _summarize(settings, reports):
         )
     if modes:
         checks.append(
-            _checks.no_orbit(
+            _checks_orbit.no_orbit(
                 modes["no_orbit"]["delta_log_z"],
                 threshold=settings["no_orbit_nats"],
             )
         )
     if search:
         checks.append(
-            _checks.period_bound(
+            _checks_orbit.period_bound(
                 search["period_bound"],
                 search["period_at_lower_bound"],
                 search["p_range"],
@@ -1534,7 +1537,9 @@ def _summarize(settings, reports):
         sections["posterior"] = _pick(post, _POSTERIOR_KEYS, strict=False)
         if "r_hat_max" in post:
             checks += _sampler_checks(post)
-            checks.append(_checks.mode_converged(post["optimum_gap_max"]))
+            checks.append(
+                _checks_orbit.mode_converged(post["optimum_gap_max"])
+            )
             # The winning band cut short (a token chain included) fails.
             token = bool(modes) and any(
                 m["n"] == modes["winner"]["n"]
@@ -1542,7 +1547,7 @@ def _summarize(settings, reports):
                 for m in post.get("modes", [])
             )
             checks.append(
-                _checks.sampler_budget(
+                _checks_orbit.sampler_budget(
                     post.get("budget_exhausted", False), token
                 )
             )
