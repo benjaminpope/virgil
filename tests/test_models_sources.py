@@ -606,7 +606,7 @@ def test_binary_render_is_available():
             ),
             # the image shades whole facets, the DFT uses barycentre points
             5e-4,
-            marks=pytest.mark.slow,
+            marks=pytest.mark.integration,
         ),
     ],
     ids=[
@@ -834,7 +834,7 @@ def _render_visibilities(model, u, v, npix, fov_mas):
     return phase @ image
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.validates(
     "virgil.models.HarmonixModel", roots=["self-consistency"]
 )
@@ -863,7 +863,7 @@ def test_harmonix_render_fourier_transform_matches_model_visibilities():
     assert onp.max(onp.abs(cvis_changed - cvis_model)) > 1e-2
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_harmonix_parameters_are_reachable_through_paths():
     model = HarmonixModel(_spotted_harmonix_star(), observation_time=0.2)
     u = np.linspace(1e7, 7e7, 8)

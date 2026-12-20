@@ -55,8 +55,8 @@ def _decoys_and_outliers(summaries, rng, outliers):
     return tuple(out)
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @x64
 @pytest.mark.timeout(1800)
 def test_outlier_nights_decoy_peaks_and_a_set_budget_still_find_the_true_mode(
@@ -86,8 +86,8 @@ def test_outlier_nights_decoy_peaks_and_a_set_budget_still_find_the_true_mode(
     assert out.fits[true_i[0]].modes[0].n_inliers > 10 - 2 - 0.5
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @x64
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize("ecc", [0.0, 0.5])

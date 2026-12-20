@@ -116,7 +116,7 @@ def test_alias_bands_include_the_long_period_band():
 # A few seeds suffice now that the optimizer is damped Newton on the IRLS
 # curvature (aliases._optimize); L-BFGS-B stalled short of the ridge and
 # 1 in 4 noise draws settled in a wrong alias at chi2_red ~ 100-800.
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.filterwarnings("error:fit_orbit_aliases")  # a good fit is quiet
 @pytest.mark.parametrize("period", [12.38, 12.1])
 def test_injected_alias_wins_in_closure_phases(period, tmp_path):
@@ -151,7 +151,7 @@ def test_injected_alias_wins_in_closure_phases(period, tmp_path):
     )  # strict JSON: no Infinity
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.parametrize("seed", range(5))
 def test_injected_alias_wins_at_reduced_effort_for_every_seed(seed):
     """On the 12.38 d synthetic, the reduced search effort (``n_candidates=10``,
@@ -178,7 +178,7 @@ def test_injected_alias_wins_at_reduced_effort_for_every_seed(seed):
     assert abs(result.best.best["period"] - period) < 0.05
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_band_that_cannot_fit_the_data_warns_loudly():
     """No orbit in 13.5-14.5 d fits a 12.38 d orbit's data, so the best
     band is flagged poor-fit and the call warns rather than failing
@@ -279,7 +279,7 @@ def test_band_checkpoint_roundtrip_and_key(tmp_path):
     assert aliases._checkpoint(None, band, key) is None
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_one_failing_band_is_isolated_checkpointed_and_not_refit(
     monkeypatch, tmp_path
 ):
@@ -328,7 +328,7 @@ def test_one_failing_band_is_isolated_checkpointed_and_not_refit(
     assert len(calls) == len(result.bands)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_resumed_run_equals_uninterrupted_run(tmp_path):
     data, pos = _synthetic(12.1)
     kw = dict(
@@ -678,7 +678,7 @@ _OLD_NEAR = [-193.286626 + _occam(6)] * 6
 
 
 @in_float64
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_kernel_optimizer_matches_the_old_one_from_near_starts():
     data, _ = _synthetic_as(12.1, True)
     settings, problem = _problem(data, max_steps=200)
@@ -698,7 +698,7 @@ def test_the_kernel_optimizer_matches_the_old_one_from_near_starts():
 
 @in_float64
 @pytest.mark.parametrize(
-    "vis_amp", [None, pytest.param((0.01, 1.5), marks=pytest.mark.slow)]
+    "vis_amp", [None, pytest.param((0.01, 1.5), marks=pytest.mark.integration)]
 )
 def test_the_kernel_rows_carry_the_gradient_of_the_likelihood(vis_amp):
     # With the weights frozen, Jᵀρ is the gradient of -log likelihood
@@ -735,7 +735,7 @@ def test_kernel_rows_stay_finite_when_an_outlier_probability_exceeds_one(
 
 
 @in_float64
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_kernel_that_stalls_falls_back_to_lbfgs_and_then_the_kernel(
     monkeypatch,
 ):
@@ -768,7 +768,7 @@ def test_a_kernel_that_stalls_falls_back_to_lbfgs_and_then_the_kernel(
 _OLD_LOG_Z = {19: -388.837124, 20: -262.393553, 21: -400.143249}
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_band_evidences_are_no_lower_than_with_the_old_optimizer():
     data, pos = _synthetic_as(12.1, False)
     result = fit_orbit_aliases(
@@ -870,7 +870,7 @@ def test_relabelling_the_stars_leaves_the_likelihood_unchanged():
     assert value(y) == pytest.approx(value(x), abs=0.05)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_flux_ratio_above_one_is_refit_with_the_labels_swapped():
     orbit = KeplerOrbit(**TRUTH, t_ref=T_REF)
     # The companion is the brighter star: ratio 1.4 is outside (0.01, 1].
@@ -894,7 +894,7 @@ def test_a_flux_ratio_above_one_is_refit_with_the_labels_swapped():
     assert flip.best.best["flux"] == pytest.approx(1 / 1.4, rel=0.1)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_warm_start_reproduces_the_optimum_without_other_seeds():
     data, _ = _synthetic(12.1)
     orbit = KeplerOrbit(**TRUTH, t_ref=T_REF)
@@ -911,7 +911,7 @@ def test_a_warm_start_reproduces_the_optimum_without_other_seeds():
 
 @in_float64
 @in_float64
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_flip_acts_only_on_a_flux_pinned_at_the_top(monkeypatch):
     # The refit with swapped labels is tried for a mode within 0.02 (log
     # flux) of the top of ``flux_range``, and not below that.
@@ -1465,7 +1465,7 @@ def _alias_night_positions():
     return _locate_alias_nights(data)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_alias_night_fixture_is_the_same_in_float32_and_float64():
     # jaxoplanet turns x64 on, so orbit users run float64 while the default
     # JAX is float32: the night-flag fixtures must mean the same in both.
@@ -1500,7 +1500,7 @@ def test_the_alias_night_fixture_is_the_same_in_float32_and_float64():
     assert f64.gap_marginal[ALIAS_NIGHT] < 2.0
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_single_night_alias_is_flagged_and_the_alias_fit_finds_the_band(
     monkeypatch,
 ):
@@ -1562,7 +1562,7 @@ def test_a_single_night_alias_is_flagged_and_the_alias_fit_finds_the_band(
     assert with_alias[0]["chi2"] > 5 * without[0]["chi2"]
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_skip_flagged_can_be_switched_off_and_unseeded_survives_save_load(
     monkeypatch, tmp_path
 ):
@@ -1757,12 +1757,12 @@ def test_a_fitted_primary_diameter_works_end_to_end(tmp_path):
     _check_fitted_diameter(*_tiny_fit("fit"), tmp_path)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_fitted_primary_diameter_after_a_real_fit(tmp_path):
     _check_fitted_diameter(*_real_fit("fit"), tmp_path)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_real_fit_saves_and_loads_back(tmp_path):
     data, result = _real_fit(DIAM)
     # Diagnostic for a band that fits no mode (seen on the jax 0.12.1 CI only):
@@ -2297,7 +2297,7 @@ def _arc_positions(
     )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_twin_fit_is_labels_free_with_default_arguments():
     # Equal fluxes: each night's position is known only up to the point
     # reflection, which the data cannot undo.
@@ -2355,7 +2355,7 @@ def test_a_twin_fit_is_labels_free_with_default_arguments():
     assert {c.name: c.status for c in checks}["labels_free"] == "warn"
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_poor_point_primary_fit_does_not_resolve_a_diameter():
     """The twin's night 1 fitted as a point primary from the grid's start
     ends 33 nats below where the same point model gets from a disc's
@@ -2372,7 +2372,7 @@ def test_a_poor_point_primary_fit_does_not_resolve_a_diameter():
     assert est.delta_nats < RESOLVE_NATS
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_brighter_companion_is_found_by_the_flux_flip():
     # The companion is the brighter star (1.4). The seeds are *unflipped*
     # (the true track, a fainter companion), so only the flux flip can reach
@@ -2394,7 +2394,7 @@ def test_a_brighter_companion_is_found_by_the_flux_flip():
     assert stuck.best.chi2_red > result.best.chi2_red
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_short_arc_fit_is_period_bound_with_default_arguments():
     # 4 days of a 60-day orbit: the window ends at 16 d and so does the fit.
     orbit, data, times = _short_arc(0.3, period=60.0)
@@ -2406,7 +2406,7 @@ def test_a_short_arc_fit_is_period_bound_with_default_arguments():
     assert result.period_bound
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_resolved_primary_is_fitted_and_an_unresolved_one_is_a_point():
     for diam, resolved in ((1.05, True), (None, False)):
         orbit, data, times = _short_arc(0.3, diam=diam)
@@ -2514,8 +2514,8 @@ def _seasonal(ecc, inc):
     return truth, data, _locate_alias_nights(data)
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.timeout(900)  # a default short-arc fit takes 270-305 s on CI
 @pytest.mark.parametrize("ecc, inc", [(0.3, 50.0), (0.7, 80.0)])
 def test_a_cold_seasonal_gap_fit_ranks_the_true_alias_first(ecc, inc):
@@ -2531,7 +2531,7 @@ def test_a_cold_seasonal_gap_fit_ranks_the_true_alias_first(ecc, inc):
     assert abs(result.best.best["period"] - truth["period"]) < 0.05
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_short_arc_seeds_come_beside_the_position_seeds():
     # Two seasons 238 d apart, six nights (so no random starts): the true
     # orbit is 20 cycles across them (P = 12.38 d), N=19 a poor fit at a

@@ -1,6 +1,6 @@
 """Golden blind runs: a twin and a single star.
 
-A blind run takes minutes, so each is marked slow; one file per group keeps the
+A blind run takes minutes, so each is marked integration; one file per group keeps the
 CI shards balanced (the files are packed whole, tests/conftest.py).
 """
 
@@ -19,8 +19,8 @@ from tests._orbit_pipeline import (  # noqa: E402
 pytestmark = pytest.mark.xdist_group("pipeline_orbit_cases")
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.timeout(900)
 def test_a_twin_is_labels_free(tmp_path):
     data = _simulate(SEASONS, flux=1.0, seed=5)
@@ -30,7 +30,7 @@ def test_a_twin_is_labels_free(tmp_path):
     assert status["labels_free"] == "warn"
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.timeout(900)
 def test_a_single_star_is_no_orbit(tmp_path):
     data = _simulate(SEASONS, flux=None, seed=9)

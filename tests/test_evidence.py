@@ -189,7 +189,7 @@ def _assert_mackay_fixed_point(scale, r, jac, n_data):
     assert scale**2 == pytest.approx((r @ r) / (n_data - gamma), rel=1e-6)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_error_scale_recovers_the_injected_noise_scale():
     # Data drawn from the prior with noise 0.5 of the quoted errors. The fit
     # is made at the true precision (errors rescaled by 0.5), so the scale of
@@ -375,7 +375,7 @@ def test_the_evidence_with_gains_matches_model_loglike():
     assert abs(-0.5 * float(r @ r) - (exact - constant)) > 1.0
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_evidence_prefers_the_simulated_gain_width():
     latent = jax.random.normal(jax.random.PRNGKey(7), (NG, NG))
     truth = _small_scene(latent)
@@ -398,7 +398,7 @@ def test_the_evidence_prefers_the_simulated_gain_width():
     assert max(bare, key=bare.get) == 0.5
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_laplace_samples_have_the_gauss_newton_covariance():
     from virgil.imaging import _residual_jacobian
 

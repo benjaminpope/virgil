@@ -207,9 +207,9 @@ def _check_against_direct(data, npix, sigmas, offsets, rotation, seed, **kw):
         ("profile", True),
         (False, False),
         (True, False),
-        pytest.param(False, True, marks=pytest.mark.slow),
-        pytest.param(True, True, marks=pytest.mark.slow),
-        pytest.param("profile", False, marks=pytest.mark.slow),
+        pytest.param(False, True, marks=pytest.mark.integration),
+        pytest.param(True, True, marks=pytest.mark.integration),
+        pytest.param("profile", False, marks=pytest.mark.integration),
     ],
 )
 def test_matches_direct_term(sigmas, offsets):
@@ -221,7 +221,7 @@ def test_matches_direct_term(sigmas, offsets):
     assert all(out[k] < 1e-10 for k in out if k.startswith("grad"))
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.validates(
     "virgil.radio_toeplitz.ToeplitzVisData",
     roots=["self-consistency"],
@@ -240,7 +240,7 @@ def test_matches_direct_term_at_scale():
         )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_integer_lags_are_exact_past_nyquist():
     """Without free offsets the beam and dirty image sit at integer lags,
     exact for any baseline length (here 1.4 of the pixel Nyquist limit)."""
@@ -264,8 +264,8 @@ def test_integer_lags_are_exact_past_nyquist():
 @pytest.mark.parametrize(
     "kind",
     [
-        pytest.param("smoothed", marks=pytest.mark.slow),
-        pytest.param("system", marks=pytest.mark.slow),
+        pytest.param("smoothed", marks=pytest.mark.integration),
+        pytest.param("system", marks=pytest.mark.integration),
         "half_pixel",
     ],
 )
@@ -395,7 +395,7 @@ def _fit_both(tdata, nuis, scene, priors, init, **kw):
 
 
 @pytest.mark.filterwarnings("ignore:fit.*did not converge")
-@pytest.mark.slow
+@pytest.mark.integration
 def test_fit_reaches_the_direct_optimum():
     problem = _fit_problem()
     # Adam follows the same trajectory step for step.
@@ -428,7 +428,7 @@ def test_fit_reaches_the_direct_optimum():
     onp.testing.assert_allclose(same, direct, rtol=1e-12)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_diag_preconditioner_uses_gauss_newton_curvature():
     tdata, nuis, scene, priors, init = _fit_problem(sigmas=False)
     values = dict(

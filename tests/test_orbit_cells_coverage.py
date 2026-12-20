@@ -21,8 +21,8 @@ from tests.test_orbit_cells import (  # noqa: E402
 )
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @x64
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize("ecc", [0.0, 0.5])

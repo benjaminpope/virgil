@@ -86,7 +86,7 @@ def _exact_and_coarse(nats, batch_size):
     return exact.reshape(xx.shape), coarse.reshape(xx.shape), share, (xx, yy)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_coarse_then_exact_matches_the_full_surface_near_the_peak():
     exact, coarse, share, (xx, yy) = _exact_and_coarse(30.0, 8)
     near = exact >= exact.max() - 20.0
@@ -101,7 +101,7 @@ def test_coarse_then_exact_matches_the_full_surface_near_the_peak():
     assert onp.all(coarse[~near] < coarse.max() - 15.0)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_epoch_positions_agree_with_and_without_coarse_scoring():
     epochs = Epochs({"night": _night(True)})
     full = epoch_positions(epochs, GRID, coarse_nats=None)
@@ -160,7 +160,7 @@ def test_hessian_groups_shrink_with_the_budget():
     ]
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_grouped_hessian_sums_to_the_fused_one():
     from virgil.aliases import _Problem
 
@@ -181,8 +181,8 @@ def test_grouped_hessian_sums_to_the_fused_one():
         )
 
 
-@pytest.mark.slow  # compiles the Hessian twice, in one and in several groups
-@pytest.mark.full_only
+@pytest.mark.integration  # compiles the Hessian twice, in one and in several groups
+@pytest.mark.acceptance
 @pytest.mark.timeout(900)
 @pytest.mark.parametrize("kind", ["mixture", "inflation"])
 def test_the_chain_rule_hessian_is_the_autodiff_hessian(kind):
