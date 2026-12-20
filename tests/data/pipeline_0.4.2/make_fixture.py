@@ -4,8 +4,8 @@ Run once from a checkout of the ``v0.4.2`` tag, as
 ``PYTHONPATH=.:src python make_fixture.py OUT``: tiny sampler settings on the
 simulated data of the pipeline tests. Each folder ``OUT/<name>`` holds the run
 and its input OIFITS file ``OUT/<name>/input/*.oifits`` (the pipelines are
-built with ``from_oifits``, so a later run can rebuild the same data). PNG and
-notebook files are replaced by empty placeholders (resume checks only that
+built with ``from_oifits``, so a later run can rebuild the same data). PNGs
+are empty and notebooks are empty (placeholders: resume checks only that
 they exist).
 """
 
@@ -34,6 +34,7 @@ from virgil.pipeline import (
 
 out = Path(sys.argv[1])
 shutil.rmtree(out, ignore_errors=True)
+EMPTY_NOTEBOOK = '{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}\n'
 QL = {"quicklook_execute": False}
 KEY = jax.random.PRNGKey(3)
 
@@ -100,5 +101,7 @@ OrbitPipeline.from_oifits(
 
 for f in sorted(out.rglob("*")):
     if f.is_file() and "input" not in f.parts:
-        if f.suffix in (".png", ".ipynb"):
+        if f.suffix == ".png":
             f.write_bytes(b"")
+        elif f.suffix == ".ipynb":
+            f.write_text(EMPTY_NOTEBOOK)
