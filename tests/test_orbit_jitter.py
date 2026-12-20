@@ -182,8 +182,8 @@ def test_fit_chi2_reports_quoted_and_total_errors():
     assert out["jitter"] == pytest.approx(5 * SIGMA, rel=1e-6)
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.parametrize("seed", [0, 1, 2])
 @x64
 @pytest.mark.timeout(1800)
@@ -224,7 +224,7 @@ def test_the_period_is_calibrated_with_injected_jitter_end_to_end(seed):
     )  # calibration at scale: census jitter arm
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 # raised 2026-12-18 (Ben's ruling): worst 294 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(480)

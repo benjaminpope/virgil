@@ -7,11 +7,11 @@ N = 27 independent data. The grid is 11 pixels on a side, the evidence grid a
 single point and every fit is capped at 20 steps, so these tests check the
 plumbing and the contract, not the optimizer. The pipeline's stages are run
 progressively (``run(through=...)`` resumes), so that the time of the compiles
-is shared among a few tests, which are all marked slow: whichever of them
+is shared among a few tests, which are all marked integration: whichever of them
 runs first pays for the compiles (30-35 s cold on a CI runner, over the budget).
 The fits that are not needed for the fast tier,
 the star-free scene, a classical regularizer and the executed quicklook, are
-marked slow.
+marked integration.
 """
 
 import json
@@ -40,7 +40,7 @@ from virgil.pipeline import (  # noqa: E402
     ConfigMismatchError,
     ImagingPipeline,
     SkyImage,
-    _checks,
+    _checks_image,
     _io,
     cli,
     image,
@@ -239,25 +239,27 @@ def test_quoted_errors_check():
     }
     same = dict(ok, all_equal=True)
     zero = dict(ok, n_bad=3)
-    assert _status(_checks.quoted_errors({"vis": ok, "phi": ok})) == "pass"
-    check = _checks.quoted_errors({"vis": ok, "phi": same})
+    assert (
+        _status(_checks_image.quoted_errors({"vis": ok, "phi": ok})) == "pass"
+    )
+    check = _checks_image.quoted_errors({"vis": ok, "phi": same})
     assert check.status == "warn" and check.value == ["phi"]
     assert "all equal in phi" in check.message
-    check = _checks.quoted_errors({"vis": zero, "phi": ok})
+    check = _checks_image.quoted_errors({"vis": zero, "phi": ok})
     assert (
         check.status == "fail" and "zero or not finite in vis" in check.message
     )
 
 
 def test_effective_parameters_check():
-    f = _checks.effective_parameters
+    f = _checks_image.effective_parameters
     assert f(56, 53.0).status == "warn"  # the 2022 AMI case
     assert "parametric model" in f(56, 53.0).message
     assert f(56, 20.0).status == "pass"
 
 
 def test_short_baselines_check():
-    f = _checks.short_baselines
+    f = _checks_image.short_baselines
     assert f(0.1, 0.5).status == "pass"
     assert f(-1.8, 0.5).status == "warn"  # -3.6 sigma
     big = f(-4.0, 0.5)
@@ -267,7 +269,7 @@ def test_short_baselines_check():
 
 
 def test_edges_check():
-    f = _checks.edges
+    f = _checks_image.edges
     assert f([], 0.003).status == "pass"
     edge = f(["length max"], 0.003)
     assert edge.status == "warn" and "length max" in edge.message
@@ -276,7 +278,7 @@ def test_edges_check():
 
 
 def test_star_check():
-    f = _checks.star_decision
+    f = _checks_image.star_decision
     assert f(None, fixed=True).status == "pass"
     assert f(22.0, decision="on").status == "pass"
     assert f(-9.0, decision="off").status == "pass"
@@ -286,7 +288,7 @@ def test_star_check():
 
 
 def test_orientation_check():
-    f = _checks.orientation
+    f = _checks_image.orientation
     assert f(0.0, closure=False).status == "warn"
     assert f(0.0, closure=False).value == 0.0
     assert f(4.0, closure=True).status == "warn"
@@ -329,11 +331,11 @@ def _reports():
 
 
 def test_ensemble_checks():
-    kept = _checks.ensemble_kept
+    kept = _checks_image.ensemble_kept
     assert kept(5, 8).status == "pass"
     assert kept(2, 4).status == "warn"  # fewer than min_kept
     assert kept(3, 8).status == "warn"  # under half
-    spread = _checks.ensemble_spread
+    spread = _checks_image.ensemble_spread
     assert spread(0.2, 5).status == "pass"
     assert spread(0.8, 5).status == "warn" and spread(0.0, 1).status == "warn"
     assert "excludes hyperparameter uncertainty" in spread(0.2, 5).message
@@ -355,7 +357,7 @@ def test_summary_orders_the_checks():
 # --- the stages ----------------------------------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_load_overview_star_and_hyperparameter_stages(pipe):
     res = pipe.run(through="hyperparameters")
     assert res.status == "partial"
@@ -383,7 +385,7 @@ def test_load_overview_star_and_hyperparameter_stages(pipe):
     assert (pipe.output / "data" / "processed.oifits").exists()
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_combine_reports_raw_chi2_by_observable(pipe, data):
     res = pipe.run(through="combine")
     summary = res.summary
@@ -411,7 +413,7 @@ def test_combine_reports_raw_chi2_by_observable(pipe, data):
     assert named["chi2_reduced"]["value"] == pytest.approx(by["total"])
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_mean_image_recovers_the_truth_and_round_trips(pipe):
     res = pipe.run(through="combine")
     img = res.image()
@@ -425,7 +427,7 @@ def test_mean_image_recovers_the_truth_and_round_trips(pipe):
     assert load(pipe.output).run["schema"] == SCHEMA
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_quicklook_says_what_it_cannot_claim(pipe):
     pipe.run(through="combine")
     nb = _quicklook.build_notebook(pipe.output)
@@ -437,7 +439,7 @@ def test_the_quicklook_says_what_it_cannot_claim(pipe):
     assert "res.image()" in code
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_validate_resume_and_config_mismatch(pipe, data):
     assert cli.main(["validate", str(pipe.output)]) == 0
     pipe.run(through="combine")  # resumes: every stage is skipped
@@ -453,7 +455,7 @@ def test_validate_resume_and_config_mismatch(pipe, data):
         other.run()
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_cli_runs_the_image_pipeline(pipe, tmp_path, capsys):
     path = pipe.output / "data" / "processed.oifits"
     out = tmp_path / "cli"
@@ -469,7 +471,7 @@ def test_cli_runs_the_image_pipeline(pipe, tmp_path, capsys):
 # Two compiled evidence grids on an already tiny problem (16 pixels, one
 # hyperparameter, 20 steps): the time is the compiles, not the problem size,
 # so shrinking it does not help (7.9 s warm, 30.3 s on a cold CI runner).
-@pytest.mark.slow
+@pytest.mark.integration
 def test_star_auto_decides_the_star_on(data, tmp_path):
     settings = {**SMALL, "star": "auto"}
     pipeline = ImagingPipeline(data, output=tmp_path / "run", **settings)
@@ -482,7 +484,7 @@ def test_star_auto_decides_the_star_on(data, tmp_path):
     assert star["member_star"] is True
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_members_are_resumable_and_fill_the_ensemble(data, tmp_path):
     """The array workflow: members out of order, then the stages finish."""
     pipe = ImagingPipeline(data, output=tmp_path / "run", **SMALL)
@@ -515,7 +517,7 @@ def test_members_are_resumable_and_fill_the_ensemble(data, tmp_path):
     assert set(fit["chi2_red_by_observable"]) == {"vis", "phi", "total"}
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_member_grids_fit_each_member_its_own_hyperparameters(data, tmp_path):
     settings = {**SMALL, "members": 1, "member_grids": True}
     pipe = ImagingPipeline(data, output=tmp_path / "run", **settings)
@@ -533,7 +535,7 @@ def test_member_grids_fit_each_member_its_own_hyperparameters(data, tmp_path):
 # --- slower fits ---------------------------------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_star_auto_decides_the_star_off_without_one(tmp_path):
     ring = System(env=RING)
     data = _simulate(ring)
@@ -546,7 +548,7 @@ def test_star_auto_decides_the_star_off_without_one(tmp_path):
     assert star["member_star"] is False
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_executed_quicklook(data, tmp_path):
     settings = {**SMALL, "quicklook_execute": True}
     pipeline = ImagingPipeline(data, output=tmp_path / "run", **settings)
@@ -569,7 +571,7 @@ def test_grid_growths_none_is_the_engine_default():
     assert image._grid_spec(s, None).gp_growths == 1
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_members_warnings_are_saved_and_replayed(
     data, tmp_path, monkeypatch
 ):

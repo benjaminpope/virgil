@@ -8,7 +8,7 @@ import pytest
 
 from virgil import ComplexVisData, LinearImage
 from virgil._utils import mas2rad
-from virgil.imaging import MaxEntropy
+from virgil.imaging import Z_TOL, MaxEntropy
 from virgil.radio import fit_staged_nuisances
 
 PIXEL = 2.0  # mas
@@ -130,25 +130,22 @@ def test_a_converged_stage_three_does_not_fail_on_a_small_image(monkeypatch):
     result = _run(_data([1.0, 1.08, 0.93]), ref_obs=0)
     assert all(s.info["converged"] for s in result.stages)
     assert not result.failed
-    # kkt references are the staged fit's start, not the converged point
-    assert result.kkt["nuisances"]["cal.gain"]["grad_rel"] < 1e-3
-    assert result.kkt["images"]["."]["kkt_rel"] < 1e-3
+    # the Level 1 certificate (F29: no start-relative statistics)
+    assert result.kkt["nuisances"]["cal.gain"]["z"] < Z_TOL
+    assert result.kkt["images"]["."]["z_max"] < Z_TOL
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 def test_a_converged_stage_three_does_not_fail():
     # ~13 s locally but 160-200 s on CI (the entropy-regularized image needs
-    # ~50k L-BFGS-B steps); as a plain `slow` test it ran in the PR gate beside
+    # ~50k L-BFGS-B steps); as a plain `integration` test it ran in the PR gate beside
     # the radio tests and pushed a neighbour over the 30 s budget
     result = _run(_data([1.0, 1.08, 0.93]), ref_obs=0, max_steps=50000)
     assert all(s.info["converged"] for s in result.stages)
     assert not result.failed
-    # the kkt start is the staged fit's own start (init, nominal nuisances), so
-    # grad_rel is relative to the starting gradient, not the converged one
-    # (start=start3 gave 2e7 here)
-    assert result.kkt["nuisances"]["cal.gain"]["grad_rel"] < 1e-3
-    assert result.kkt["images"]["."]["kkt_rel"] < 1e-3
+    assert result.kkt["nuisances"]["cal.gain"]["z"] < Z_TOL
+    assert result.kkt["images"]["."]["z_max"] < Z_TOL
 
 
 def test_edge_flag_when_truth_is_outside_the_box():
@@ -163,7 +160,9 @@ def test_stage_three_reports_kkt():
     assert len(result.stages) == 3
     image = result.kkt["images"]["."]
     assert onp.isfinite(image["kkt_w"]) and image["kkt_w"] > 0
-    assert 0 <= image["kkt_rel"] < 0.1
+    # 500 steps leave stage 3 unconverged: the certificate must say so
+    assert onp.isfinite(image["z_max"]) and image["z_max"] > Z_TOL
+    assert not result.kkt["certified"] and result.failed
     assert onp.isfinite(result.kkt["nuisances"]["cal.gain"]["grad_norm"])
 
 
@@ -222,13 +221,14 @@ def test_nan_staged_fit_is_reported_as_failed(monkeypatch):
     assert bool(onp.all(result.edge["cal.gain"]))
 
 
-def test_stage_three_kkt_is_normalized_against_the_nominal_calibration():
-    # F29: Stage 3's kkt_report took Stage 2's minimised nuisances as `start`,
-    # dividing the gain gradient by a post-optimisation gradient (grad_rel 1.10
-    # at a stationary joint solution). At the optimum it is ~7.6e-4 of the
-    # nominal (g = 1) gradient, so the certificate must read converged.
+def test_stage_three_kkt_does_not_depend_on_a_start(monkeypatch):
+    # F29, design D-I 1.4: Stage 3's kkt_report once took a `start`, dividing
+    # the gain gradient by a post-optimisation gradient (grad_rel 1.10 at a
+    # stationary joint solution). `start` now warns and is ignored, so the
+    # report is the same with or without one, and the certificate reads
+    # converged on the stage-three result.
     from virgil import CalibrationNuisance
-    from virgil.imaging import NUISANCE_TOL
+    from virgil import radio as radio_module
     from virgil.imaging import TSV
 
     rng = onp.random.default_rng(121)
@@ -273,6 +273,16 @@ def test_stage_three_kkt_is_normalized_against_the_nominal_calibration():
     radio = ComplexVisData.from_arrays(
         u, v, vis, weight, onp.full(npts, 230e9), obs=obs
     )
+    real, seen = radio_module.kkt_report, []
+
+    def both(*a, **k):
+        plain = real(*a, **k)
+        with pytest.warns(FutureWarning, match="stops working in virgil 0.5"):
+            started = real(*a, start=dict(a[0].values), **k)
+        seen.append((plain, started))
+        return plain
+
+    monkeypatch.setattr(radio_module, "kkt_report", both)
     staged = fit_staged_nuisances(
         radio,
         scene,
@@ -287,8 +297,14 @@ def test_stage_three_kkt_is_normalized_against_the_nominal_calibration():
         max_steps=1500,
         gtol=8e-7,
     )
-    rel = float(staged.kkt["nuisances"]["cal.gain"]["grad_rel"])
-    assert rel < NUISANCE_TOL, rel
+    ((plain, started),) = seen
+    for key in ("z_max", "certified", "converged", "guard", "path"):
+        assert started[key] == plain[key], key
+    assert (
+        started["nuisances"]["cal.gain"]["z"]
+        == plain["nuisances"]["cal.gain"]["z"]
+    )
+    assert staged.kkt["nuisances"]["cal.gain"]["z"] < Z_TOL
     assert staged.kkt["converged"] is True
     assert not staged.failed
 
@@ -297,12 +313,9 @@ def test_stage_three_kkt_is_normalized_against_the_nominal_calibration():
 def test_stage_three_nuisance_certificate_holds_for_a_well_calibrated_dataset(
     sigma,
 ):
-    # The nominal start's gradient is smallest when the true gains are 1; the
-    # nuisance grad_rel must still be below NUISANCE_TOL there.
-    from virgil.imaging import NUISANCE_TOL
-
+    # The nuisance z must be below Z_TOL for a well-calibrated dataset too.
     result = _run(
         _data([1.0, 1.0, 1.0], sigma=sigma), ref_obs=0, max_steps=2000
     )
-    rel = float(result.kkt["nuisances"]["cal.gain"]["grad_rel"])
-    assert rel < NUISANCE_TOL, rel
+    z = float(result.kkt["nuisances"]["cal.gain"]["z"])
+    assert z < Z_TOL, z

@@ -28,7 +28,7 @@ def _scene(latent, sigma, length):
 @pytest.mark.skipif(
     not jax.config.jax_enable_x64, reason="NUTS on an image needs x64"
 )
-@pytest.mark.slow
+@pytest.mark.integration
 def test_nuts_runs_on_an_injected_field():
     # A smoke test: NUTS runs through numpyro_model, stays finite and
     # does not diverge. Whether its posterior is calibrated (the injected
@@ -77,7 +77,7 @@ def test_nuts_runs_on_an_injected_field():
     assert int(mcmc.get_extra_fields()["diverging"].sum()) == 0
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_gauss_newton_mass_matches_the_curvature_and_its_layout():
     # Fixed σ and ℓ, flux sampled: one dense block over both sites, in the
     # order of the priors, whose inverse is JᵀJ (+ I from the latents'
@@ -201,7 +201,7 @@ def test_gauss_newton_mass_allows_no_data():
     )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.skipif(
     not jax.config.jax_enable_x64, reason="the Hessian check needs x64"
 )

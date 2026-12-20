@@ -102,7 +102,7 @@ def test_bridge_ratio(weighted):
     assert abs(r.log_z - truth) < 4 * r.log_z_error + 0.1
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_single_run_variance_is_calibrated():
     # Lee & Whiteley's estimator is unbiased for var(Ẑ)/Z²: its mean over
     # runs matches the spread of log Ẑ over independent runs.

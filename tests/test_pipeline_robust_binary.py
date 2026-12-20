@@ -425,8 +425,8 @@ def _truth_within(res, nsigma):
     return out
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 def test_golden_injected_companion_is_recovered_at_the_default_settings(
     data, tmp_path
 ):
@@ -458,8 +458,8 @@ def test_golden_injected_companion_is_recovered_at_the_default_settings(
     assert cli.main(["validate", str(out)]) == 0
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 def test_the_default_settings_never_pass_a_wrong_companion_silently(
     data, tmp_path
 ):
@@ -503,11 +503,11 @@ def test_the_corner_and_trace_figures_survive_draws_that_never_move(tmp_path):
 
 # The shared full run costs ~15 s warm and over 30 s on a cold CI runner, so
 # the tests that build on it (``completed``, ``stubbed``, ``unconverged``)
-# belong to the slow tier; the rest of the module stays in the fast one.
+# belong to the integration tier; the rest of the module stays in the fast one.
 for _name, _test in list(globals().items()):
     if _name.startswith("test_") and {
         "completed",
         "stubbed",
         "unconverged",
     } & set(inspect.signature(_test).parameters):
-        globals()[_name] = pytest.mark.slow(_test)
+        globals()[_name] = pytest.mark.integration(_test)

@@ -48,7 +48,7 @@ def test_synthetic_docs_builder_writes_closure_phases_in_degrees():
     assert onp.max(onp.abs(observed_cp)) > onp.max(onp.abs(cp_rad))
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_synthetic_docs_binary_recovery_within_a_family_wise_limit(
     tmp_path: Path,
 ):

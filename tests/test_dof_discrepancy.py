@@ -269,7 +269,7 @@ def _fit_sweep():
     return curve, data, reg
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_g_agrees_with_the_dense_trace_on_a_real_fit(sweep):
     curve, data, reg = sweep
     result = curve.results[1]
@@ -293,7 +293,7 @@ def test_g_agrees_with_the_dense_trace_on_a_real_fit(sweep):
     assert abs(point["g"] - exact) <= 3.0 * point["se"] + 1e-6 * exact
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_dof_discrepancy_end_to_end_with_a_refit(sweep):
     curve, data, _ = sweep
     out = curve.dof_discrepancy(data, MaxEntropy(1.0), nprobe=8)
@@ -304,7 +304,7 @@ def test_dof_discrepancy_end_to_end_with_a_refit(sweep):
     assert abs(out.m) < abs(out.m_sweep).min()
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_extra_likelihood_terms_need_a_curvature(sweep):
     curve, data, _ = sweep
     results = [types.SimpleNamespace(info={"ndata": [5.0, 7.0]}, values=None)]
@@ -328,7 +328,7 @@ def test_cg_that_does_not_converge_warns():
         )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_others_enter_the_hessian_and_lower_g(sweep):
     curve, data, reg = sweep
     result, weight = curve.results[1], float(curve.weights[1])

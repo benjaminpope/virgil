@@ -16,7 +16,7 @@ from collections import Counter
 import jax
 import numpy as onp
 
-from . import _checks, _io
+from . import _checks, _checks_image, _io
 from ._common import (
     _integer,
     _load_report,
@@ -610,7 +610,7 @@ def _run_checks(settings, reports):
             if kind in red
         ]
     if load:
-        checks.append(_checks.quoted_errors(load["quoted_errors"]))
+        checks.append(_checks_image.quoted_errors(load["quoted_errors"]))
     if hyper:
         checks.append(
             _checks.error_scale(
@@ -621,16 +621,16 @@ def _run_checks(settings, reports):
         )
     if fit and load:
         checks += [
-            _checks.effective_parameters(
+            _checks_image.effective_parameters(
                 load["n_independent"], hyper["gamma"]
             ),
-            _checks.short_baselines(
+            _checks_image.short_baselines(
                 fit["short_baseline_mean"], fit["short_baseline_error"]
             ),
         ]
     if star:
         checks.append(
-            _checks.star_decision(
+            _checks_image.star_decision(
                 star["delta_log_z"],
                 threshold=settings["star_threshold"],
                 decision=star["decision"],
@@ -639,13 +639,15 @@ def _run_checks(settings, reports):
         )
     if fit and load:
         checks += [
-            _checks.orientation(fit["flip_dchi2"], load["closure_phases"]),
-            _checks.edges(hyper["edge"], fit["edge_flux"]),
+            _checks_image.orientation(
+                fit["flip_dchi2"], load["closure_phases"]
+            ),
+            _checks_image.edges(hyper["edge"], fit["edge_flux"]),
         ]
     if fit:
         checks += [
-            _checks.ensemble_kept(fit["n_kept"], fit["n_members"]),
-            _checks.ensemble_spread(
+            _checks_image.ensemble_kept(fit["n_kept"], fit["n_members"]),
+            _checks_image.ensemble_spread(
                 fit["spread"],
                 fit["n_kept"],
                 shared=not settings["member_grids"],

@@ -181,12 +181,12 @@ def _check_one_bad_night(kind):
     assert onp.abs(near_x - clean).max() < 0.5 * onp.abs(off - clean).max()
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_one_sidelobe_night_cannot_move_the_orbit():
     _check_one_bad_night("mixture")
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.xfail(
     strict=True,
     reason=(
@@ -199,7 +199,7 @@ def test_one_sidelobe_night_cannot_move_the_orbit_with_inflation():
     _check_one_bad_night("inflation")
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.xfail(
     strict=True,
     reason=(
@@ -278,7 +278,7 @@ def test_a_mixture_problem_needs_its_broad_component():
         )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_fit_orbit_aliases_reports_each_nights_outlier_probability(tmp_path):
     data = _with_bad_night(10.0, n_nights=6)
     found = _positions(data)
@@ -334,7 +334,7 @@ def twin():
     return epochs, found
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_an_orbit_on_the_secondary_peak_is_flagged_not_excluded(twin):
     epochs, found = twin
     x, y = float(found.dra[0]), float(found.ddec[0])
@@ -348,7 +348,7 @@ def test_an_orbit_on_the_secondary_peak_is_flagged_not_excluded(twin):
     assert elsewhere == [None]  # far from every peak: not a secondary peak
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_sub_resolution_nights_are_located_and_still_seed():
     # A binary whose nights all sit below lambda/2B (the 5 mas resolution
     # here puts every night inside).
