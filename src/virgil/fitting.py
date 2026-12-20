@@ -2754,7 +2754,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             first_message = res.message
         x = onp.clip(res.x, lower, upper)
         value, grad = evaluate(x)
-        # A line search ends "ABNORMAL" at a NaN, or stalls early (ftol=0)
+        # A line search ends "ABNORMAL" at a NaN, or stalls early (ftol=0, which scipy
+        # reports as success even above gtol)
         # with stale curvature pairs. Either way restart from the last accepted
         # point with fresh memory, while the round gained loss, the projected
         # gradient is above the tolerance and the budgets and the cap remain.
@@ -2764,8 +2765,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         reason = "non-finite" if undefined else "stalled"
         floor = 0.0 if undefined else _RESTART_GAIN
         if (
-            res.success
-            or out_of_time
+            out_of_time
             or not gain > floor  # also true of a NaN
             or not projected(x, grad) > tolerance
             or nit >= max_steps

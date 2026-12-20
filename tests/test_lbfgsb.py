@@ -8,7 +8,6 @@ import pytest
 
 from virgil.coverage import ami_grid_record
 from virgil.fitting import (
-    _RESTART_GAIN,
     _RESTART_MAX,
     _Objective,
     _value_and_gradient,
@@ -299,6 +298,10 @@ def test_a_line_search_that_meets_an_undefined_point_restarts(monkeypatch):
     result = fit(*args, method="lbfgsb", max_steps=3000)
     assert len(calls) > 6  # the undefined evaluation was reached
     assert result.info["undefined"] and result.info["restarts"] >= 1
+    assert (
+        result.info["restart_reasons"]
+        == ["non-finite"] * result.info["restarts"]
+    )
     assert not clean.info["undefined"] and clean.info["restarts"] == 0
     assert clean.info["converged"] and result.info["converged"], result.info
     assert result.info["loss"] == pytest.approx(clean.info["loss"], rel=1e-6)
@@ -336,11 +339,13 @@ def _stall_problem():
     )
 
 
-def _stalling_minimize(monkeypatch, rounds, iterations=3):
-    """The first ``rounds`` scipy calls end early and unsuccessfully.
+def _stalling_minimize(monkeypatch, rounds, iterations=3, success=False):
+    """The first ``rounds`` scipy calls end early.
 
     A seam test: scipy reports an iteration limit, not #701's ABNORMAL line
-    search, but ``_lbfgsb`` reads only success, gain and gradient.
+    search; with ``success`` the result is relabelled as the ftol=0 stall
+    ("RELATIVE REDUCTION OF F <= FACTR*EPSMCH"), which scipy reports as
+    success. ``_lbfgsb`` reads only success, gain and gradient.
     """
     import scipy.optimize as so
 
@@ -350,7 +355,10 @@ def _stalling_minimize(monkeypatch, rounds, iterations=3):
         calls.append(1)
         if len(calls) <= rounds:
             kwargs["options"] = {**kwargs["options"], "maxiter": iterations}
-        return original(fun, x0, **kwargs)
+        res = original(fun, x0, **kwargs)
+        if success and len(calls) <= rounds:
+            res.success, res.status = True, 0
+        return res
 
     monkeypatch.setattr(so, "minimize", minimize)
     return calls
@@ -370,15 +378,24 @@ def test_an_early_stall_above_tolerance_restarts_once(monkeypatch):
     assert clean.info["restarts"] == 0 and clean.info["restart_reasons"] == []
 
 
-def test_a_stall_that_gains_little_does_not_restart():
-    # Polishing a converged fit past its noise floor stalls with ~no gain.
-    args = _stall_problem()
-    done = fit(*args, method="lbfgsb", max_steps=3000)
-    result = fit(*args, method="lbfgsb", gtol=1e-12, init=done.values)
+@pytest.mark.parametrize("success", [False, True])
+def test_a_stall_reported_as_success_above_tolerance_restarts(
+    monkeypatch, success
+):
+    # scipy reports the ftol=0 stall as success even far above gtol.
+    _stalling_minimize(monkeypatch, rounds=1, success=success)
+    result = fit(*_stall_problem(), method="lbfgsb", max_steps=3000)
+    assert result.info["restarts"] == 1 and result.info["converged"]
+
+
+def test_a_stall_that_gains_less_than_the_floor_does_not_restart(monkeypatch):
+    import virgil.fitting as fitting
+
+    _stalling_minimize(monkeypatch, rounds=1)
+    monkeypatch.setattr(fitting, "_RESTART_GAIN", 1e9)
+    result = fit(*_stall_problem(), method="lbfgsb", max_steps=3000)
     assert result.info["restarts"] == 0, result.info
-    # Pin the cause: it stalled above tolerance with a gain under the floor.
-    assert result.info["stop"] == "stalled", result.info
-    assert 0 <= done.info["loss"] - result.info["loss"] < _RESTART_GAIN * 1e3
+    assert not result.info["converged"] and result.info["stop"] == "stalled"
 
 
 def test_stall_restarts_are_capped(monkeypatch):
