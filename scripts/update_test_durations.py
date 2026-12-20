@@ -149,16 +149,33 @@ def profile_table(files, top=50):
 
     ``files`` are the ``test-profile-<pid>.jsonl`` files that
     ``tests/_compiles.py::TestProfiler`` writes (``VIRGIL_TEST_PROFILE=1``).
-    A test seen twice (a rerun) keeps its larger figures.
+    A test seen twice (a rerun) keeps its larger figures; a truncated line (a
+    killed worker's last write) is skipped.
     """
+    numeric = (
+        "wall_s",
+        "compile_s",
+        "compiles",
+        "trace_s",
+        "cache_s",
+        "cached",
+        "peak_mb",
+        "rise_mb",
+    )
     rows = {}
     for path in files:
         for line in Path(path).read_text().splitlines():
             if not line.strip():
                 continue
-            r = json.loads(line)
+            try:
+                r = json.loads(line)
+                r["test"] = re.sub(r"@[^\]]*$", "", r["test"])
+                r = {"test": r["test"], **{k: r.get(k, 0) for k in numeric}}
+            except (ValueError, KeyError):
+                print(f"{path}: skipped a malformed line", file=sys.stderr)
+                continue
             old = rows.setdefault(r["test"], r)
-            for k in ("wall_s", "compile_s", "compiles", "peak_mb", "rise_mb"):
+            for k in numeric:
                 old[k] = max(old[k], r[k])
     if not rows:
         return "No test profile records.\n"
@@ -170,22 +187,29 @@ def profile_table(files, top=50):
     ]
     for title, key, cols in (
         (
-            f"Top {top} by compile seconds",
-            "compile_s",
-            ("compile_s", "compiles", "wall_s", "peak_mb"),
+            f"Top {top} by compile seconds (persistent-cache hits excluded)",
+            ("compile_s",),
+            ("compile_s", "compiles", "cache_s", "trace_s", "wall_s"),
         ),
         (
-            f"Top {top} by peak memory (worker process RSS, MB)",
-            "peak_mb",
+            f"Top {top} by peak memory (whole worker process RSS, MB)",
+            ("peak_mb", "rise_mb"),
             ("peak_mb", "rise_mb", "compile_s", "wall_s"),
+        ),
+        (
+            f"Top {top} by rise in the worker's high-water mark (MB)",
+            ("rise_mb", "peak_mb"),
+            ("rise_mb", "peak_mb", "compile_s", "wall_s"),
         ),
     ):
         out.append(f"**{title}**\n")
         out.append("| test | " + " | ".join(cols) + " |")
         out.append("|---|" + "---:|" * len(cols))
-        for r in sorted(rows.values(), key=lambda r: -r[key])[:top]:
+        ranked = sorted(rows.values(), key=lambda r: [-r[k] for k in key])
+        for r in ranked[:top]:
             cells = " | ".join(f"{r[c]:g}" for c in cols)
-            out.append(f"| `{r['test']}` | {cells} |")
+            name = r["test"].replace("|", "\\|")
+            out.append(f"| `{name}` | {cells} |")
         out.append("")
     return "\n".join(out)
 
