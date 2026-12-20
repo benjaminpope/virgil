@@ -946,7 +946,7 @@ class ClosureOffsets(eqx.Module):
                     )
         used = sorted(
             {g for g, _, _ in local} | {g for g, _, _ in spanning_cols}
-        )
+        ) or list(range(len(self.groups_present)))
         new_id = {g: i for i, g in enumerate(used)}
         local = [(new_id[g], r, v) for g, r, v in local]
         spanning_cols = [(new_id[g], r, v) for g, r, v in spanning_cols]
