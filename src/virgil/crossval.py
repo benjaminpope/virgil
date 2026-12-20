@@ -30,13 +30,10 @@ points under the training fit, up to constants::
     ½ Σ r² + log_norm
 
 summed over the held-out points, at the fitted values including the fitted
-error scales. A term that profiles σ is scored at the training fold's ŝ
-(``make_term(mask, sigma=ŝ_train)``, ``sigma_train`` in the record), never at
-the held-out fold's own; then ``chi2`` is the raw χ² at s = 1 without
-``unit_scale``. Every other term is called as ``make_term(mask)``. The record
-also holds the raw χ² (``Σ r²`` with every error
-scale set to 1, if ``unit_scale`` is given) and, if ``groups`` are given, the
-same sums per group.
+error scales; a term that profiles σ uses the training fold's ŝ
+(``make_term(mask, sigma=ŝ)``). The record also holds the raw χ² (``Σ r²``
+with every error scale set to 1, if ``unit_scale`` is given) and, if
+``groups`` are given, the same sums per group.
 """
 
 import contextlib
