@@ -26,37 +26,13 @@ DATA = OIData(ami_grid_record(pitch_m=0.5)).with_model(
 START = BinaryModelCartesian(60.0, -20.0, 0.005)
 
 
-class FakeTqdm:
-    """Stands in for ``tqdm.auto.tqdm``; ``events`` orders closes and warnings."""
-
-    made, events = [], []
-
-    def __init__(self, total=None, desc=None, leave=True, **_):
-        self.total, self.desc, self.n = total, desc, 0
-        self.postfixes, self.closed = [], False
-        FakeTqdm.made.append(self)
-
-    def update(self, k=1):
-        self.n += k
-
-    def set_postfix(self, postfix, refresh=True):
-        self.postfixes.append(dict(postfix))
-
-    def close(self):
-        self.closed = True
-        FakeTqdm.events.append("close")
-
-
 @pytest.fixture
-def fake(monkeypatch):
-    FakeTqdm.made, FakeTqdm.events = [], []
-    monkeypatch.setattr(virgil._progress, "tqdm", FakeTqdm)
-    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: True)
+def fake(fake_tqdm, monkeypatch):
     # Tiny chunks, so that every method runs several rounds.
     monkeypatch.setattr(virgil.fitting, "_LM_CHUNK", 2)
     monkeypatch.setattr(virgil.fitting, "_LBFGS_CHUNK", 3)
     monkeypatch.setattr(virgil.fitting, "_ADAM_CHUNK", 3)
-    return FakeTqdm
+    return fake_tqdm
 
 
 def _quiet_fit(**options):
@@ -231,7 +207,7 @@ def test_a_non_finite_adam_exit_ends_the_bar_at_its_steps(fake, monkeypatch):
     result = _quiet_fit(method="adam", max_steps=30, progress=True)
     (bar,) = fake.made
     assert result.info["stop"] == "non-finite"
-    assert bar.n == result.info["steps"] == 6  # two chunks of 3
+    assert bar.n == result.info["steps"] == 2  # two chunks of 1
 
 
 def test_injection_recovery_counts_its_chunks_on_a_bar(fake):
@@ -270,3 +246,133 @@ def test_a_callable_keeps_its_report(fake):
     assert not fake.made
     assert [r["steps"] for r in reports] == [3, 6, 7]
     assert set(reports[0]) == {"steps", "loss", "grad_norm", "elapsed"}
+
+
+def _values(result):
+    return {k: onp.asarray(v) for k, v in result.values.items()}
+
+
+def _clock(monkeypatch):
+    """A clock the test advances by hand, for the pace's timings."""
+    now = [0.0]
+    monkeypatch.setattr(
+        virgil.fitting,
+        "time",
+        types.SimpleNamespace(monotonic=lambda: now[0]),
+    )
+    return now
+
+
+def test_a_bar_pace_doubles_to_the_time_target_then_follows_the_step_time(
+    monkeypatch,
+):
+    now = _clock(monkeypatch)
+    cap, target = 200, virgil.fitting._BAR_CHUNK_SECONDS
+    pace = virgil.fitting._Pace(cap, True, ignore=1)
+    sizes = []
+    # 10 ms a step: the first chunk may have compiled, so it is not timed and
+    # stays 1 step; then double, then settle at the steps that take the target
+    for _ in range(9):
+        sizes.append(pace.next(1000))
+        now[0] += 0.01 * sizes[-1]
+        pace.end(sizes[-1])
+    assert sizes == [1, 1, 2, 4, 8, 16, 32, 50, 50]
+    assert sizes[-1] * 0.01 == pytest.approx(target)
+    # steps that slow to 2 s: the next chunk is one step
+    size = pace.next(1000)
+    now[0] += 2.0 * size
+    pace.end(size)
+    assert pace.next(1000) == 1
+    # slow steps stay one step, the untimed chunks included (no 4 s chunks)
+    slow = virgil.fitting._Pace(cap, True, ignore=2)
+    for _ in range(5):
+        size = slow.next(1000)
+        now[0] += 1.0 * size
+        slow.end(size)
+        assert size == 1
+    # fast steps: the cap, and never more than remain
+    pace = virgil.fitting._Pace(cap, True)
+    for _ in range(12):
+        size = pace.next(1000)
+        now[0] += 1e-6 * size
+        pace.end(size)
+    assert pace.next(1000) == cap and pace.next(7) == 7
+    # without a bar the length is the cap, whatever the clock
+    fixed = virgil.fitting._Pace(cap, False)
+    for _ in range(3):
+        size = fixed.next(1000)
+        now[0] += 5.0
+        fixed.end(size)
+        assert size == cap
+
+
+def test_a_bar_runs_short_chunks_first_and_a_callable_runs_fixed_ones(
+    fake, monkeypatch
+):
+    # Growth only: with an hour per chunk allowed the pace is pure doubling.
+    monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e9)
+    monkeypatch.setattr(virgil.fitting, "_ADAM_CHUNK", 8)
+    seen = []
+    adam = virgil.fitting._adam
+
+    def spy(problem, carry, scale, rates, count, *args):
+        seen.append(int(count))
+        return adam(problem, carry, scale, rates, count, *args)
+
+    monkeypatch.setattr(virgil.fitting, "_adam", spy)
+    _quiet_fit(method="adam", max_steps=30, progress=True)
+    assert seen == [1, 1, 2, 4, 8, 8, 6]  # doubled to the cap, then the rest
+    seen.clear()
+    _quiet_fit(method="adam", max_steps=30, progress=lambda report: None)
+    assert seen == [8, 8, 8, 6]
+    seen.clear()
+    _quiet_fit(method="adam", max_steps=30, time_limit=1e6)
+    assert seen == [8, 8, 8, 6]
+
+
+def test_lbfgs_chunks_grow_for_a_bar_and_stay_fixed_for_a_callable(
+    fake, monkeypatch
+):
+    monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e9)
+    monkeypatch.setattr(virgil.fitting, "_LBFGS_CHUNK", 5)
+    bounds = []
+    loop, run = virgil.fitting._lbfgs_loop, virgil.fitting._lbfgs_run
+
+    def spy_run(problem, z, scale, stop_at, *args):
+        bounds.append(int(stop_at))
+        return run(problem, z, scale, stop_at, *args)
+
+    def spy_loop(problem, carry, scale, stop_at, *args):
+        bounds.append(int(stop_at))
+        return loop(problem, carry, scale, stop_at, *args)
+
+    monkeypatch.setattr(virgil.fitting, "_lbfgs_run", spy_run)
+    monkeypatch.setattr(virgil.fitting, "_lbfgs_loop", spy_loop)
+    _quiet_fit(method="lbfgs", max_steps=14, gtol=1e-30, progress=True)
+    # step bounds: chunks of 1, 1, 1 (the first two untimed), 2, 4, 5
+    assert bounds == [1, 2, 3, 5, 9, 14]
+    bounds.clear()
+    reports = []
+    _quiet_fit(
+        method="lbfgs", max_steps=14, gtol=1e-30, progress=reports.append
+    )
+    assert bounds == [5, 10, 14]
+
+
+@pytest.mark.parametrize("seconds", [1e-9, 1e9])  # one step a chunk; doubling
+@pytest.mark.parametrize("method", ["lbfgs", "adam"])
+def test_adaptive_chunks_match_fixed_chunks_bitwise(
+    fake, monkeypatch, method, seconds
+):
+    options = {"max_steps": 30} if method == "adam" else {}
+    fixed = _quiet_fit(
+        method=method, time_limit=1e6, **options
+    )  # fixed chunks
+    monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", seconds)
+    adaptive = _quiet_fit(method=method, progress=True, **options)
+    off = _quiet_fit(method=method, **options)  # no bar, no chunking
+    for reference in (fixed, off):
+        assert adaptive.info["steps"] == reference.info["steps"] > 3
+        assert adaptive.info["loss"] == reference.info["loss"]
+        for path, value in _values(reference).items():
+            onp.testing.assert_array_equal(_values(adaptive)[path], value)
