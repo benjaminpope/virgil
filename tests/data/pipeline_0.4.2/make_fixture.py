@@ -6,9 +6,12 @@ simulated data of the pipeline tests. Each folder ``OUT/<name>`` holds the run
 and its input OIFITS file ``OUT/<name>/input/*.oifits`` (the pipelines are
 built with ``from_oifits``, so a later run can rebuild the same data). PNGs
 are empty and notebooks are empty (placeholders: resume checks only that
-they exist).
+they exist). The ``run.json`` file digests are recomputed after that, and
+the orbit's band checkpoints (pickles, not outputs of any stage) are dropped.
 """
 
+import hashlib
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -107,3 +110,15 @@ for f in sorted(out.rglob("*")):
             f.write_bytes(b"")
         elif f.suffix == ".ipynb":
             f.write_text(EMPTY_NOTEBOOK)
+
+for run in sorted(out.glob("*/run")):
+    shutil.rmtree(
+        run / "stages" / "search" / "bands", ignore_errors=True
+    )  # checkpoints
+    record = json.loads((run / "run.json").read_text())
+    record["files"] = {
+        str(p.relative_to(run)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(run.rglob("*"))
+        if p.is_file() and p.name != "run.json" and not p.name.startswith(".")
+    }
+    (run / "run.json").write_text(json.dumps(record, indent=2) + "\n")

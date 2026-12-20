@@ -15,3 +15,7 @@
   https://www.cosmos.esa.int/web/gaia/dpac/consortium). Gaia data are released
   under the Creative Commons Attribution-ShareAlike 3.0 IGO licence (CC BY-SA
   3.0 IGO).
+- `pipeline_0.4.2/`: one small run folder per pipeline (binary, star, disk gp and
+  rings, image, orbit), written by virgil 0.4.2 (tag `v0.4.2`) with
+  `make_fixture.py`; PNGs and notebooks are empty placeholders. It tests that a
+  0.4.2 run folder loads and resumes (`tests/test_pipeline_042_roundtrip.py`).

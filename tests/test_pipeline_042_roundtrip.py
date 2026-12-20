@@ -23,6 +23,7 @@ from virgil.pipeline import (  # noqa: E402
     OrbitPipeline,
     StarPipeline,
     _core,
+    cli,
     load,
 )
 
@@ -37,10 +38,26 @@ CASES = {
 }
 
 
-def _checks(path):
-    summary = json.loads((path / "summary.json").read_text())
-    checks = [(c["name"], c["status"]) for c in summary["checks"]]
-    return summary["status"], checks
+def _artefacts(result, run, name):
+    """Open every artefact of the run folder that its pipeline wrote."""
+    assert result.describe()
+    if (run / "data" / "processed.oifits").exists():
+        assert result.data() is not None
+    for sub in sorted((run / "models").glob("*")):
+        if sub.name in ("best", "uniform", "limb_darkened"):
+            which = None if sub.name == "best" else sub.name
+            assert result.model(which) is not None
+            assert result.model_values(which)
+            assert result.fit_result(which) is not None
+    if (run / "samples.h5").exists():
+        assert result.samples() and result.sample_stats()
+    if (run / "grids.h5").exists() and name != "image":  # not grid()s
+        assert result.grid()
+    for kind in ("mean", "sigma"):
+        if (run / "images" / f"{kind}.fits").exists():
+            assert result.image(kind) is not None
+    if (run / "stages" / "search" / "aliases.json").exists():
+        assert result.aliases() is not None
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -51,10 +68,12 @@ def test_a_042_run_folder_loads_and_resumes_without_rerunning(
     case = tmp_path / name
     shutil.copytree(FIXTURE / name, case)
     run = case / "run"
+    assert cli.main(["validate", str(run)]) == 0
     result = load(run)
     assert result.status == "complete"
     assert [c.name for c in result.checks]
-    before = _checks(run)
+    _artefacts(result, run, name)
+    before = (run / "summary.json").read_text()
 
     record = json.loads((run / "run.json").read_text())
     inputs = sorted((case / "input").glob("*.oifits"))
@@ -63,10 +82,12 @@ def test_a_042_run_folder_loads_and_resumes_without_rerunning(
         raise AssertionError("a stage was rerun")
 
     monkeypatch.setattr(_core._Pipeline, "_run_stage", never)
-    # The data hash is of the float32 arrays 0.4.2 hashed: read them as then.
-    with jax.enable_x64(False):
+    # The data and model hashes depend on the float width the run used.
+    with jax.enable_x64(bool(record["provenance"]["x64"])):
         pipeline = cls.from_oifits(
             inputs, *([model] if model else []), output=run, **record["config"]
         )
         pipeline.run()  # no ConfigMismatchError
-    assert _checks(run) == before
+    assert json.loads((run / "summary.json").read_text()) == json.loads(before)
+    # The same sections and keys, in the same order.
+    assert (run / "summary.json").read_text() == before
