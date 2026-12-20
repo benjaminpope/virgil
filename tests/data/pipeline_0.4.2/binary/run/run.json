@@ -39,7 +39,7 @@
     "data_sha256": "c3217351d35ac3ba",
     "files": [
       {
-        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/binary/input/binary.oifits",
+        "path": "input/binary.oifits",
         "sha256": "e194f22a807ae3308c8849c2066f94c699fe57eb7a2f8b2b0c2721e4e8f9498b"
       }
     ]

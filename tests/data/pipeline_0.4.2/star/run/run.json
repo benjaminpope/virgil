@@ -32,7 +32,7 @@
     "data_sha256": "1515b2538ea2d6e6",
     "files": [
       {
-        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/star/input/star.oifits",
+        "path": "input/star.oifits",
         "sha256": "3bd6f86a5d67687147129d62800ec2a7903980d1aa1b7d2aa28ab9828f64dbde"
       }
     ]

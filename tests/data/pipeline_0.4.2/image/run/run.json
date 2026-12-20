@@ -39,7 +39,7 @@
     "data_sha256": "b4949d4410cb0b8a",
     "files": [
       {
-        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/image/input/image.oifits",
+        "path": "input/image.oifits",
         "sha256": "6a83e25c6f8559e371b081e3785394cae8b5be38719031ce91098c9d01150828"
       }
     ]

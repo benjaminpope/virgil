@@ -88,6 +88,12 @@ def test_a_042_run_folder_loads_and_resumes_without_rerunning(
             inputs, *([model] if model else []), output=run, **record["config"]
         )
         pipeline.run()  # no ConfigMismatchError
+        # Every output a stage declares now was recorded by 0.4.2.
+        for stage in pipeline._stages():
+            assert set(stage.outputs) <= set(
+                record["stages"][stage.name]["outputs"]
+            )
     assert json.loads((run / "summary.json").read_text()) == json.loads(before)
     # The same sections and keys, in the same order.
     assert (run / "summary.json").read_text() == before
+    assert cli.main(["validate", str(run)]) == 0

@@ -60,7 +60,7 @@
     "data_sha256": "35d0051838db8cd6445788d6bc1283030467b91162a013d9b9e261889e57230f",
     "files": [
       {
-        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/orbit/input/n0.oifits",
+        "path": "input/n0.oifits",
         "sha256": "d71d1370dcdda9177c9cfb0d0fe8f91994689f9b35a85f66c8a9dc20a72ee600",
         "nights": [
           "mjd60000"
@@ -70,7 +70,7 @@
         ]
       },
       {
-        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/orbit/input/n1.oifits",
+        "path": "input/n1.oifits",
         "sha256": "7b24c35787b2a4b54209c35b083cf45ef4216d7fee52f6ba000d5e1dbfc7ea92",
         "nights": [
           "mjd60002"
@@ -80,7 +80,7 @@
         ]
       },
       {
-        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/orbit/input/n2.oifits",
+        "path": "input/n2.oifits",
         "sha256": "9db288f9979e7a0b464574457fcd6e8ba3fb67871821e2a41cf40d32dba593c7",
         "nights": [
           "mjd60005"

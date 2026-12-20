@@ -572,7 +572,7 @@ def _nuts(
 
 
 def _site_diagnostics(samples):
-    """``_diagnostics`` of each site of ``samples``, as one chain."""
+    """``_diagnostics`` for each site array of ``samples`` (chain, draw, ...)."""
     return {k: _diagnostics([x]) for k, x in samples.items()}
 
 

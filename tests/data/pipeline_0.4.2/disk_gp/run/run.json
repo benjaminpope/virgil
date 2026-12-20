@@ -61,7 +61,7 @@
     "data_sha256": "559cf736863a8c6f",
     "files": [
       {
-        "path": "/private/tmp/claude-501/s/861350001490/scratchpad/fix042/disk_gp/input/disk_gp.oifits",
+        "path": "input/disk_gp.oifits",
         "sha256": "c1685ec848d6d6e6b16e92d54d21f09e92c1c2bdfc5b7d1a5628a84f2127f896"
       }
     ]

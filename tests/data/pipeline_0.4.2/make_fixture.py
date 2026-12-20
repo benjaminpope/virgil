@@ -116,6 +116,8 @@ for run in sorted(out.glob("*/run")):
         run / "stages" / "search" / "bands", ignore_errors=True
     )  # checkpoints
     record = json.loads((run / "run.json").read_text())
+    for entry in record["inputs"]["files"]:  # keep no machine-local paths
+        entry["path"] = "input/" + Path(entry["path"]).name
     record["files"] = {
         str(p.relative_to(run)): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted(run.rglob("*"))
