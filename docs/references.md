@@ -160,6 +160,9 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 | `bootstrap_null` | [Efron (1979)](#efron1979), [doi:10.1214/aos/1176344552](https://doi.org/10.1214/aos/1176344552) | after |
 | `local_nsigma` | [Chernoff (1954)](#chernoff1954), [ADS](https://ui.adsabs.harvard.edu/abs/1954AnnMS..25..573C/abstract), [doi:10.1214/aoms/1177728725](https://doi.org/10.1214/aoms/1177728725) | after |
 | `local_nsigma` | [Wilks (1938)](#wilks1938), [doi:10.1214/aoms/1177732360](https://doi.org/10.1214/aoms/1177732360) | after |
+| `rescale_errors` | [Absil et al. (2011)](#absil2011), [arXiv:1110.1178](https://arxiv.org/abs/1110.1178), [ADS](https://ui.adsabs.harvard.edu/abs/2011A&A...535A..68A/abstract) | after |
+| `rescale_errors` | [Gallenne et al. (2015)](#gallenne2015), [arXiv:1505.02715](https://arxiv.org/abs/1505.02715), [ADS](https://ui.adsabs.harvard.edu/abs/2015A&A...579A..68G/abstract) | after |
+| `rescale_errors` | [Harville (1977)](#harville1977), [doi:10.1080/01621459.1977.10480998](https://doi.org/10.1080/01621459.1977.10480998) | after |
 | `rescale_errors` | [Kammerer et al. (2020)](#kammerer2020), [arXiv:2011.01209](https://arxiv.org/abs/2011.01209), [ADS](https://ui.adsabs.harvard.edu/abs/2020A&A...644A.110K/abstract) | after |
 
 ### `virgil.ensemble`
