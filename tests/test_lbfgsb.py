@@ -7,7 +7,13 @@ import numpyro.distributions as dist
 import pytest
 
 from virgil.coverage import ami_grid_record
-from virgil.fitting import _Objective, _value_and_gradient, fit
+from virgil.fitting import (
+    _RESTART_GAIN,
+    _RESTART_MAX,
+    _Objective,
+    _value_and_gradient,
+    fit,
+)
 from virgil.imaging import TSV, MaxEntropy, image_priors
 from virgil.models import (
     BinaryModelCartesian,
@@ -331,7 +337,11 @@ def _stall_problem():
 
 
 def _stalling_minimize(monkeypatch, rounds, iterations=3):
-    """The first ``rounds`` scipy calls end early and unsuccessfully (a stall)."""
+    """The first ``rounds`` scipy calls end early and unsuccessfully.
+
+    A seam test: scipy reports an iteration limit, not #701's ABNORMAL line
+    search, but ``_lbfgsb`` reads only success, gain and gradient.
+    """
     import scipy.optimize as so
 
     original, calls = so.minimize, []
@@ -366,11 +376,12 @@ def test_a_stall_that_gains_little_does_not_restart():
     done = fit(*args, method="lbfgsb", max_steps=3000)
     result = fit(*args, method="lbfgsb", gtol=1e-12, init=done.values)
     assert result.info["restarts"] == 0, result.info
+    # Pin the cause: it stalled above tolerance with a gain under the floor.
+    assert result.info["stop"] == "stalled", result.info
+    assert 0 <= done.info["loss"] - result.info["loss"] < _RESTART_GAIN * 1e3
 
 
 def test_stall_restarts_are_capped(monkeypatch):
-    from virgil.fitting import _RESTART_MAX
-
     calls = _stalling_minimize(monkeypatch, rounds=10**6, iterations=1)
     result = fit(*_stall_problem(), method="lbfgsb", max_steps=3000)
     assert result.info["restarts"] == _RESTART_MAX == len(calls) - 1

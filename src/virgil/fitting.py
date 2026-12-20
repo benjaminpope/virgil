@@ -1800,8 +1800,9 @@ _LBFGS_CHUNK = 200
 # swept.
 _LBFGS_ROUND = 2000
 _RESTART_GAIN = 1e-7
-# L-BFGS-B restarts (fresh memory) after a NaN trial point or an early stall
-# at most this many times: a budget cap, not a tolerance (#701).
+# L-BFGS-B restarts (fresh memory) after an early stall at most this many
+# times (NaN restarts are uncapped, as before): a budget cap, not a tolerance
+# (#701).
 # deliberate: each restart costs a few evaluations at a true noise-floor stall,
 # so the cap bounds that waste; 5 is a budget convention, not swept.
 _RESTART_MAX = 5
@@ -2728,6 +2729,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
     undefined = []  # a trial point where the model is NaN (e.g. 0/0)
     nit = nfev = restarts = 0
     reasons = []
+    stalls = 0
     hit, first_message = False, None
     while True:
         undefined.clear()
@@ -2768,10 +2770,11 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             or not projected(x, grad) > tolerance
             or nit >= max_steps
             or nfev >= 3 * max_steps
-            or restarts >= _RESTART_MAX
+            or (not undefined and stalls >= _RESTART_MAX)
         ):
             break
         reasons.append(reason)
+        stalls += not undefined
         x0, start_value = x, value
         restarts += 1
     pg = float(projected(x, grad))
