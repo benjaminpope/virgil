@@ -1096,13 +1096,11 @@ def _wall_probe(
 
 
 @in_float64
-def _nuts(model, data, p, name, priors, start):  # deliberate: float64 boundary
+def _nuts(model, p, name, priors, start):  # deliberate: float64 boundary
     """NUTS for one fitted model: ``(samples, stats, summary)``."""
     entry = models()[name]
-    noise = p._noise()
-    samples, stats = _common_nuts(
-        model, priors, data, noise, p.settings, start, dense_mass=True
-    )
+    data, noise = p.processed, p._noise()
+    samples, stats = _common_nuts(p, model, priors, start, dense_mass=True)
     diagnostics = _site_diagnostics(samples)
     if entry.derived:
         samples.update(entry.derived(samples))
@@ -1149,7 +1147,6 @@ def _posterior(p):
         )
         samples, stats, summary = _nuts(
             _io.load_model(folder),
-            p.processed,
             p,
             name,
             priors,

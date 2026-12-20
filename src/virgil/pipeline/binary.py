@@ -735,13 +735,7 @@ def _posterior(p):
     best = p.output / "models" / "best"
     model = p._sampled_model() if angular else _io.load_model(best)
     sampled, stats = _nuts(  # one start per chain, from the fit
-        model,
-        priors,
-        p.processed,
-        p._noise(),
-        p.settings,
-        _load_start(best, priors),
-        dense_mass=False,
+        p, model, priors, _load_start(best, priors), dense_mass=False
     )
     samples = dict(sampled)
     if angular:
