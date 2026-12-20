@@ -302,41 +302,97 @@ def test_aggregate_group_with_only_nan_scores_has_no_best():
     assert out["group_best"].tolist() == [0, -1]
 
 
-def test_cv_task_refuses_profiled_sigma():
-    rng = onp.random.default_rng(0)
-    n, npix = 200, 8
-    u, v = rng.uniform(-2e6, 2e6, n), rng.uniform(-2e6, 2e6, n)
-    vis = onp.exp(-0.5 * (onp.hypot(u, v) / 1e6) ** 2) + 0j
-    data = ComplexVisData.from_arrays(u, v, vis, onp.full(n, 400.0), 230e9)
-    nuis = CalibrationNuisance(data, sigmas="profile", alpha=False)
-    fold = onp.arange(n) % 2
+class _Profiled:
+    sigmas = "profile"
 
-    def scene(values):
-        return Image(values["log_brightness"], pixel_scale_mas=2.0)
 
-    priors = nuis.priors()
-    priors["log_brightness"] = dist.Normal(np.zeros((npix, npix)), 3.0)
-    init = nuis.defaults()
-    init["log_brightness"] = onp.full((npix, npix), -np.log(npix**2))
-    task = dict(
-        fit_kwargs=lambda w: dict(
-            model=lambda **values: scene(values),
-            priors=priors,
-            data=(),
-            regularizers=[MaxEntropy(w)],
-        ),
-        init=init,
-        fit_options={"method": "lbfgs", "max_steps": 3},
+class ProfiledTerm(eqx.Module):
+    """Residuals ``(y - 1) / s`` whose ``s`` is profiled on the unmasked
+    points (``s² = mean r²``) unless ``sigma_fixed`` is given."""
+
+    y: np.ndarray
+    mask: np.ndarray
+    sigma_fixed: object = None
+    nuisance: object = eqx.field(static=True, default=_Profiled())
+
+    has_log_norm = True
+
+    def sigma_hat(self, values):
+        if self.sigma_fixed is not None:
+            return self.sigma_fixed
+        r = self.mask * (self.y - 1.0)
+        return np.sqrt(np.sum(r**2) / np.sum(self.mask))
+
+    def __call__(self, values):
+        return self.mask * (self.y - 1.0) / self.sigma_hat(values)
+
+    def log_norm(self, values):
+        return np.sum(self.mask) * np.log(self.sigma_hat(values))
+
+
+def _profiled_task(y, fold, **extra):
+    make = lambda m, sigma=None: ProfiledTerm(  # noqa: E731
+        y,
+        np.asarray(m, float),
+        None if sigma is None else np.asarray(sigma, float),
     )
-    with pytest.raises(ValueError, match="profile"):
-        cv_task(
-            1.0,
-            0,
-            fold,
-            make_term=lambda m: data.term(scene, nuis, mask=m),
-            **task,
-        )
-    # a fixed σ is a predictive score and still runs
-    fixed = lambda m: data.term(scene, nuis, mask=m, sigma=onp.ones(1))  # noqa: E731
-    record = cv_task(1.0, 0, fold, make_term=fixed, **task)
-    assert onp.isfinite(record["score"])
+    return dict(
+        fit_kwargs=lambda w: dict(
+            model=_model,
+            priors={"beta": dist.Normal(np.zeros(1), 1.0)},
+            data=(),
+        ),
+        make_term=make,
+        init={"beta": onp.zeros(1)},
+        fit_options={"method": "lbfgs", "max_steps": 5},
+        **extra,
+    )
+
+
+def test_cv_task_scores_a_profiled_term_at_the_training_sigma():
+    rng = onp.random.default_rng(5)
+    n = 80
+    y = (1.0 + 0.3 * rng.normal(size=n)).astype(onp.float32).astype(float)
+    fold = onp.arange(n) % 4
+    train, test = fold != 0, fold == 0
+    s_train = onp.sqrt(onp.mean((y[train] - 1.0) ** 2))  # independent profile
+    record = cv_task(1.0, 0, fold, **_profiled_task(y, fold))
+    assert record["sigma_train"] == pytest.approx(s_train, rel=1e-5)
+    r2 = onp.sum((y[test] - 1.0) ** 2) / s_train**2
+    expected = 0.5 * r2 + test.sum() * onp.log(s_train)
+    assert record["score"] == pytest.approx(expected, rel=1e-5)
+    # raw χ² is at s = 1
+    assert record["chi2"] == pytest.approx(
+        onp.sum((y[test] - 1.0) ** 2), rel=1e-5
+    )
+    # Held-out noise 10x larger is not absorbed by a held-out ŝ: the training
+    # ŝ is unchanged and the score grows as predicted.
+    y10 = y.copy()
+    y10[test] = 1.0 + 10.0 * (y[test] - 1.0)
+    big = cv_task(1.0, 0, fold, **_profiled_task(y10, fold))
+    assert big["sigma_train"] == pytest.approx(s_train, rel=1e-5)
+    assert big["score"] == pytest.approx(
+        0.5 * 100 * r2 + test.sum() * onp.log(s_train), rel=1e-5
+    )
+    # groups use the same ŝ
+    groups = onp.arange(n) % 2
+    g = cv_task(1.0, 0, fold, **_profiled_task(y, fold, groups=groups))
+    assert sum(g["group_score"]) == pytest.approx(g["score"], rel=1e-5)
+    assert sum(g["group_chi2"]) == pytest.approx(g["chi2"], rel=1e-5)
+
+
+def test_cv_task_profiled_term_needs_a_sigma_keyword():
+    y = onp.linspace(0.0, 2.0, 40)
+    fold = onp.arange(40) % 4
+    task = _profiled_task(y, fold)
+    make = task["make_term"]
+    task["make_term"] = lambda m: make(m)  # no `sigma` keyword
+    with pytest.raises(ValueError, match="sigma"):
+        cv_task(1.0, 0, fold, **task)
+    # A term that does not profile is called as make_term(mask), as before
+    # (the ridge tests above), and has no sigma_train.
+    x = onp.ones((40, P))
+    plain = cv_task(
+        1.0, 0, fold, **_task_kwargs(x, y), fit_options={"method": "lm"}
+    )
+    assert plain["sigma_train"] is None

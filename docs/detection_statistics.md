@@ -87,15 +87,21 @@ errors while the draws still carry the template's errors, like real data
 analysed with mis-estimated errors, to test how the statistics fare then.
 
 **Error rescaling** ([`rescale_errors`][virgil.detection.rescale_errors]).
-Visibility and phase errors are scaled separately, each by
-$s = \sqrt{\chi^2/n}$, where $\chi^2$ is that block's sum of squared whitened
-residuals about the null scene (including the periodic penalty rows of
-correlated closure phases) and $n$ its independent observables, as in
-[`n_independent`][virgil.oidata.OIData.n_independent]. Each block then has
-$\chi^2/n = 1$. Data with gains, closure-phase offsets or extras are not
-supported and raise. $n$ does
-not subtract the parameters fitted to get the null scene, so with few data
-and several fitted parameters the factors are biased low by about $p/(2n)$.
+Each kind of observable (V², closure phases, extras) is scaled by its own
+$\hat s$, the restricted-maximum-likelihood noise scale at the null scene
+(Harville 1977), as in the rescaling of Absil et al. (2011, §3) and CANDID
+(Gallenne et al. 2015, eq. 8). Gains, closure-phase offsets and other
+Gaussian components with stated widths are marginalized at those widths and
+never scaled. Parameters named in `priors=` are fitted out, so for a linear
+model $\hat s^2 = \chi^2/(N-p)$; without `priors=` it is $\chi^2/N$, biased
+low by about $p/(2N)$. $N$ counts independent observables, as in
+[`n_independent`][virgil.oidata.OIData.n_independent]; the periodic penalty
+rows of correlated closure phases are not data and do not enter. With
+`full=True` the report gives the raw $\chi^2/N$ on the quoted errors first.
+Gains are linearized in log-gain (valid for small widths) and closure-phase
+offsets for phases below about 0.3 rad. If the solver does not converge,
+nothing is rescaled and a warning says so; $\hat s>2$ warns that the model or
+calibration has failed, which is not a noise problem.
 
 **Residual bootstrap** ([`bootstrap_null`][virgil.detection.bootstrap_null];
 Efron 1979). The residuals about the null scene's prediction are whitened,

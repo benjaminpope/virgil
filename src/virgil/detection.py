@@ -16,7 +16,6 @@ See [Detection statistics](../detection_statistics.md) and the
 import dataclasses
 import hashlib
 import json
-import math
 import types
 import warnings
 
@@ -42,7 +41,8 @@ from .grid_fit import (
     _likelihood_grid,
     _refine_flux_grid,
 )
-from .likelihood import build_model, loglike, whitened_residuals
+from ._noise_scale import group_scales, white_problem
+from .likelihood import build_model, loglike
 from .limits import nsigma
 from ._deprecate import CheckWarning, external_stacklevel
 
@@ -456,12 +456,24 @@ def _nuisance_names(data):
 
 
 @old_order("data", "null_scene", data="data")
-def rescale_errors(null_scene, data):
+def rescale_errors(null_scene, data, *, priors=None, full=False):
     """Scale the errors so that the null scene has χ²_r = 1.
 
-    Visibility and phase errors are scaled separately, each by
-    ``sqrt(χ² / n)`` of the whitened residuals of ``null_scene``; see
+    Each kind of observable (``"vis"``, ``"phi"`` and the kinds of ``extras``)
+    is scaled by its own factor ``ŝ``, the evidence-maximizing noise scale at
+    the null scene (restricted maximum likelihood): gains, closure-phase
+    offsets and other Gaussian components with stated widths are marginalized
+    at those widths and never scaled; the parameters in ``priors`` are
+    fitted out, so ``ŝ² = χ²/(N − p)`` for a linear model. See
     [Detection statistics](../detection_statistics.md#null).
+    Source: Absil et al. (2011) §3, [references](../references.md#absil2011);
+    Gallenne et al. (2015) eq. 8, [references](../references.md#gallenne2015);
+    Harville (1977), [references](../references.md#harville1977).
+
+    The linearization of the gains (linear in log-gain) and of closure-phase
+    offsets (small phases, below about 0.3 rad) limits ``ŝ`` for wide
+    nuisance priors. ``ŝ > 2`` means a failed model or calibration problem,
+    not a noise fix, and warns.
 
     Parameters
     ----------
@@ -469,54 +481,74 @@ def rescale_errors(null_scene, data):
         The scene without a companion, fitted to ``data``.
     data : OIData
         Data to rescale; concrete.
+    priors : dict or sequence of str, optional
+        Paths of the free parameters that were fitted to get ``null_scene``
+        (a dict of priors or a sequence of paths). They count as fitted out
+        of the data, as for [`error_scale`][virgil.imaging.error_scale].
+        Default: none (``χ²/N``, biased low by about ``p/(2N)``).
+    full : bool, optional
+        Also return the report of the estimator: raw ``chi2_total`` and
+        ``n_total`` first, per kind ``chi2``, ``n``, ``gamma``, ``s``, ``s_se``,
+        then ``n_flat``, ``converged``, ``iterations``, ``residual``.
 
     Returns
     -------
     data : OIData
-        A copy with ``d_vis`` and ``d_phi`` scaled (the factors are already
-        applied).
+        A copy with the errors scaled by the factors (already applied). If
+        the estimator did not converge, ``data`` unchanged.
     factors : dict[str, float]
-        ``{"vis": s_vis, "phi": s_phi}`` (``s_phi`` is 1 without phases).
+        ``ŝ`` per kind: ``"vis"`` and ``"phi"`` (1 if absent) and the kinds
+        of ``extras`` present. All 1 if the estimator did not converge.
+    report : dict
+        Only with ``full=True``.
 
     Raises
     ------
     ValueError
-        If a block fits perfectly or not at all, or if ``data`` has
-        calibration gains, closure-phase offsets or extra observables (their
-        weighting is not yet supported).
+        If a kind fits perfectly or not at all.
+
+    Warns
+    -----
+    UserWarning
+        If the scales did not converge (nothing is rescaled), or ``ŝ > 2``.
     """
-    unsupported = _nuisance_names(data)
-    if unsupported:
-        raise ValueError(
-            "rescale_errors() does not support data with "
-            f"{' or '.join(unsupported)}: scaling d_vis and d_phi alone would "
-            "not give χ²_r = 1. Rescale data without them; proper weighting "
-            "is planned."
-        )
-    r = onp.asarray(whitened_residuals(null_scene, data))
-    n_vis = int(onp.size(data.vis))
-    n_phi = int(onp.size(data.phi))
-    if data._phases_wrap and data.cp_noise is not None:
-        rows_phi, dof_phi = data.cp_noise.size + n_phi, data.cp_noise.size
+    paths = _free_paths(null_scene, priors)
+    problem = white_problem(null_scene, data)
+    flat = _flat_columns(null_scene, data, paths) if paths else None
+    report = group_scales(problem, flat=flat)
+    kinds = ["vis", "phi", *(b.kind for b in data.extras)]
+    factors = dict.fromkeys(kinds, 1.0)
+    if report["converged"]:
+        factors.update({k: g["s"] for k, g in report["groups"].items()})
+        data = data.with_error_scale(factors)
     else:
-        rows_phi, dof_phi = n_phi, n_phi
-    s_vis = math.sqrt(float(onp.sum(r[:n_vis] ** 2)) / n_vis) if n_vis else 1.0
-    s_phi = 1.0
-    if dof_phi:
-        chi2_phi = float(onp.sum(r[n_vis : n_vis + rows_phi] ** 2))
-        s_phi = math.sqrt(chi2_phi / dof_phi)
-    for name, s in (("vis", s_vis), ("phi", s_phi)):
-        if not (onp.isfinite(s) and s > 0.0):
-            raise ValueError(
-                f"rescale_errors(): the {name} scale factor is {s}; the "
-                "null scene fits that block perfectly or not at all."
-            )
-    scaled = eqx.tree_at(
-        lambda d: (d.d_vis, d.d_phi),
-        data,
-        (data.d_vis * s_vis, data.d_phi * s_phi),
-    )
-    return scaled, {"vis": s_vis, "phi": s_phi}
+        warnings.warn(
+            "rescale_errors(): the noise scales did not converge, so the "
+            "errors are left as they are.",
+            stacklevel=2,
+        )
+    return (data, factors, report) if full else (data, factors)
+
+
+def _free_paths(model, priors):
+    """The parameter paths in ``priors`` that are leaves of ``model``."""
+    return tuple(p for p in (priors or ()) if not p.endswith("_vec"))
+
+
+def _flat_columns(model, data, paths):
+    """Jacobian of the white residual at the null scene with respect to the
+    free parameters at ``paths``: the flat columns of the estimator."""
+    start = [np.asarray(model.get(p), dtype=float) for p in paths]
+    sizes = [v.size for v in start]
+    shapes = [v.shape for v in start]
+
+    def white(flat):
+        pieces = np.split(flat, onp.cumsum(sizes)[:-1])
+        values = [v.reshape(sh) for v, sh in zip(pieces, shapes)]
+        return white_problem(model.set(list(paths), values), data).x
+
+    point = np.concatenate([v.ravel() for v in start])
+    return jax.jacfwd(white)(point)
 
 
 @old_order("data", "null_scene", data="data")

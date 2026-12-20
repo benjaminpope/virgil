@@ -73,7 +73,7 @@ verified_via = "ads"
 authors = "Absil et al."
 year = 2011
 title = "Searching for faint companions with VLTI/PIONIER. I. Method and first results"
-used_in = ["virgil.limits:absil_limits", "virgil.limits:nsigma"]
+used_in = ["virgil.limits:absil_limits", "virgil.limits:nsigma", "virgil.detection:rescale_errors"]
 bibcode = "2011A&A...535A..68A"
 arxiv = "1110.1178"
 verified = true
@@ -83,7 +83,7 @@ verified_via = "ads"
 authors = "Gallenne et al."
 year = 2015
 title = "Robust high-contrast companion detection from interferometric observations. The CANDID algorithm and an application to six binary stars"
-used_in = ["virgil.limits:injection_limits", "virgil.grid_fit:linear_flux_grid"]
+used_in = ["virgil.limits:injection_limits", "virgil.grid_fit:linear_flux_grid", "virgil.detection:rescale_errors"]
 note = "CANDID"
 bibcode = "2015A&A...579A..68G"
 arxiv = "1505.02715"
@@ -640,7 +640,7 @@ title = "Maximum Likelihood Approaches to Variance Component Estimation and to R
 doi = "10.1080/01621459.1977.10480998"
 verified = true
 verified_via = "crossref"
-used_in = ["virgil._noise_scale:group_scales"]
+used_in = ["virgil._noise_scale:group_scales", "virgil.detection:rescale_errors"]
 note = "J. Am. Stat. Assoc. 72, 320; ML and REML equations for several variance components"
 
 [ref.patterson1971]

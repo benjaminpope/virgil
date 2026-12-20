@@ -30,12 +30,17 @@ points under the training fit, up to constants::
     ½ Σ r² + log_norm
 
 summed over the held-out points, at the fitted values including the fitted
-error scales. The record also holds the raw χ² (``Σ r²`` with every error
+error scales. A term that profiles σ is scored at the training fold's ŝ
+(``make_term(mask, sigma=ŝ_train)``, ``sigma_train`` in the record), never at
+the held-out fold's own; then ``chi2`` is the raw χ² at s = 1 without
+``unit_scale``. Every other term is called as ``make_term(mask)``. The record
+also holds the raw χ² (``Σ r²`` with every error
 scale set to 1, if ``unit_scale`` is given) and, if ``groups`` are given, the
 same sums per group.
 """
 
 import contextlib
+import inspect
 import json
 import math
 import warnings
@@ -119,6 +124,19 @@ def _sums(residual, n, labels, ids):
     return onp.bincount(ids, weights=per_point, minlength=len(labels))
 
 
+def _with_sigma(make_term, sigma):
+    """``make_term`` at fixed error scales ``sigma`` (a term of a profiled σ)."""
+    try:
+        inspect.signature(make_term).bind(None, sigma=sigma)
+    except TypeError:
+        raise ValueError(
+            "the term profiles σ (sigmas='profile'), so make_term must accept "
+            "make_term(mask, sigma=...): the held-out fold is scored at the "
+            "training fold's ŝ, which cv_task passes as `sigma`."
+        ) from None
+    return lambda mask: make_term(mask, sigma=sigma)
+
+
 def cv_task(
     setting,
     k,
@@ -178,15 +196,16 @@ def cv_task(
     Raises
     ------
     ValueError
-        If the term profiles σ (``sigmas="profile"``) without a fixed
-        ``sigma``: the held-out fold would be scored at its own ŝ.
+        If the term profiles σ (``sigmas="profile"``, no fixed ``sigma``) and
+        ``make_term`` does not accept a ``sigma`` keyword.
 
     Returns
     -------
     dict
         JSON-friendly record: ``setting``, ``fold``, ``score`` (−ln L of the
         held-out points), ``chi2`` (raw, s = 1), ``n_test``, ``n_train``,
-        ``loss``, ``converged``, ``steps``, ``stop``, and with ``groups``
+        ``loss``, ``converged``, ``steps``, ``stop``, ``sigma_train`` (the training
+        fold's ŝ, for a profiled term; else ``None``), and with ``groups``
         ``group_labels``, ``group_score``, ``group_chi2``, ``group_n``.
     """
     fold = onp.asarray(fold)
@@ -196,16 +215,11 @@ def cv_task(
     # deliberate: fits stay direct under chi2="auto" (a precompute per fold)
     with _ft({"toeplitz_min_points": float("inf"), **(fit_ft or {})}):
         train_term = make_term(train)
-        if (
+        profiled = (
             getattr(getattr(train_term, "nuisance", None), "sigmas", None)
             == "profile"
             and getattr(train_term, "sigma_fixed", None) is None
-        ):
-            raise ValueError(
-                "cv_task does not support sigmas='profile' yet: the held-out fold "
-                "would be scored at its own profiled σ, not a predictive score. "
-                "Use sigmas=True, or give the term a fixed `sigma` (and no `unit_scale`)."
-            )
+        )
         result = fit(
             **fit_kwargs(setting),
             likelihoods=[train_term],
@@ -214,6 +228,14 @@ def cv_task(
             **options,
         )
     values = result.values
+    sigma_train = None
+    if profiled:
+        # Score the held-out fold at the training fold's ŝ, never its own.
+        sigma_train = onp.asarray(train_term.sigma_hat(values))
+        make_fold = _with_sigma(make_term, sigma_train)
+        make_raw = _with_sigma(make_term, onp.ones_like(sigma_train))
+    else:
+        make_fold = make_raw = make_term
     ft_key = tuple(sorted((score_ft or {}).items()))
 
     def evaluate(term, vals):
@@ -222,7 +244,7 @@ def cv_task(
         return onp.asarray(residual), float(log_norm)
 
     with _ft(score_ft):
-        held_out = make_term(test)
+        held_out = make_fold(test)
         residual, log_norm = evaluate(held_out, values)
         if residual.size % n:
             raise ValueError(
@@ -231,7 +253,10 @@ def cv_task(
             )
         r2 = float(onp.sum(residual.astype(onp.float64) ** 2))
         raw = None
-        if unit_scale is not None:
+        if profiled:
+            raw_residual, _ = evaluate(make_raw(test), values)
+            raw = float(onp.sum(raw_residual.astype(onp.float64) ** 2))
+        elif unit_scale is not None:
             raw_residual, _ = evaluate(held_out, unit_scale(values))
             raw = float(onp.sum(raw_residual.astype(onp.float64) ** 2))
         record = {
@@ -239,6 +264,9 @@ def cv_task(
             "fold": int(k),
             "score": 0.5 * r2 + log_norm,
             "chi2": raw,
+            "sigma_train": None
+            if sigma_train is None
+            else _jsonable(sigma_train),
             "n_test": int(test.sum()),
             "n_train": int(train.sum()),
             "loss": float(result.info["loss"]),
@@ -254,7 +282,7 @@ def cv_task(
             if getattr(held_out, "has_log_norm", False):
                 for i, label in enumerate(labels):
                     _, group_norm[i] = evaluate(
-                        make_term(test & (groups == label)), values
+                        make_fold(test & (groups == label)), values
                     )
             # Points outside the held-out fold have zero residual.
             residual_test = residual.reshape(-1, n)[:, test]
