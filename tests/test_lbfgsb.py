@@ -316,3 +316,62 @@ def test_a_start_that_overshoots_to_zero_flux_still_converges():
     assert result.info["undefined"], result.info
     assert result.info["converged"], result.info
     assert result.info["loss"] == pytest.approx(clean.info["loss"], rel=1e-6)
+
+
+def _stall_problem():
+    truth = _scene(_disc(0.5))
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(1), noise_scale=3.0)
+    start = _scene(onp.full((NPIX, NPIX), 0.5 / NPIX**2))
+    return (
+        start,
+        image_priors(start),
+        data,
+        [TSV(0.02, path="env", beam_mas=60.0)],
+    )
+
+
+def _stalling_minimize(monkeypatch, rounds, iterations=3):
+    """The first ``rounds`` scipy calls end early and unsuccessfully (a stall)."""
+    import scipy.optimize as so
+
+    original, calls = so.minimize, []
+
+    def minimize(fun, x0, **kwargs):
+        calls.append(1)
+        if len(calls) <= rounds:
+            kwargs["options"] = {**kwargs["options"], "maxiter": iterations}
+        return original(fun, x0, **kwargs)
+
+    monkeypatch.setattr(so, "minimize", minimize)
+    return calls
+
+
+def test_an_early_stall_above_tolerance_restarts_once(monkeypatch):
+    # #701: a line search that ends early, far from gtol, with the loss still
+    # falling used to end the fit with stop="stalled".
+    args = _stall_problem()
+    clean = fit(*args, method="lbfgsb", max_steps=3000)
+    _stalling_minimize(monkeypatch, rounds=1)
+    result = fit(*args, method="lbfgsb", max_steps=3000)
+    assert result.info["restarts"] == 1, result.info
+    assert result.info["restart_reasons"] == ["stalled"]
+    assert result.info["converged"] and not result.info["undefined"]
+    assert result.info["loss"] == pytest.approx(clean.info["loss"], rel=1e-6)
+    assert clean.info["restarts"] == 0 and clean.info["restart_reasons"] == []
+
+
+def test_a_stall_that_gains_little_does_not_restart():
+    # Polishing a converged fit past its noise floor stalls with ~no gain.
+    args = _stall_problem()
+    done = fit(*args, method="lbfgsb", max_steps=3000)
+    result = fit(*args, method="lbfgsb", gtol=1e-12, init=done.values)
+    assert result.info["restarts"] == 0, result.info
+
+
+def test_stall_restarts_are_capped(monkeypatch):
+    from virgil.fitting import _RESTART_MAX
+
+    calls = _stalling_minimize(monkeypatch, rounds=10**6, iterations=1)
+    result = fit(*_stall_problem(), method="lbfgsb", max_steps=3000)
+    assert result.info["restarts"] == _RESTART_MAX == len(calls) - 1
+    assert result.info["restart_reasons"] == ["stalled"] * _RESTART_MAX
