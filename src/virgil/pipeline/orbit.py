@@ -18,6 +18,9 @@ from .._geometry import lattice_alias_limit
 from .._precision import run_in
 from . import _checks, _checks_orbit, _io
 from ._common import (
+    _POSTERIOR_OUTPUTS,
+    _SAMPLER_DEFAULTS,
+    _SAMPLER_KEYS,
     _bound_samples,
     _chain_health,
     _corner_trace,
@@ -161,10 +164,7 @@ class OrbitPipeline(_Pipeline):
         "no_orbit_nats": 10.0,
         "posterior_p_min": 0.05,
         "max_modes": 3,
-        "num_warmup": 1000,
-        "num_samples": 1000,
-        "num_chains": 4,
-        "chain_method": "vectorized",
+        **_SAMPLER_DEFAULTS,
         "posterior_max_tree_depth": 8,
         "posterior_max_hours": 12.0,
         "seed": 0,
@@ -346,15 +346,7 @@ class OrbitPipeline(_Pipeline):
                 ("stages/search/aliases.json", "plots/search_bands.png"),
             ),
             Stage("modes", _modes, ("plots/modes_sky.png",)),
-            Stage(
-                "posterior",
-                _posterior,
-                (
-                    "samples.h5",
-                    "plots/posterior_corner.png",
-                    "plots/posterior_trace.png",
-                ),
-            ),
+            Stage("posterior", _posterior, _POSTERIOR_OUTPUTS),
             Stage("quicklook", _quicklook, ("quicklook.ipynb",)),
         )
 
@@ -1414,12 +1406,7 @@ _POSTERIOR_KEYS = (
     "modes",
     "converged",
     "budget_exhausted",
-    "num_chains",
-    "num_samples",
-    "num_warmup",
-    "r_hat_max",
-    "ess_bulk_min",
-    "divergence_fraction",
+    *_SAMPLER_KEYS,
     "optimum_gap_max",
 )
 

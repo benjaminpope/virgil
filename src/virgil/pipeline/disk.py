@@ -14,6 +14,10 @@ import numpy as onp
 from .._precision import in_float64
 from . import _checks, _checks_disk, _io
 from ._common import (
+    _BASE_DATA_KEYS,
+    _OVERVIEW_OUTPUTS,
+    _SAMPLER_DEFAULTS,
+    _SAMPLER_KEYS,
     _chain_health,
     _chi2_64,
     _geometry,
@@ -21,6 +25,7 @@ from ._common import (
     _interior_start,
     _load_report,
     _m2loglike_64,
+    _model_files,
     _noise_quantiles,
     _nuts as _common_nuts,
     _overview_plots,
@@ -279,10 +284,7 @@ class DiskPipeline(_Pipeline):
         "error_scale": "auto",
         "batch_size": None,
         "posterior": False,
-        "num_warmup": 1000,
-        "num_samples": 1000,
-        "num_chains": 4,
-        "chain_method": "vectorized",
+        **_SAMPLER_DEFAULTS,
         "seed": 0,
         "quicklook_execute": True,
     }
@@ -433,11 +435,7 @@ class DiskPipeline(_Pipeline):
     def _stages(self):
         return (
             Stage("load", _load_disk, ("stages/load/report.json",)),
-            Stage(
-                "overview",
-                _overview,
-                ("plots/overview_data.png", "plots/overview_uv.png"),
-            ),
+            Stage("overview", _overview, _OVERVIEW_OUTPUTS),
             Stage(
                 "geometry",
                 _geometry_stage,
@@ -486,14 +484,6 @@ def _error_mode(settings, name, data=None):
         )
         return "quoted"
     return "rescale"
-
-
-def _model_files(name):
-    """The files ``_save_fit`` writes for the model ``models/<name>``."""
-    return tuple(
-        f"models/{name}/{f}"
-        for f in ("manifest.json", "values.npz", "info.json")
-    )
 
 
 # === CONTEXT: THE RESOLUTION SCALE AND THE DEFAULTS THAT FOLLOW ===
@@ -2417,18 +2407,7 @@ def _posterior(p):
 
 # === SUMMARY AND CHECKS ===
 
-_DATA_KEYS = (
-    "n_vis",
-    "n_phi",
-    "n_independent",
-    "closure_phases",
-    "wavel_min_m",
-    "wavel_max_m",
-    "baseline_min_m",
-    "baseline_max_m",
-    "resolution_mas",
-    "fov_mas",
-)
+_DATA_KEYS = _BASE_DATA_KEYS
 _OVERVIEW_KEYS = (
     "resolution_mas",
     "r_in_mas",
@@ -2453,17 +2432,7 @@ _GEOMETRY_KEYS = (
     "laplace_sd",
     "grid",
 )
-_POSTERIOR_KEYS = (
-    "best",
-    "params",
-    "noise",
-    "num_chains",
-    "num_samples",
-    "num_warmup",
-    "r_hat_max",
-    "ess_bulk_min",
-    "divergence_fraction",
-)
+_POSTERIOR_KEYS = ("best", "params", "noise", *_SAMPLER_KEYS)
 
 
 def _chi2_checks(entry, compare):
