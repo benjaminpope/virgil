@@ -3,3 +3,5 @@
 For a softmax image with its flux fixed, the data curvature in `z` is the tangent (reduced) curvature along the directions that keep the total flux (Gill, Murray & Wright 1981; Nocedal & Wright 2006, ch. 12 and 16), within a factor 2 of the raw per-pixel curvature for complex visibilities and unbounded, in either direction, for V².
 
 Two things to expect: `kkt_report` now emits a `UserWarning` when `kappa_est` is above 100 (a regularized image with a weak data diagonal often is, including inside `fit_staged_nuisances`), and it raises `NotImplementedError` for a scalar-χ² term whose pixel curvature is not constant on more than 1024 coordinates (a primary beam, say), where it used to return a report.
+
+`chi2_red_raw` is χ² per independent point of `data` on the quoted errors (fitted error inflation is not applied; `likelihoods` terms are not counted). The certificate differentiates the objective that was fitted, with any image `support` in place, and floors an empty pixel at 1e-12 of the brightest.

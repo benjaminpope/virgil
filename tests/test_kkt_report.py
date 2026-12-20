@@ -826,16 +826,51 @@ def test_a_sqrt_optimum_with_an_exactly_dark_pixel_is_certified():
     assert report["certified"], report["z_max"]
 
 
-def test_a_fitted_softmax_flux_has_a_z():
+def test_a_fitted_softmax_flux_has_the_z_of_its_pixels():
+    # noiseless data from the model: z is 0 at the optimum and grows with a
+    # total-flux displacement (measured 0.486, 0.870, 1.56 at +2, +4, +10 %)
     n, scale, flux = 8, 24.0, 0.6
     eta = onp.log(_disc(n) + 1e-3)
-    model = System(star=PointSource(), env=Image(eta, scale, flux=flux))
-    priors = {**image_priors(model), "env.flux": dist.Uniform(0.01, 5.0)}
-    values = {"env.log_brightness": eta, "env.flux": flux}
-    data = DATA.with_model(_scene(_disc(n, 0.5), scale), noise_scale=0.0)
-    report = kkt_report(FitResult(model, values, {}), priors, data)
-    assert "env.flux" in report["nuisances"]
-    assert all("z" in e for e in report["nuisances"].values())
+    truth = System(star=PointSource(), env=Image(eta, scale, flux=flux))
+    priors = {**image_priors(truth), "env.flux": dist.Uniform(0.01, 5.0)}
+    data = DATA.with_model(truth, noise_scale=0.0)
+    z = {}
+    for shift in (1.0, 1.02, 1.04):
+        model = System(
+            star=PointSource(), env=Image(eta, scale, flux=flux * shift)
+        )
+        values = {"env.log_brightness": eta, "env.flux": flux * shift}
+        report = kkt_report(FitResult(model, values, {}), priors, data)
+        z[shift] = report["nuisances"]["env.flux"]["z"]
+        assert z[shift] == report["images"]["env"]["z_max"]
+    assert z[1.0] < Z_TOL * 1e-3  # the floor shifts it by ~3e-5
+    assert z[1.02] == pytest.approx(0.486, rel=1e-2)
+    assert z[1.04] == pytest.approx(0.870, rel=1e-2)
+
+
+@pytest.mark.parametrize(
+    "regularizer",
+    [MaxEntropy(100.0, path="env"), TSV(1e4, beam_mas=60.0, path="env")],
+)
+def test_a_free_flux_softmax_fit_with_a_strong_penalty_is_certified(
+    regularizer,
+):
+    n, scale = 8, 24.0
+    truth = System(
+        star=PointSource(),
+        env=Image(onp.log(_disc(n) + 1e-3), scale, flux=0.6),
+    )
+    start = System(
+        star=PointSource(), env=Image(onp.zeros((n, n)), scale, flux=0.3)
+    )
+    priors = {**image_priors(start), "env.flux": dist.Uniform(0.01, 5.0)}
+    data = DATA.with_model(truth, noise_scale=3.0, key=jax.random.PRNGKey(1))
+    result = fit(
+        start, priors, data, [regularizer], method="lbfgs", max_steps=3000,
+        gtol=1e-9,
+    )  # fmt: skip
+    report = kkt_report(result, priors, data, [regularizer])
+    assert report["certified"], (report["z_max"], report["guard"])
 
 
 def test_a_zeroed_lit_pixel_fails_alike_in_linear_and_sqrt():
@@ -864,19 +899,22 @@ def test_a_zeroed_lit_pixel_fails_alike_in_linear_and_sqrt():
     )
 
 
-def test_a_nonfinite_hessian_product_does_not_pass_the_guard():
-    # entropy curvature ~ 1/f blows up on pixels at ~1e-200
+def test_exactly_dark_pixels_under_an_entropy_penalty_stay_finite():
+    # entropy curvature ~ 1/f is large, not infinite, on pixels at exactly 0:
+    # the floor is relative to the brightest pixel
     n, scale = 10, 24.0
-    root = onp.sqrt(_disc(n, 0.5) + 1e-400)
+    root = onp.sqrt(_disc(n, 0.5))
     start = _scene(onp.full((n, n), onp.sqrt(0.5) / n), scale, "sqrt")
-    data = DATA.with_model(_scene(onp.sqrt(_disc(n, 0.5)), scale, "sqrt"))
+    data = DATA.with_model(_scene(root, scale, "sqrt"))
     report = kkt_report(
         FitResult(start, {"env.pixels": root}, {}),
         image_priors(start),
         data,
         [MaxEntropy(1.0, path="env")],
     )
-    assert report["guard"] != "passed" and not report["certified"]
+    assert (root == 0).any() and onp.isfinite(report["z_max"])
+    assert report["guard"] in ("passed", "fired")
+    assert onp.isfinite(report["decrement_lower"])
 
 
 def test_a_displaced_pixel_with_a_penalty_still_has_z_of_the_data_diagonal():
@@ -1057,3 +1095,110 @@ def test_half_z_squared_does_not_exceed_the_dense_constrained_decrement():
     decrement = 0.5 * d @ onp.linalg.pinv(jt.T @ jt) @ d
     report = kkt_report(soft, priors, data)
     assert 0.5 * report["z_max"] ** 2 <= decrement * (1 + 1e-6)
+
+
+@pytest.mark.parametrize("dark", [1e-20, 1e-30, 0.0])
+def test_penalty_curvature_at_a_dark_sqrt_pixel_is_not_lost_to_the_floor(dark):
+    # d²/df² through √(f + floor) squared again cancels two terms of size
+    # φ'/(2 floor); a floor of 1e-200 left garbage or zero where φ'' was
+    n, scale = 6, 24.0
+    lit = _disc(n, 0.5)
+    flux = onp.where(lit > 0, lit, dark)
+    regs = [TSV(1.0, beam_mas=1.0, path="env")]
+    data = DATA.with_model(
+        _scene(onp.sqrt(lit), scale, "sqrt"), noise_scale=0.0
+    )
+    sqrt_start = _scene(onp.sqrt(flux), scale, "sqrt")
+    problem = _Objective(
+        sqrt_start, image_priors(sqrt_start), (data,), regs, boxed=True
+    )
+    z = problem.init({"env.pixels": onp.sqrt(flux)})
+    lower, upper = imaging_module._box(problem, z, strict=False)
+    offsets = {"env.pixels": 0}
+    fs = imaging_module._flux_space(problem, z, (lower, upper, offsets))
+    penalty = lambda w: fs.prob.penalty(fs.z_of(w))  # noqa: E731
+    got = onp.asarray(jax.jacfwd(jax.grad(penalty))(fs.v))
+    ref = _scene(flux, scale)
+    twin = _Objective(ref, image_priors(ref), (data,), regs, boxed=True)
+    zt = twin.init({"env.pixels": flux})
+    want = onp.asarray(
+        jax.hessian(
+            lambda x: twin.penalty({**zt, "env.pixels": x.reshape(n, n)})
+        )(flux.ravel())
+    )
+    assert onp.abs(got - want).max() < 1e-3 * onp.abs(want).max()
+
+
+def _supported_report(regularizers, parametrization):
+    n, scale = 12, 24.0
+    support = onp.zeros((n, n), bool)
+    support[3:9, 3:9] = True
+    pixels = onp.full((n, n), 0.5 / n**2)
+    if parametrization == "sqrt":
+        pixels = onp.sqrt(pixels)
+    env = LinearImage(
+        pixels,
+        scale,
+        parametrization=parametrization,
+        support=support,
+        reference_flux=0.5,
+    )
+    model = System(star=PointSource(), env=env)
+    data = DATA.with_model(_scene(_disc(n, 0.5), scale), noise_scale=0.0)
+    priors = image_priors(model)
+    result = fit(
+        model, priors, data, regularizers, method="lbfgsb", gtol=1e-9,
+        max_steps=5000,
+    )  # fmt: skip
+    result = _polish(
+        result, model, priors, data, regularizers, "lbfgsb", 3, 1e-9
+    )
+    return kkt_report(result, priors, data, regularizers)
+
+
+@pytest.mark.parametrize(
+    "parametrization, regularizer, bound",
+    [
+        ("sqrt", MaxEntropy(1.0, path="env"), 1e-3),
+        ("linear", LogSum(1e-1, path="env"), 1e-6),
+    ],
+)
+def test_a_supported_fit_is_judged_against_its_own_objective(
+    parametrization, regularizer, bound
+):
+    # MaxEntropy's default q and LogSum's n depend on the support: lifting it
+    # for the gradient gave z_max 3e-2 and 1.4e-4 here, against 8e-5 and 5e-10
+    report = _supported_report([regularizer], parametrization)
+    assert report["certified"] and report["z_max"] < bound, report["z_max"]
+
+
+def test_a_one_step_guard_has_no_condition_estimate():
+    lower, kappa, fired = imaging_module._guard(
+        lambda x: 2 * x, 0.1 * onp.ones(4), onp.ones(4), []
+    )
+    assert kappa is None and lower > 0 and not fired
+
+
+def test_a_large_condition_estimate_warns(monkeypatch):
+    result, priors, data, _ = _optimum()
+    monkeypatch.setattr(
+        imaging_module, "_guard", lambda *a, **k: (0.1, 500.0, False)
+    )
+    with pytest.warns(UserWarning, match="kappa_est = 500"):
+        report = kkt_report(result, priors, data)
+    assert report["kappa_est"] == 500.0 and report["certified"]
+
+
+def test_chi2_red_raw_is_chi2_over_n_independent_on_the_quoted_errors():
+    start, priors, data = _problem(6, 40.0, "sqrt")
+    noise = {"vis_scale": dist.Uniform(0.0, 10.0)}
+    reg = [MaxEntropy(5.0, path="env")]
+    result = fit(start, priors, data, reg, noise=noise)
+    report = kkt_report(result, priors, data, reg, noise=noise)
+    problem = _Objective(start, priors, (data,), reg, noise, boxed=True)
+    built = problem.build(problem.init(result.values))
+    rows = imaging_module.whitened_residuals(built, data)
+    want = float(onp.sum(onp.asarray(rows) ** 2)) / data.n_independent
+    assert report["chi2_red_raw"] == pytest.approx(
+        want, rel=1e-5
+    )  # float32 data

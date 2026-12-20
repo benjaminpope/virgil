@@ -4199,12 +4199,13 @@ def _data_band_limit(data, image, b, terms=()):
 # fires when a rigorous lower bound on the Newton decrement exceeds it, which
 # proves the Newton step is longer than 1 sigma in the Hessian norm.
 # _GUARD_ITERS caps the guard's cost (a budget, not a tolerance); _FLOOR keeps
-# an empty pixel differentiable; the probe limits are the relative standard
+# an empty pixel differentiable (relative to the brightest pixel, so that the
+# second derivative through the √ or log does not cancel to nothing); the probe limits are the relative standard
 # error and count of Bekas et al. (2007).
 Z_TOL = 0.1
 GUARD_NATS = 0.5
 _GUARD_ITERS = 50
-_FLOOR = 1e-200
+_FLOOR = 1e-12
 _PROBES_MAX, _PROBE_SE = 256, 0.1
 _CONVEX = (TSV, TV, MaxEntropy, Laplacian, StarletL1)
 
@@ -4265,6 +4266,7 @@ def _flux_space(problem, z, box):
         {},
         0,
     )
+    peak = 0.0
     for key in problem.coordinate_keys:
         if key in fkeys:
             continue
@@ -4290,6 +4292,7 @@ def _flux_space(problem, z, box):
                 )
             else:
                 f = onp.asarray(image.fluxes, float).ravel()
+            peak = max(peak, float(onp.max(f)))
             if kind != "linear":
                 box_lo, box_hi = onp.zeros(x.size), onp.full(x.size, onp.inf)
             box_lo = onp.where(ok, box_lo, 0.0)
@@ -4307,22 +4310,25 @@ def _flux_space(problem, z, box):
         hi.append(box_hi)
         free.append(ok)
 
+    floor = _FLOOR * (peak if peak > 0 else 1.0)
+
     def z_of(v):
         out = dict(z)
         for key, kind, shape, sl, flux in spec:
             f = v[sl]
             if kind == "sqrt":
-                f = np.sqrt(f + _FLOOR)  # d/df stays finite at f = 0
+                f = np.sqrt(f + floor)  # d/df stays finite at f = 0
             elif kind == "softmax":
                 if flux is not None:
                     out[flux[0]] = flux[1].inv(np.sum(f))
-                f = np.log(f + _FLOOR)
+                f = np.log(f + floor)
             out[key] = f.reshape(shape)
         return out
 
     cat = onp.concatenate
     return types.SimpleNamespace(
-        prob=_lift_support(problem, kinds),
+        prob=problem,
+        lifted=_lift_support(problem, kinds),
         v=np.asarray(cat(parts)),
         z_of=z_of,
         lo=cat(lo),
@@ -4336,7 +4342,7 @@ def _flux_space(problem, z, box):
 def _data_diagonal(fs):
     """``(H, path, approximate)``: data-only Gauss–Newton diagonal by the
     ``"linear"``, ``"exact"`` or ``"hutchinson"`` path (Bekas 2007)."""
-    prob, v, z_of = fs.prob, fs.v, fs.z_of
+    prob, v, z_of = fs.lifted, fs.v, fs.z_of
     rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
     scalar = [t for t in prob.likelihoods if _scalar(t)]
 
@@ -4365,7 +4371,8 @@ def _data_diagonal(fs):
         ids = {0, c - 1, c * (r - 1), r * c - 1, (r // 2) * c + c // 2}
         ids |= set(rng.choice(r * c, min(8, r * c), replace=False).tolist())
         keep = [i for i in sorted(ids) if b["free"][i]]
-        keep += [i for i in sorted(ids) if not b["free"][i]][:2]
+        if fs.lifted is not fs.prob:  # else a masked pixel has no curvature
+            keep += [i for i in sorted(ids) if not b["free"][i]][:2]
         sample += [b["sl"].start + i for i in keep]
     nuis = onp.flatnonzero(~pixel)
     probe = exact(onp.concatenate([onp.array(sample, int), nuis]))
@@ -4464,7 +4471,7 @@ def _guard(hv, g, m, groups):
     k = len(alphas)
     lower = 0.5 * (2 * g @ x - x @ apply(x)) if k else 0.0
     kappa = None
-    if k:
+    if k > 1:
         main = [
             1 / alphas[i] + (betas[i - 1] / alphas[i - 1] if i else 0.0)
             for i in range(k)
@@ -4528,7 +4535,7 @@ def _certify(problem, z, box, regularizers):
     """The Level 1 certificate at ``z``: per-image and nuisance ``z`` and the guard."""
     fs = _flux_space(problem, z, box)
     d = onp.asarray(jax.grad(lambda w: fs.prob.loss(fs.z_of(w)))(fs.v), float)
-    data_only = eqx.tree_at(lambda q: q.regularizers, fs.prob, ())
+    data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
     dd = onp.asarray(
         jax.grad(lambda w: data_only.loss(fs.z_of(w)))(fs.v), float
     )
@@ -4555,7 +4562,7 @@ def _certify(problem, z, box, regularizers):
                 (dark & (onp.abs(zs[sl]) > Z_TOL)).sum() / n
             ),
             "support_pull": float(max(pull.max(initial=0.0), 0.0))
-            if (~ok).any()
+            if (~ok).any() and fs.lifted is not fs.prob
             else None,
         }
     live = zs[fs.free]
@@ -4627,7 +4634,9 @@ def kkt_report(
     for the last) and the keys named above. The old ``kkt_w``, ``kkt_rel``,
     ``pg_rel``, ``want_grow``, ``zero_violation`` and ``band_limit`` are report
     only; ``band_limit`` gates ``converged`` if ``band_tol`` is given. ``start``
-    is ignored with a warning.
+    is ignored with a warning. ``chi2_red_raw`` is χ² per independent point of
+    ``data`` on the quoted errors (``None`` without ``data``; ``likelihoods``
+    terms are not counted).
 
     Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7;
     [Bertsekas (1982)](../references.md#bertsekas1982) (scaled projected step);
@@ -4727,15 +4736,15 @@ def kkt_report(
                     )
             images[parent or "."] = out
         cert = _certify(problem, z, (lower, upper, offsets), regularizers)
+        built = problem.build(z)
         resid = [
-            onp.asarray(r)
-            for r in problem.data_residuals(
-                problem.build(z), problem.constrain(z)
-            )
-        ]
-        size = sum(r.size for r in resid)
+            whitened_residuals(built, d) for d in problem.data
+        ]  # quoted σ
+        size = sum(d.n_independent for d in problem.data)
         chi2 = (
-            sum(float(onp.sum(r**2)) for r in resid) / size if size else None
+            sum(float(onp.sum(onp.asarray(r) ** 2)) for r in resid) / size
+            if size
+            else None
         )
     if regularizers and not images:
         raise ValueError(
