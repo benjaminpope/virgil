@@ -757,7 +757,9 @@ def test_every_xdist_call_allows_one_linux_restart_and_shows_the_crash_line():
 def test_retired_markers_are_gone():
     """`slow` and `full_only` became `integration` and `acceptance`.
 
-    A test still carrying one would be selected by no tier's `-m` expression.
+    Unregistered marks are not rejected (no `--strict-markers`), so a stray
+    `slow` would be selected by every tier's `-m "not integration"`
+    expression and a stray `full_only` would run in the main tier.
     """
     pattern = re.compile(r"mark\.(slow|full_only)\b")
     stale = [
