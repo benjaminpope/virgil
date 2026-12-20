@@ -18,6 +18,7 @@ from virgil.pipeline import (
     StarPipeline,
 )
 from virgil.pipeline import _checks as checks
+from virgil.pipeline import _checks_orbit as checks_orbit
 from virgil.pipeline import orbit
 from virgil.pipeline._common import (
     _pick,
@@ -220,7 +221,7 @@ def test_the_optimum_gap_is_nan_when_no_point_can_be_scored():
 
     gap = orbit._optimum_gap(Problem(), onp.zeros((10, 2)), onp.zeros(2))
     assert onp.isnan(gap)
-    assert checks.mode_converged(gap).status == "warn"
+    assert checks_orbit.mode_converged(gap).status == "warn"
 
 
 def test_the_optimum_gap_is_never_negative():

@@ -835,13 +835,13 @@ def test_templates_share_one_prior_on_the_sky(data):
 def test_residual_normality_passes_on_truth_noise(data):
     """The check uses the independent whitened residuals, not the CP penalty."""
     from virgil.likelihood import whitened_residuals
-    from virgil.pipeline import _checks
+    from virgil.pipeline import _checks_binary
     from virgil.pipeline._common import _moments
 
     r = onp.asarray(whitened_residuals(TRUTH, data))
     n = int(data.n_independent)
     skew, kurt = _moments(r[:n])
-    check = _checks.residual_normality(skew, kurt, n)
+    check = _checks_binary.residual_normality(skew, kurt, n)
     assert check.status == "pass", check.message
 
 

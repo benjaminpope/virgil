@@ -1263,11 +1263,11 @@ def test_edge_side_finds_a_grid_that_chose_its_own_edge():
 
 
 def test_length_scale_warns_when_the_grid_still_chose_its_edge():
-    from virgil.pipeline import _checks
+    from virgil.pipeline import _checks_disk
 
     z, ell = [-10.0, -4.0, -1.0], [1.0, 2.0, 4.0]
-    assert _checks.length_scale(z, ell, 1.0).status == "pass"
-    check = _checks.length_scale(z, ell, 1.0, edge="high")
+    assert _checks_disk.length_scale(z, ell, 1.0).status == "pass"
+    check = _checks_disk.length_scale(z, ell, 1.0, edge="high")
     assert check.status == "warn" and "its own edge" in check.message
 
 
@@ -1281,25 +1281,25 @@ def test_at_bound_lists_every_parameter_at_a_prior_bound():
 
 
 def test_render_consistency_compares_the_image_with_the_model():
-    from virgil.pipeline import _checks
+    from virgil.pipeline import _checks_disk
 
-    assert _checks.render_consistency(1.86, 1.90).status == "pass"
+    assert _checks_disk.render_consistency(1.86, 1.90).status == "pass"
     # IW Car at n_r = 48: 2.44 against the model's 1.86.
-    check = _checks.render_consistency(1.86, 2.44)
+    check = _checks_disk.render_consistency(1.86, 2.44)
     assert check.status == "warn" and "larger n_r" in check.message
-    assert _checks.render_consistency(None, 1.0).status == "warn"
+    assert _checks_disk.render_consistency(None, 1.0).status == "warn"
 
 
 def test_structure_unconstrained_needs_flat_evidence_and_unstable_profiles():
-    from virgil.pipeline import _checks
+    from virgil.pipeline import _checks_disk
 
-    warn = _checks.structure_unconstrained(0.5, 0.4)
+    warn = _checks_disk.structure_unconstrained(0.5, 0.4)
     assert warn.status == "warn" and "prior" in warn.message
     # Flat evidence with a stable profile is the length_scale check's case.
-    assert _checks.structure_unconstrained(0.5, 0.97).status == "pass"
+    assert _checks_disk.structure_unconstrained(0.5, 0.97).status == "pass"
     # An unstable profile that the evidence separates is a measured ℓ.
-    assert _checks.structure_unconstrained(40.0, 0.4).status == "pass"
-    assert _checks.structure_unconstrained(None, None).status == "pass"
+    assert _checks_disk.structure_unconstrained(40.0, 0.4).status == "pass"
+    assert _checks_disk.structure_unconstrained(None, None).status == "pass"
 
 
 def test_star_is_a_point_source_until_given_a_size_or_a_spectrum(data):
@@ -1372,13 +1372,15 @@ def test_gp_render_check_runs_and_passes_on_a_well_sampled_disc(gp_run):
 
 
 def test_length_scale_message_is_honest_about_the_extension():
-    from virgil.pipeline import _checks
+    from virgil.pipeline import _checks_disk
 
     z, ell = [-1.0, -4.0, -9.0], [1.0, 2.0, 4.0]
-    unextended = _checks.length_scale(z, ell, 1.0, edge="low", extended=None)
+    unextended = _checks_disk.length_scale(
+        z, ell, 1.0, edge="low", extended=None
+    )
     assert "could not be extended" in unextended.message
     assert "ell_floor_halffringes" in unextended.message
-    done = _checks.length_scale(z, ell, 1.0, edge="low", extended="low")
+    done = _checks_disk.length_scale(z, ell, 1.0, edge="low", extended="low")
     assert "extended once" in done.message
 
 
