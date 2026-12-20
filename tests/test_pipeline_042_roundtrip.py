@@ -11,6 +11,7 @@ import json
 import shutil
 from pathlib import Path
 
+import jax
 import pytest
 
 pytest.importorskip("h5py")
@@ -57,13 +58,15 @@ def test_a_042_run_folder_loads_and_resumes_without_rerunning(
 
     record = json.loads((run / "run.json").read_text())
     inputs = sorted((case / "input").glob("*.oifits"))
-    pipeline = cls.from_oifits(
-        inputs, *([model] if model else []), output=run, **record["config"]
-    )
 
     def never(*args, **kwargs):
         raise AssertionError("a stage was rerun")
 
     monkeypatch.setattr(_core._Pipeline, "_run_stage", never)
-    pipeline.run()  # no ConfigMismatchError
+    # The data hash is of the float32 arrays 0.4.2 hashed: read them as then.
+    with jax.enable_x64(False):
+        pipeline = cls.from_oifits(
+            inputs, *([model] if model else []), output=run, **record["config"]
+        )
+        pipeline.run()  # no ConfigMismatchError
     assert _checks(run) == before
