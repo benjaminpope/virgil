@@ -451,7 +451,7 @@ def _chromatic_data():
 def test_with_gains_select_and_split_by_epoch_commute():
     data, ref = _chromatic_data()
     kwargs = {"telescope": 0.02, "baseline": 0.01, "chromatic": 0.03}
-    cut = 2.1e-6
+    cut = 2.25e-6
     first = data.with_gains(**kwargs).select(wavel_min=cut)
     assert first.gains.wavel_ref == pytest.approx(ref)
     second = data.select(wavel_min=cut).with_gains(**kwargs, wavel_ref=ref)
@@ -480,15 +480,16 @@ def test_subset_prunes_empty_groups_but_keeps_declared_terms():
     first = gains.split_by_epoch()[0]
     assert first.gains.groups == ("telescope",)
     assert first.gains.declared == ("telescope", "modes")
-    shared = {"vis_gain_modes": 0.5, "vis_gain_telescope": 0.02}
+    shared = {"vis_gain_modes": 0.5, "vis_gain_telescope": 0.05}
     fixed = model_loglike(TRUTH, first, **shared)
     rebuilt = data.split_by_epoch()[0].with_gains(telescope=0.02)
     assert float(fixed) == pytest.approx(
-        float(model_loglike(TRUTH, rebuilt)), rel=1e-6
+        float(model_loglike(TRUTH, rebuilt, vis_gain_telescope=0.05)),
+        rel=1e-6,
     )
     # The pruned term is irrelevant: the surviving width is what counts.
     other = model_loglike(
-        TRUTH, first, vis_gain_modes=0.0, vis_gain_telescope=0.02
+        TRUTH, first, vis_gain_modes=0.0, vis_gain_telescope=0.05
     )
     assert float(fixed) == pytest.approx(float(other), rel=1e-6)
     parts = gains.split_by_epoch()
