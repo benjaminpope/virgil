@@ -16,25 +16,24 @@ from . import _checks, _checks_disk, _io
 from ._common import (
     _chain_health,
     _chi2_64,
-    _diagnostics,
-    _draws,
     _geometry,
     _integer,
     _interior_start,
     _load_report,
     _m2loglike_64,
     _noise_quantiles,
+    _nuts as _common_nuts,
     _overview_plots,
     _pick,
     _positive,
     _prior_bounds,
     _quicklook,
-    _run_chains,
     _sampler_checks,
     _sampler_report,
     _save,
     _save_fit,
     _scales_of,
+    _site_diagnostics,
     _site_summary,
     _validate_common,
     _write_samples,
@@ -2320,15 +2319,16 @@ def _best_row(compare):
 # deliberate: float64 boundary (in_float64) around the NUTS run
 @in_float64
 def _nuts(p, model, priors, start):
-    from ..likelihood import numpyro_model
-
-    posterior = numpyro_model(
-        model, priors, p.processed, noise=p._noise(), flat_coordinates=True
+    return _common_nuts(
+        model,
+        priors,
+        p.processed,
+        p._noise(),
+        p.settings,
+        start,
+        dense_mass=True,
+        flat_coordinates=True,
     )
-    mcmc = _run_chains(
-        posterior, p.settings, start, dense_mass=True, priors=priors
-    )
-    return _draws(mcmc)
 
 
 def _posterior(p):
@@ -2390,7 +2390,7 @@ def _posterior(p):
         for k, x in samples.items()
         if onp.issubdtype(x.dtype, onp.floating)
     }
-    diagnostics = {k: _diagnostics([x]) for k, x in floats.items()}
+    diagnostics = _site_diagnostics(floats)
     summary = {
         k: _site_summary(x, diagnostics[k], angle=k == pa_site, period=180.0)
         for k, x in floats.items()

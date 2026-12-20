@@ -17,8 +17,6 @@ from ._common import (
     _chi2,
     _chi2_64,
     _corner_trace,
-    _diagnostics,
-    _draws,
     _geometry,
     _integer,
     _load_report,
@@ -26,6 +24,7 @@ from ._common import (
     _m2loglike_64,
     _m2loglike_grid,
     _noise_quantiles,
+    _nuts as _common_nuts,
     _overview,
     _pair,
     _pick,
@@ -33,13 +32,13 @@ from ._common import (
     _prior_repr,
     _quicklook,
     _refine_diameter,
-    _run_chains,
     _sampler_checks,
     _sampler_report,
     _save,
     _save_fit,
     _save_map_correlation,
     _scales_of,
+    _site_diagnostics,
     _site_summary,
     _validate_common,
     _write_samples,
@@ -1114,16 +1113,12 @@ def _wall_probe(
 @in_float64
 def _nuts(model, data, p, name, priors, start):  # deliberate: float64 boundary
     """NUTS for one fitted model: ``(samples, stats, summary)``."""
-    from ..likelihood import numpyro_model
-
     entry = models()[name]
     noise = p._noise()
-    posterior = numpyro_model(model, priors, data, noise=noise)
-    mcmc = _run_chains(
-        posterior, p.settings, start, dense_mass=True, priors=priors
+    samples, stats = _common_nuts(
+        model, priors, data, noise, p.settings, start, dense_mass=True
     )
-    samples, stats = _draws(mcmc)
-    diagnostics = {site: _diagnostics([x]) for site, x in samples.items()}
+    diagnostics = _site_diagnostics(samples)
     if entry.derived:
         samples.update(entry.derived(samples))
     reported = list(entry.params) + list(

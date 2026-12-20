@@ -21,7 +21,6 @@ from ._common import (
     _bound_samples,
     _chain_health,
     _corner_trace,
-    _diagnostics,
     _draws,
     _geometry,
     _integer,
@@ -33,6 +32,7 @@ from ._common import (
     _sampler_checks,
     _sampler_report,
     _save,
+    _site_diagnostics,
     _site_summary,
     _validate_sampler,
     _write_samples,
@@ -1263,7 +1263,7 @@ def _band_summary(  # deliberate: named step
     n, physical, drawn, stats, priors, bounds
 ):
     """The report of one sampled band: intervals, diagnostics, bound fractions."""
-    diagnostics = {k: _diagnostics([x]) for k, x in drawn.items()}
+    diagnostics = _site_diagnostics(drawn)
     angles = {"omega": 360.0, "Omega": 180.0}
     names = {
         "log_period": "period",

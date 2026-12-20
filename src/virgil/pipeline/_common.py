@@ -513,6 +513,24 @@ def _diagnostics(arrays):
     }
 
 
+def _nuts(
+    model, priors, data, noise, settings, start, *, dense_mass, **model_kw
+):
+    """NUTS on ``model`` from ``start``: ``(samples, stats)``, as ``_draws``."""
+    from ..likelihood import numpyro_model
+
+    posterior = numpyro_model(model, priors, data, noise=noise, **model_kw)
+    mcmc = _run_chains(
+        posterior, settings, start, dense_mass=dense_mass, priors=priors
+    )
+    return _draws(mcmc)
+
+
+def _site_diagnostics(samples):
+    """``_diagnostics`` of each site of ``samples``, as one chain."""
+    return {k: _diagnostics([x]) for k, x in samples.items()}
+
+
 def _noise_quantiles(samples):
     noise = {
         k.split(".", 1)[1]: _quantiles(samples[k])

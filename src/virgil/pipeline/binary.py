@@ -16,7 +16,6 @@ from ._common import (
     _chi2,
     _corner_trace,
     _diagnostics,
-    _draws,
     _geometry,
     _integer,
     _interior_start,
@@ -24,6 +23,7 @@ from ._common import (
     _load_start,
     _moments,
     _noise_quantiles,
+    _nuts,
     _overview,
     _pair,
     _pick,
@@ -31,12 +31,12 @@ from ._common import (
     _prior_bounds,
     _prior_repr,
     _quicklook,
-    _run_chains,
     _sampler_checks,
     _sampler_report,
     _save,
     _save_map_correlation,
     _scales_of,
+    _site_diagnostics,
     _site_summary,
     _validate_common,
     _write_samples,
@@ -746,19 +746,17 @@ def _posterior(p):
     reported = list(fit_report["params"])
     angular = _is_angular(p)
 
-    from ..likelihood import numpyro_model
-
     best = p.output / "models" / "best"
     model = p._sampled_model() if angular else _io.load_model(best)
-    posterior = numpyro_model(model, priors, p.processed, noise=p._noise())
-    mcmc = _run_chains(
-        posterior,
+    sampled, stats = _nuts(  # one start per chain, from the fit
+        model,
+        priors,
+        p.processed,
+        p._noise(),
         p.settings,
         _load_start(best, priors),
         dense_mass=False,
-        priors=priors,
     )
-    sampled, stats = _draws(mcmc)  # one start per chain, from the fit
     samples = dict(sampled)
     if angular:
         # The model's own parameters, derived from the sampled offsets.
@@ -772,7 +770,7 @@ def _posterior(p):
         priors=fit_report["priors"],
     )
 
-    diagnostics = {k: _diagnostics([x]) for k, x in sampled.items()}
+    diagnostics = _site_diagnostics(sampled)
     derived = {}
     if angular:  # an angle through its sine and cosine
         pa = onp.radians(samples["pa"])
