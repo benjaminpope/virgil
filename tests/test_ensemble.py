@@ -328,7 +328,7 @@ def test_fields_are_capped_at_one_on_a_uv_lattice():
 @pytest.mark.parametrize(
     "family",
     [
-        pytest.param("tsv", marks=pytest.mark.slow),
+        pytest.param("tsv", marks=pytest.mark.integration),
         "tv",
         "maxent",
         "starlet",
@@ -492,7 +492,7 @@ def test_v2_only_combine_registers_point_inverted_members():
     )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_ensemble_recovers_two_blobs():
     npix, scale = 24, 19.0
     blobs = gaussian_blob(npix, scale, 25.0, dra=60.0) + 0.6 * gaussian_blob(
@@ -634,7 +634,7 @@ def test_the_grid_fits_fields_of_the_spec_order():
     assert GPFit("iso", 1.0, 1.0, 0.0, None).order == 2.0
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_evidence_grid_and_gp_members():
     data = DATASETS[0]
     draw = draw_groups(data, 1, jax.random.PRNGKey(0), GP_SPEC)[0]
@@ -658,7 +658,7 @@ def test_evidence_grid_and_gp_members():
     assert len(gp_members(data, draw, spec=tight, **GP_OPTIONS).gp) == 1
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_gp_group_without_a_star():
     data = DATASETS[0]
     draw = draw_groups(data, 1, jax.random.PRNGKey(0), GP_SPEC)[0]
@@ -675,7 +675,7 @@ def test_elongated_data_fall_below_the_axis_ratio_that_adds_the_variant():
     assert 0.0 < ratio < 1.01 and 0.0 <= pa < 180.0
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_evidence_grid_adds_an_anisotropic_variant_for_elongated_data():
     elongated = dataclasses.replace(GP_SPEC, gp_axis_ratio=1.01)
     data = DATASETS[0]
@@ -686,7 +686,7 @@ def test_evidence_grid_adds_an_anisotropic_variant_for_elongated_data():
     assert onp.all(onp.isfinite(grid.log_evidence["aniso"]))
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_combine_handles_gp_and_regulariser_members_together():
     data = DATASETS[0]
     spec = dataclasses.replace(
@@ -970,7 +970,7 @@ def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
         hyper_samples(_hand_grid(onp.zeros((5, 5))), "data", 2, key)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @UNRESOLVED
 # The shapes are the test; its draws do fit worse than the Gaussian predicts.
 @pytest.mark.filterwarnings("ignore:The Laplace draws misfit")

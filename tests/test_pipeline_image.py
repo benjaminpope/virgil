@@ -357,7 +357,7 @@ def test_summary_orders_the_checks():
 # --- the stages ----------------------------------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_load_overview_star_and_hyperparameter_stages(pipe):
     res = pipe.run(through="hyperparameters")
     assert res.status == "partial"
@@ -385,7 +385,7 @@ def test_load_overview_star_and_hyperparameter_stages(pipe):
     assert (pipe.output / "data" / "processed.oifits").exists()
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_combine_reports_raw_chi2_by_observable(pipe, data):
     res = pipe.run(through="combine")
     summary = res.summary
@@ -413,7 +413,7 @@ def test_combine_reports_raw_chi2_by_observable(pipe, data):
     assert named["chi2_reduced"]["value"] == pytest.approx(by["total"])
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_mean_image_recovers_the_truth_and_round_trips(pipe):
     res = pipe.run(through="combine")
     img = res.image()
@@ -427,7 +427,7 @@ def test_mean_image_recovers_the_truth_and_round_trips(pipe):
     assert load(pipe.output).run["schema"] == SCHEMA
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_quicklook_says_what_it_cannot_claim(pipe):
     pipe.run(through="combine")
     nb = _quicklook.build_notebook(pipe.output)
@@ -439,7 +439,7 @@ def test_the_quicklook_says_what_it_cannot_claim(pipe):
     assert "res.image()" in code
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_validate_resume_and_config_mismatch(pipe, data):
     assert cli.main(["validate", str(pipe.output)]) == 0
     pipe.run(through="combine")  # resumes: every stage is skipped
@@ -455,7 +455,7 @@ def test_validate_resume_and_config_mismatch(pipe, data):
         other.run()
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_cli_runs_the_image_pipeline(pipe, tmp_path, capsys):
     path = pipe.output / "data" / "processed.oifits"
     out = tmp_path / "cli"
@@ -471,7 +471,7 @@ def test_cli_runs_the_image_pipeline(pipe, tmp_path, capsys):
 # Two compiled evidence grids on an already tiny problem (16 pixels, one
 # hyperparameter, 20 steps): the time is the compiles, not the problem size,
 # so shrinking it does not help (7.9 s warm, 30.3 s on a cold CI runner).
-@pytest.mark.slow
+@pytest.mark.integration
 def test_star_auto_decides_the_star_on(data, tmp_path):
     settings = {**SMALL, "star": "auto"}
     pipeline = ImagingPipeline(data, output=tmp_path / "run", **settings)
@@ -484,7 +484,7 @@ def test_star_auto_decides_the_star_on(data, tmp_path):
     assert star["member_star"] is True
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_members_are_resumable_and_fill_the_ensemble(data, tmp_path):
     """The array workflow: members out of order, then the stages finish."""
     pipe = ImagingPipeline(data, output=tmp_path / "run", **SMALL)
@@ -517,7 +517,7 @@ def test_members_are_resumable_and_fill_the_ensemble(data, tmp_path):
     assert set(fit["chi2_red_by_observable"]) == {"vis", "phi", "total"}
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_member_grids_fit_each_member_its_own_hyperparameters(data, tmp_path):
     settings = {**SMALL, "members": 1, "member_grids": True}
     pipe = ImagingPipeline(data, output=tmp_path / "run", **settings)
@@ -535,7 +535,7 @@ def test_member_grids_fit_each_member_its_own_hyperparameters(data, tmp_path):
 # --- slower fits ---------------------------------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_star_auto_decides_the_star_off_without_one(tmp_path):
     ring = System(env=RING)
     data = _simulate(ring)
@@ -548,7 +548,7 @@ def test_star_auto_decides_the_star_off_without_one(tmp_path):
     assert star["member_star"] is False
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_executed_quicklook(data, tmp_path):
     settings = {**SMALL, "quicklook_execute": True}
     pipeline = ImagingPipeline(data, output=tmp_path / "run", **settings)
@@ -571,7 +571,7 @@ def test_grid_growths_none_is_the_engine_default():
     assert image._grid_spec(s, None).gp_growths == 1
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_members_warnings_are_saved_and_replayed(
     data, tmp_path, monkeypatch
 ):

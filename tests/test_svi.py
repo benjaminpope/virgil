@@ -279,7 +279,7 @@ def _nuts(model, priors, data, values, flat, dtype):
     "dtype, flat",
     [
         pytest.param(
-            "float32", True, marks=pytest.mark.slow, id="float32-True"
+            "float32", True, marks=pytest.mark.integration, id="float32-True"
         ),
         pytest.param("float32", False, id="float32-False"),
         pytest.param("float64", True, id="float64-True"),

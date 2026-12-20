@@ -37,7 +37,7 @@ GATE = {
 }
 
 
-# The full tiers run the `full_only` tests too, in more shards.
+# The full tiers run the `acceptance` tests too, in more shards.
 FULL_GATE = {
     f"ubuntu-latest-py3.12-x640-shard{k}of{ci.FULL_F32_SHARDS}"
     for k in range(1, ci.FULL_F32_SHARDS + 1)
@@ -55,73 +55,73 @@ NIGHTLY_EXTRA = {
 def test_pull_request_runs_only_the_gate():
     jobs = _jobs("pull_request")
     assert _ids(jobs) == GATE
-    assert not any(j["slow"] or j["orbit_slow"] for j in jobs)
+    assert not any(j["integration"] or j["orbit_integration"] for j in jobs)
 
 
-def test_pull_request_touching_orbit_modules_adds_their_slow_tests():
-    assert "test_pipeline_robust_disk.py" in ci.ORBIT_SLOW_FILES.split()
-    jobs = _jobs("pull_request", orbit_slow=True)
+def test_pull_request_touching_orbit_modules_adds_their_integration_tests():
+    assert "test_pipeline_robust_disk.py" in ci.ORBIT_INTEGRATION_FILES.split()
+    jobs = _jobs("pull_request", orbit_integration=True)
     assert _ids(jobs) == GATE
     assert all(
-        not j["slow"]
-        and "test_aliases.py" in j["orbit_slow"]
-        and "test_pipeline_robust_disk.py" in j["orbit_slow"]
+        not j["integration"]
+        and "test_aliases.py" in j["orbit_integration"]
+        and "test_pipeline_robust_disk.py" in j["orbit_integration"]
         for j in jobs
     )
 
 
-def test_pull_request_touching_test_file_adds_only_its_slow_tests():
-    jobs = _jobs("pull_request", extra_slow=["test_sampling.py"])
+def test_pull_request_touching_test_file_adds_only_its_integration_tests():
+    jobs = _jobs("pull_request", extra_integration=["test_sampling.py"])
     assert _ids(jobs) == GATE
     assert all(
-        not j["slow"] and j["orbit_slow"] == "test_sampling.py" for j in jobs
+        not j["integration"] and j["orbit_integration"] == "test_sampling.py" for j in jobs
     )
-    # Combining orbit_slow with extra_slow preserves order without duplicates.
+    # Combining orbit_integration with extra_integration preserves order without duplicates.
     combined = _jobs(
         "pull_request",
-        orbit_slow=True,
-        extra_slow=["test_pipeline_disk.py", "test_sampling.py"],
+        orbit_integration=True,
+        extra_integration=["test_pipeline_disk.py", "test_sampling.py"],
     )
-    expected = f"{ci.ORBIT_SLOW_FILES} test_sampling.py"
-    assert all(j["orbit_slow"] == expected for j in combined)
+    expected = f"{ci.ORBIT_INTEGRATION_FILES} test_sampling.py"
+    assert all(j["orbit_integration"] == expected for j in combined)
 
 
 def test_pyproject_pull_request_adds_the_floors_only():
     jobs = _jobs("pull_request", pyproject=True)
     assert _ids(jobs) == GATE | FLOORS
-    assert not any(j["slow"] for j in jobs)
+    assert not any(j["integration"] for j in jobs)
 
 
-def test_main_push_is_the_gate_with_slow_tests():
+def test_main_push_is_the_gate_with_integration_tests():
     jobs = _jobs("push")
     assert _ids(jobs) == GATE
-    assert all(j["slow"] and not j["orbit_slow"] for j in jobs)
-    # Cold float32 shards with every slow test outran the 45-minute limit.
-    assert all(j["skip_full_only"] for j in jobs)
+    assert all(j["integration"] and not j["orbit_integration"] for j in jobs)
+    # Cold float32 shards with every integration test outran the 45-minute limit.
+    assert all(j["skip_acceptance"] for j in jobs)
 
 
 def test_full_ci_label_adds_macos_py313_and_the_floors():
     jobs = _jobs("pull_request", full_label=True)
     assert _ids(jobs) == FULL_GATE | PY313 | FLOORS | MACOS
-    assert all(j["slow"] for j in jobs if j["id"] in FULL_GATE)
-    assert not any(j.get("skip_full_only") for j in jobs)
-    # The extra jobs run slow tests nightly only.
-    assert not any(j["slow"] for j in jobs if j["id"] not in FULL_GATE)
+    assert all(j["integration"] for j in jobs if j["id"] in FULL_GATE)
+    assert not any(j.get("skip_acceptance") for j in jobs)
+    # The extra jobs run integration tests nightly only.
+    assert not any(j["integration"] for j in jobs if j["id"] not in FULL_GATE)
 
 
-def test_dispatch_is_full_and_nightly_is_full_with_slow_everywhere():
+def test_dispatch_is_full_and_nightly_is_full_with_integration_everywhere():
     assert _ids(_jobs("workflow_dispatch")) == _ids(
         _jobs("pull_request", full_label=True)
     )
     nightly = _jobs("schedule")
     # The nightly shards py3.13 and the floors more finely: they run the
-    # slow and `full_only` tests there.
+    # integration and `acceptance` tests there.
     assert _ids(nightly) == FULL_GATE | NIGHTLY_EXTRA | MACOS
     assert _ids(_jobs("workflow_dispatch")) == _ids(
         _jobs("pull_request", full_label=True)
     )
     assert not any("canary" in i for i in _ids(nightly))
-    assert all(j["slow"] for j in nightly if j["os"] != "macos-latest")
+    assert all(j["integration"] for j in nightly if j["os"] != "macos-latest")
     assert all(
         j["full_durations"]
         for j in nightly
@@ -130,7 +130,7 @@ def test_dispatch_is_full_and_nightly_is_full_with_slow_everywhere():
 
 
 def test_dispatch_with_main_tier_is_the_main_tier():
-    """The lock-upgrade dispatch: the gate with slow tests, no full jobs."""
+    """The lock-upgrade dispatch: the gate with integration tests, no full jobs."""
     jobs = _jobs("workflow_dispatch", tier="main")
     assert _ids(jobs) == GATE == _ids(_jobs("push"))
     assert jobs == _jobs("push")
@@ -242,8 +242,8 @@ def test_changed_source_globs():
     )
 
 
-def _slow_test_files():
-    """{file name: has a slow test that is not `full_only`}, by AST scan."""
+def _integration_test_files():
+    """{file name: has an integration test that is not `acceptance`}, by AST scan."""
     import ast
 
     def marks(node):
@@ -273,37 +273,37 @@ def _slow_test_files():
             elif isinstance(node, ast.FunctionDef):
                 tests.append(marks(node))
         out[path.name] = any(
-            "mark.slow" in (m := module_marks + " " + t)
-            and "full_only" not in m
+            "mark.integration" in (m := module_marks + " " + t)
+            and "acceptance" not in m
             for t in tests
         )
     return out
 
 
-def test_slow_file_globs_match_runnable_slow_tests():
-    """Each ORBIT_SLOW_FILES glob selects a slow test the PR gate would run.
+def test_integration_file_globs_match_runnable_integration_tests():
+    """Each ORBIT_INTEGRATION_FILES glob selects an integration test the PR gate would run.
 
-    A glob that matches only `full_only` tests (which VIRGIL_SLOW_FILES
+    A glob that matches only `acceptance` tests (which VIRGIL_INTEGRATION_FILES
     drops) or no file at all gates nothing.
     """
     import fnmatch
 
-    slow = {name for name, ok in _slow_test_files().items() if ok}
-    for glob in ci.ORBIT_SLOW_FILES.split():
-        assert any(fnmatch.fnmatch(n, glob) for n in slow), glob
+    integration = {name for name, ok in _integration_test_files().items() if ok}
+    for glob in ci.ORBIT_INTEGRATION_FILES.split():
+        assert any(fnmatch.fnmatch(n, glob) for n in integration), glob
 
 
-def test_slow_tests_follow_their_module():
-    """A change to src/virgil/<m>.py reaches the slow tests named for <m>."""
+def test_integration_tests_follow_their_module():
+    """A change to src/virgil/<m>.py reaches the integration tests named for <m>."""
     import fnmatch
 
-    slow = {name for name, ok in _slow_test_files().items() if ok}
+    integration = {name for name, ok in _integration_test_files().items() if ok}
     for path in (ROOT / "src" / "virgil").glob("*.py"):
         if path.stem == "__init__":
             continue
         globs = ci.changed_source_globs([f"src/virgil/{path.name}"])
         named = f"test_{path.stem.lstrip('_')}"
-        for name in slow:
+        for name in integration:
             if name == f"{named}.py" or name.startswith(named + "_"):
                 assert any(fnmatch.fnmatch(name, g) for g in globs), (
                     path.name,
@@ -351,7 +351,7 @@ def test_main_reads_the_environment(monkeypatch, capsys):
     ci.main()
     pr_out = capsys.readouterr().out
     assert (
-        '"orbit_slow": "test_sampling.py test_fit*.py test_fitting*.py"'
+        '"orbit_integration": "test_sampling.py test_fit*.py test_fitting*.py"'
         in pr_out
     )
 
@@ -476,10 +476,10 @@ def test_comment_triggered_review_never_runs_on_fork_prs():
 def test_per_test_budget_is_on_in_the_gate_tier_only():
     gate = _jobs("pull_request")
     assert gate and all(j["budget"] for j in gate)
-    # A gate PR that adds changed-file slow tests keeps the budget.
+    # A gate PR that adds changed-file integration tests keeps the budget.
     for kw in (
-        {"orbit_slow": True},
-        {"extra_slow": ("test_x.py",)},
+        {"orbit_integration": True},
+        {"extra_integration": ("test_x.py",)},
         {"pyproject": True},
     ):
         jobs = [j for j in _jobs("pull_request", **kw) if not j.get("lowest")]
@@ -504,20 +504,20 @@ def test_test_budget_stays_active_when_shard_packing_changes():
     )
 
 
-def test_slow_orbit_tests_are_never_dropped_on_nightly_or_main():
-    """``orbit_slow`` and ``extra_slow`` add slow tests to a PR gate run;
-    main, dispatch, full-ci and the nightly already run every slow test, so
-    none of those sets ``orbit_slow``."""
+def test_integration_orbit_tests_are_never_dropped_on_nightly_or_main():
+    """``orbit_integration`` and ``extra_integration`` add integration tests to a PR gate run;
+    main, dispatch, full-ci and the nightly already run every integration test, so
+    none of those sets ``orbit_integration``."""
     for event in ("push", "schedule", "workflow_dispatch"):
-        jobs = _jobs(event, orbit_slow=True, extra_slow=["test_sampling.py"])
-        assert not any(j.get("orbit_slow") for j in jobs), event
+        jobs = _jobs(event, orbit_integration=True, extra_integration=["test_sampling.py"])
+        assert not any(j.get("orbit_integration") for j in jobs), event
     full_pr = _jobs(
         "pull_request",
         full_label=True,
-        orbit_slow=True,
-        extra_slow=["test_sampling.py"],
+        orbit_integration=True,
+        extra_integration=["test_sampling.py"],
     )
-    assert not any(j.get("orbit_slow") for j in full_pr)
+    assert not any(j.get("orbit_integration") for j in full_pr)
 
 
 def _worst_shard_minutes(job, monkeypatch):
@@ -743,3 +743,17 @@ def test_every_xdist_call_allows_one_linux_restart_and_shows_the_crash_line():
         )
         assert " -v " in call
         assert "#" not in call, "a shell comment would drop the flags"
+
+
+def test_retired_markers_are_gone():
+    """`slow` and `full_only` became `integration` and `acceptance`.
+
+    A test still carrying one would be selected by no tier's `-m` expression.
+    """
+    pattern = re.compile(r"mark\.(slow|full_only)\b")
+    stale = [
+        str(path.relative_to(ROOT))
+        for path in sorted((ROOT / "tests").glob("*.py"))
+        if pattern.search(path.read_text())
+    ]
+    assert not stale, f"retired markers in {stale}"

@@ -427,7 +427,7 @@ def _assert_golden(res, truth):
     assert s["posterior"]["num_chains"] == 4
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_golden_default_settings_recover_a_uniform_disk(tmp_path):
     """Every setting at its default (2000-point scan, five lobes, four
     chains of 1000 + 1000 NUTS draws, the executed quicklook), for the
@@ -440,8 +440,8 @@ def test_golden_default_settings_recover_a_uniform_disk(tmp_path):
     assert res.summary["posterior"]["r_hat_max"] < 1.01
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.xfail(
     strict=True,
     reason="virgil#580: the limb-darkened disk sampled explicitly on a star whose "
@@ -459,7 +459,7 @@ def test_golden_limb_darkened_model_sampled_explicitly_mixes(tmp_path):
     _assert_golden(res, truth)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.timeout(900)
 def test_golden_default_model_set_does_not_sample_an_unconstrained_shape(
     tmp_path,
@@ -587,8 +587,8 @@ def test_a_constrained_shape_is_fitted_and_kept_when_the_data_resolve_it(
     assert "not_sampled" not in res.describe()
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.timeout(1800)
 def test_a_constrained_limb_darkened_star_mixes_at_the_default_draws(tmp_path):
     """A positive control, not a regression test of the gate (the same run
@@ -664,4 +664,4 @@ for _name, _test in list(globals().items()):
         "stubbed",
         "unconverged",
     } & set(inspect.signature(_test).parameters):
-        globals()[_name] = pytest.mark.slow(_test)
+        globals()[_name] = pytest.mark.integration(_test)

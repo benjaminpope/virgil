@@ -474,7 +474,7 @@ def test_a_ring_on_the_outer_bound_is_reported(rings_at_bound):
     assert _checks(res)["chi2_reduced"].status == "fail"
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_an_inclination_on_its_upper_bound_is_reported(tiny, tmp_path):
     pipeline = DiskPipeline(
         tiny, "rings", output=tmp_path / "run", **{**TINY, "inc_max_deg": 30.0}
@@ -541,7 +541,7 @@ def rings_short_nuts(tiny, tmp_path_factory):
     return pipeline, pipeline.run(through="posterior")
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_sampler_run_too_short_to_converge_is_not_a_pass(rings_short_nuts):
     _, res = rings_short_nuts
     checks = _checks(res)
@@ -609,7 +609,7 @@ def test_rings_fitted_to_a_star_are_not_a_confident_disk(rings_null):
     assert res.summary["worst_check"] != "pass"
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_gp_fitted_to_a_star_is_not_a_confident_disk(gp_null):
     _, _, res = gp_null
     assert res.status == "complete" and res.summary["model"]["name"] == "gp"
@@ -641,7 +641,7 @@ def test_resume_of_a_complete_real_run_recomputes_nothing(
     }
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_resume_of_a_complete_real_gp_run_recomputes_nothing(
     gp_null, point_source, monkeypatch
 ):
@@ -677,7 +677,7 @@ GOLDEN = System(
 )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_default_settings_recover_an_injected_disk(tmp_path):
     data = vlti_oidata(
         wavelengths_m=onp.linspace(1.6e-6, 2.4e-6, 5),

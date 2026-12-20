@@ -30,7 +30,7 @@ def test_every_test_file_has_a_recorded_duration(name):
 
 
 def test_files_with_only_full_only_tests_cost_nothing_outside_the_full_tiers():
-    """Main and the gate skip `full_only` tests: a file made only of them
+    """Main and the gate skip `acceptance` tests: a file made only of them
     must have a 0.0 timing in test_durations.json."""
     spec = importlib.util.spec_from_file_location(
         "update_test_durations",
@@ -38,7 +38,7 @@ def test_files_with_only_full_only_tests_cost_nothing_outside_the_full_tiers():
     )
     updater = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(updater)
-    marked = updater.marked("full_only")
+    marked = updater.marked("acceptance")
     known = json.loads((HERE / "test_durations.json").read_text())
     for path in HERE.glob("test_*.py"):
         rel = f"tests/{path.name}"

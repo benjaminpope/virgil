@@ -400,7 +400,7 @@ def _space(summaries, cell, dtype=np.float64, log_b=LOG_B):
     )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 def test_the_prior_through_the_cells_is_the_declared_prior():
     s = _summaries(_orbit(), TIMES)
@@ -631,7 +631,7 @@ def test_the_symmetry_images_leave_the_target_invariant():
         onp.testing.assert_allclose(moved, base, rtol=1e-10, atol=1e-10)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 def test_a_second_cell_of_a_system_compiles_nothing():
     rng = onp.random.default_rng(0)
@@ -717,7 +717,7 @@ def test_the_scale_start_is_the_conditional_mle_per_block_of_the_inliers():
     onp.testing.assert_allclose(space.decode(x)["ln_s"], -lnc, atol=1e-6)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_position_fit_runs_in_float32():
     rng = onp.random.default_rng(3)
     times = _two_season_times(rng, 6)
@@ -732,7 +732,7 @@ def test_the_position_fit_runs_in_float32():
     assert not fit.at_floor
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 def test_the_position_evidence_of_a_tiny_case_matches_prior_importance(
     monkeypatch,
@@ -956,7 +956,7 @@ def test_the_flux_box_integral_matches_quadrature_and_is_finite_everywhere(
 
 
 @x64
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_night_with_an_observed_flux_above_one_fits_without_error():
     s = _summaries(_orbit(), TIMES, ln_f=0.05)  # truth ln f above 0
     assert any(n.peaks[0].mean[4] > 0 for n in s)
@@ -1009,7 +1009,7 @@ def test_the_ln_p_grid_is_sized_by_the_widest_set_span():
     assert len(wide["grid"]) == 2 * oc_cells.K_COH + 1
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 @pytest.mark.timeout(1200)
 def test_a_large_orbit_without_a_rescalable_scale_still_finds_the_true_mode():
@@ -1064,7 +1064,7 @@ def test_a_search_that_drops_the_true_mode_fails_the_cell(monkeypatch):
     assert fit.at_floor and fit.failed and fit.draws is None
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 def test_a_non_finite_target_fails_the_cell(monkeypatch):
     times = TIMES[:5]
@@ -1097,7 +1097,7 @@ def test_the_time_cap_raises():
         )  # fmt: skip
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 @pytest.mark.timeout(1200)
 def test_pruning_does_not_change_the_evidence(monkeypatch):
@@ -1160,7 +1160,7 @@ def test_a_low_ess_cell_fails_the_system_only_if_it_could_matter(
 # --- shared neighbour modes (design 6.11) ----------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 @pytest.mark.timeout(1800)
 def test_a_mode_beside_an_edge_gives_both_cells_the_exact_evidence():
@@ -1199,8 +1199,8 @@ def test_a_mode_beside_an_edge_gives_both_cells_the_exact_evidence():
 # --- the speed measures are exact --------------------------------------------
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @x64
 @pytest.mark.timeout(1200)
 def test_running_cells_in_threads_changes_nothing():
@@ -1527,7 +1527,7 @@ def test_the_prune_score_never_exceeds_the_likelihood_so_a_flat_candidate_cannot
     assert 1 in keep
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 def test_add_one_recovers_an_inlier_night_the_c_steps_leave_out():
     """Eight nights within 80 d (``sigma`` 0.05) and one at 1000 d, ten times
@@ -1571,7 +1571,7 @@ def test_an_all_outlier_c_step_row_gives_a_finite_chart():
     assert oc_cells._prune(space, x[None]).tolist() == [0]
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @x64
 def test_the_add_one_results_join_the_survivors_instead_of_replacing_them(
     monkeypatch,

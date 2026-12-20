@@ -102,25 +102,25 @@ def pytest_configure(config):
         "(see virgil-validation's docs/design.md)",
     )
     # The heaviest, compile-dominated tests. Pull requests run
-    # `-m "not slow"`, except that a pull request touching a `tests/test_*.py`
+    # `-m "not integration"`, except that a pull request touching a `tests/test_*.py`
     # file, or the `src/virgil` module it is named for, runs that file's
-    # non-`full_only` slow tests and one touching the
-    # orbit or pipeline core/disk/image modules runs `ORBIT_SLOW_FILES`
-    # (`VIRGIL_SLOW_FILES` below); pushes to main run them except the
-    # `full_only` ones, which only `full-ci`, dispatch and the nightly run
+    # non-`acceptance` integration tests and one touching the
+    # orbit or pipeline core/disk/image modules runs `ORBIT_INTEGRATION_FILES`
+    # (`VIRGIL_INTEGRATION_FILES` below); pushes to main run them except the
+    # `acceptance` ones, which only `full-ci`, dispatch and the nightly run
     # (.github/scripts/ci_matrix.py).
     config.addinivalue_line(
         "markers",
-        "full_only: slow tests too heavy for the PR slow-file gate or for "
+        "acceptance: integration tests too heavy for the PR integration-file gate or for "
         "pushes to main; only the full-ci label, dispatch and the nightly "
         "run them",
     )
     config.addinivalue_line(
         "markers",
-        "slow: heaviest, compile-dominated tests; skipped on pull requests "
-        "(-m 'not slow', except non-full_only slow tests in modified "
+        "integration: heaviest, compile-dominated tests; skipped on pull requests "
+        "(-m 'not integration', except non-acceptance integration tests in modified "
         "tests/test_*.py files or their src/virgil modules, and "
-        "ORBIT_SLOW_FILES when orbit/pipeline modules change) but run on main, with the full-ci label and nightly",
+        "ORBIT_INTEGRATION_FILES when orbit/pipeline modules change) but run on main, with the full-ci label and nightly",
     )
 
 
@@ -246,16 +246,16 @@ def _apply_known_issues(items):
 # trylast: after -m has deselected, so --shard packs only what will run.
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    # VIRGIL_SLOW_FILES (space-separated file-name globs): run only the slow
-    # tests of those files, in place of `-m "not slow"` (see tests.yml).
-    globs = os.environ.get("VIRGIL_SLOW_FILES", "").split()
+    # VIRGIL_INTEGRATION_FILES (space-separated file-name globs): run only the integration
+    # tests of those files, in place of `-m "not integration"` (see tests.yml).
+    globs = os.environ.get("VIRGIL_INTEGRATION_FILES", "").split()
     if globs:
         drop = [
             item
             for item in items
-            if item.get_closest_marker("slow")
+            if item.get_closest_marker("integration")
             and (
-                item.get_closest_marker("full_only")
+                item.get_closest_marker("acceptance")
                 or not any(item.path.match(g) for g in globs)
             )
         ]
@@ -324,7 +324,7 @@ def _shard_files(files, n):
     recorded timing counts as the mean. Every shard collects the same files,
     so each computes the same packing.
     """
-    # The full and nightly tiers run the `full_only` tests too, which the
+    # The full and nightly tiers run the `acceptance` tests too, which the
     # gate and main tiers do not: they pack by their own timings.
     full = os.environ.get("VIRGIL_FULL_DURATIONS") == "1"
     name = "test_durations_full.json" if full else "test_durations.json"
@@ -358,13 +358,13 @@ def _keep_shard(config, items):
 
 
 # The per-test time budget: CI sets VIRGIL_TEST_BUDGET (seconds) on the
-# pull-request gate jobs only (not the main, full or nightly tiers, where slow
-# tests run alongside and inflate timings 1.6-1.9x), when the JAX cache is warm. A test not marked slow fails
+# pull-request gate jobs only (not the main, full or nightly tiers, where integration
+# tests run alongside and inflate timings 1.6-1.9x), when the JAX cache is warm. A test not marked integration fails
 # when its call, or its setup, takes longer, so the fast tier stays fast as
 # the suite grows. Setup is charged to the file, not the test: under xdist
 # the first test of a module on each worker pays for the module-scoped
 # fixtures (where sampler runs hide), and which test that is varies from run
-# to run. Shrink the test or fixture, or mark it slow. tests/over_budget.txt
+# to run. Shrink the test or fixture, or mark it integration. tests/over_budget.txt
 # lists the tests (node ids, for the call) and files (for setup) that were
 # over budget when it was introduced; it should only get shorter
 # (see the dated 2026-12-09 exception in that file).
@@ -384,7 +384,7 @@ def pytest_runtest_makereport(item, call):
         or report.when == "teardown"
         or not report.passed
         or report.duration <= _BUDGET
-        or item.get_closest_marker("slow") is not None
+        or item.get_closest_marker("integration") is not None
     ):
         return
     # pytest-xdist's loadgroup appends "@group" to the node id.
@@ -399,8 +399,8 @@ def pytest_runtest_makereport(item, call):
     report.outcome = "failed"
     report.longrepr = (
         f"The {what} took {report.duration:.1f} s, over the {_BUDGET:g} s "
-        "budget for tests not marked slow. Shrink it (a smaller problem, "
-        "fewer draws, a stub run) or mark it @pytest.mark.slow; see "
+        "budget for tests not marked integration. Shrink it (a smaller problem, "
+        "fewer draws, a stub run) or mark it @pytest.mark.integration; see "
         "tests/conftest.py."
     )
 

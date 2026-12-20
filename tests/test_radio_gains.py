@@ -406,7 +406,7 @@ def test_profiled_sigma_runs_and_matches_fitted_scale():
     assert s.shape == (1,) and 0.5 < s[0] < 1.5
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_diag_precondition_and_offsets_do_not_wander():
     """L-BFGS with ``precondition='diag'`` converges; with per-observation
     offsets the source offset is not absorbed into ``cal.offset``."""
@@ -440,7 +440,7 @@ def test_diag_precondition_and_offsets_do_not_wander():
     assert float(result.values["x"]) == pytest.approx(3.0, abs=0.3)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_offset_with_gains_is_pinned_by_the_phase_prior():
     """``cal.offset`` is a phase gradient the gains can absorb; the finite
     ``τ_φ`` keeps it from wandering when the whole source is offset."""

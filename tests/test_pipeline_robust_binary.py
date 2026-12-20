@@ -425,8 +425,8 @@ def _truth_within(res, nsigma):
     return out
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 def test_golden_injected_companion_is_recovered_at_the_default_settings(
     data, tmp_path
 ):
@@ -458,8 +458,8 @@ def test_golden_injected_companion_is_recovered_at_the_default_settings(
     assert cli.main(["validate", str(out)]) == 0
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 def test_the_default_settings_never_pass_a_wrong_companion_silently(
     data, tmp_path
 ):
@@ -510,4 +510,4 @@ for _name, _test in list(globals().items()):
         "stubbed",
         "unconverged",
     } & set(inspect.signature(_test).parameters):
-        globals()[_name] = pytest.mark.slow(_test)
+        globals()[_name] = pytest.mark.integration(_test)
