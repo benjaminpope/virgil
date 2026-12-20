@@ -101,7 +101,9 @@ rows of correlated closure phases are not data and do not enter. With
 Gains are linearized in log-gain (valid for small widths) and closure-phase
 offsets for phases below about 0.3 rad. If the solver does not converge,
 nothing is rescaled and a warning says so; $\hat s>2$ warns that the model or
-calibration has failed, which is not a noise problem.
+calibration has failed, which is not a noise problem. With gains,
+closure-phase offsets or extras this is experimental until its independent
+check (virgil-validation) passes.
 
 **Residual bootstrap** ([`bootstrap_null`][virgil.detection.bootstrap_null];
 Efron 1979). The residuals about the null scene's prediction are whitened,

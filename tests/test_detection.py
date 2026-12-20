@@ -33,6 +33,8 @@ from virgil.detection import (
     rescale_errors,
 )
 from virgil.grid_fit import likelihood_grid
+from virgil._noise_scale import white_problem
+from virgil._precision import cast_tree
 from virgil.oidata import OIData
 from virgil.likelihood import loglike, whitened_residuals
 from virgil.models import (
@@ -980,7 +982,9 @@ def test_rescale_errors_gives_unit_reduced_chi2():
         scaled, factors = rescale_errors(NULL, data)
         r = onp.asarray(whitened_residuals(NULL, scaled))
         assert onp.sum(r[:21] ** 2) / 21 == pytest.approx(1.0, rel=1e-4)
-        assert onp.sum(r[21:] ** 2) / n_cp == pytest.approx(1.0, rel=1e-4)
+        assert onp.sum(r[21 : 21 + n_cp] ** 2) / n_cp == pytest.approx(
+            1.0, rel=1e-4
+        )
         onp.testing.assert_allclose(
             scaled.d_vis, data.d_vis * factors["vis"], rtol=1e-6
         )
@@ -1068,7 +1072,7 @@ def test_bootstrap_rejects_unsupported_data():
 
 def _vis_only(n=60, seed=0, scale=1.0, flux=0.05):
     rng = onp.random.default_rng(seed)
-    u, v = rng.uniform(-5e7, 5e7, n), rng.uniform(-5e7, 5e7, n)
+    u, v = rng.uniform(-100, 100, n), rng.uniform(-100, 100, n)
     data = OIData(
         {
             "u": u,
@@ -1090,19 +1094,23 @@ def _vis_only(n=60, seed=0, scale=1.0, flux=0.05):
 def test_rescale_errors_with_a_fitted_parameter_matches_reml():
     # One kind, one fitted parameter (the flux): ŝ² = r⊥ᵀr⊥/(N − 1), r⊥ the
     # residual off the column of the flux derivative (an independent NumPy
-    # projection from finite differences).
+    # projection, the derivative by float64 central differences).
     data = _vis_only(scale=3.0)
     model = BinaryModelCartesian(20.0, -10.0, 0.04)
     _, factors, report = rescale_errors(
         model, data, priors=["flux"], full=True
     )
+    _, as_string = rescale_errors(model, data, priors="flux")
+    assert as_string["vis"] == factors["vis"]
+    h = 1e-6
 
     def resid(flux):
-        m = BinaryModelCartesian(20.0, -10.0, flux)
-        return whitened_residuals(m, data)
+        with jax.enable_x64(True):
+            m = BinaryModelCartesian(20.0, -10.0, flux)
+            return onp.asarray(whitened_residuals(m, data), float)
 
-    x = onp.asarray(resid(0.04), float)
-    f = onp.asarray(jax.jacfwd(resid)(0.04), float)
+    x = resid(0.04)
+    f = (resid(0.04 + h) - resid(0.04 - h)) / (2 * h)
     perp = x - f * (f @ x) / (f @ f)
     expected = onp.sqrt(perp @ perp / (x.size - 1))
     assert factors["vis"] == pytest.approx(expected, rel=1e-5)
@@ -1123,6 +1131,12 @@ def test_rescale_errors_recovers_a_known_scale():
         for seed in range(12)
     ]
     assert onp.mean(s2) == pytest.approx(scale**2, rel=0.1)
+
+
+def test_rescale_errors_warns_when_the_scale_exceeds_two():
+    with pytest.warns(UserWarning, match="> 2"):
+        _, factors = rescale_errors(NULL, _vis_only(120, 0, 3.0, flux=0.0))
+    assert factors["vis"] > 2
 
 
 @pytest.mark.parametrize("name", ["gains", "offsets"])
@@ -1161,7 +1175,9 @@ def test_rescale_errors_with_finite_nuisance_widths_matches_dense_ml(name):
     )
 
     with jax.enable_x64(True):
-        data, model, wp = _fixture_problem(name)
+        data, model, _ = _fixture_problem(name)
+        # the oracle sees the same float64 problem as rescale_errors does
+        wp = white_problem(*cast_tree((model, data), "float64"))
         scaled, factors, report = rescale_errors(model, data, full=True)
         assert report["converged"]
         s = onp.array([factors[k] for k in wp.groups.labels])

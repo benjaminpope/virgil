@@ -42,6 +42,7 @@ from .grid_fit import (
     _refine_flux_grid,
 )
 from ._noise_scale import group_scales, white_problem
+from ._precision import cast_tree, run_in
 from .likelihood import build_model, loglike
 from .limits import nsigma
 from ._deprecate import CheckWarning, external_stacklevel
@@ -459,6 +460,10 @@ def _nuisance_names(data):
 def rescale_errors(null_scene, data, *, priors=None, full=False):
     """Scale the errors so that the null scene has χ²_r = 1.
 
+    !!! warning "Experimental with gains, offsets or extras"
+        With gains, closure-phase offsets or extras the estimator is
+        experimental until its independent check (virgil-validation) passes.
+
     Each kind of observable (``"vis"``, ``"phi"`` and the kinds of ``extras``)
     is scaled by its own factor ``ŝ``, the evidence-maximizing noise scale at
     the null scene (restricted maximum likelihood): gains, closure-phase
@@ -488,8 +493,8 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
         Default: none (``χ²/N``, biased low by about ``p/(2N)``).
     full : bool, optional
         Also return the report of the estimator: raw ``chi2_total`` and
-        ``n_total`` first, per kind ``chi2``, ``n``, ``gamma``, ``s``, ``s_se``,
-        then ``n_flat``, ``converged``, ``iterations``, ``residual``.
+        ``n_total`` first, then ``groups``: per kind ``chi2``, ``n``,
+        ``gamma``, ``n_minus_gamma``, ``s``, ``s_se``; then ``n_flat``, ``converged``, ``iterations``, ``residual``.
 
     Returns
     -------
@@ -512,9 +517,11 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     UserWarning
         If the scales did not converge (nothing is rescaled), or ``ŝ > 2``.
     """
-    paths = tuple(p for p in (priors or ()) if not p.endswith("_vec"))
-    problem = white_problem(null_scene, data)
-    flat = _flat_columns(null_scene, data, paths) if paths else None
+    paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
+    with run_in("float64"):
+        null64, data64 = cast_tree((null_scene, data), "float64")
+        problem = white_problem(null64, data64)
+        flat = _flat_columns(null64, data64, paths) if paths else None
     report = group_scales(problem, flat=flat)
     kinds = ["vis", "phi", *(b.kind for b in data.extras)]
     factors = dict.fromkeys(kinds, 1.0)
@@ -525,7 +532,7 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
         warnings.warn(
             "rescale_errors(): the noise scales did not converge, so the "
             "errors are left as they are.",
-            stacklevel=2,
+            stacklevel=external_stacklevel(),
         )
     return (data, factors, report) if full else (data, factors)
 

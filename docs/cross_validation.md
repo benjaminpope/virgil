@@ -108,4 +108,10 @@ missing or repeated.
 on the values gives whitened residuals as `m` blocks of `N` (`m = 2` for
 the real and imaginary parts of a visibility), zero at masked points; an
 optional `has_log_norm` and `log_norm(values)` give the normalization of the
-unmasked points. Nothing else is assumed.
+unmasked points. Nothing else is assumed, except for a term that profiles σ
+(`term.nuisance.sigmas == "profile"` and no `sigma_fixed`, as
+`ComplexVisData.term` with `sigmas="profile"`): `cv_task` fits on the training
+fold, reads `term.sigma_hat(values)`, and scores the held-out fold with
+`make_term(mask, sigma=ŝ)`, so `make_term` must accept `sigma` and return a
+term with those scales fixed. The record has `sigma_train`, and `chi2` is the
+raw χ² at `s = 1`.

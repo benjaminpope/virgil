@@ -171,7 +171,8 @@ def cv_task(
         ``make_term(mask)``: the likelihood term of the points where ``mask``
         is true (fitted on the training mask, scored on the held-out one);
         pass ``data=()`` in ``fit_kwargs``, or the held-out points leak into
-        the fit. Same function for every task.
+        the fit. Same function for every task. A term that profiles σ is also
+        called as ``make_term(mask, sigma=ŝ_train)``.
     init : dict, optional
         Starting values for the fit, the same for every task.
     groups : (N,) int array, optional
@@ -196,7 +197,8 @@ def cv_task(
     ------
     ValueError
         If the term profiles σ (``sigmas="profile"``, no fixed ``sigma``) and
-        ``make_term`` does not accept a ``sigma`` keyword.
+        ``make_term`` does not accept a ``sigma`` keyword. (A ddid with no
+        training rows is scored at s = 1.)
 
     Returns
     -------
@@ -246,6 +248,11 @@ def cv_task(
 
     with _ft(score_ft):
         held_out = make_fold(test)
+        if profiled and getattr(held_out, "sigma_fixed", None) is None:
+            raise ValueError(
+                "make_term(mask, sigma=...) returned a term that still "
+                "profiles σ: it must fix the error scales at `sigma`."
+            )
         residual, log_norm = evaluate(held_out, values)
         if residual.size % n:
             raise ValueError(
