@@ -370,7 +370,9 @@ def test_adaptive_chunks_match_fixed_chunks_bitwise(
     )  # fixed chunks
     monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", seconds)
     adaptive = _quiet_fit(method=method, progress=True, **options)
-    assert adaptive.info["steps"] == fixed.info["steps"] > 3
-    assert adaptive.info["loss"] == fixed.info["loss"]
-    for path, value in _values(fixed).items():
-        onp.testing.assert_array_equal(_values(adaptive)[path], value)
+    off = _quiet_fit(method=method, **options)  # no bar, no chunking
+    for reference in (fixed, off):
+        assert adaptive.info["steps"] == reference.info["steps"] > 3
+        assert adaptive.info["loss"] == reference.info["loss"]
+        for path, value in _values(reference).items():
+            onp.testing.assert_array_equal(_values(adaptive)[path], value)

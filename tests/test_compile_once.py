@@ -84,15 +84,18 @@ def test_a_bar_with_varying_chunk_lengths_compiles_no_more(
             warnings.simplefilter("ignore", RuntimeWarning)
             return fit(start, PRIORS, data, **kwargs, **(options | changes))
 
+    # Pure doubling (1, 2, 4, 5, ...) for the warm-up, so it does not depend
+    # on the clock: a build that recompiled per length would still compile
+    # the lengths below (L-BFGS bounds 3, 5, 6, ...; Adam's 5 steps) afresh.
+    monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e9)
     run()
     assert fake_tqdm.made[0].n == 12
     with count_compiles() as compiles:
         monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e-9)  # 1
         run()
-        monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e9)  # x2
-        run()
-        run(max_steps=9)
-        run(max_steps=3)
+        if method == "adam":  # a 5-step chunk the warm-up never ran; a
+            monkeypatch.setattr(virgil.fitting, "_BAR_CHUNK_SECONDS", 1e9)
+            run(max_steps=20)  # longer L-BFGS run would stall, compiling
     assert compiles == []
 
 
