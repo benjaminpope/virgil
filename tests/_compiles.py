@@ -1,7 +1,6 @@
 import contextlib
 import json
 import os
-import resource
 import sys
 import threading
 import time
@@ -63,6 +62,8 @@ class TestProfiler:
         self.compiles = 0
         self.cached = 0
         self.peak = 0.0
+        self._generation = 0
+        self._lock = threading.Lock()
         self._page = os.sysconf("SC_PAGE_SIZE")
         self._statm = os.path.exists("/proc/self/statm")
         jax.monitoring.register_event_duration_secs_listener(self._event)
@@ -83,13 +84,21 @@ class TestProfiler:
     def _sample(self):
         while True:
             time.sleep(0.02)
+            generation = self._generation
             try:
-                self.peak = max(self.peak, self._rss_mb())
+                rss = self._rss_mb()
             except OSError:
                 return
+            # A reading taken before _start reset the peak belongs to the
+            # previous test: drop it.
+            with self._lock:
+                if generation == self._generation:
+                    self.peak = max(self.peak, rss)
 
     @staticmethod
     def _maxrss_mb():
+        import resource  # Unix only: keep it out of the module's import
+
         value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         return value / (2**20 if sys.platform == "darwin" else 2**10)
 
@@ -101,7 +110,10 @@ class TestProfiler:
             self.cached,
             self._maxrss_mb(),
         )
-        self.peak = self._rss_mb() if self._statm else 0.0
+        start = self._rss_mb() if self._statm else 0.0
+        with self._lock:
+            self._generation += 1
+            self.peak = start
 
     def _finish(self, item):
         t0, c0, n0, k0, m0 = self._t0
