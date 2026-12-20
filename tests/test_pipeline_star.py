@@ -32,6 +32,7 @@ from virgil.pipeline import (  # noqa: E402
     load,
 )
 from virgil.pipeline import _checks as checks  # noqa: E402
+from virgil.pipeline import _checks_star as checks_star  # noqa: E402
 from virgil.pipeline import cli, star  # noqa: E402
 
 # The module's tests share expensive module-scoped fixtures: with
@@ -468,7 +469,9 @@ def test_cli_star_run_from_oifits(full_run, tmp_path, capsys):
 
 def _freq(diam_mas, fraction):
     """B/λ at which a disk of ``diam_mas`` reaches ``fraction`` of its null."""
-    return fraction * checks.FIRST_NULL / (diam_mas * math.pi / 180 / 3.6e6)
+    return (
+        fraction * checks_star.FIRST_NULL / (diam_mas * math.pi / 180 / 3.6e6)
+    )
 
 
 @pytest.mark.parametrize(
@@ -476,7 +479,7 @@ def _freq(diam_mas, fraction):
     [(0.05, "fail"), (0.5, "warn"), (1.0, "pass"), (2.5, "pass")],
 )
 def test_resolution_regime(fraction, status):
-    check = checks.resolution_regime(6.0, _freq(6.0, fraction))
+    check = checks_star.resolution_regime(6.0, _freq(6.0, fraction))
     assert check.status == status
     assert check.value == pytest.approx(fraction)
     assert check.name == "resolution"
@@ -484,13 +487,14 @@ def test_resolution_regime(fraction, status):
 
 
 def test_resolution_message_names_the_regime():
-    short = checks.resolution_regime(6.0, _freq(6.0, 0.5))
+    short = checks_star.resolution_regime(6.0, _freq(6.0, 0.5))
     assert "limb darkening is degenerate" in short.message
     assert "0.5 of the first null" in short.message
     assert (
-        "unresolved" in checks.resolution_regime(6.0, _freq(6.0, 0.05)).message
+        "unresolved"
+        in checks_star.resolution_regime(6.0, _freq(6.0, 0.05)).message
     )
-    assert checks.resolution_regime(float("nan"), 1e7).status == "fail"
+    assert checks_star.resolution_regime(float("nan"), 1e7).status == "fail"
 
 
 @pytest.mark.parametrize(
@@ -503,7 +507,7 @@ def test_resolution_message_names_the_regime():
     ],
 )
 def test_model_gain(ud, ld, status, word):
-    check = checks.model_gain(
+    check = checks_star.model_gain(
         "limb_darkening_gain",
         ud,
         ld,
@@ -527,7 +531,7 @@ def test_model_gain(ud, ld, status, word):
     ],
 )
 def test_prior_constrained(ratios, status):
-    check = checks.prior_constrained("limb_darkening_constrained", ratios)
+    check = checks_star.prior_constrained("limb_darkening_constrained", ratios)
     assert check.status == status
     if status == "warn":
         assert "as wide as the prior" in check.message
@@ -535,7 +539,7 @@ def test_prior_constrained(ratios, status):
 
 
 def test_prior_dominated_names_the_parameters():
-    check = checks.prior_constrained(
+    check = checks_star.prior_constrained(
         "limb_darkening_constrained", {"q1": 0.3, "q2": 0.95}
     )
     assert "q2" in check.message.split("(")[0]
@@ -707,7 +711,7 @@ def test_load_removes_a_stale_processed_oifits(data, tmp_path, monkeypatch):
     stale.write_text("an earlier run's data")
     p = SimpleNamespace(processed=data, output=tmp_path)
     monkeypatch.setattr(
-        "virgil.oifits._oidata_tables", lambda d: (None, "no tables")
+        "virgil.oifits.oidata_tables", lambda d: (None, "no tables")
     )
     report = star._load_star(p)
     assert not stale.exists()
@@ -890,15 +894,15 @@ def test_prior_bound_ignores_shape_parameters():
 def test_resolution_uses_the_fitted_models_first_null():
     ld = QuadraticLimbDarkenedDisk.from_u(6.0, u1=0.6, u2=0.2)
     ld_null = star._first_null(ld, 6.0)
-    assert ld_null > checks.FIRST_NULL * 1.02
+    assert ld_null > checks_star.FIRST_NULL * 1.02
     assert star._first_null(UniformDisk(6.0), 6.0) == pytest.approx(
-        checks.FIRST_NULL, rel=1e-3
+        checks_star.FIRST_NULL, rel=1e-3
     )
     # A longest baseline between the two nulls: past the uniform-disk null,
     # short of the limb-darkened one.
-    freq = _freq(6.0, 1.0) * (1.0 + ld_null / checks.FIRST_NULL) / 2
-    uniform = checks.resolution_regime(6.0, freq)
-    limb = checks.resolution_regime(6.0, freq, first_null=ld_null)
+    freq = _freq(6.0, 1.0) * (1.0 + ld_null / checks_star.FIRST_NULL) / 2
+    uniform = checks_star.resolution_regime(6.0, freq)
+    limb = checks_star.resolution_regime(6.0, freq, first_null=ld_null)
     assert uniform.status == "pass" and uniform.value > 1.0
     assert limb.status == "warn" and limb.value < 1.0
 
@@ -912,10 +916,12 @@ def _row(diam, delta):
 
 
 def test_multimodal_check():
-    assert checks.multimodal([_row(6.0, 0.0)]).status == "pass"
-    clear = checks.multimodal([_row(6.0, 0.0), _row(9.0, 80.0)])
+    assert checks_star.multimodal([_row(6.0, 0.0)]).status == "pass"
+    clear = checks_star.multimodal([_row(6.0, 0.0), _row(9.0, 80.0)])
     assert clear.status == "pass" and clear.value == 80.0
-    warn = checks.multimodal([_row(9.0, 3.0), _row(4.0, 12.0), _row(6.0, 0.0)])
+    warn = checks_star.multimodal(
+        [_row(9.0, 3.0), _row(4.0, 12.0), _row(6.0, 0.0)]
+    )
     assert warn.status == "warn" and warn.value == 3.0
     assert "9 mas" in warn.message and "6 mas" in warn.message
     json.dumps(warn.to_dict())
@@ -1087,7 +1093,7 @@ def test_unconverged_lm_message_says_why():
     assert "step limit" in limit
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_unresolved_star_starts_inside_the_diameter_prior(tmp_path):
     # An unresolved star's diameter runs to the lower edge of its range; NUTS
     # must start just inside it (numpyro's init fails on the bound itself).

@@ -122,6 +122,7 @@
  "tests/test_plot_field_draws.py": 55.9,
  "tests/test_plotting_detection.py": 0.8,
  "tests/test_priors.py": 25.4,
+ "tests/test_progress.py": 18.0,
  "tests/test_radial_gp.py": 155.2,
  "tests/test_radio.py": 61.8,
  "tests/test_radio_clean.py": 39.9,

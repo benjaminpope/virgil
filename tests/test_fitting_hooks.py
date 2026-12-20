@@ -29,6 +29,7 @@ _OLD = {
     "ell_theta",
     "length_r",
     "length_theta",
+    "order",  # GaussianField only
 }
 
 
@@ -48,7 +49,7 @@ def test_fitting_imports_no_image_field_or_kernel_class():
 @pytest.mark.parametrize(
     "cls, names",
     [
-        (GaussianField, {"sigma", "length_mas"}),
+        (GaussianField, {"sigma", "length_mas", "order"}),
         (MultipoleField, {"sigma", "length_r", "length_theta"}),
         (MultipoleKernel, {"sigma", "ell_r", "ell_theta"}),
         (RadialGP, {"sigma", "ell"}),

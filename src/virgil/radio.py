@@ -44,7 +44,8 @@ from ._geometry import (
 )
 from ._deprecate import external_stacklevel, renamed
 from ._utils import mas2rad, rad2mas
-from .fitting import fit, kkt_report
+from .fitting import fit
+from .imaging import kkt_report
 from .models import (
     Blurred,
     Image,
@@ -2044,7 +2045,7 @@ class StagedFit:
         Any nuisance sits at a box edge, any fitted value is not finite, or
         the stage-3 joint fit did not converge.
     kkt : dict
-        [`kkt_report`][virgil.fitting.kkt_report] of the joint fit.
+        [`kkt_report`][virgil.imaging.kkt_report] of the joint fit.
     """
 
     stages: tuple
@@ -2082,7 +2083,7 @@ def fit_staged_nuisances(
     1. the image with the nuisances nominal (gains 1, offsets 0, scales 1);
     2. the nuisances with the image held fixed;
     3. a joint refinement, followed by a
-       [`kkt_report`][virgil.fitting.kkt_report] of the image block.
+       [`kkt_report`][virgil.imaging.kkt_report] of the image block.
 
     The fit fails (``failed``) if a boxed nuisance ends within ``edge`` of
     either bound of its prior box, if a fitted value is not finite, or if the
@@ -2182,9 +2183,6 @@ def fit_staged_nuisances(
     priors3 = {**image_priors, **nuis_priors}
     start3 = {**image, **s2.values}
     s3 = run(scene, priors3, start3, term3)
-    # the KKT gradients are normalized against the staged fit's own start (the
-    # initial image, nominal calibration g = 1), not Stage 2's minimised nuisances
-    nominal_start = {**init, **full.defaults()}
     finite = all(
         bool(onp.all(onp.isfinite(onp.asarray(v)))) for v in s3.values.values()
     )
@@ -2197,11 +2195,16 @@ def fit_staged_nuisances(
             (),
             regularizers,
             likelihoods=[term3],
-            start=nominal_start,
             weight=weight,
         )
         if finite
-        else {"images": {}, "nuisances": {}, "converged": False}
+        else {
+            "images": {},
+            "nuisances": {},
+            "z_max": float("nan"),
+            "certified": False,
+            "converged": False,
+        }
     )
     table, flags = {}, {}
     for site, prior in raw.items():

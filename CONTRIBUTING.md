@@ -96,15 +96,15 @@ Do not run the full suite locally: the JAX tests are heavy, and GitHub Actions r
 
 Note that passing locally does not guarantee cross-platform compatibility. GitHub Actions
 (`.github/workflows/tests.yml`, with the tiers tabulated in `.github/scripts/ci_matrix.py`)
-runs the suite in tiers. Every pull request runs the tests not marked `slow` on Linux with
+runs the suite in tiers. Every pull request runs the tests not marked `integration` on Linux with
 Python 3.12, in float32 (split across three jobs) and in float64 (three jobs, about 0.57 times the float32 suite because they skip the
 files listed in `DTYPE_INDEPENDENT` in `tests/conftest.py`, whose results cannot depend on
 the float width), with the versions in `uv.lock`; a pull request that edits `pyproject.toml`
 also runs once with every dependency at the oldest version it allows. A pull request that edits a top-level `tests/test_*.py` file also runs that file's
-non-`full_only` `slow` tests in those jobs, as does one that edits `src/virgil/<module>.py` (the slow tests of `test_<module>*.py`, and of the files `SRC_TEST_GLOBS` in `.github/scripts/ci_matrix.py` names; any `pipeline/` module runs `test_pipeline_*.py`), and a pull request touching the orbit, tempering,
+non-`acceptance` `integration` tests in those jobs, as does one that edits `src/virgil/<module>.py` (the integration tests of `test_<module>*.py`, and of the files `SRC_TEST_GLOBS` in `.github/scripts/ci_matrix.py` names; any `pipeline/` module runs `test_pipeline_*.py`), and a pull request touching the orbit, tempering,
 marginal, precision, likelihood or pipeline (`_checks`, `_core`, `disk`, `image`, `orbit`)
-modules runs their `slow` test files (`ORBIT_SLOW_FILES` in `.github/scripts/ci_matrix.py`). Pushes to main run
-the same jobs with the slow tests except those marked `full_only`, which only the `full-ci`
+modules runs their `integration` test files (`ORBIT_INTEGRATION_FILES` in `.github/scripts/ci_matrix.py`). Pushes to main run
+the same jobs with the integration tests except those marked `acceptance`, which only the `full-ci`
 label, dispatch and the nightly run (a regression in one shows as a nightly failure, not a red
 main). Pull requests labelled `full-ci` (always the release
 pull request) and manual dispatches add macOS with Python 3.11 (four shards of one worker each; every py3.11 job sets `PJRT_NPROC=1`, see #786), Python 3.13 and the
@@ -113,10 +113,10 @@ issue labelled `red-main`, which the next green push closes. Each pull request a
 builds the wheel and sdist, checks them with `twine check --strict`, and imports the wheel in
 a clean environment.
 
-Each test not marked `slow` has a budget of 30 s for its call, and its setup has the same
-budget (with a warm JAX cache); the pull-request gate fails a test that exceeds either (the main and nightly tiers, which run slow tests alongside, have no budget). Setup is charged to the
+Each test not marked `integration` has a budget of 30 s for its call, and its setup has the same
+budget (with a warm JAX cache); the pull-request gate fails a test that exceeds either (the main and nightly tiers, which run integration tests alongside, have no budget). Setup is charged to the
 file, since the first test of a module on each worker pays for the module's fixtures. Shrink
-the test or fixture (a smaller problem, fewer draws, a stub run) or mark it `slow`.
+the test or fixture (a smaller problem, fewer draws, a stub run) or mark it `integration`.
 `tests/over_budget.txt` lists the tests and files that were already over budget; remove
 lines from it as they are fixed, and never add to it. `pytest-timeout`
 fails any test that runs past 300 s. The float32 jobs pack whole test files by the timings
@@ -204,7 +204,7 @@ Releases go to PyPI as `virgil-astro` (the import name is `virgil`) through `.gi
    gh workflow run tests.yml --ref <release branch>
    ```
    `publish.yml` refuses to build unless `tests.yml` succeeded in the full tier (macOS, py3.13 and the dependency floors) on exactly the tagged commit, so a release can never ship untested code. A red `main` opens an issue labelled `red-main`; close it first.
-   Check the nightly run (the slow set included) with `gh run list --workflow tests.yml --event schedule --branch main --limit 2`. A red nightly is a finding to fix, or to record under the release notes' known issues; it is not waited out.
+   Check the nightly run (the integration set included) with `gh run list --workflow tests.yml --event schedule --branch main --limit 2`. A red nightly is a finding to fix, or to record under the release notes' known issues; it is not waited out.
 4. **Evidence gate** ([virgil-validation](https://github.com/benjaminpope/virgil-validation), its method page "Release gate"). All three must hold for the release commit:
    - virgil-validation's tier A passes against that commit (`pytest -m "not slow"` there, with virgil installed from the commit);
    - its evidence (`trust/evidence/*.jsonl`) is regenerated and pinned to that single commit: `scripts/check_evidence_pin.py --release --expect <sha>` passes there;

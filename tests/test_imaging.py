@@ -883,6 +883,9 @@ def _non_pixel_prior_scene(n=8):
     return scene, DATA.with_model(scene, key=jax.random.PRNGKey(9))
 
 
+# The fit stops after 5 steps, short of the MAP, so its draws do misfit; the
+# test checks the evidence algebra and the draws' shape.
+@pytest.mark.filterwarnings("ignore:The Laplace draws misfit")
 def test_evidence_and_laplace_account_for_non_pixel_priors():
     import numpyro.distributions as dist
 
@@ -1161,11 +1164,18 @@ def test_laplace_samples_have_the_marginal_covariance_of_the_full_hessian():
     marginal = onp.linalg.inv(hessian)[:2, :2]
     conditional = onp.linalg.inv(hessian[:2, :2])
     n = 40000
-    draws = onp.asarray(
-        laplace_samples(result, data, n, jax.random.PRNGKey(0), priors=priors)[
-            "latents"
-        ]
-    ).reshape(n, 2)
+    out = laplace_samples(
+        result, data, n, jax.random.PRNGKey(0), priors=priors
+    )
+    draws = onp.asarray(out["latents"]).reshape(n, 2)
+    # The draws' mean χ² is the MAP's plus tr(J H⁻¹ Jᵀ), with the flux in H.
+    gamma = onp.trace(jac @ onp.linalg.solve(hessian, jac.T))
+    chi2 = out["chi2"]
+    onp.testing.assert_allclose(
+        chi2.mean(),
+        out["chi2_map"] + gamma,
+        atol=5 * chi2.std() / onp.sqrt(n),
+    )
     sample = onp.cov(draws.T)
     # The sampling error of a variance is √(2/n) = 0.7%; the flux's
     # correlation with the field moves the variance by 4.5%.

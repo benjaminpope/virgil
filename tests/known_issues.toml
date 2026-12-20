@@ -1,0 +1,30 @@
+# The only place a known test failure may be recorded (AGENTS.md, integrity
+# rule 3). conftest.py applies each entry as a non-strict xfail. Every entry
+# needs an open issue, the date of Ben's sign-off, an expiry (lint fails on an
+# expired entry: fix the cause, or Ben renews it) and a node id that still
+# collects. At most MAX_ENTRIES (tests/lint/test_known_issues.py).
+#
+#   test      pytest node id (a parametrized case names its id)
+#   configs   fnmatch globs of the CI matrix id (VIRGIL_CI_CONFIG, e.g.
+#             "ubuntu-latest-py3.12-*"); "*" means every configuration
+#   issue     GitHub issue number
+#   signed_off, expires   TOML dates
+#   raises    optional builtin exception name the xfail is limited to
+#   reason    one line
+
+[[issue]]
+test = "tests/test_orbit_jitter.py::test_the_period_is_calibrated_with_injected_jitter_end_to_end[0]"
+configs = ["*"]
+issue = 778
+signed_off = 2026-12-17
+expires = 2027-03-31
+raises = "AssertionError"
+reason = "seed 0: alias cell 6 (P 11.37-11.72 d, beside the true cell) has importance-sampling ESS 5.06 and a likelihood-peak bound too loose to prove it negligible, so position_cells marks the system failed and p_pos is NaN (planned for 0.4.3)"
+
+[[issue]]
+test = "tests/test_pipeline_orbit_cases.py::test_a_twin_is_labels_free"
+configs = ["*"]
+issue = 788
+signed_off = 2026-12-17
+expires = 2027-03-31
+reason = "blind-grid pool may miss the mirror mode (0.4.3 census batch)"

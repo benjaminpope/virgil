@@ -1,3 +1,5 @@
+import warnings
+
 import jax
 import jax.numpy as np
 import numpy as onp
@@ -11,6 +13,7 @@ from virgil.grid_fit import (
     laplace_flux_uncertainty_grid,
     likelihood_grid,
     optimized_flux_grid,
+    optimized_likelihood_grid,
 )
 from virgil._precision import cast_tree, run_in
 from virgil.grid_fit import optimized_grid
@@ -327,7 +330,7 @@ def test_ambiguous_flux_needs_flux_param():
     assert explicit.shape == (2,) + tuple(v.size for v in small.values())[:2]
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_flux_inference_matches_explicit_and_model_class():
     small = {key: value[::6] for key, value in _path_samples().items()}
     inferred = optimized_flux_grid(_composed_binary(), oidata, small)
@@ -687,3 +690,25 @@ def test_system_passes_wavelength_to_component_weights():
             star=PointSource(), comp=PointSource(flux=ratio, dra=50.0)
         ).model(u[i], v[i], wavel)
         assert np.allclose(chromatic[i], grey, atol=1e-6)
+
+
+def test_optimized_grid_never_warns_and_matches_the_warning_functions():
+    grid = {
+        "dra": np.array([0.0, 120.0]),
+        "ddec": np.array([0.0]),
+        "flux": np.array([1e-3, 1e-2]),
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        flux, loglike, converged = optimized_grid(
+            BinaryModelCartesian, oidata, grid
+        )
+    assert converged.dtype == bool
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        kw = dict(data=oidata, grid=grid)
+        for got, fn in (
+            (flux, optimized_flux_grid),
+            (loglike, optimized_likelihood_grid),
+        ):
+            onp.testing.assert_array_equal(got, fn(BinaryModelCartesian, **kw))

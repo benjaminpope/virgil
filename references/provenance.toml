@@ -73,7 +73,7 @@ verified_via = "ads"
 authors = "Absil et al."
 year = 2011
 title = "Searching for faint companions with VLTI/PIONIER. I. Method and first results"
-used_in = ["virgil.limits:absil_limits", "virgil.limits:nsigma"]
+used_in = ["virgil.limits:absil_limits", "virgil.limits:nsigma", "virgil.detection:rescale_errors"]
 bibcode = "2011A&A...535A..68A"
 arxiv = "1110.1178"
 verified = true
@@ -83,7 +83,7 @@ verified_via = "ads"
 authors = "Gallenne et al."
 year = 2015
 title = "Robust high-contrast companion detection from interferometric observations. The CANDID algorithm and an application to six binary stars"
-used_in = ["virgil.limits:injection_limits", "virgil.grid_fit:linear_flux_grid"]
+used_in = ["virgil.limits:injection_limits", "virgil.grid_fit:linear_flux_grid", "virgil.detection:rescale_errors"]
 note = "CANDID"
 bibcode = "2015A&A...579A..68G"
 arxiv = "1505.02715"
@@ -630,8 +630,28 @@ title = "Bayesian Interpolation"
 doi = "10.1162/neco.1992.4.3.415"
 verified = true
 verified_via = "crossref"
-used_in = ["virgil.imaging:log_evidence", "virgil.imaging:error_scale", "virgil.imaging:laplace_samples", "virgil.epochs:marginal_loglike", "virgil.aliases"]
+used_in = ["virgil.imaging:log_evidence", "virgil.imaging:error_scale", "virgil.imaging:laplace_samples", "virgil.epochs:marginal_loglike", "virgil.aliases", "virgil._noise_scale:group_scales"]
 note = "Neural Comput. 4, 415"
+
+[ref.harville1977]
+authors = "Harville"
+year = 1977
+title = "Maximum Likelihood Approaches to Variance Component Estimation and to Related Problems"
+doi = "10.1080/01621459.1977.10480998"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil._noise_scale:group_scales", "virgil.detection:rescale_errors"]
+note = "J. Am. Stat. Assoc. 72, 320; ML and REML equations for several variance components"
+
+[ref.patterson1971]
+authors = "Patterson & Thompson"
+year = 1971
+title = "Recovery of inter-block information when block sizes are unequal"
+doi = "10.1093/biomet/58.3.545"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil._noise_scale:group_scales"]
+note = "Biometrika 58, 545; REML"
 
 [ref.hansen1993]
 authors = "Hansen & O'Leary"
@@ -781,7 +801,7 @@ authors = "Knollmüller & Enßlin"
 year = 2019
 title = "Metric Gaussian Variational Inference"
 used_in = ["virgil.imaging:laplace_samples"]
-note = "MGVI; laplace_samples shares its covariance form but is a single draw at the MAP, with no iteration"
+note = "MGVI; laplace_samples shares its covariance form but is a single draw at the MAP, with no iteration; named in the docs as what IFT uses where the MAP-plus-Laplace Gaussian is weak (docs/gp_and_ift)"
 role = "compared"
 bibcode = "2019arXiv190111033K"
 arxiv = "1901.11033"
@@ -793,7 +813,7 @@ authors = "Frank, Leike & Enßlin"
 year = 2021
 title = "Geometric variational inference"
 used_in = ["virgil.svi:variational"]
-note = "geoVI; not implemented, svi.variational is a different method"
+note = "geoVI; not implemented, svi.variational is a different method; named in docs/gp_and_ift as an IFT method, not tried on the GP scene"
 role = "compared"
 bibcode = "2021Entrp..23..853F"
 arxiv = "2105.10470"
@@ -2214,9 +2234,12 @@ title = "Approximate Bayesian inference for latent Gaussian models by using inte
 doi = "10.1111/j.1467-9868.2008.00700.x"
 verified = true
 verified_via = "crossref"
-used_in = []
-role = "bibliography"
-note = "J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells"
+used_in = [
+    "virgil.imaging:evidence_weights",
+    "virgil.ensemble:hyper_weights",
+    "virgil.ensemble:hyper_samples",
+]
+note = "J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells; virgil's version (evidence_weights, hyper_weights) failed the gp_hyper_weights_vs_nuts check and is experimental"
 
 [ref.mantel1959]
 authors = "Mantel & Haenszel"
@@ -2256,7 +2279,7 @@ title = "Numerical Optimization"
 doi = "10.1007/978-0-387-40065-5"
 verified = true
 verified_via = "crossref"
-used_in = ["virgil.fitting:_bound_stall", "virgil.fitting:kkt_report"]
+used_in = ["virgil.fitting:_bound_stall", "virgil.imaging:kkt_report"]
 role = "bibliography"
 note = "Springer, 2nd ed.; ch. 12 and 16.7: KKT and projected-gradient conditions (kkt_report), KKT sign condition of a bound (fit's bound_stall); ch. 3-4 and 10.3: safeguarded steps in a bracket, trust-region predicted reduction, Newton and Levenberg-Marquardt in curved valleys; planned set step of the orbit-cells search"
 
@@ -2457,8 +2480,8 @@ verified_via = "arxiv"
 authors = "Guardiani et al."
 year = 2022
 title = "Causal, Bayesian, & non-parametric modeling of the SARS-CoV-2 viral load distribution vs. patient's age"
-used_in = ["virgil.fields:MultipoleField"]
-note = "PLoS ONE 17, e0275011; the Matérn amplitude that NIFTy.re cites (Edenhofer et al. 2024); virgil's MultipoleField is its own construction"
+used_in = ["virgil.fields:MultipoleField", "virgil.fields:GaussianField"]
+note = "PLoS ONE 17, e0275011; the Matérn amplitude that NIFTy.re cites (Edenhofer et al. 2024); virgil's MultipoleField is its own construction; precedent for inferring a continuous Matérn slope, as GaussianField's real-valued order allows"
 role = "context"
 bibcode = "2022PLoSO..1775011G"
 arxiv = "2105.13483"
@@ -2640,3 +2663,42 @@ bibcode = "2022A&A...657A..82G"
 arxiv = "2112.07477"
 verified = true
 verified_via = "ads"
+
+[ref.bertsekas1982]
+authors = "Bertsekas"
+year = 1982
+title = "Projected Newton Methods for Optimization Problems with Simple Constraints"
+doi = "10.1137/0320018"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil.imaging:kkt_report"]
+note = "SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate."
+
+[ref.gill1981]
+authors = "Gill, Murray & Wright"
+year = 1981
+title = "Practical Optimization"
+verified = false
+verified_via = "none"
+used_in = ["virgil.imaging:kkt_report"]
+note = "book (Academic Press); reduced (tangent) curvature on a linear constraint surface (also Nocedal & Wright 2006, ch. 12 and 16): with a softmax image's total flux fixed, kkt_report takes H^d along t_j = e_j - b/F, the conditional sigma on the constraint surface, a ruled amendment to the design's raw per-pixel curvature; it differs from the raw curvature by at most 2x for complex visibilities, and without bound, in either direction, for V^2"
+
+[ref.golubmeurant1997]
+authors = "Golub & Meurant"
+year = 1997
+title = "Matrices, moments and quadrature II; How to compute the norm of the error in iterative methods"
+doi = "10.1007/BF02510247"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil.imaging:kkt_report"]
+note = "BIT 37, 687; every conjugate-gradient iterate gives a lower bound on g'H^-1 g (the soft-mode guard of the Level 1 certificate: a rigorous rejection test, valid at any iteration)"
+
+[ref.hestenes1952]
+authors = "Hestenes & Stiefel"
+year = 1952
+title = "Methods of conjugate gradients for solving linear systems"
+doi = "10.6028/jres.049.044"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil.imaging:kkt_report"]
+note = "J. Res. Natl. Bur. Stand. 49, 409; the conjugate-gradient method and the monotone energy bound 2g'x - x'Hx of its iterates"

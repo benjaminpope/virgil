@@ -116,6 +116,10 @@ why; never adjust the code or the check until it passes.
    case, widen a tolerance, add `xfail`, or assert what a parameter transform
    guarantees, without Ben's sign-off in the PR description. Test data must be
    physical (no negated closure phases with V² kept, no collapsed timestamps).
+   A known failure (intermittent, or one seed or case) goes into
+   `tests/known_issues.toml` with an issue, Ben's sign-off date and an expiry,
+   and nowhere else: no inline non-strict `xfail`. A deterministic pin stays an
+   inline `xfail(strict=True)`.
 4. **Never silence sampler or optimizer failures.** Do not downgrade
    divergences, non-convergence or high R-hat from `"fail"` to `"warn"`.
 5. **Never game code-shape or docstring gates.** Do not inline multi-step logic
@@ -234,7 +238,11 @@ and writing history into docstrings. So:
    overrides, or is overridden by, a method of a base class or subclass defined in
    the package, or whose body calls `super().<its own name>` (an override of a
    base outside the package). Unrelated classes that share a private name are
-   not exempt. `# deliberate:
+   not exempt. A def moved verbatim between modules is not new: the name left
+   exactly one base module and entered exactly one head module, the base already
+   flagged it, and its AST is unchanged (docstring, comments and formatting
+   aside); a copy whose original keeps its name, a changed body or a name that
+   two modules gain still fails. `# deliberate:
    <specific reason>` is not an exemption: it marks a surprising constant or
    argument. A new vacuous reason (empty, or one that matches `_VACUOUS_STEMS` or
    `_VACUOUS_PATTERNS` in `scripts/code_shape.py`) fails the gate wherever the

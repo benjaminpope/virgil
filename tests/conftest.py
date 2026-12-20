@@ -11,12 +11,16 @@ CI uploads that file from main and virgil-validation reads it as evidence.
 Tests without the marker are unaffected.
 """
 
+import builtins
+import datetime
 import faulthandler
+import fnmatch
 import gc
 import json
 import os
 import re
 import time
+import tomllib
 from pathlib import Path
 
 import jax
@@ -45,22 +49,43 @@ _HANG_DUMP = (
     else None
 )
 
+
+def _hang_delay(item):
+    """Seconds into a test at which to dump stacks: 60 s before its own limit.
+
+    The limit is the test's ``timeout`` mark or the ini default; for a short
+    limit the dump comes at 80 % of it. ``VIRGIL_HANG_DUMP_S`` overrides.
+    """
+    if os.environ.get("VIRGIL_HANG_DUMP_S"):
+        return float(os.environ["VIRGIL_HANG_DUMP_S"])
+    mark = item.get_closest_marker("timeout")
+    limit = float(
+        (mark.args[0] if mark and mark.args else None)
+        or (mark.kwargs.get("timeout") if mark else None)
+        or item.config.getini("timeout")
+        or 300
+    )
+    return max(0.8 * limit, limit - 60)
+
+
 if os.environ.get("VIRGIL_TEST_TRACE"):
-    # CI only (tests.yml, macOS): log when each test starts, to name what ran
-    # when a worker is lost to memory.
+    # CI only (tests.yml): log when each test starts, to name what ran when a
+    # worker is lost; and dump every thread's stack to test-hang-<pid>.log
+    # shortly before the test's own timeout (xdist hides a worker's stderr).
+    # The log scripts (.github/scripts/mem_sampler*.sh) then take a native
+    # stack of the worker and the job prints the log.
     @pytest.hookimpl(trylast=True)
     def pytest_runtest_logstart(nodeid, location):
         with open(f"test-trace-{os.getpid()}.log", "a") as f:
             f.write(f"{time.time():.1f} {os.getpid()} {nodeid}\n")
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_protocol(item, nextitem):
         if _HANG_DUMP is not None:
-            # A test stuck past the delay dumps every thread's stack here,
-            # before the 300 s timeout ends the worker (xdist hides a
-            # worker's stderr).
-            _HANG_DUMP.write(f"--- {os.getpid()} {nodeid}\n")
+            _HANG_DUMP.write(f"--- {os.getpid()} {item.nodeid}\n")
             _HANG_DUMP.flush()
             faulthandler.dump_traceback_later(
-                float(os.environ.get("VIRGIL_HANG_DUMP_S", "240")),
-                file=_HANG_DUMP,
+                _hang_delay(item), file=_HANG_DUMP
             )
 
     @pytest.hookimpl(trylast=True)
@@ -77,25 +102,25 @@ def pytest_configure(config):
         "(see virgil-validation's docs/design.md)",
     )
     # The heaviest, compile-dominated tests. Pull requests run
-    # `-m "not slow"`, except that a pull request touching a `tests/test_*.py`
+    # `-m "not integration"`, except that a pull request touching a `tests/test_*.py`
     # file, or the `src/virgil` module it is named for, runs that file's
-    # non-`full_only` slow tests and one touching the
-    # orbit or pipeline core/disk/image modules runs `ORBIT_SLOW_FILES`
-    # (`VIRGIL_SLOW_FILES` below); pushes to main run them except the
-    # `full_only` ones, which only `full-ci`, dispatch and the nightly run
+    # non-`acceptance` integration tests and one touching the
+    # orbit or pipeline core/disk/image modules runs `ORBIT_INTEGRATION_FILES`
+    # (`VIRGIL_INTEGRATION_FILES` below); pushes to main run them except the
+    # `acceptance` ones, which only `full-ci`, dispatch and the nightly run
     # (.github/scripts/ci_matrix.py).
     config.addinivalue_line(
         "markers",
-        "full_only: slow tests too heavy for the PR slow-file gate or for "
+        "acceptance: integration tests too heavy for the PR integration-file gate or for "
         "pushes to main; only the full-ci label, dispatch and the nightly "
-        "run them",
+        "run them. Always pair it with `integration` (tests/lint checks)",
     )
     config.addinivalue_line(
         "markers",
-        "slow: heaviest, compile-dominated tests; skipped on pull requests "
-        "(-m 'not slow', except non-full_only slow tests in modified "
+        "integration: heaviest, compile-dominated tests; skipped on pull requests "
+        "(-m 'not integration', except non-acceptance integration tests in modified "
         "tests/test_*.py files or their src/virgil modules, and "
-        "ORBIT_SLOW_FILES when orbit/pipeline modules change) but run on main, with the full-ci label and nightly",
+        "ORBIT_INTEGRATION_FILES when orbit/pipeline modules change) but run on main, with the full-ci label and nightly",
     )
 
 
@@ -151,19 +176,86 @@ DTYPE_INDEPENDENT = (
 )
 
 
+def _known_issues():
+    """Entries of tests/known_issues.toml that apply to this CI configuration.
+
+    ``VIRGIL_CI_CONFIG`` (the matrix id, set by tests.yml) is matched against
+    each entry's ``configs`` globs; unset, only ``"*"`` matches.
+    """
+    entries = tomllib.loads((HERE / "known_issues.toml").read_text())
+    config = os.environ.get("VIRGIL_CI_CONFIG", "")
+    today = datetime.date.today()
+    return {
+        e["test"]: e
+        for e in entries.get("issue", [])
+        # An expired entry stops protecting at once (lint fails too).
+        if e["expires"] >= today
+        and any(
+            g == "*" or (config and fnmatch.fnmatchcase(config, g))
+            for g in e["configs"]
+        )
+    }
+
+
+_LOOSE_XFAILS = []
+
+
+def pytest_itemcollected(item):
+    """Note each item carrying an inline non-strict xfail (before any deselection).
+
+    The registry's marks are added later, in ``pytest_collection_modifyitems``,
+    so every one seen here is inline.
+    """
+    default = item.config.getini("xfail_strict")
+    if any(
+        not m.kwargs.get("strict", default) for m in item.iter_markers("xfail")
+    ):
+        _LOOSE_XFAILS.append(item.nodeid)
+
+
+def _reject_loose_xfails():
+    """Fail the session on an inline non-strict xfail (AGENTS.md, rule 3)."""
+    if _LOOSE_XFAILS:
+        raise pytest.UsageError(
+            "non-strict xfail outside tests/known_issues.toml on "
+            + ", ".join(sorted(set(_LOOSE_XFAILS)))
+            + ": register a known failure there (issue, Ben's sign-off, "
+            "expiry); a deterministic pin must be xfail(strict=True)"
+        )
+
+
+def _apply_known_issues(items):
+    """Mark each registered test as a non-strict xfail (known_issues.toml)."""
+    known = _known_issues()
+    for item in items:
+        # pytest-xdist's loadgroup appends "@group" to the node id.
+        entry = known.get(re.sub(r"@[^\]]*$", "", item.nodeid))
+        if entry is None:
+            continue
+        kwargs = {"strict": False}
+        if "raises" in entry:
+            kwargs["raises"] = getattr(builtins, entry["raises"])
+        item.add_marker(
+            pytest.mark.xfail(
+                reason=f"known issue #{entry['issue']}: {entry['reason']}",
+                **kwargs,
+            )
+        )
+
+
 # trylast: after -m has deselected, so --shard packs only what will run.
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    # VIRGIL_SLOW_FILES (space-separated file-name globs): run only the slow
-    # tests of those files, in place of `-m "not slow"` (see tests.yml).
-    globs = os.environ.get("VIRGIL_SLOW_FILES", "").split()
+    # VIRGIL_INTEGRATION_FILES (space-separated file-name globs): run only the integration
+    # tests of those files, in place of `-m "not integration"` (see tests.yml).
+    globs = os.environ.get("VIRGIL_INTEGRATION_FILES", "").split()
     if globs:
         drop = [
             item
             for item in items
-            if item.get_closest_marker("slow")
+            if item.get_closest_marker("integration")
             and (
-                item.get_closest_marker("full_only")
+                item.get_closest_marker("acceptance")
                 or not any(item.path.match(g) for g in globs)
             )
         ]
@@ -200,6 +292,8 @@ def pytest_collection_modifyitems(config, items):
                 "tier": tier,
             }
             item.user_properties.append(("validates", json.dumps(claim)))
+    _reject_loose_xfails()
+    _apply_known_issues(items)
     _keep_shard(config, items)
 
 
@@ -230,7 +324,7 @@ def _shard_files(files, n):
     recorded timing counts as the mean. Every shard collects the same files,
     so each computes the same packing.
     """
-    # The full and nightly tiers run the `full_only` tests too, which the
+    # The full and nightly tiers run the `acceptance` tests too, which the
     # gate and main tiers do not: they pack by their own timings.
     full = os.environ.get("VIRGIL_FULL_DURATIONS") == "1"
     name = "test_durations_full.json" if full else "test_durations.json"
@@ -264,13 +358,13 @@ def _keep_shard(config, items):
 
 
 # The per-test time budget: CI sets VIRGIL_TEST_BUDGET (seconds) on the
-# pull-request gate jobs only (not the main, full or nightly tiers, where slow
-# tests run alongside and inflate timings 1.6-1.9x), when the JAX cache is warm. A test not marked slow fails
+# pull-request gate jobs only (not the main, full or nightly tiers, where integration
+# tests run alongside and inflate timings 1.6-1.9x), when the JAX cache is warm. A test not marked integration fails
 # when its call, or its setup, takes longer, so the fast tier stays fast as
 # the suite grows. Setup is charged to the file, not the test: under xdist
 # the first test of a module on each worker pays for the module-scoped
 # fixtures (where sampler runs hide), and which test that is varies from run
-# to run. Shrink the test or fixture, or mark it slow. tests/over_budget.txt
+# to run. Shrink the test or fixture, or mark it integration. tests/over_budget.txt
 # lists the tests (node ids, for the call) and files (for setup) that were
 # over budget when it was introduced; it should only get shorter
 # (see the dated 2026-12-09 exception in that file).
@@ -290,7 +384,7 @@ def pytest_runtest_makereport(item, call):
         or report.when == "teardown"
         or not report.passed
         or report.duration <= _BUDGET
-        or item.get_closest_marker("slow") is not None
+        or item.get_closest_marker("integration") is not None
     ):
         return
     # pytest-xdist's loadgroup appends "@group" to the node id.
@@ -305,8 +399,8 @@ def pytest_runtest_makereport(item, call):
     report.outcome = "failed"
     report.longrepr = (
         f"The {what} took {report.duration:.1f} s, over the {_BUDGET:g} s "
-        "budget for tests not marked slow. Shrink it (a smaller problem, "
-        "fewer draws, a stub run) or mark it @pytest.mark.slow; see "
+        "budget for tests not marked integration. Shrink it (a smaller problem, "
+        "fewer draws, a stub run) or mark it @pytest.mark.integration; see "
         "tests/conftest.py."
     )
 
@@ -340,3 +434,35 @@ def pytest_sessionfinish(session, exitstatus):
         print("\nCI: test modules skipped on a missing import:")
         print("\n".join(_IMPORT_SKIPS))
         session.exitstatus = 1
+
+
+class FakeTqdm:
+    """Stands in for ``tqdm.auto.tqdm``; ``events`` orders closes and warnings."""
+
+    made, events = [], []
+
+    def __init__(self, total=None, desc=None, leave=True, **_):
+        self.total, self.desc, self.n = total, desc, 0
+        self.postfixes, self.closed = [], False
+        FakeTqdm.made.append(self)
+
+    def update(self, k=1):
+        self.n += k
+
+    def set_postfix(self, postfix, refresh=True):
+        self.postfixes.append(dict(postfix))
+
+    def close(self):
+        self.closed = True
+        FakeTqdm.events.append("close")
+
+
+@pytest.fixture
+def fake_tqdm(monkeypatch):
+    """A progress bar that is a ``FakeTqdm``, as in a terminal."""
+    import virgil._progress
+
+    FakeTqdm.made, FakeTqdm.events = [], []
+    monkeypatch.setattr(virgil._progress, "tqdm", FakeTqdm)
+    monkeypatch.setattr(virgil._progress.sys.stderr, "isatty", lambda: True)
+    return FakeTqdm

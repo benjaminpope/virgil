@@ -20,7 +20,13 @@ from astropy.io import fits
 from ._closure import _merge
 from ._deprecate import external_stacklevel, renamed
 
-__all__ = ["build_hdulist", "read_oifits", "write_oifits"]
+__all__ = [
+    "build_hdulist",
+    "oidata_tables",
+    "read_oifits",
+    "write_oifits",
+]
+__provisional__ = ("oidata_tables",)
 
 
 # A closure-phase row is matched to the nearest-MJD visibility row of the same
@@ -1318,7 +1324,7 @@ def write_oifits(data, filename, overwrite=True):
                 "write_oifits needs an OIData or a mapping of tables, not "
                 f"{type(data).__name__}."
             )
-        tables, reason = _oidata_tables(data)
+        tables, reason = oidata_tables(data)
         if tables is None:
             raise ValueError(
                 f"These data cannot be written as OIFITS: {reason}."
@@ -1584,14 +1590,38 @@ _IRREGULAR_CP = "irregular closure-phase layout"
 _IRREGULAR_WAVEL = "irregular wavelength layout"
 
 
-def _oidata_tables(data):
-    """OIFITS tables for [`write_oifits`][virgil.oifits.write_oifits] from an `OIData`.
+def oidata_tables(data):
+    """OIFITS tables of an `OIData`, or the reason it cannot be written.
 
     Squared visibilities with closure phases or absolute phases, one or more
-    channels per baseline, flagged samples (written as flagged NaN rows), no
-    projection and no extra observables. Returns ``(tables, None)`` with
-    phases in degrees, or ``(None, reason)`` when the data cannot be written
-    faithfully.
+    channels per baseline, flagged samples (written as flagged NaN rows). Data
+    with projected observables, a uv grid, extra observables, gains, closure
+    offsets, visibility amplitudes in place of V², an irregular closure-phase
+    or wavelength layout, or station indices above 32767 are refused.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+
+    Parameters
+    ----------
+    data : OIData
+        The data.
+
+    Returns
+    -------
+    tables : dict or None
+        The tables for [`write_oifits`][virgil.oifits.write_oifits] and
+        [`build_hdulist`][virgil.oifits.build_hdulist], for `n_b` baselines,
+        `n_w` channels and `n_t` triangles: `"info"`; `"OI_WAVELENGTH"` with
+        `EFF_WAVE` (and `EFF_BAND`) in metres, `(n_w,)`; `"OI_VIS2"` with
+        `VIS2DATA`, `VIS2ERR` `(n_b, n_w)`, `UCOORD`, `VCOORD` in metres
+        `(n_b,)`, `STA_INDEX` `(n_b, 2)`, `TIME` in seconds and `MJD` in days;
+        with closure phases `"OI_T3"` with `T3PHI`, `T3PHIERR` in degrees
+        `(n_t, n_w)`, `U1COORD` to `V2COORD` in metres `(n_t,)` and `STA_INDEX`
+        `(n_t, 3)`; with absolute phases `"OI_VIS"` (degrees). `None` if the
+        data cannot be written.
+    reason : str or None
+        Why `tables` is `None`.
     """
     if data.vis_mat is not None or data.phi_mat is not None:
         return None, "projected observables (vis_mat/phi_mat)"

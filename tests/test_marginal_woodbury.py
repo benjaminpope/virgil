@@ -250,7 +250,7 @@ def _score(surface, data, model_of, x, dof, oracle):
     return surface.score(surface.chi2(model, data, None, dof), dof, data)
 
 
-@pytest.mark.slow  # compiles the oracle's gradient and Hessian
+@pytest.mark.integration  # compiles the oracle's gradient and Hessian
 @pytest.mark.parametrize("case", CASES)
 @pytest.mark.parametrize("inflated", [False, True])
 def test_value_gradient_and_hessian_match_the_oracle(case, inflated):

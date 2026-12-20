@@ -20,7 +20,10 @@ exits 1 if it finds:
   polymorphic method (it overrides, or is overridden by, a method of a base
   class or subclass in the package, or its body calls ``super().<own name>``).
   Classes that merely share a method name do not count. Dunders are never
-  private defs;
+  private defs. A def moved verbatim between two existing modules is not new:
+  its name left exactly one base module and entered exactly one head module,
+  the base already flagged it (called once, short) and its AST is unchanged
+  (comments, formatting and docstring aside);
 - a new function over ``MAX_FUNC_LINES`` logical lines, or one already over it
   that grows by more than ``MAX_GROWTH`` logical lines;
 - a new vacuous ``# deliberate:`` stamp, wherever it sits (a def, a constant or
@@ -481,30 +484,20 @@ def _polymorphic(head):
     return found
 
 
-def find_single_use(head, base):
-    """Private defs in ``head`` (``{path: source}``) absent from ``base``, called once, with at most ``MAX_SINGLE_USE_STMTS`` statements.
+def _single_use_defs(srcs):
+    """``[(path, qualname, node)]`` of the private defs the single-use gate flags in ``srcs`` (``{path: source}``), new or not.
 
-    Calls are counted in the defining module plus those that can reach it from
-    other modules (an import of the name, or ``mod.name``). A def is new when
-    its qualified name is not in the same module of ``base`` (nor, for a module
-    absent from ``base``, in any), so moving a module is not an addition.
-    Returns ``["path:line qualname", ...]``; see the module docstring for the
-    exemptions.
+    Called exactly once (see ``_reach``), at most ``MAX_SINGLE_USE_STMTS``
+    statements, not exempt by structure.
     """
-    trees = {p: ast.parse(t) for p, t in head.items()}
-    old = {
-        (p, q) for p, t in base.items() for q, _ in _private_defs(ast.parse(t))
-    }
-    moved = {q for _, q in old}
+    trees = {p: ast.parse(t) for p, t in srcs.items()}
     uses = {p: _module_uses(t) for p, t in trees.items()}
-    polymorphic = _polymorphic(head)
+    polymorphic = _polymorphic(srcs)
     found = []
     for path, tree in trees.items():
         for q, node in _private_defs(tree):
             name = node.name
-            if (path, q) in old or (path, node.lineno) in polymorphic:
-                continue
-            if path not in base and q in moved:  # a moved module
+            if (path, node.lineno) in polymorphic:
                 continue
             if any(
                 _EXEMPT_DECORATOR.search(ast.unparse(d))
@@ -522,7 +515,75 @@ def find_single_use(head, base):
                 continue
             if _count(_strip_doc(node.body)) > MAX_SINGLE_USE_STMTS:
                 continue
-            found.append(f"{path}:{node.lineno} {q}")
+            found.append((path, q, node))
+    return found
+
+
+def _body_key(node):
+    """The def as an AST dump without its docstring: blind to formatting and comments."""
+    node = copy.deepcopy(node)
+    node.body = _strip_doc(node.body)
+    return ast.dump(node)
+
+
+def _private_qualnames(src):
+    """``Counter`` of the private qualnames defined in ``src``."""
+    return collections.Counter(q for q, _ in _private_defs(ast.parse(src)))
+
+
+def _is_move(path, q, node, before, after, base_cands):
+    """Whether private def ``q`` in head module ``path`` moved verbatim from one base module.
+
+    ``before`` and ``after`` map each base and head path to its
+    ``_private_qualnames``. ``q`` must have left exactly one base module and entered exactly one head
+    module (defined once in each), have been flagged by the gate in the base
+    and have the same body in AST terms (docstring aside).
+    """
+    gone = [
+        p
+        for p, c in before.items()
+        if c[q] and not after.get(p, collections.Counter())[q]
+    ]
+    came = [
+        p
+        for p, c in after.items()
+        if c[q] and not before.get(p, collections.Counter())[q]
+    ]
+    if came != [path] or len(gone) != 1:
+        return False
+    if before[gone[0]][q] != 1 or after[path][q] != 1:
+        return False
+    old = base_cands.get((gone[0], q))
+    return old is not None and _body_key(old) == _body_key(node)
+
+
+def find_single_use(head, base):
+    """Private defs in ``head`` (``{path: source}``) absent from ``base``, called once, with at most ``MAX_SINGLE_USE_STMTS`` statements.
+
+    Calls are counted in the defining module plus those that can reach it from
+    other modules (an import of the name, or ``mod.name``). A def is new when
+    its qualified name is not in the same module of ``base`` (nor, for a module
+    absent from ``base``, in any), so moving a module is not an addition. A def
+    moved verbatim between existing modules is not new either (``_is_move``).
+    Returns ``["path:line qualname", ...]``; see the module docstring for the
+    exemptions.
+    """
+    old = {
+        (p, q) for p, t in base.items() for q, _ in _private_defs(ast.parse(t))
+    }
+    moved = {q for _, q in old}
+    base_cands = {(p, q): n for p, q, n in _single_use_defs(base)}
+    before = {p: _private_qualnames(t) for p, t in base.items()}
+    after = {p: _private_qualnames(t) for p, t in head.items()}
+    found = []
+    for path, q, node in _single_use_defs(head):
+        if (path, q) in old:
+            continue
+        if path not in base and q in moved:  # a moved module
+            continue
+        if q in moved and _is_move(path, q, node, before, after, base_cands):
+            continue
+        found.append(f"{path}:{node.lineno} {q}")
     return found
 
 

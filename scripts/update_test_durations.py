@@ -5,16 +5,16 @@ Reads one or more JUnit reports from CI (the ``virgil-evidence-*`` artifacts
 of a run on main, or the nightly's ``junit-*`` artifacts) and writes
 
 - ``tests/test_durations.json``: seconds per test file, the largest over the
-  reports given, without the ``full_only`` tests (the gate and main tiers do
+  reports given, without the ``acceptance`` tests (the gate and main tiers do
   not run them). ``--shard K/N`` (tests/conftest.py) packs whole files into
   shards with these, so module-scoped fixtures run once per job.
-- ``tests/test_durations_full.json``: the same with the ``full_only`` tests,
+- ``tests/test_durations_full.json``: the same with the ``acceptance`` tests,
   which the full and nightly tiers pack by (``VIRGIL_FULL_DURATIONS=1``).
 - with ``--over-budget SECONDS``, ``tests/over_budget.txt``: the tests that
-  are not marked slow and took longer than SECONDS in any report, and their
+  are not marked integration and took longer than SECONDS in any report, and their
   files. JUnit times include setup, so each such test is exempt from the
   budget on its call and its file on setup (module fixtures), until they
-  are shrunk or marked slow; the list should only ever get shorter.
+  are shrunk or marked integration; the list should only ever get shorter.
 
     gh run download RUN_ID -R benjaminpope/virgil -D /tmp/junit
     python scripts/update_test_durations.py /tmp/junit/*/*.xml
@@ -39,12 +39,17 @@ OVER_BUDGET = ROOT / "tests" / "over_budget.txt"
 
 
 def node_id(classname, name):
-    """The pytest node id of a JUnit test case (xdist group suffix dropped)."""
-    parts = classname.split(".")
+    """The pytest node id of a JUnit test case (xdist group suffix dropped), or
+    None for a case with no test name (a killed worker's)."""
+    parts = (classname or "").split(".")
+    name = re.sub(r"@[^\]]*$", "", name or "")
     # tests.test_x.TestClass -> tests/test_x.py::TestClass
-    module = next(i for i, p in enumerate(parts) if p.startswith("test_"))
+    module = next(
+        (i for i, p in enumerate(parts) if p.startswith("test_")), None
+    )
+    if module is None or not name:
+        return None
     path = "/".join(parts[: module + 1]) + ".py"
-    name = re.sub(r"@[^\]]*$", "", name)
     return "::".join([path, *parts[module + 1 :], name])
 
 
@@ -57,6 +62,8 @@ def read(reports):
             if skipped is not None and skipped.get("type") != "pytest.xfail":
                 continue
             nid = node_id(case.get("classname"), case.get("name"))
+            if nid is None:  # the nameless case of a killed grouped test
+                continue
             tests[nid] = max(tests[nid], float(case.get("time", 0)))
     return tests
 
@@ -122,10 +129,10 @@ def marked(marker):
     return found
 
 
-def slow_tests():
-    """Node ids of the slow tests (a collection run: needs the test extras)."""
+def integration_tests():
+    """Node ids of the integration tests (a collection run: needs the test extras)."""
     out = subprocess.run(
-        [sys.executable, "-m", "pytest", "-o", "addopts=", "-m", "slow"]
+        [sys.executable, "-m", "pytest", "-o", "addopts=", "-m", "integration"]
         + ["--collect-only", "-q", "-p", "no:cacheprovider", "-W", "ignore"],
         cwd=ROOT,
         capture_output=True,
@@ -141,7 +148,7 @@ def main():
     args = parser.parse_args()
 
     for path, files in (
-        (DURATIONS, per_file(args.reports, marked("full_only"))),
+        (DURATIONS, per_file(args.reports, marked("acceptance"))),
         (DURATIONS_FULL, per_file(args.reports)),
     ):
         path.write_text(
@@ -153,15 +160,15 @@ def main():
         print(f"{len(files)} files -> {path.relative_to(ROOT)}")
 
     if args.over_budget is not None:
-        slow = slow_tests()
+        integration = integration_tests()
         over = sorted(
             nid
             for nid, seconds in read(args.reports).items()
-            if seconds > args.over_budget and nid not in slow
+            if seconds > args.over_budget and nid not in integration
         )
         header = (
             "# Tests over the per-test budget (tests/conftest.py), exempt "
-            "until they are\n# shrunk or marked slow. Remove lines; never "
+            "until they are\n# shrunk or marked integration. Remove lines; never "
             "add them. Written by\n# scripts/update_test_durations.py "
             f"--over-budget {args.over_budget:g}.\n"
         )

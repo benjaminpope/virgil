@@ -140,7 +140,7 @@ def test_the_draws_follow_the_fitted_prior():
     assert seen >= 1
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_every_simulated_night_has_a_finite_outlier_density():
     """The simulated ln f is the truth plus the full Gaussian noise (no
     truncation), so a night can sit above 0; b_k integrates the flux box over
@@ -376,8 +376,8 @@ def test_the_strata_are_those_of_section_14():
     assert pop.stratum(8, 5) == "rest"
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.timeout(1200)
 def test_the_oracle_and_the_diagnostics_change_no_fit_result():
     """Fit columns are bit-identical with the oracle off or on; only its own
@@ -449,8 +449,8 @@ MAIN_LOG_Z_SD = [
 MAIN_MODES = [3, 1, 2, 2, 2, 2, 2, 1, 2, 2, 1, 1]
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.timeout(900)
 def test_position_cells_matches_main_before_the_counters_were_added(
     monkeypatch,
@@ -715,9 +715,10 @@ def test_the_fit_scores_the_drawn_chi2_without_bias_in_ln_s():
     assert abs(post.mean() - ln_s0) < 4 * post.std() / onp.sqrt(n)
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
-@pytest.mark.timeout(1200)
+@pytest.mark.integration
+@pytest.mark.acceptance
+# raised 2026-12-18 (Ben's ruling): worst 986 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
+@pytest.mark.timeout(1500)
 def test_the_cell_fit_is_equivariant_to_the_scale_of_the_quoted_errors():
     """The posterior does not depend on the noise scale: the same outlier-free
     data under σ·c gives the same p(N), the same inlier nights in the true

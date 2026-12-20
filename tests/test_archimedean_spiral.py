@@ -362,7 +362,7 @@ def test_gradients_match_finite_differences():
             )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_fit_recovers_pitch_turns_and_pa_within_their_uncertainty():
     # Simulated V^2 and closure phases of a star plus an arm on the four-UT
     # baselines, fitted from a perturbed start. The truth must lie within
