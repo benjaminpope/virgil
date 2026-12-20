@@ -8,39 +8,39 @@ lock-upgrade.yml uses; an empty ``TIER`` leaves a dispatch full.)
 
 prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 
-| tier    | trigger                      | jobs                                    |
-|---------|------------------------------|-----------------------------------------|
-| gate    | pull request                 | py3.12 float32 and float64, 3 shards    |
-|         |                              | each, no slow tests; a PR touching      |
-|         |                              | tests/test_*.py adds that file's        |
-|         |                              | non-`full_only` slow tests; touching a  |
-|         |                              | src/virgil module adds those of its     |
-|         |                              | test_<module>*.py files; touching the   |
-|         |                              | orbit modules or pipeline core/disk     |
-|         |                              | adds their slow tests; changing         |
-|         |                              | pyproject.toml adds the floors          |
-| main    | push to main                 | the gate, with the slow tests except    |
-|         |                              | the `full_only` ones                    |
-|         | dispatch with `tier=main`    | the same (the daily lock-upgrade PR)    |
-| full    | `full-ci` label, dispatch    | main + the `full_only` tests in 9       |
-|         |                              | float32 and 6 float64 shards, macOS     |
-|         |                              | py3.11 (fast tier, 4 shards of 1        |
-|         |                              | worker), py3.13 and the floors (the     |
-|         |                              | last two fast tier, 2 shards each)      |
-| nightly | daily schedule               | full, all with slow tests except macOS  |
-|         |                              | (fast tier); py3.13 and the floors in 6 |
-|         |                              | shards each (31 jobs in all)            |
+| tier    | trigger                   | jobs                                           |
+|---------|---------------------------|------------------------------------------------|
+| gate    | pull request              | py3.12 float32 and float64, 3 shards           |
+|         |                           | each, no integration tests; a PR touching      |
+|         |                           | tests/test_*.py adds that file's               |
+|         |                           | non-`acceptance` integration tests; touching a |
+|         |                           | src/virgil module adds those of its            |
+|         |                           | test_<module>*.py files; touching the          |
+|         |                           | orbit modules or pipeline core/disk            |
+|         |                           | adds their integration tests; changing         |
+|         |                           | pyproject.toml adds the floors                 |
+| main    | push to main              | the gate, with the integration tests except    |
+|         |                           | the `acceptance` ones                          |
+|         | dispatch with `tier=main` | the same (the daily lock-upgrade PR)           |
+| full    | `full-ci` label, dispatch | main + the `acceptance` tests in 9             |
+|         |                           | float32 and 6 float64 shards, macOS            |
+|         |                           | py3.11 (fast tier, 4 shards of 1               |
+|         |                           | worker), py3.13 and the floors (the            |
+|         |                           | last two fast tier, 2 shards each)             |
+| nightly | daily schedule            | full, all with integration tests except macOS  |
+|         |                           | (fast tier); py3.13 and the floors in 6        |
+|         |                           | shards each (31 jobs in all)                   |
 
 The per-test time budget (``VIRGIL_TEST_BUDGET``, tests/conftest.py) is on in
-the gate tier only (including a gate PR's few changed-file slow tests); the
-tiers that run the whole slow set alongside have it off.
+the gate tier only (including a gate PR's few changed-file integration tests); the
+tiers that run the whole integration set alongside have it off.
 
 The float64 gate jobs skip the dtype-independent test files, so they add
 about 0.57x the float32 suite, not 2x. The lock-upgrade PR tests the newest
 dependencies before they merge, so the nightly has no separate canary.
 
 The full tiers pack their shards by ``tests/test_durations_full.json`` (with
-the ``full_only`` tests), the others by ``tests/test_durations.json``. The
+the ``acceptance`` tests), the others by ``tests/test_durations.json``. The
 shard counts differ between the gate and the full tiers, so a shard's job name
 (``1/3``, ``1/6``) does too; the gate's names are the same on every pull
 request. Standard library and the ``gh`` CLI only.
@@ -52,13 +52,13 @@ import re
 import subprocess
 
 # The orbit modules, the pipeline core/disk/image modules and their tests: a
-# pull request touching one runs the slow tests of these test files too
-# (tests/conftest.py, VIRGIL_SLOW_FILES).
+# pull request touching one runs the integration tests of these test files too
+# (tests/conftest.py, VIRGIL_INTEGRATION_FILES).
 ORBIT_PATHS = re.compile(
     r"^(src/virgil/(aliases|arcs|epochs|orbit[a-z_]*|likelihood|tempering|_marginal|_precision|pipeline/(_checks[a-z_]*|_core|disk|image|orbit))"
     r"|tests/test_(aliases|arcs|epochs|epoch_coarse|orbit[a-z_]*|tempering|pipeline_(disk|robust_disk|image|orbit[a-z_]*)))\.py$"
 )
-ORBIT_SLOW_FILES = (
+ORBIT_INTEGRATION_FILES = (
     "test_aliases.py test_epochs.py test_epoch_coarse.py test_orbit*.py test_tempering.py "
     "test_pipeline_disk.py test_pipeline_robust_disk.py test_pipeline_image.py test_pipeline_orbit*.py "
     "test_night_flags.py test_marginal*.py"
@@ -122,9 +122,9 @@ def choose(
     event,
     full_label=False,
     pyproject=False,
-    orbit_slow=False,
+    orbit_integration=False,
     tier="",
-    extra_slow=(),
+    extra_integration=(),
 ):
     """The job matrix for a workflow event, as ``{"include": [...]}``."""
     nightly = event == "schedule"
@@ -136,22 +136,26 @@ def choose(
         or full_label
         or (event == "workflow_dispatch" and not main_tier)
     )
-    slow = full or main_tier
-    slow_files = (
+    integration = full or main_tier
+    integration_files = (
         list(
             dict.fromkeys(
                 (
-                    *(ORBIT_SLOW_FILES.split() if orbit_slow else ()),
-                    *extra_slow,
+                    *(
+                        ORBIT_INTEGRATION_FILES.split()
+                        if orbit_integration
+                        else ()
+                    ),
+                    *extra_integration,
                 )
             )
         )
-        if not slow
+        if not integration
         else []
     )
-    orbit_files = " ".join(slow_files)
+    orbit_files = " ".join(integration_files)
 
-    # The full tiers also run the `full_only` tests, which roughly triple the
+    # The full tiers also run the `acceptance` tests, which roughly triple the
     # float32 suite (tests/test_durations_full.json: about 220 estimated
     # minutes on one runner before sharding): more shards keep each job near
     # half of the nightly's 90-minute cap. The largest file,
@@ -166,10 +170,10 @@ def choose(
     # tiers: test_durations_full.json). The
     # per-test budget (tests/conftest.py) is enforced on the gate's Linux
     # py3.12 jobs only, whose timings it was set from: in the tiers that run
-    # the whole slow set alongside (main, full, nightly) a test takes 1.6-1.9x
+    # the whole integration set alongside (main, full, nightly) a test takes 1.6-1.9x
     # longer, so the budget is off there. A gate PR that touches a test or
-    # source file also runs that file's slow tests, with the budget on
-    # (a slow-marked test is exempt from it; only the fast ones are timed). x64 exercises the float64 paths
+    # source file also runs that file's integration tests, with the budget on
+    # (an integration-marked test is exempt from it; only the fast ones are timed). x64 exercises the float64 paths
     # on the numerical test files only.
     include = [
         {
@@ -177,17 +181,17 @@ def choose(
             "x64": x64,
             "shard": f"{k}/{n_shards[x64]}",
             "full_durations": full,
-            "slow": slow,
-            "orbit_slow": orbit_files,
-            "budget": not slow,
-            # A cold float32 main run with every slow test outran the
-            # 45-minute limit; the `full_only` ones wait for the full tiers.
-            "skip_full_only": slow and not full,
+            "integration": integration,
+            "orbit_integration": orbit_files,
+            "budget": not integration,
+            # A cold float32 main run with every integration test outran the
+            # 45-minute limit; the `acceptance` ones wait for the full tiers.
+            "skip_acceptance": integration and not full,
         }
         for x64 in ("0", "1")
         for k in range(1, n_shards[x64] + 1)
     ]
-    # py3.13 and the floors run the slow and `full_only` tests in the nightly.
+    # py3.13 and the floors run the integration and `acceptance` tests in the nightly.
     floor_shards = NIGHTLY_FLOOR_SHARDS if nightly else 2
     if full:
         # A float32 platform check: macOS py3.11, fast tier. It does not
@@ -201,13 +205,13 @@ def choose(
                 "os": "macos-latest",
                 "python-version": "3.11",
                 "x64": "0",
-                "slow": nightly,
+                "integration": nightly,
                 # Unsharded, its 3 cores took over 3 hours for the whole
                 # suite: the nightly's 90-minute limit fits the fast tier.
                 "fast_only": True,
                 "shard": f"{k}/{MACOS_SHARDS}",
                 "workers": "1",
-                # Packed by the fast-tier timings: it runs no slow tests.
+                # Packed by the fast-tier timings: it runs no integration tests.
                 "full_durations": False,
             }
             for k in range(1, MACOS_SHARDS + 1)
@@ -219,7 +223,7 @@ def choose(
             {
                 **LINUX,
                 "python-version": "3.13",
-                "slow": nightly,
+                "integration": nightly,
                 "shard": f"{k}/{floor_shards}",
                 "full_durations": nightly,
             }
@@ -233,7 +237,7 @@ def choose(
                 **LINUX,
                 "python-version": "3.11",
                 "lowest": True,
-                "slow": nightly,
+                "integration": nightly,
                 "shard": f"{k}/{floor_shards}",
                 "full_durations": nightly,
             }
@@ -253,8 +257,8 @@ def choose(
 def main():
     event = os.environ["EVENT"]
     nightly = os.environ.get("NIGHTLY") == "true"
-    pyproject = orbit_slow = False
-    extra_slow = ()
+    pyproject = orbit_integration = False
+    extra_integration = ()
     if event == "pull_request":
         files = subprocess.run(
             ["gh", "pr", "diff", os.environ["PR"], "--name-only"],
@@ -262,15 +266,17 @@ def main():
             capture_output=True,
             text=True,
         ).stdout.split()
-        pyproject, orbit_slow = changed_flags(files)
-        extra_slow = changed_test_files(files) + changed_source_globs(files)
+        pyproject, orbit_integration = changed_flags(files)
+        extra_integration = changed_test_files(files) + changed_source_globs(
+            files
+        )
     matrix = choose(
         "schedule" if nightly else event,
         os.environ.get("FULL_CI") == "true",
         pyproject,
-        orbit_slow,
+        orbit_integration,
         os.environ.get("TIER", ""),
-        extra_slow=extra_slow,
+        extra_integration=extra_integration,
     )
     print("matrix=" + json.dumps(matrix))
 

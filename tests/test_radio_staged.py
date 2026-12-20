@@ -135,11 +135,11 @@ def test_a_converged_stage_three_does_not_fail_on_a_small_image(monkeypatch):
     assert result.kkt["images"]["."]["z_max"] < Z_TOL
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 def test_a_converged_stage_three_does_not_fail():
     # ~13 s locally but 160-200 s on CI (the entropy-regularized image needs
-    # ~50k L-BFGS-B steps); as a plain `slow` test it ran in the PR gate beside
+    # ~50k L-BFGS-B steps); as a plain `integration` test it ran in the PR gate beside
     # the radio tests and pushed a neighbour over the 30 s budget
     result = _run(_data([1.0, 1.08, 0.93]), ref_obs=0, max_steps=50000)
     assert all(s.info["converged"] for s in result.stages)

@@ -231,7 +231,7 @@ def test_noise_sites_with_empty_data_are_their_priors():
         _assert_marginal(samples, f"noise.{term}", prior)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_noise_sites_with_uninformative_data_are_their_priors():
     """The whole likelihood path, gains and offsets included, is flat."""
     data = _uninformative_vlti()

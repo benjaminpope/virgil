@@ -7,12 +7,12 @@ are deliberately small, a coarse geometry grid, two ring counts, two
 length scales and a few NUTS steps: these tests check the plumbing and the
 contract, not the sampler.
 
-The full runs and the fits that take a minute or more are marked slow (they
+The full runs and the fits that take a minute or more are marked integration (they
 run on pushes to main, nightly, and on a pull request that changes the disk
 pipeline or this file). On other pull requests the ``test_smoke_*`` tests run
 a tiny problem: the rings model through the profile stage and a reload, the GP
 through the profile stage, and the ring back-fit. The compare and posterior
-stages, the quicklook, harmonics and the companion search run in the slow
+stages, the quicklook, harmonics and the companion search run in the integration
 tier: each stage's JIT compile alone takes several seconds on a CI runner.
 """
 
@@ -370,7 +370,7 @@ def test_settings_and_model_are_validated(data):
 # --- the run folder -----------------------------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_gp_run_contract(gp_run):
     pipeline, res = gp_run
     assert res.status == "complete"
@@ -408,7 +408,7 @@ def test_gp_run_contract(gp_run):
     assert not list(out.rglob("*.pkl")) and not list(out.rglob("*.pickle"))
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_gp_run_recovers_the_disk_and_the_companion(gp_run):
     pipeline, res = gp_run
     s = res.summary
@@ -450,7 +450,7 @@ def test_gp_run_recovers_the_disk_and_the_companion(gp_run):
     )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_geometry_search_leaves_a_wrong_mode(gp_run):
     pipeline, _ = gp_run
     # A single ring can settle in a mode far from a lopsided multi-ring disk's
@@ -470,7 +470,7 @@ def test_geometry_search_leaves_a_wrong_mode(gp_run):
     assert pipeline._report("profile")["geometry_search"]
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_gp_round_trip(gp_run, data):
     pipeline, _ = gp_run
     res = load(pipeline.output)
@@ -501,7 +501,7 @@ def test_gp_round_trip(gp_run, data):
     assert grid["axes"]["pa"].max() < 180.0
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_quicklook_notebook(gp_run):
     pipeline, _ = gp_run
     # overview, geometry grid, disk summary
@@ -511,8 +511,8 @@ def test_quicklook_notebook(gp_run):
     assert "| `absorbed_companion` |" in "".join(cells[-1]["source"])
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 # raised 2026-12-18 (Ben's ruling): worst 286 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(480)
 def test_rings_run_contract_and_recovery(rings_run):
@@ -547,8 +547,8 @@ def test_rings_run_contract_and_recovery(rings_run):
     assert all("bic" in r and "log_evidence" in r for r in rows)
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 # raised 2026-12-18 (Ben's ruling): worst 267 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(420)
 def test_rings_posterior_is_folded(rings_run):
@@ -573,7 +573,7 @@ def test_ring_colour_is_validated(data, tmp_path):
     assert DiskPipeline.defaults()["ring_colour"] == "power_law"
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_blackbody_ring_colour_recovers_the_temperature(tmp_path):
     from virgil.spectra import BlackBody
 
@@ -657,7 +657,7 @@ def test_smoke_rings_runs_through_profile_and_loads(tiny, tmp_path):
     assert isinstance(loaded.model("rings_1"), System)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_smoke_gp_runs_through_profile(tiny, tmp_path, monkeypatch):
     # No lattice starts: the geometry search keeps the single ring's geometry
     # and the grid's rivals.
@@ -758,7 +758,7 @@ def test_without_ring_renumbers_the_later_rings():
     assert len(out) == len(values) - 6
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_backfit_moves_a_ring_off_a_wrong_minimum(tmp_path):
     truth = System(
         star=PointSource(flux=1.0),
@@ -829,7 +829,7 @@ def test_unresolved_pairs_are_rings_closer_than_their_widths_or_a_halffringe():
     assert disk._unresolved_pairs(_Scales, halo, 2) == []
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_rings_leave_out_an_unresolved_count_and_go_on(tmp_path, monkeypatch):
     # Two rings, fitted with up to three. The rule is forced to flag the
     # two-ring count, as a split ring would be: that count is recorded,
@@ -882,7 +882,7 @@ def test_rings_leave_out_an_unresolved_count_and_go_on(tmp_path, monkeypatch):
     assert res.summary["disk"]["n_rings"] in kept
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_prune_drops_a_ring_that_carries_no_light(tmp_path):
     truth = System(
         star=PointSource(flux=1.0),
@@ -934,7 +934,7 @@ def test_prune_drops_a_ring_that_carries_no_light(tmp_path):
     assert radii == pytest.approx([3.0, 8.5], abs=0.6)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_backfit_runs_with_the_planet_in_the_scene(tmp_path):
     # The back-fit must lower the objective that is reported, planet included:
     # on the planet-free scene a ring and the geometry can move to mimic the
@@ -1222,7 +1222,7 @@ def test_resume_and_config_mismatch(data, tmp_path, monkeypatch):
 # --- CLI --------------------------------------------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_cli_disk_run_from_oifits(gp_run, tmp_path, capsys):
     pipeline, _ = gp_run
     path = pipeline.output / "data" / "processed.oifits"
@@ -1356,7 +1356,7 @@ def test_the_hole_is_at_least_the_stars_radius(tiny, tmp_path):
     assert pipeline._report("overview")["star"]["shape"] == "uniform disk"
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_gp_render_check_runs_and_passes_on_a_well_sampled_disc(gp_run):
     # The render path (the colour swap, the reference channel, the pixel
     # convention) must work, or every gp run shows a meaningless warning.

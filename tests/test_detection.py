@@ -167,7 +167,7 @@ def test_log_bayes_factor_rises_with_injected_flux():
     "virgil.detection.detection_statistics",
     roots=["self-consistency"],
 )
-@pytest.mark.slow
+@pytest.mark.integration
 def test_log_bayes_factor_is_stable_under_grid_refinement():
     # A ~5 sigma companion off the grid points, on grids of 13 to 49
     # positions per axis over the same box. The evidence is a trapezoid
@@ -1148,7 +1148,7 @@ def test_last_chunk_is_not_padded_unless_chunk_size_is_set(monkeypatch):
     assert auto.n_null == 5 and auto.n_injected == 3
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_remainder_chunk_matches_unchunked_run():
     # 70 > the default chunk of 64: a full chunk plus a remainder of 6.
     a = _recover(n_null=70, chunk_size=None)

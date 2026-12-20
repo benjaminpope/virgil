@@ -640,7 +640,7 @@ def _start_values(orbit, flux):
     }
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_positions_fit_starts_where_a_default_start_fails():
     epochs = _simulated_epochs(STAGE2_TIMES[:5], seed=5, frames=4)
     axis = onp.arange(-30.0, 30.5, 2.0)
@@ -809,7 +809,7 @@ def flagged_positions():
         )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_epoch_positions_flags_each_night_with_a_code_and_a_reason(
     flagged_positions,
 ):
@@ -841,7 +841,7 @@ def test_epoch_positions_flags_each_night_with_a_code_and_a_reason(
     )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_flag_thresholds_are_keywords_and_can_be_switched_off(
     flagged_positions,
 ):
@@ -869,7 +869,7 @@ def test_flag_thresholds_are_keywords_and_can_be_switched_off(
     assert "low-gap" in wide_codes["twin"]
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_skip_flagged_positions_drop_the_flagged_nights(flagged_positions):
     _, found = flagged_positions
     # Flags cannot be ignored silently: skipping is the default.
@@ -885,7 +885,7 @@ def test_skip_flagged_positions_drop_the_flagged_nights(flagged_positions):
         every.positions(t_ref=T_REF)
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_ud_seeds_are_unbiased_for_a_resolved_primary():
     # A resolved primary (iota Peg-like, 1.05 mas): a point primary
     # absorbs its V^2 deficit into the companion's flux and position and
@@ -950,7 +950,7 @@ def _start_positions(n, dra, ddec, flux):
     )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_resolved_primary_is_estimated_and_an_unresolved_one_is_a_point():
     # Resolved primary (problem 10): 1.05 mas (iota Peg) is resolved by a
     # 4-night VLTI-like set; the seeds come back refined with that disc.
@@ -989,7 +989,7 @@ def test_a_resolved_primary_is_estimated_and_an_unresolved_one_is_a_point():
     assert point.positions is start  # unchanged: a point primary
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_an_amplitude_loss_with_a_point_primary_is_not_a_resolved_disc():
     # V² amplitude (problem 13) in the first pass: a night that lost 15%
     # of its contrast looks like a disc to a fit without the amplitude,

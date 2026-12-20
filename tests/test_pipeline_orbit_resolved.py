@@ -1,6 +1,6 @@
 """Golden blind runs: a resolved primary and a highly eccentric orbit.
 
-A blind run takes minutes, so each is marked slow; one file per group keeps the
+A blind run takes minutes, so each is marked integration; one file per group keeps the
 CI shards balanced (the files are packed whole, tests/conftest.py).
 """
 
@@ -27,8 +27,8 @@ from virgil.simulate import simulate  # noqa: E402
 pytestmark = pytest.mark.xdist_group("pipeline_orbit_resolved")
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.timeout(900)
 def test_a_resolved_primary_is_fitted(tmp_path):
     import virgil.aliases as aliases
@@ -51,8 +51,8 @@ def test_a_resolved_primary_is_fitted(tmp_path):
     )
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.timeout(900)
 def test_a_highly_eccentric_orbit_is_recovered(tmp_path):
     truth = {**TRUTH, "ecc": 0.8}

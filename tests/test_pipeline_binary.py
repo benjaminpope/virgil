@@ -421,7 +421,7 @@ def test_limits_recompute_search_maps_missing_from_an_older_run(
     )
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_absil_limit_method_reproduces_the_absil_limits(data, tmp_path):
     """limit_method="absil": absil_limits at sigma, NaN inside the resolution
     limit (the stage's output before Ruffio became the default)."""
@@ -610,7 +610,7 @@ def test_null_draws_round_up_to_whole_chunks(data, monkeypatch):
 
 # Slow: 8 searches, each against 50 simulated null searches, take about two
 # minutes on a CI core; it calibrates the null, which no cheaper run can.
-@pytest.mark.slow
+@pytest.mark.integration
 def test_noise_peaks_have_a_roughly_uniform_false_alarm_probability(data):
     """Peaks of independent companion-free searches are exchangeable with the
     simulated null maxima, so their FAPs average 1/2 (sd 0.29 / sqrt(8)); a

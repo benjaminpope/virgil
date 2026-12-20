@@ -1,6 +1,6 @@
 """Blind search across the two-season gap: the alias is resolved.
 
-A blind run takes minutes, so each is marked slow; one file per group keeps the
+A blind run takes minutes, so each is marked integration; one file per group keeps the
 CI shards balanced (the files are packed whole, tests/conftest.py).
 """
 
@@ -23,8 +23,8 @@ from tests._orbit_pipeline import (  # noqa: E402
 pytestmark = pytest.mark.xdist_group("pipeline_orbit_gap")
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 @pytest.mark.timeout(900)
 def test_blind_search_resolves_the_two_season_gap_alias(tmp_path, monkeypatch):
     # Two seasons 238 d apart leave the period aliased to many integer

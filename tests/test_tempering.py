@@ -535,7 +535,7 @@ def _settings_stub(**kw):
     return aliases._Settings(**{**args, **kw})
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_the_resolution_threshold_is_on_the_tempered_score():
     # estimate_primary_diameter's gain over a point primary is dof times the
     # untempered one: the same 5-nat threshold then asks for f times the raw
@@ -582,7 +582,7 @@ def _single(k):
 # --- the engine --------------------------------------------------------------
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 @pytest.mark.filterwarnings("ignore:fit_orbit_aliases")  # f, poor-fit
 def test_tempering_turns_an_overconfident_band_probability_into_a_calibrated_one():
     # Eight correlated channels (ρ = 0.85, f ≈ 5.5) with noise 3.5 times the
@@ -682,7 +682,7 @@ def _median_offsets(common, rho, temper, n_seeds=20):
 # Each outlier-mixture fit scores a position grid on every night, so the 20
 # seeds of one case take minutes: the tempered and the untempered half are
 # separate tests, each under the 300 s test timeout on a CI runner. They are
-# full_only: a pull request editing this file would otherwise run them (a CI
+# acceptance: a pull request editing this file would otherwise run them (a CI
 # runner is over 5x slower than the laptop). Orbit mixture v2 PR A makes the
 # outlier integral cheaper, after which they may return to the PR tier.
 CALIBRATION_CASES = pytest.mark.parametrize(
@@ -690,8 +690,8 @@ CALIBRATION_CASES = pytest.mark.parametrize(
 )
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 # raised 2026-12-18 (Ben's ruling): worst 858 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(1320)
 @CALIBRATION_CASES
@@ -713,8 +713,8 @@ def test_the_tempered_posterior_is_calibrated(common, rho):
     assert med < 1.45
 
 
-@pytest.mark.slow
-@pytest.mark.full_only
+@pytest.mark.integration
+@pytest.mark.acceptance
 # raised 2026-12-18 (Ben's ruling): worst 828 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(1260)
 @pytest.mark.xfail(
@@ -970,7 +970,7 @@ def test_the_block_dof_reproduces_the_tempering_in_marginal_loglike():
         assert float(both) != pytest.approx(float(plain))
 
 
-@pytest.mark.slow
+@pytest.mark.integration
 def test_a_checkpoint_with_tempering_on_roundtrips_and_depends_on_f(
     monkeypatch, tmp_path
 ):
