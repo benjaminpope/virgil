@@ -871,6 +871,7 @@ def test_a_free_flux_softmax_fit_with_a_strong_penalty_is_certified(
     )  # fmt: skip
     report = kkt_report(result, priors, data, [regularizer])
     assert report["certified"], (report["z_max"], report["guard"])
+    assert report["kappa_est"] is not None  # CG ran past one step
 
 
 def test_a_zeroed_lit_pixel_fails_alike_in_linear_and_sqrt():
@@ -1202,3 +1203,28 @@ def test_chi2_red_raw_is_chi2_over_n_independent_on_the_quoted_errors():
     assert report["chi2_red_raw"] == pytest.approx(
         want, rel=1e-5
     )  # float32 data
+
+
+def test_a_genuinely_nonfinite_product_never_certifies():
+    lower, kappa, fired = imaging_module._guard(
+        lambda x: x * float("nan"), onp.ones(4), onp.ones(4), []
+    )
+    assert onp.isnan(lower) and kappa is None and not fired
+
+
+def test_a_model_function_with_one_model_per_dataset_has_a_chi2():
+    n, scale = 8, 24.0
+    eta = onp.log(_disc(n) + 1e-3)
+
+    def model(flux):
+        scene = System(star=PointSource(), env=Image(eta, scale, flux=flux))
+        return [scene, scene]
+
+    truth = System(star=PointSource(), env=Image(eta, scale, flux=0.6))
+    data = [
+        DATA.with_model(truth, noise_scale=1.0, key=jax.random.PRNGKey(k))
+        for k in (1, 2)
+    ]
+    priors = {"flux": dist.Uniform(0.01, 5.0)}
+    report = kkt_report(FitResult(model, {"flux": 0.6}, {}), priors, data)
+    assert onp.isfinite(report["chi2_red_raw"]) and report["chi2_red_raw"] > 0

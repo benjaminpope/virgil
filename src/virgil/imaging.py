@@ -53,7 +53,7 @@ from ._geometry import (
     rotate,
     smearing_scale,
 )
-from ._utils import FWHM_PER_SIGMA, _reference, mas2rad
+from ._utils import FWHM_PER_SIGMA, _per_dataset, _reference, mas2rad
 from ._deprecate import external_stacklevel, keyword_only, renamed
 from ._precision import cast_tree, run_in
 from ._flat import _flat_coordinate
@@ -4737,9 +4737,12 @@ def kkt_report(
             images[parent or "."] = out
         cert = _certify(problem, z, (lower, upper, offsets), regularizers)
         built = problem.build(z)
-        resid = [
-            whitened_residuals(built, d) for d in problem.data
-        ]  # quoted σ
+        resid = [  # quoted σ, one model per dataset if the function gives them
+            whitened_residuals(m, d)
+            for m, d in zip(
+                _per_dataset(built, len(problem.data)), problem.data
+            )
+        ]
         size = sum(d.n_independent for d in problem.data)
         chi2 = (
             sum(float(onp.sum(onp.asarray(r) ** 2)) for r in resid) / size
