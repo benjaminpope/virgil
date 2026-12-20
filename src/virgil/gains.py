@@ -106,6 +106,14 @@ class GainModes(eqx.Module):
         correlated-flux scale or spectrum modes are coupled.
     n_vis : int
         The number of amplitude observables marginalized by these modes.
+    include_extras : bool
+        Whether the modes were propagated to the amplitude extras.
+    wavel_ref : float or None
+        The reference wavelength of the chromatic shapes (``None`` if there
+        are none).
+    declared : tuple of str or None
+        The groups the modes were built with; ``subset`` drops the empty ones
+        from ``groups``, but ``vis_gain_<declared>`` terms stay valid.
     """
 
     rows: jax.Array
@@ -118,11 +126,18 @@ class GainModes(eqx.Module):
     groups: tuple = eqx.field(static=True)
     n_vis: int = eqx.field(static=True)
     include_extras: bool = eqx.field(static=True, default=True)
+    wavel_ref: float | None = eqx.field(static=True, default=None)
+    declared: tuple | None = eqx.field(static=True, default=None)
 
     def widths_for(self, terms=None):
         """Each group's width, with ``vis_gain_<group>`` terms replacing them."""
         return _widths_for(
-            self.groups, self.widths, terms, "vis_gain_", "OIData.with_gains"
+            self.groups,
+            self.widths,
+            terms,
+            "vis_gain_",
+            "OIData.with_gains",
+            self.declared,
         )
 
     def _columns(self, jacobian, widths):
@@ -208,20 +223,44 @@ class GainModes(eqx.Module):
         )
         mapped = onp.where(mapped < 0, n_new, mapped)
         shapes = onp.where((mapped < n_new)[..., None], self.shapes, 0.0)
+        spanning = (
+            None
+            if self.spanning is None or n_new == 0
+            else self.spanning[keep]
+        )
+        spanning_group = None if spanning is None else self.spanning_group
+        group = onp.asarray(self.group)
+        used = onp.zeros(len(self.groups), bool)
+        used[group[(shapes != 0).any(axis=1)]] = True
+        if spanning is not None:
+            alive = (onp.asarray(spanning) != 0).any(axis=0)
+            used[onp.asarray(spanning_group)[alive]] = True
+        groups, widths = self.groups, self.widths
+        if used.any() and not used.all():
+            new_id = onp.cumsum(used) - 1
+            group = np.asarray(new_id[group] * used[group], onp.int32)
+            if spanning is not None:
+                spanning_group = np.asarray(
+                    new_id[onp.asarray(spanning_group)]
+                    * used[onp.asarray(spanning_group)],
+                    onp.int32,
+                )
+            groups = tuple(g for g, u in zip(groups, used) if u)
+            widths = np.asarray(widths)[used]
+        else:
+            group = self.group
         return GainModes(
             np.asarray(mapped, np.int32),
             np.asarray(shapes),
-            self.group,
-            None
-            if self.spanning is None or n_new == 0
-            else self.spanning[keep],
-            None
-            if self.spanning is None or n_new == 0
-            else self.spanning_group,
-            self.widths,
-            self.groups,
+            group,
+            spanning,
+            spanning_group,
+            widths,
+            groups,
             n_new,
             self.include_extras,
+            self.wavel_ref,
+            self.declared or self.groups,
         )
 
     def with_corrflux(self, data):
@@ -289,6 +328,8 @@ class GainModes(eqx.Module):
             frame,
             include_extras=self.include_extras,
             dtype=self.shapes.dtype,
+            wavel_ref=self.wavel_ref,
+            declared=self.declared,
         )
 
     def labels_shared(self, labels):
@@ -363,6 +404,7 @@ def gain_modes(
     modes=None,
     *,
     include_extras=True,
+    wavel_ref=None,
 ):
     """Gain modes for a dataset, with default widths.
 
@@ -388,6 +430,11 @@ def gain_modes(
         triple amplitudes (``"corrflux"``, ``"visamp"``, ``"t3amp"``) in
         ``data.extras`` (default ``True``). Pass ``False`` to restrict gains
         to ``data.vis``.
+    wavel_ref : float, optional
+        The reference wavelength of the chromatic shapes, in the units of
+        ``data.wavel`` (default: the median of the data's wavelengths). Give
+        the full data's value when building gains after selecting, so that
+        the order of the two does not matter.
 
     Returns
     -------
@@ -420,7 +467,9 @@ def gain_modes(
         wavel = onp.broadcast_to(onp.asarray(data.wavel), onp.shape(data.u))[
             index
         ]
-        chrom = (onp.median(wavel) / wavel) ** 2
+        if wavel_ref is None:
+            wavel_ref = float(onp.median(wavel))
+        chrom = (wavel_ref / wavel) ** 2
         ids = {
             name: add_group(name, w)
             for name, w in built_in.items()
@@ -503,7 +552,14 @@ def gain_modes(
         _append_corrflux_modes(columns, add_group, amp_extras, vis_idx.size)
     if not columns:
         raise ValueError("No gain modes: give at least one group or mode.")
-    return _pack(columns, groups, widths, frame, include_extras=include_extras)
+    return _pack(
+        columns,
+        groups,
+        widths,
+        frame,
+        include_extras=include_extras,
+        wavel_ref=wavel_ref if "chromatic" in groups else None,
+    )
 
 
 def _obs_frames(data, vis_idx, amp_extras):
@@ -590,7 +646,17 @@ def _mode_blocks(touched, n_item):
     return list(by_label.values())
 
 
-def _pack(columns, groups, widths, frame, *, include_extras=True, dtype=None):
+def _pack(
+    columns,
+    groups,
+    widths,
+    frame,
+    *,
+    include_extras=True,
+    dtype=None,
+    wavel_ref=None,
+    declared=None,
+):
     """Sort columns into blocks within frames (connected by shared rows,
     padded to a common size) and columns spanning frames."""
     n_vis = frame.size
@@ -629,6 +695,8 @@ def _pack(columns, groups, widths, frame, *, include_extras=True, dtype=None):
         tuple(groups),
         int(n_vis),
         bool(include_extras),
+        wavel_ref,
+        tuple(groups) if declared is None else tuple(declared),
     )
 
 
@@ -687,6 +755,9 @@ class ClosureOffsets(eqx.Module):
         The number of whitened closure phases (``cp_noise.size``).
     n_phase : int
         The number of closure phases (``OIData.phi.size``).
+    declared : tuple of str or None
+        The groups the offsets were built with: ``subset`` drops empty ones
+        from ``groups_present``, but their noise terms stay valid.
     scale_penalty : bool
         Whether the periodic wrap penalty divides by ``hypot(σ, σ_off)`` at the
         nominal ``widths`` (default ``True``).
@@ -705,6 +776,7 @@ class ClosureOffsets(eqx.Module):
     n_out: int = eqx.field(static=True)
     n_phase: int = eqx.field(static=True)
     scale_penalty: bool = eqx.field(static=True, default=True)
+    declared: tuple | None = eqx.field(static=True, default=None)
 
     def widths_for(self, terms=None):
         """Each group's width, with ``phi_offset_<group>`` terms replacing them."""
@@ -714,6 +786,7 @@ class ClosureOffsets(eqx.Module):
             terms,
             "phi_offset_",
             "OIData.with_closure_offsets",
+            self.declared,
         )
 
     def _columns(self, cp_noise, sigma, widths):
@@ -871,24 +944,38 @@ class ClosureOffsets(eqx.Module):
                     spanning_cols.append(
                         (int(self.spanning_group[j]), rows, col[rows])
                     )
+        used = sorted(
+            {g for g, _, _ in local} | {g for g, _, _ in spanning_cols}
+        )
+        new_id = {g: i for i, g in enumerate(used)}
+        local = [(new_id[g], r, v) for g, r, v in local]
+        spanning_cols = [(new_id[g], r, v) for g, r, v in spanning_cols]
+        names = tuple(self.groups_present[g] for g in used)
+        widths = onp.asarray(self.widths, float)[used]
         return _pack_offsets(
             local,
             spanning_cols,
-            (self.groups_present, self.widths, self.scale_penalty),
+            (names, widths, self.scale_penalty),
             (cp_noise, n_new),
+            self.declared or self.groups_present,
         )
 
 
-def _widths_for(groups, widths, terms, prefix, how):
-    """Each group's width, with ``<prefix><group>`` terms replacing them."""
+def _widths_for(groups, widths, terms, prefix, how, declared=None):
+    """Each group's width, with ``<prefix><group>`` terms replacing them.
+
+    A term is valid for any declared group, present or pruned.
+    """
     terms = {} if terms is None else terms
-    fitted = [g for g in groups if not g.startswith("_")]
+    fitted = [g for g in (declared or groups) if not g.startswith("_")]
     unknown = [t for t in terms if t.removeprefix(prefix) not in fitted]
     if unknown:
         raise ValueError(
             f"Noise terms {unknown} have no modes in these data (they have "
             f"{fitted}); add them with {how}."
         )
+    if not groups:
+        return np.zeros(0)
     return np.stack(
         [
             np.asarray(widths[i], float)
@@ -919,7 +1006,7 @@ def offsets_noise(data):
     )
 
 
-def _pack_offsets(local, spanning_cols, group_meta, cp_state):
+def _pack_offsets(local, spanning_cols, group_meta, cp_state, declared=None):
     """Pack frame-local and frame-spanning closure-phase offset columns."""
     names, widths, scale_penalty = group_meta
     cp_noise, n_phase = cp_state
@@ -989,6 +1076,7 @@ def _pack_offsets(local, spanning_cols, group_meta, cp_state):
         n_out=n_out,
         n_phase=int(n_phase),
         scale_penalty=bool(scale_penalty),
+        declared=tuple(names if declared is None else declared),
     )
 
 

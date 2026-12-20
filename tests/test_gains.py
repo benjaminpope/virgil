@@ -437,3 +437,44 @@ def test_numpyro_model_warns_of_zero_size_arrays_with_parallel_chains(
         warnings.simplefilter("error")
         monkeypatch.setattr(likelihood, "_host_devices", lambda: 1)
         numpyro_model(build, priors, v2_only)
+
+
+def _chromatic_data():
+    data = _data(n_frame=2, n_wave=6)
+    wavel = onp.asarray(data.wavel)
+    # One value of wavel per sample, so that the selection is by channel.
+    return data, float(onp.median(wavel))
+
+
+def test_with_gains_select_and_split_by_epoch_commute():
+    data, ref = _chromatic_data()
+    kwargs = {"telescope": 0.02, "baseline": 0.01, "chromatic": 0.03}
+    cut = 2.1e-6
+    first = data.with_gains(**kwargs).select(wavel_min=cut)
+    assert first.gains.wavel_ref == pytest.approx(ref)
+    second = data.select(wavel_min=cut).with_gains(**kwargs, wavel_ref=ref)
+    a, b = (float(model_loglike(TRUTH, d)) for d in (first, second))
+    assert a == pytest.approx(b, rel=1e-6)
+
+    split_first = data.with_gains(**kwargs).split_by_epoch()
+    split_second = [
+        p.with_gains(**kwargs, wavel_ref=ref) for p in data.split_by_epoch()
+    ]
+    for p, q in zip(split_first, split_second):
+        assert float(model_loglike(TRUTH, p)) == pytest.approx(
+            float(model_loglike(TRUTH, q)), rel=1e-6
+        )
+
+
+def test_subset_prunes_empty_groups_but_keeps_declared_terms():
+    data = _data(n_frame=2)
+    mode = onp.zeros((1, data.u.size))
+    mode[0, data.u.size // 2 :] = 1.0  # frame 1 only
+    gains = data.with_gains(telescope=0.02, modes=mode)
+    first = gains.split_by_epoch()[0]
+    assert first.gains.groups == ("telescope",)
+    assert first.gains.declared == ("telescope", "modes")
+    shared = {"vis_gain_modes": 0.5, "vis_gain_telescope": 0.02}
+    assert onp.isfinite(float(model_loglike(TRUTH, first, **shared)))
+    with pytest.raises(ValueError, match="no modes"):
+        model_loglike(TRUTH, first, vis_gain_chromatic=0.01)
