@@ -182,7 +182,9 @@ def cv_task(
         held-out sums down by group.
     unit_scale : callable, optional
         ``unit_scale(values)`` returns the fitted values with every error
-        scale set to 1, for the raw χ²; ``chi2`` is ``None`` without it.
+        scale set to 1, for the raw χ²; ``chi2`` is ``None`` without it. A
+        term that profiles σ ignores it: its ``chi2`` is always filled, at
+        ``sigma=1``.
     fit_ft, score_ft : dict, optional
         [`set_ft_defaults`][virgil._geometry.set_ft_defaults] settings in force
         while fitting and scoring (``chi2="auto"`` terms stay direct unless you
@@ -220,6 +222,8 @@ def cv_task(
             == "profile"
             and getattr(train_term, "sigma_fixed", None) is None
         )
+        if profiled:  # fail before the long fit, not after it
+            _with_sigma(make_term, None)
         result = fit(
             **fit_kwargs(setting),
             likelihoods=[train_term],

@@ -512,7 +512,7 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     UserWarning
         If the scales did not converge (nothing is rescaled), or ``ŝ > 2``.
     """
-    paths = _free_paths(null_scene, priors)
+    paths = tuple(p for p in (priors or ()) if not p.endswith("_vec"))
     problem = white_problem(null_scene, data)
     flat = _flat_columns(null_scene, data, paths) if paths else None
     report = group_scales(problem, flat=flat)
@@ -528,11 +528,6 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
             stacklevel=2,
         )
     return (data, factors, report) if full else (data, factors)
-
-
-def _free_paths(model, priors):
-    """The parameter paths in ``priors`` that are leaves of ``model``."""
-    return tuple(p for p in (priors or ()) if not p.endswith("_vec"))
 
 
 def _flat_columns(model, data, paths):

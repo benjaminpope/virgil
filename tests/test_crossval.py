@@ -387,6 +387,8 @@ def test_cv_task_profiled_term_needs_a_sigma_keyword():
     task = _profiled_task(y, fold)
     make = task["make_term"]
     task["make_term"] = lambda m: make(m)  # no `sigma` keyword
+    # refused before the (long) training fit: fit_kwargs is never called
+    task["fit_kwargs"] = lambda w: 1 / 0
     with pytest.raises(ValueError, match="sigma"):
         cv_task(1.0, 0, fold, **task)
     # A term that does not profile is called as make_term(mask), as before
