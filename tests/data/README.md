@@ -17,5 +17,6 @@
   3.0 IGO).
 - `pipeline_0.4.2/`: one small run folder per pipeline (binary, star, disk gp and
   rings, image, orbit), written by virgil 0.4.2 (tag `v0.4.2`) with
-  `make_fixture.py`; PNGs and notebooks are empty placeholders. It tests that a
+  `make_fixture.py`, on three-telescope data (so the data hash is the same on
+  every platform); PNGs and notebooks are empty placeholders. It tests that a
   0.4.2 run folder loads and resumes (`tests/test_pipeline_042_roundtrip.py`).

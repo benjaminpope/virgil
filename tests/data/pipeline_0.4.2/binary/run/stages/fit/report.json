@@ -1,18 +1,20 @@
 {
   "params": {
-    "sep": 144.7782440185547,
-    "pa": 56.376136779785156,
-    "flux": 0.010043144226074219
+    "sep": 29.5706787109375,
+    "pa": 58.53889846801758,
+    "flux": 0.19889292120933533
   },
   "converged": true,
-  "chi2": 39.62037651191712,
+  "chi2": 37.83387669620204,
   "n_independent": 36,
-  "chi2_reduced": 1.10056601421992,
+  "chi2_reduced": 1.0509410193389455,
   "error_scales": null,
-  "residual_skew": 0.06013842946440696,
-  "residual_excess_kurtosis": -0.4097751675202379,
+  "residual_skew": 0.006811475047192724,
+  "residual_excess_kurtosis": 0.05257888132642341,
   "n_residuals": 36,
-  "at_bound": [],
+  "at_bound": [
+    "flux"
+  ],
   "priors": {
     "dra": "Uniform(low=-300.0, high=300.0)",
     "ddec": "Uniform(low=-300.0, high=300.0)",

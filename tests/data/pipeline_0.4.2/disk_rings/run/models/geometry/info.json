@@ -2,17 +2,17 @@
   "method": "lm",
   "converged": true,
   "stop": null,
-  "steps": 25,
-  "loss": 567.1332094774056,
+  "steps": 167,
+  "loss": 182.3663645210634,
   "chi2": [
-    1131.525372905197
+    361.9916829925125
   ],
   "likelihood_forms": [],
   "ndata": [
-    135
+    60
   ],
-  "chi2_red": 8.381669428927385,
-  "grad_norm": 7.076874370504873e-05,
+  "chi2_red": 6.033194716541875,
+  "grad_norm": 9.385585854258726e-05,
   "post_step": false,
   "precondition": null,
   "precondition_rounds": [],

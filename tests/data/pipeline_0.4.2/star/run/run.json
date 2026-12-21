@@ -29,11 +29,11 @@
     ]
   },
   "inputs": {
-    "data_sha256": "1515b2538ea2d6e6",
+    "data_sha256": "297adb5a7339729d",
     "files": [
       {
         "path": "input/star.oifits",
-        "sha256": "3bd6f86a5d67687147129d62800ec2a7903980d1aa1b7d2aa28ab9828f64dbde"
+        "sha256": "67aa5531338afec758743973675614ac41ea3ccd2696876a1ee5535d09c5857d"
       }
     ]
   },
@@ -54,8 +54,8 @@
   "stages": {
     "load": {
       "status": "complete",
-      "started": "2026-12-20T04:10:27+00:00",
-      "finished": "2026-12-20T04:10:27+00:00",
+      "started": "2026-12-21T05:06:23+00:00",
+      "finished": "2026-12-21T05:06:23+00:00",
       "seconds": 0.014,
       "outputs": [
         "stages/load/report.json"
@@ -77,9 +77,9 @@
     },
     "overview": {
       "status": "complete",
-      "started": "2026-12-20T04:10:27+00:00",
-      "finished": "2026-12-20T04:10:27+00:00",
-      "seconds": 0.146,
+      "started": "2026-12-21T05:06:23+00:00",
+      "finished": "2026-12-21T05:06:23+00:00",
+      "seconds": 0.142,
       "outputs": [
         "plots/overview_data.png",
         "plots/overview_uv.png"
@@ -101,9 +101,9 @@
     },
     "fit": {
       "status": "complete",
-      "started": "2026-12-20T04:10:27+00:00",
-      "finished": "2026-12-20T04:10:34+00:00",
-      "seconds": 6.506,
+      "started": "2026-12-21T05:06:23+00:00",
+      "finished": "2026-12-21T05:06:28+00:00",
+      "seconds": 5.112,
       "outputs": [
         "grids.h5",
         "models/best/manifest.json",
@@ -135,9 +135,9 @@
     },
     "posterior": {
       "status": "complete",
-      "started": "2026-12-20T04:10:34+00:00",
-      "finished": "2026-12-20T04:10:49+00:00",
-      "seconds": 15.798,
+      "started": "2026-12-21T05:06:28+00:00",
+      "finished": "2026-12-21T05:06:33+00:00",
+      "seconds": 4.58,
       "outputs": [
         "samples.h5",
         "plots/posterior_corner.png",
@@ -160,8 +160,8 @@
     },
     "quicklook": {
       "status": "complete",
-      "started": "2026-12-20T04:10:49+00:00",
-      "finished": "2026-12-20T04:10:49+00:00",
+      "started": "2026-12-21T05:06:33+00:00",
+      "finished": "2026-12-21T05:06:33+00:00",
       "seconds": 0.003,
       "outputs": [
         "quicklook.ipynb"
@@ -182,20 +182,20 @@
       }
     }
   },
-  "created": "2026-12-20T04:10:27+00:00",
-  "updated": "2026-12-20T04:10:49+00:00",
+  "created": "2026-12-21T05:06:23+00:00",
+  "updated": "2026-12-21T05:06:33+00:00",
   "files": {
-    "data/processed.oifits": "355120f644797c5fdf2c556b3df3bcceb7a4ec57b7f0123533d3bf5df64fbb49",
-    "grids.h5": "74258e3268ca5378d935840ce2ac45dbc803785f6320dc65b7a5577be4501d83",
-    "models/best/info.json": "3574b4fe006636ec17f0575718a7d0169976549d499d4891a23186c191d53da3",
-    "models/best/manifest.json": "c1b1603ff25e441b68b5bc1acd58ad2ea33a3ce12d255bd0f1cb88447e612dcb",
-    "models/best/values.npz": "a69997b184d4f1bb98d668df3f6c72fb4aa1768cc8fb05b1b0d8818838e0f192",
-    "models/limb_darkened/info.json": "3574b4fe006636ec17f0575718a7d0169976549d499d4891a23186c191d53da3",
+    "data/processed.oifits": "1207e57f17dfcf5ac6fba906a7a16264a87d6c4fbfc83e511eb506493eca6f4a",
+    "grids.h5": "0d13fa32fc26a2ffc278dac68aeef6f54dad3b76741aa273adc1e5ce663ff961",
+    "models/best/info.json": "5ea3b2e0def9dff57f01128c75a8e646dda09ed8c4aa6861728f6f6867be00dd",
+    "models/best/manifest.json": "a9040a891c97deb9a017db3b7c09dd5480ddbc30abf601a27e2b5efe4e2a5699",
+    "models/best/values.npz": "100bd9de570ff1aa9a62a6861e4f19c5ca80f942011a6d0b81061c6d1efaf03d",
+    "models/limb_darkened/info.json": "cecce278f03aac8ffea6f04c58b2f9761f4cefc90697f0dfe1aab1c6c8dfd529",
     "models/limb_darkened/manifest.json": "c1b1603ff25e441b68b5bc1acd58ad2ea33a3ce12d255bd0f1cb88447e612dcb",
-    "models/limb_darkened/values.npz": "a69997b184d4f1bb98d668df3f6c72fb4aa1768cc8fb05b1b0d8818838e0f192",
+    "models/limb_darkened/values.npz": "83b814fe4e4b2acf6fb389d6c3adf4c98f91906fa1212c7a2a48836d8726caae",
     "models/uniform/info.json": "5ea3b2e0def9dff57f01128c75a8e646dda09ed8c4aa6861728f6f6867be00dd",
     "models/uniform/manifest.json": "a9040a891c97deb9a017db3b7c09dd5480ddbc30abf601a27e2b5efe4e2a5699",
-    "models/uniform/values.npz": "d35fd34eef35f055e614f357d309f99609689674b6173f304f9de17514417936",
+    "models/uniform/values.npz": "100bd9de570ff1aa9a62a6861e4f19c5ca80f942011a6d0b81061c6d1efaf03d",
     "plots/fit_correlation.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/fit_v2.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/overview_data.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -203,12 +203,12 @@
     "plots/posterior_corner.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/posterior_trace.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "quicklook.ipynb": "ac585e6dcb2fa326dcf370fabe32734741ac6c5d290d1ff61d673a35fe958a9b",
-    "samples.h5": "bf878722ee02f77d1b86bcf373b29ca31ddaddad408ab95eb614ee8da303e8b4",
-    "stages/fit/report.json": "a08d43b95652dfff02ffdba668626c455bbb8fae846496aa0a2f75eb2d4db6b7",
-    "stages/load/report.json": "ef622425d77a09cf0560a49b2cebd383a82f74d3d4c097d08d890f1346ede29a",
+    "samples.h5": "979f36950f2cf223d2da4b475eae0ab687cf1cd3a23b9bee471dd68972c97af3",
+    "stages/fit/report.json": "d4e6eee87228f1b1a6e602545576a7fb52759ba74f9ce9ff20946576761d1806",
+    "stages/load/report.json": "0c91dd90f365b88cc3dab3107d99aaa68d35b512455a129a0826018a71d9ee92",
     "stages/overview/report.json": "09d5ba180584956ecc2564eb86b85c742d4e072e399255144c920c2587d5e11e",
-    "stages/posterior/report.json": "61cf51e899e2f6fdfe62b7614ba7756d238b1e1d7502ac605c3b9d3d1d37efbf",
+    "stages/posterior/report.json": "8b1cb9740764e68af2135e804b5cb11d221864a984460d43d7f3ee40438d589e",
     "stages/quicklook/report.json": "b796a8b1266d44e277ca1470675c12ad2b92b22a6cd541d1238fd3cf665b192e",
-    "summary.json": "8ee51f48cb6380d90e13e2663029541f313edae13499766663491b89d3fced9c"
+    "summary.json": "b4829f6c9cffeff8eba84fe04b1aaad3e493418a75f8575b19b76b971a62746d"
   }
 }

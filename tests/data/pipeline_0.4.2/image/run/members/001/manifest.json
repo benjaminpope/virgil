@@ -90,10 +90,10 @@
                   },
                   "support": null,
                   "pixel_scale_mas": {
-                    "$float": "0.8722029990477093"
+                    "$float": "1.1353552735808723"
                   },
                   "rotation_deg": {
-                    "$float": "0.0"
+                    "$float": "18.98973274230957"
                   },
                   "ft": "auto",
                   "blur_fwhm_mas": null

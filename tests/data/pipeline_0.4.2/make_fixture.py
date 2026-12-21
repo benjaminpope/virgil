@@ -2,12 +2,20 @@
 
 Run once from a checkout of the ``v0.4.2`` tag, as
 ``PYTHONPATH=.:src python make_fixture.py OUT``: tiny sampler settings on the
-simulated data of the pipeline tests. Each folder ``OUT/<name>`` holds the run
-and its input OIFITS file ``OUT/<name>/input/*.oifits`` (the pipelines are
-built with ``from_oifits``, so a later run can rebuild the same data). PNGs
-are empty and notebooks are empty (placeholders: resume checks only that
-they exist). The ``run.json`` file digests are recomputed after that, and
-the orbit's band checkpoints (pickles, not outputs of any stage) are dropped.
+simulated data of the pipeline tests, each pipeline built with ``from_oifits``
+so that a later run can rebuild the same data. ``OUT/<name>/run`` is the run
+folder. ``OUT/<name>/input/*.oifits`` is kept only for the orbit; for the
+others ``run/data/processed.oifits`` holds the same arrays.
+
+Every dataset has three telescopes, hence no ``cp_noise``. For four or more
+the closure-phase covariance comes from an SVD whose basis differs between
+LAPACKs, and the data hash covers it; with three the hash is the same on every
+platform.
+
+PNGs and notebooks are empty placeholders (resume checks only that they
+exist). The ``run.json`` file digests are recomputed after that. The orbit's
+band checkpoints (pickles, not outputs of any stage) are dropped and its alias
+table is written without posterior draws.
 """
 
 import hashlib
@@ -20,12 +28,14 @@ import jax
 import numpy as onp
 
 from tests import _orbit_pipeline as to
+from tests import _shared
 from tests import test_pipeline_binary as tb
 from tests import test_pipeline_disk as td
 from tests import test_pipeline_image as ti
 from tests import test_pipeline_star as ts
+from virgil import coverage
+from virgil.aliases import AliasResult
 from virgil.coverage import vlti_oidata
-from virgil import OIData
 from virgil.oifits import write_oifits
 from virgil.pipeline import (
     BinaryPipeline,
@@ -41,6 +51,20 @@ EMPTY_NOTEBOOK = (
     '{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}\n'
 )
 QL = {"quicklook_execute": False}
+# Three telescopes: the simulators below read these defaults and globals.
+UTS = coverage.VLTI_UTS[:3]
+coverage.vlti_oidata.__defaults__ = (
+    UTS,
+    *coverage.vlti_oidata.__defaults__[1:],
+)
+_shared.STATIONS = _shared.STATIONS[:3]
+_shared.PAIRS = onp.array([[1, 2], [1, 3], [2, 3]])
+_shared.TRIANGLES = onp.array([[1, 2, 3]])
+# Three telescopes see little: more frames per night and a fourth night.
+to._night = lambda mjd, rotation: _shared.vlti_night(
+    mjd, 6, rotation, d_phi=0.02, stations=True
+)
+SHORT = onp.array([[0.0, 0.0], [3.5, 0.5], [1.5, 3.0]])  # metres, as a mask
 KEY = jax.random.PRNGKey(3)
 
 
@@ -56,7 +80,13 @@ def inputs(name, data):
     return paths
 
 
-b = OIData("data/NuHor_F480M.oifits").with_model(tb.TRUTH, key=KEY)
+b = vlti_oidata(
+    stations=SHORT,
+    wavelengths_m=onp.linspace(4.6e-6, 5.0e-6, 3),
+    hour_angles_h=(-1.0, 0.0, 1.0),
+    sigma_v2=0.01,
+    sigma_cp_deg=1.0,
+).with_model(tb.TRUTH, key=KEY)
 BinaryPipeline.from_oifits(
     inputs("binary", b), output=out / "binary" / "run", **QL, **tb.TINY
 ).run()
@@ -91,7 +121,7 @@ ImagingPipeline.from_oifits(
     **ti.SMALL,
 ).run()
 OrbitPipeline.from_oifits(
-    inputs("orbit", to._simulate(to.SEASONS[:3])),
+    inputs("orbit", to._simulate(to.SEASONS[:4])),
     output=out / "orbit" / "run",
     max_sep_mas=14.0,
     max_grid=25,
@@ -103,6 +133,13 @@ OrbitPipeline.from_oifits(
     num_chains=2,
     **QL,
 ).run()
+
+# The orbit's alias table without its posterior draws (most of the file).
+aliases = out / "orbit" / "run" / "stages" / "search" / "aliases.json"
+AliasResult.load(aliases).to_json(aliases)
+# Their data are in run/data/processed.oifits, the same arrays: no copy.
+for name in ("binary", "star", "disk_gp", "disk_rings", "image"):
+    shutil.rmtree(out / name / "input")
 
 for f in sorted(out.rglob("*")):
     if f.is_file() and "input" not in f.parts:

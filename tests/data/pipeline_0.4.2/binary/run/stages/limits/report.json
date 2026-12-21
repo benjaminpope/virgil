@@ -30,20 +30,20 @@
     null,
     null,
     null,
-    0.007512318901717663,
-    0.006567445350810885,
     null,
-    0.005680260248482227,
-    0.005354839377105236,
     null,
-    0.005800530780106783,
-    0.0057588128838688135,
-    0.005665680859237909,
     null,
-    0.005621969234198332,
-    0.005298235919326544,
-    0.005003093741834164,
-    0.005160494241863489
+    null,
+    null,
+    0.010081604588776827,
+    0.008792591281235218,
+    null,
+    0.010955143254250288,
+    null,
+    0.008193418849259615,
+    0.011989685706794262,
+    null,
+    0.013384149875491858
   ],
   "median_delta_mag": [
     null,
@@ -52,27 +52,27 @@
     null,
     null,
     null,
-    5.310564960828317,
-    5.456508830972172,
     null,
-    5.614079415172042,
-    5.678133879159246,
     null,
-    5.5913306607803825,
-    5.599167580990501,
-    5.6168697309877125,
     null,
-    5.625278838414497,
-    5.6896717684659155,
-    5.751903399407558,
-    5.718271755508076
+    null,
+    null,
+    4.99117585013494,
+    5.139707785781465,
+    null,
+    4.900954847603321,
+    null,
+    5.216337108374324,
+    4.802980502968884,
+    null,
+    4.683523021989781
   ],
-  "deepest_delta_mag": 5.751903399407558,
+  "deepest_delta_mag": 5.216337108374324,
   "warnings": [
     {
       "stage": "limits",
       "category": "RuntimeWarning",
-      "message": "ruffio limits: 3 of 169 grid positions have an unconverged flux refinement or no finite Laplace sigma; their limits are NaN"
+      "message": "ruffio limits: 1 of 121 grid positions have an unconverged flux refinement or no finite Laplace sigma; their limits are NaN"
     }
   ]
 }

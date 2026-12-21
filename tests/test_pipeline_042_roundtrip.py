@@ -76,7 +76,10 @@ def test_a_042_run_folder_loads_and_resumes_without_rerunning(
     before = (run / "summary.json").read_text()
 
     record = json.loads((run / "run.json").read_text())
-    inputs = sorted((case / "input").glob("*.oifits"))
+    # Only the orbit keeps its inputs: the others' data are in the run folder.
+    inputs = sorted((case / "input").glob("*.oifits")) or [
+        run / "data" / "processed.oifits"
+    ]
 
     def never(*args, **kwargs):
         raise AssertionError("a stage was rerun")

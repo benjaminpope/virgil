@@ -3,16 +3,16 @@
   "converged": false,
   "stop": "limit",
   "steps": 20,
-  "loss": 127.87599674430012,
+  "loss": 68.73947497850583,
   "chi2": [
-    19.815638823679794
+    7.035537141923218
   ],
   "likelihood_forms": [],
   "ndata": [
-    27
+    12
   ],
-  "chi2_red": 0.7339125490251776,
-  "grad_norm": 0.0018885924135604913,
+  "chi2_red": 0.5862947618269349,
+  "grad_norm": 0.17581196220432807,
   "post_step": false,
   "precondition": null,
   "precondition_rounds": [],

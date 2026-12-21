@@ -5,28 +5,28 @@
   "status": "complete",
   "worst_check": "fail",
   "data": {
-    "n_vis": 21,
-    "n_phi": 35,
+    "n_vis": 27,
+    "n_phi": 9,
     "n_independent": 36,
     "closure_phases": true,
-    "wavel_min_m": 4.816999989998294e-06,
-    "wavel_max_m": 4.816999989998294e-06,
-    "baseline_min_m": 1.3200000120514273,
-    "baseline_max_m": 5.280005046554468,
-    "resolution_mas": 94.08869507403544,
-    "fov_mas": 752.7102731500228
+    "wavel_min_m": 4.600000011123484e-06,
+    "wavel_max_m": 4.999999873689376e-06,
+    "baseline_min_m": 2.8660503196504004,
+    "baseline_max_m": 3.5290362632884285,
+    "resolution_mas": 134.4302013698916,
+    "fov_mas": 359.84155550620125
   },
   "chi2": {
     "n_independent": 36,
-    "null_reduced": 3432.8977071007266,
-    "companion_reduced": 1.10056601421992,
+    "null_reduced": 9.74363114476749,
+    "companion_reduced": 1.0509410193389455,
     "error_scale": "quoted",
     "error_scales": null
   },
   "search": {
-    "delta_chi2": 112901.8515625,
-    "log_bayes_factor": 56441.203125,
-    "max_snr": 331.21624755859375,
+    "delta_chi2": 300.17095947265625,
+    "log_bayes_factor": 139.8866424560547,
+    "max_snr": 16.927200317382812,
     "local_nsigma": 12.949953079223633,
     "global_nsigma": 1.5341205443525463,
     "global_nsigma_method": "simulated null: Gaussian noise at the quoted errors",
@@ -34,9 +34,9 @@
     "n_null": 15,
     "n_null_above": 0,
     "global_nsigma_is_lower_bound": true,
-    "dra_mas": 100.00000762939453,
-    "ddec_mas": 100.00000762939453,
-    "flux": 0.009636345319449902,
+    "dra_mas": 120.0,
+    "ddec_mas": 60.00000762939453,
+    "flux": 0.011830263771116734,
     "max_sep_mas": 300.0,
     "alias_cap_mas": null
   },
@@ -72,20 +72,20 @@
       null,
       null,
       null,
-      0.007512318901717663,
-      0.006567445350810885,
       null,
-      0.005680260248482227,
-      0.005354839377105236,
       null,
-      0.005800530780106783,
-      0.0057588128838688135,
-      0.005665680859237909,
       null,
-      0.005621969234198332,
-      0.005298235919326544,
-      0.005003093741834164,
-      0.005160494241863489
+      null,
+      null,
+      0.010081604588776827,
+      0.008792591281235218,
+      null,
+      0.010955143254250288,
+      null,
+      0.008193418849259615,
+      0.011989685706794262,
+      null,
+      0.013384149875491858
     ],
     "median_delta_mag": [
       null,
@@ -94,126 +94,123 @@
       null,
       null,
       null,
-      5.310564960828317,
-      5.456508830972172,
       null,
-      5.614079415172042,
-      5.678133879159246,
       null,
-      5.5913306607803825,
-      5.599167580990501,
-      5.6168697309877125,
       null,
-      5.625278838414497,
-      5.6896717684659155,
-      5.751903399407558,
-      5.718271755508076
+      null,
+      null,
+      4.99117585013494,
+      5.139707785781465,
+      null,
+      4.900954847603321,
+      null,
+      5.216337108374324,
+      4.802980502968884,
+      null,
+      4.683523021989781
     ],
-    "deepest_delta_mag": 5.751903399407558
+    "deepest_delta_mag": 5.216337108374324
   },
   "fit": {
     "params": {
-      "sep": 144.7782440185547,
-      "pa": 56.376136779785156,
-      "flux": 0.010043144226074219
+      "sep": 29.5706787109375,
+      "pa": 58.53889846801758,
+      "flux": 0.19889292120933533
     },
     "converged": true,
-    "chi2_reduced": 1.10056601421992,
-    "at_bound": []
+    "chi2_reduced": 1.0509410193389455,
+    "at_bound": [
+      "flux"
+    ]
   },
   "companion": {
     "source": "posterior",
-    "sep_mas": 144.87274932861328,
-    "sep_err_mas": 0.23523376464844148,
-    "pa_deg": 56.38694763183594,
-    "pa_err_deg": 0.09275115966796577,
-    "dra_mas": 120.6493148803711,
-    "ddec_mas": 80.19883728027344,
-    "flux": 0.010041795670986176,
-    "flux_err": 2.7550738304853335e-05,
-    "contrast": 99.58378289744596,
-    "delta_mag": 4.99547154958353
+    "sep_mas": 37.39935493469238,
+    "sep_err_mas": 29.33947189331053,
+    "pa_deg": 58.87967109680176,
+    "pa_err_deg": 2.6239067077636697,
+    "dra_mas": 32.01697540283203,
+    "ddec_mas": 19.329376220703125,
+    "flux": 0.10885711014270782,
+    "flux_err": 0.07386549171060323,
+    "contrast": 9.18635446677792,
+    "delta_mag": 2.4078579979789807
   },
   "posterior": {
     "params": {
       "sep": {
-        "median": 144.87274932861328,
-        "q16": 144.636953125,
-        "q84": 145.10742065429687,
-        "r_hat": 0.9725684523582458,
-        "ess_bulk": 44.265981316175186
+        "median": 37.39935493469238,
+        "q16": 31.438819274902343,
+        "q84": 90.1177630615234,
+        "r_hat": 2.272549867630005,
+        "ess_bulk": 1.215515718080633
       },
       "pa": {
-        "median": 56.38694763183594,
-        "q16": 56.29503173828125,
-        "q84": 56.480534057617184,
-        "r_hat": 0.9806018471717834,
-        "ess_bulk": 150.22376246193306
+        "median": 58.87967109680176,
+        "q16": 56.03871627807617,
+        "q84": 61.28652969360351,
+        "r_hat": 0.9817904233932495,
+        "ess_bulk": 16.465342211550986
       },
       "flux": {
-        "median": 0.010041795670986176,
-        "q16": 0.01001451101154089,
-        "q84": 0.010069612488150597,
-        "r_hat": 0.9853348731994629,
-        "ess_bulk": 33.12215310669089
+        "median": 0.10885711014270782,
+        "q16": 0.01787151165306568,
+        "q84": 0.16560249507427216,
+        "r_hat": 4.3158745765686035,
+        "ess_bulk": 1.0609532887436859
       }
     },
     "noise": null,
     "num_chains": 2,
     "num_samples": 30,
     "num_warmup": 30,
-    "r_hat_max": 0.9853348731994629,
-    "ess_bulk_min": 33.12215310669089,
+    "r_hat_max": 4.3158745765686035,
+    "ess_bulk_min": 1.0609532887436859,
     "divergence_fraction": 0.0
   },
   "warnings": [
     {
       "stage": "search",
-      "category": "UserWarning",
-      "message": "max_grid=13 coarsens the grid step from 47 to 50 mas; raise max_grid (or grid_step_mas) for a finer search."
-    },
-    {
-      "stage": "search",
       "category": "CheckWarning",
-      "message": "detection_statistics(): the optimizer did not converge at 3 of 169 grid positions (1.8%); values there may be inaccurate.",
+      "message": "detection_statistics(): the optimizer did not converge at 1 of 121 grid positions (0.8%); values there may be inaccurate.",
       "check": "convergence",
       "counts": {
-        "failed": 3,
-        "total": 169
+        "failed": 1,
+        "total": 121
       }
     },
     {
       "stage": "search",
       "category": "CheckWarning",
-      "message": "detection_statistics(): the flux axis does not resolve the likelihood peak (0.002 steps across its FWHM, under 2), so log_bayes_factor is inaccurate; refine the flux axis near the best flux.",
+      "message": "detection_statistics(): the flux axis does not resolve the likelihood peak (0.048 steps across its FWHM, under 2), so log_bayes_factor is inaccurate; refine the flux axis near the best flux.",
       "check": "flux_axis_resolution",
       "counts": {
-        "steps": 0.002004939131438732
+        "steps": 0.04816258326172829
       }
     },
     {
       "stage": "search",
       "category": "CheckWarning",
-      "message": "optimized_flux_grid(): the optimizer did not converge at 3 of 169 grid positions (1.8%); values there may be inaccurate.",
+      "message": "optimized_flux_grid(): the optimizer did not converge at 1 of 121 grid positions (0.8%); values there may be inaccurate.",
       "check": "convergence",
       "counts": {
-        "failed": 3,
-        "total": 169
+        "failed": 1,
+        "total": 121
       }
     },
     {
       "stage": "limits",
       "category": "RuntimeWarning",
-      "message": "ruffio limits: 3 of 169 grid positions have an unconverged flux refinement or no finite Laplace sigma; their limits are NaN"
+      "message": "ruffio limits: 1 of 121 grid positions have an unconverged flux refinement or no finite Laplace sigma; their limits are NaN"
     }
   ],
   "checks": [
     {
       "name": "chi2",
       "status": "pass",
-      "value": 1.10056601421992,
+      "value": 1.0509410193389455,
       "threshold": 2.0,
-      "message": "χ²/N = 1.1 for the best-fit binary (star alone: 3.43e+03) on quoted errors: consistent with the quoted errors."
+      "message": "χ²/N = 1.05 for the best-fit binary (star alone: 9.74) on quoted errors: consistent with the quoted errors."
     },
     {
       "name": "detection",
@@ -229,55 +226,64 @@
       "name": "grid_edge",
       "status": "pass",
       "value": [
-        8,
-        8
+        7,
+        6
       ],
       "threshold": null,
       "message": "The grid peak lies inside the searched grid."
     },
     {
+      "name": "start_at_bound",
+      "status": "warn",
+      "value": [
+        "flux"
+      ],
+      "threshold": null,
+      "message": "The best fit sits at a prior bound for flux, so the data do not constrain it there (a non-detection?): NUTS starts just inside the bound and that posterior is prior-dominated."
+    },
+    {
       "name": "residual_normality",
       "status": "pass",
       "value": [
-        0.06013842946440696,
-        -0.4097751675202379
+        0.006811475047192724,
+        0.05257888132642341
       ],
       "threshold": [
         1.224744871391589,
         2.449489742783178
       ],
-      "message": "Whitened residuals look normal (skew 0.06, excess kurtosis -0.41)."
+      "message": "Whitened residuals look normal (skew 0.01, excess kurtosis 0.05)."
     },
     {
       "name": "field_of_view",
-      "status": "pass",
-      "value": 144.87274932861328,
+      "status": "warn",
+      "value": 37.39935493469238,
       "threshold": [
-        94.08869507403544,
-        752.7102731500228
+        134.4302013698916,
+        359.84155550620125
       ],
-      "message": "Separation 145 mas lies between the resolution limit and the field of view."
+      "message": "Separation 37.4 mas is inside the resolution limit (134 mas): separation and flux are degenerate."
     },
     {
       "name": "prior_bound",
       "status": "pass",
-      "value": 0.0,
+      "value": 0.03333333333333333,
       "threshold": 0.05,
       "message": "No posterior mass piles up at a prior bound."
     },
     {
       "name": "r_hat",
-      "status": "warn",
-      "value": 0.9853348731994629,
+      "status": "fail",
+      "value": 4.3158745765686035,
       "threshold": 1.01,
-      "message": "Largest R-hat 0.9853: too few effective samples to trust it."
+      "message": "Largest R-hat 4.3159: the chains have not converged."
     },
     {
       "name": "ess",
       "status": "fail",
-      "value": 33.12215310669089,
+      "value": 1.0609532887436859,
       "threshold": 400.0,
-      "message": "Smallest bulk ESS 33: too few independent samples."
+      "message": "Smallest bulk ESS 1: too few independent samples."
     },
     {
       "name": "divergences",
@@ -289,23 +295,23 @@
     {
       "name": "convergence",
       "status": "warn",
-      "value": 0.01775147928994083,
+      "value": 0.008264462809917356,
       "threshold": 0.0,
-      "message": "The optimizer did not converge at 3 of 169 grid positions (1.8 per cent): values there may be inaccurate."
+      "message": "The optimizer did not converge at 1 of 121 grid positions (0.83 per cent): values there may be inaccurate."
     },
     {
       "name": "flux_axis_resolution",
       "status": "warn",
-      "value": 0.002004939131438732,
+      "value": 0.04816258326172829,
       "threshold": 2.0,
-      "message": "The flux axis does not resolve the likelihood peak (0.002 steps across its FWHM): log_bayes_factor is inaccurate; use a finer flux axis (n_flux)."
+      "message": "The flux axis does not resolve the likelihood peak (0.048 steps across its FWHM): log_bayes_factor is inaccurate; use a finer flux axis (n_flux)."
     },
     {
       "name": "stage_warnings",
       "status": "warn",
-      "value": 2,
+      "value": 1,
       "threshold": 0,
-      "message": "2 warning(s) were raised inside the stages: max_grid=13 coarsens the grid step from 47 to 50 mas; raise max_grid (or grid_step_mas) for a finer search.; ruffio limits: 3 of 169 grid positions have an unconverged flux refinement or no finite Laplace sigma; their limits are NaN. See the 'warnings' list of summary.json."
+      "message": "1 warning(s) were raised inside the stages: ruffio limits: 1 of 121 grid positions have an unconverged flux refinement or no finite Laplace sigma; their limits are NaN. See the 'warnings' list of summary.json."
     }
   ]
 }

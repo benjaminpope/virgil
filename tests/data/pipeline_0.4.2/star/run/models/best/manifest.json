@@ -1,21 +1,17 @@
 {
   "schema": "virgil-pipeline-run-v1",
-  "class": "QuadraticLimbDarkenedDisk",
+  "class": "UniformDisk",
   "module": "virgil.models",
   "params": [
-    "diam",
-    "q1",
-    "q2"
+    "diam"
   ],
   "value_keys": [
-    "diam",
-    "q1",
-    "q2"
+    "diam"
   ],
   "spec": {
     "$module": {
       "module": "virgil.models",
-      "class": "QuadraticLimbDarkenedDisk",
+      "class": "UniformDisk",
       "fields": {
         "flux": {
           "$array": "leaf_0",
@@ -31,14 +27,6 @@
         },
         "diam": {
           "$array": "leaf_3",
-          "kind": "jax"
-        },
-        "q1": {
-          "$array": "leaf_4",
-          "kind": "jax"
-        },
-        "q2": {
-          "$array": "leaf_5",
           "kind": "jax"
         }
       }

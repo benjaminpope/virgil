@@ -58,11 +58,11 @@
     ]
   },
   "inputs": {
-    "data_sha256": "559cf736863a8c6f",
+    "data_sha256": "51cdc3b487277b6d",
     "files": [
       {
         "path": "input/disk_rings.oifits",
-        "sha256": "c1685ec848d6d6e6b16e92d54d21f09e92c1c2bdfc5b7d1a5628a84f2127f896"
+        "sha256": "7acec2b9c1213c949fa1cd4ededae8dd9b072c2c1cdbb83f5026681f2df96d0a"
       }
     ]
   },
@@ -83,8 +83,8 @@
   "stages": {
     "load": {
       "status": "complete",
-      "started": "2026-12-20T04:11:23+00:00",
-      "finished": "2026-12-20T04:11:24+00:00",
+      "started": "2026-12-21T05:07:05+00:00",
+      "finished": "2026-12-21T05:07:05+00:00",
       "seconds": 0.014,
       "outputs": [
         "stages/load/report.json"
@@ -106,9 +106,9 @@
     },
     "overview": {
       "status": "complete",
-      "started": "2026-12-20T04:11:24+00:00",
-      "finished": "2026-12-20T04:11:24+00:00",
-      "seconds": 0.165,
+      "started": "2026-12-21T05:07:05+00:00",
+      "finished": "2026-12-21T05:07:05+00:00",
+      "seconds": 0.146,
       "outputs": [
         "plots/overview_data.png",
         "plots/overview_uv.png"
@@ -130,9 +130,9 @@
     },
     "geometry": {
       "status": "complete",
-      "started": "2026-12-20T04:11:24+00:00",
-      "finished": "2026-12-20T04:11:24+00:00",
-      "seconds": 0.32,
+      "started": "2026-12-21T05:07:05+00:00",
+      "finished": "2026-12-21T05:07:06+00:00",
+      "seconds": 0.271,
       "outputs": [
         "grids.h5",
         "plots/geometry_grid.png",
@@ -157,9 +157,9 @@
     },
     "profile": {
       "status": "complete",
-      "started": "2026-12-20T04:11:24+00:00",
-      "finished": "2026-12-20T04:11:46+00:00",
-      "seconds": 21.739,
+      "started": "2026-12-21T05:07:06+00:00",
+      "finished": "2026-12-21T05:07:27+00:00",
+      "seconds": 21.034,
       "outputs": [
         "stages/profile/report.json",
         "plots/profile_fits.png"
@@ -181,9 +181,9 @@
     },
     "compare": {
       "status": "complete",
-      "started": "2026-12-20T04:11:46+00:00",
-      "finished": "2026-12-20T04:11:50+00:00",
-      "seconds": 3.812,
+      "started": "2026-12-21T05:07:27+00:00",
+      "finished": "2026-12-21T05:07:31+00:00",
+      "seconds": 3.956,
       "outputs": [
         "plots/disk_summary.png",
         "models/best/manifest.json",
@@ -207,9 +207,9 @@
     },
     "posterior": {
       "status": "complete",
-      "started": "2026-12-20T04:11:50+00:00",
-      "finished": "2026-12-20T04:12:34+00:00",
-      "seconds": 44.195,
+      "started": "2026-12-21T05:07:31+00:00",
+      "finished": "2026-12-21T05:08:04+00:00",
+      "seconds": 33.159,
       "outputs": [
         "stages/posterior/report.json"
       ],
@@ -230,8 +230,8 @@
     },
     "quicklook": {
       "status": "complete",
-      "started": "2026-12-20T04:12:34+00:00",
-      "finished": "2026-12-20T04:12:34+00:00",
+      "started": "2026-12-21T05:08:04+00:00",
+      "finished": "2026-12-21T05:08:04+00:00",
       "seconds": 0.004,
       "outputs": [
         "quicklook.ipynb"
@@ -252,34 +252,34 @@
       }
     }
   },
-  "created": "2026-12-20T04:11:23+00:00",
-  "updated": "2026-12-20T04:12:34+00:00",
+  "created": "2026-12-21T05:07:05+00:00",
+  "updated": "2026-12-21T05:08:04+00:00",
   "files": {
-    "data/processed.oifits": "b46d03c4fd62bbecfce3c80fc54f3d7501c08c005167f74f2636e0a6d3c39d57",
-    "grids.h5": "b266b0a8ef6136e1e723128661966329d1efcf82e26144f8abe6c50cbc72cdd7",
-    "models/best/info.json": "5cc4f9b8b72ea6e5392a1ab80195a319b5ea5c73d898ec4be89044e73399cbc2",
+    "data/processed.oifits": "32fee77a5aa821fcac89e6b628a3a67d3c34ff39089d6463bfd9219b3cf837b3",
+    "grids.h5": "85fd6b56ebf936627f18b12a5bb2c8e352b4c401e0892695905cf0e32b8f21ef",
+    "models/best/info.json": "639b3b9cc3054d1f1aae1c66f28906620fa468513ae1d5e82981c44b961136e9",
     "models/best/manifest.json": "cdfd5b7fb788db394df5afe397d66dfbc55cd7d7ff7d1544b449ae404f314e68",
-    "models/best/values.npz": "92eb3d093ac5dc78e66c68a6f5322cfea7db59d8e20aebce2bc2fc2fc8036e5a",
-    "models/geometry/info.json": "0f880a7be18c5e60f5c98045b63d53f547c8472e9b9a7fb31732ce6621595058",
+    "models/best/values.npz": "2755896d6e4cc88e9814edd5aaa76127641a5bb522c2b209fe1773e2710b1f53",
+    "models/geometry/info.json": "e480c3bd6ca528acb8ee32b3a8ef01b243c6461614b854b1cfe2da7563ab789c",
     "models/geometry/manifest.json": "28e305250ed463976b189701b637863950ed00feacbbdd0ddb45ff9a22a4d5de",
-    "models/geometry/values.npz": "5e3ffeb5481097406a5e70484a558d7e5d869ac36b8de0a31711f30e78361796",
-    "models/rings_1/info.json": "5cc4f9b8b72ea6e5392a1ab80195a319b5ea5c73d898ec4be89044e73399cbc2",
+    "models/geometry/values.npz": "ad5b3220b9bafc5fee188f962f07f6e3fd1f4d5477f5abd343d36afb9266d97b",
+    "models/rings_1/info.json": "639b3b9cc3054d1f1aae1c66f28906620fa468513ae1d5e82981c44b961136e9",
     "models/rings_1/manifest.json": "cdfd5b7fb788db394df5afe397d66dfbc55cd7d7ff7d1544b449ae404f314e68",
-    "models/rings_1/values.npz": "92eb3d093ac5dc78e66c68a6f5322cfea7db59d8e20aebce2bc2fc2fc8036e5a",
+    "models/rings_1/values.npz": "2755896d6e4cc88e9814edd5aaa76127641a5bb522c2b209fe1773e2710b1f53",
     "plots/disk_summary.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/geometry_grid.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/overview_data.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/overview_uv.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/profile_fits.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "quicklook.ipynb": "ac585e6dcb2fa326dcf370fabe32734741ac6c5d290d1ff61d673a35fe958a9b",
-    "samples.h5": "1df63226c119b07b3a0ea530336dbd72222afdfe31b02fce420610727a2f6026",
-    "stages/compare/report.json": "d8fc781377f43b0ed180208a0916c63e5f60efe8fa2a07737f5c4dabcae3de83",
-    "stages/geometry/report.json": "873a562da1a9a016dfdf26fddd18b1ff1f915f538147266322b84154f9cd04d7",
-    "stages/load/report.json": "7c7497c5d4ad1a217b9c744aa58b0c0dc3cb5872b46c0bb7a38697384e91d690",
-    "stages/overview/report.json": "1d6d263b453e6ebd6dd27f98fbca783aaeff1eefb9a44d1f002266e1f03d54ec",
-    "stages/posterior/report.json": "c22f4b911569c803720a0a8c10e3d1e099efbfa99d6b2eca44b526c0abb1a75e",
-    "stages/profile/report.json": "9c5416a0e070c449f604110fd6e3c7630b419d322686c6ca1ecfba2da4520388",
+    "samples.h5": "8e8bb81759a277b59558236e841f9e0b7ea569d49ca3e9a8c2f1dd041efa3a68",
+    "stages/compare/report.json": "56c40d3dc7c866fea9c6c7a9c992b894cacd3197aa5d80dd89b0ac6a7d33beab",
+    "stages/geometry/report.json": "ba32a54375da9441e191548c84e4d1e8cdb1f990c3ed7e2a20a42809e10f8094",
+    "stages/load/report.json": "128189d3030499a6d2b2c808d244f18dc5d9ff6f38b3bb41ddb31bb6379daa22",
+    "stages/overview/report.json": "dcecc92aca6da9013e6f550146a7cccba69033a1f2a66ca953300c205a3b25ec",
+    "stages/posterior/report.json": "85c3acc8654c2a2f0089b0fd825299072ea933a15778f6d550291596e8479b58",
+    "stages/profile/report.json": "1f055fc3dc76ce1f10e1032f5a912f589333f2911be01d3bf798e50c4e9fb298",
     "stages/quicklook/report.json": "b796a8b1266d44e277ca1470675c12ad2b92b22a6cd541d1238fd3cf665b192e",
-    "summary.json": "065fa9d4ccbb4da492e7f3bb3a0ddb7236d0b38fef5eb114e759d0bb527ed584"
+    "summary.json": "29fd660e01e120183850740d4c9b1d12659757408a127fc018e73dca14829e78"
   }
 }

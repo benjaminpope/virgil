@@ -1,46 +1,54 @@
 {
-  "n_nights": 3,
-  "n_datasets": 3,
-  "n_vis": 54,
-  "n_phi": 36,
-  "n_independent": 81,
+  "n_nights": 4,
+  "n_datasets": 4,
+  "n_vis": 72,
+  "n_phi": 24,
+  "n_independent": 96,
   "closure_phases": true,
-  "span_days": 5.100000000005821,
+  "span_days": 238.0,
   "baseline_min_m": 60.20797066816152,
-  "baseline_max_m": 107.70329906686746,
+  "baseline_max_m": 74.33034716508506,
   "wavel_min_m": 2.1999999262334313e-06,
   "wavel_max_m": 2.1999999262334313e-06,
-  "resolution_mas": 2.1066325844226674,
+  "resolution_mas": 3.0524716743238804,
   "fov_mas": 7.536918343074616,
-  "lambda_over_b_mas": 4.213265168845335,
+  "lambda_over_b_mas": 6.104943348647761,
   "nights": [
     {
       "dataset": "mjd60000",
       "night": "mjd60000",
-      "mjd": 60000.04166666791,
-      "spread_days": 0.0416666679084301,
+      "mjd": 60000.10416666729,
+      "spread_days": 0.1041666672899737,
       "n_vis": 18,
-      "n_phi": 12
+      "n_phi": 6
     },
     {
       "dataset": "mjd60002",
       "night": "mjd60002",
-      "mjd": 60002.4416666679,
-      "spread_days": 0.04166666791570606,
+      "mjd": 60002.504166667284,
+      "spread_days": 0.10416666728269774,
       "n_vis": 18,
-      "n_phi": 12
+      "n_phi": 6
     },
     {
       "dataset": "mjd60005",
       "night": "mjd60005",
-      "mjd": 60005.141666667914,
-      "spread_days": 0.04166666791570606,
+      "mjd": 60005.20416666729,
+      "spread_days": 0.1041666672899737,
       "n_vis": 18,
-      "n_phi": 12
+      "n_phi": 6
+    },
+    {
+      "dataset": "mjd60238",
+      "night": "mjd60238",
+      "mjd": 60238.10416666729,
+      "spread_days": 0.1041666672899737,
+      "n_vis": 18,
+      "n_phi": 6
     }
   ],
   "excluded": {},
-  "data_sha256": "35d0051838db8cd6445788d6bc1283030467b91162a013d9b9e261889e57230f",
+  "data_sha256": "4c031a3314a5303f2421cbf202738644336cd0f6ce8f0940f303118a864f5e9a",
   "processed_oifits_skipped": "one OIFITS per night is not written",
   "warnings": []
 }

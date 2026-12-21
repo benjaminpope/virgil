@@ -58,11 +58,11 @@
     ]
   },
   "inputs": {
-    "data_sha256": "559cf736863a8c6f",
+    "data_sha256": "51cdc3b487277b6d",
     "files": [
       {
         "path": "input/disk_gp.oifits",
-        "sha256": "c1685ec848d6d6e6b16e92d54d21f09e92c1c2bdfc5b7d1a5628a84f2127f896"
+        "sha256": "7acec2b9c1213c949fa1cd4ededae8dd9b072c2c1cdbb83f5026681f2df96d0a"
       }
     ]
   },
@@ -83,8 +83,8 @@
   "stages": {
     "load": {
       "status": "complete",
-      "started": "2026-12-20T04:10:51+00:00",
-      "finished": "2026-12-20T04:10:51+00:00",
+      "started": "2026-12-21T05:06:34+00:00",
+      "finished": "2026-12-21T05:06:34+00:00",
       "seconds": 0.014,
       "outputs": [
         "stages/load/report.json"
@@ -106,9 +106,9 @@
     },
     "overview": {
       "status": "complete",
-      "started": "2026-12-20T04:10:51+00:00",
-      "finished": "2026-12-20T04:10:51+00:00",
-      "seconds": 0.177,
+      "started": "2026-12-21T05:06:34+00:00",
+      "finished": "2026-12-21T05:06:34+00:00",
+      "seconds": 0.16,
       "outputs": [
         "plots/overview_data.png",
         "plots/overview_uv.png"
@@ -130,9 +130,9 @@
     },
     "geometry": {
       "status": "complete",
-      "started": "2026-12-20T04:10:51+00:00",
-      "finished": "2026-12-20T04:10:55+00:00",
-      "seconds": 3.942,
+      "started": "2026-12-21T05:06:34+00:00",
+      "finished": "2026-12-21T05:06:38+00:00",
+      "seconds": 3.768,
       "outputs": [
         "grids.h5",
         "plots/geometry_grid.png",
@@ -157,9 +157,9 @@
     },
     "profile": {
       "status": "complete",
-      "started": "2026-12-20T04:10:55+00:00",
-      "finished": "2026-12-20T04:11:12+00:00",
-      "seconds": 17.005,
+      "started": "2026-12-21T05:06:38+00:00",
+      "finished": "2026-12-21T05:06:54+00:00",
+      "seconds": 16.098,
       "outputs": [
         "stages/profile/report.json",
         "plots/profile_fits.png"
@@ -181,9 +181,9 @@
     },
     "compare": {
       "status": "complete",
-      "started": "2026-12-20T04:11:12+00:00",
-      "finished": "2026-12-20T04:11:23+00:00",
-      "seconds": 11.343,
+      "started": "2026-12-21T05:06:54+00:00",
+      "finished": "2026-12-21T05:07:05+00:00",
+      "seconds": 11.069,
       "outputs": [
         "plots/disk_summary.png",
         "models/best/manifest.json",
@@ -207,8 +207,8 @@
     },
     "posterior": {
       "status": "complete",
-      "started": "2026-12-20T04:11:23+00:00",
-      "finished": "2026-12-20T04:11:23+00:00",
+      "started": "2026-12-21T05:07:05+00:00",
+      "finished": "2026-12-21T05:07:05+00:00",
       "seconds": 0.001,
       "outputs": [
         "stages/posterior/report.json"
@@ -230,9 +230,9 @@
     },
     "quicklook": {
       "status": "complete",
-      "started": "2026-12-20T04:11:23+00:00",
-      "finished": "2026-12-20T04:11:23+00:00",
-      "seconds": 0.004,
+      "started": "2026-12-21T05:07:05+00:00",
+      "finished": "2026-12-21T05:07:05+00:00",
+      "seconds": 0.003,
       "outputs": [
         "quicklook.ipynb"
       ],
@@ -252,39 +252,39 @@
       }
     }
   },
-  "created": "2026-12-20T04:10:51+00:00",
-  "updated": "2026-12-20T04:11:23+00:00",
+  "created": "2026-12-21T05:06:34+00:00",
+  "updated": "2026-12-21T05:07:05+00:00",
   "files": {
-    "data/processed.oifits": "b46d03c4fd62bbecfce3c80fc54f3d7501c08c005167f74f2636e0a6d3c39d57",
-    "grids.h5": "b266b0a8ef6136e1e723128661966329d1efcf82e26144f8abe6c50cbc72cdd7",
-    "models/best/info.json": "a7ab694ce645d432554ff24ef8d14d90f4936e9d39b8abfcac7c1385f89f5954",
-    "models/best/manifest.json": "8d6fc9678bd802ab0d16437c798192077d3ae95db6abac2c8b5e6dcd030bf6c4",
-    "models/best/values.npz": "c6a71d7a548b3edfa548ca806fa14c074c3f100273fc05accabba40826288cf0",
-    "models/geometry/info.json": "0f880a7be18c5e60f5c98045b63d53f547c8472e9b9a7fb31732ce6621595058",
+    "data/processed.oifits": "32fee77a5aa821fcac89e6b628a3a67d3c34ff39089d6463bfd9219b3cf837b3",
+    "grids.h5": "85fd6b56ebf936627f18b12a5bb2c8e352b4c401e0892695905cf0e32b8f21ef",
+    "models/best/info.json": "75a34112162ee46facee0edd948a02389176c50251afc2ddc8dc41c9f96ef705",
+    "models/best/manifest.json": "4bceed1072976e715f825c296509e53307f5398f23e9f0b7bd286bf8cb0017c8",
+    "models/best/values.npz": "8248d415c829fa00eec9823518c477e85f3b2605a0274f10ed327e320fe3d7d6",
+    "models/geometry/info.json": "e480c3bd6ca528acb8ee32b3a8ef01b243c6461614b854b1cfe2da7563ab789c",
     "models/geometry/manifest.json": "28e305250ed463976b189701b637863950ed00feacbbdd0ddb45ff9a22a4d5de",
-    "models/geometry/values.npz": "5e3ffeb5481097406a5e70484a558d7e5d869ac36b8de0a31711f30e78361796",
-    "models/gp_ell0/info.json": "a7ab694ce645d432554ff24ef8d14d90f4936e9d39b8abfcac7c1385f89f5954",
-    "models/gp_ell0/manifest.json": "8d6fc9678bd802ab0d16437c798192077d3ae95db6abac2c8b5e6dcd030bf6c4",
-    "models/gp_ell0/values.npz": "c6a71d7a548b3edfa548ca806fa14c074c3f100273fc05accabba40826288cf0",
-    "models/gp_ell1/info.json": "b4bcb21a499c66c784cd75cefc700b29294d9406b389b3b7aeb34def3a6a3780",
-    "models/gp_ell1/manifest.json": "8d6fc9678bd802ab0d16437c798192077d3ae95db6abac2c8b5e6dcd030bf6c4",
-    "models/gp_ell1/values.npz": "8094dc573855ff5c68b0713b65630bde6d10765d4728bbbf6c03a54a821fe43b",
-    "models/gp_ell2/info.json": "1a5e1932bd4fc624d3086d7e6fa458115af4a9b9bb03195e63f7942bf06cef69",
-    "models/gp_ell2/manifest.json": "8d6fc9678bd802ab0d16437c798192077d3ae95db6abac2c8b5e6dcd030bf6c4",
-    "models/gp_ell2/values.npz": "f0ea71de629964605d6830c56e4fad2344a7abf2d116c89ba9d0e1f42d94fcc5",
+    "models/geometry/values.npz": "ad5b3220b9bafc5fee188f962f07f6e3fd1f4d5477f5abd343d36afb9266d97b",
+    "models/gp_ell0/info.json": "75a34112162ee46facee0edd948a02389176c50251afc2ddc8dc41c9f96ef705",
+    "models/gp_ell0/manifest.json": "4bceed1072976e715f825c296509e53307f5398f23e9f0b7bd286bf8cb0017c8",
+    "models/gp_ell0/values.npz": "8248d415c829fa00eec9823518c477e85f3b2605a0274f10ed327e320fe3d7d6",
+    "models/gp_ell1/info.json": "8ffdebd4eb0aaa5bdb5e3c5e2a6a9b218ae719e79afae5c9d4a0ddc55f9e3000",
+    "models/gp_ell1/manifest.json": "4bceed1072976e715f825c296509e53307f5398f23e9f0b7bd286bf8cb0017c8",
+    "models/gp_ell1/values.npz": "05f8f39492a203e13c065f8a8a8e75a17137c7ba5262edb6b0d8bd5f6de9f2e8",
+    "models/gp_ell2/info.json": "096587ca7d5577968466329b9d7695ffc19eacd4c83ef58dd573f09ef35cb6d2",
+    "models/gp_ell2/manifest.json": "4bceed1072976e715f825c296509e53307f5398f23e9f0b7bd286bf8cb0017c8",
+    "models/gp_ell2/values.npz": "1c48e2a7545cb12f605a1984925053dc58f8ab3f2d53a355d68af9004d84819c",
     "plots/disk_summary.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/geometry_grid.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/overview_data.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/overview_uv.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/profile_fits.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "quicklook.ipynb": "ac585e6dcb2fa326dcf370fabe32734741ac6c5d290d1ff61d673a35fe958a9b",
-    "stages/compare/report.json": "e40fa9e8505a273081e248c0fe0e1b563415ad8074412a9514924f3c7b10230b",
-    "stages/geometry/report.json": "873a562da1a9a016dfdf26fddd18b1ff1f915f538147266322b84154f9cd04d7",
-    "stages/load/report.json": "7c7497c5d4ad1a217b9c744aa58b0c0dc3cb5872b46c0bb7a38697384e91d690",
-    "stages/overview/report.json": "1d6d263b453e6ebd6dd27f98fbca783aaeff1eefb9a44d1f002266e1f03d54ec",
+    "stages/compare/report.json": "4b7798d9d0b7f45258be71b9acfefe93d0649e9a9f15420351c86b6bdbcfaba9",
+    "stages/geometry/report.json": "ba32a54375da9441e191548c84e4d1e8cdb1f990c3ed7e2a20a42809e10f8094",
+    "stages/load/report.json": "128189d3030499a6d2b2c808d244f18dc5d9ff6f38b3bb41ddb31bb6379daa22",
+    "stages/overview/report.json": "dcecc92aca6da9013e6f550146a7cccba69033a1f2a66ca953300c205a3b25ec",
     "stages/posterior/report.json": "502c2443bbed358f0bf7be9fc52ad463f90270f3205b348efa518f89e7e09dbf",
-    "stages/profile/report.json": "e11ba886a81b3521f6b4d334ddedee1c460bba71b45095526c1a3218ce2c515f",
+    "stages/profile/report.json": "885853e5cda4b14268432f0a91ce4ea178854220d940f8c71e1d4c810804b0cc",
     "stages/quicklook/report.json": "b796a8b1266d44e277ca1470675c12ad2b92b22a6cd541d1238fd3cf665b192e",
-    "summary.json": "2216a1aacbf1342a90166745fa5b449cb40fdff5ccfa4e89983c7aae9e7929ce"
+    "summary.json": "6350db2fcf15d2dba42f5c1c052601dc6fff1738aeb94757f6e8aaeef00ae5d8"
   }
 }

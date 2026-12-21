@@ -57,11 +57,11 @@
     "digest": null
   },
   "inputs": {
-    "data_sha256": "35d0051838db8cd6445788d6bc1283030467b91162a013d9b9e261889e57230f",
+    "data_sha256": "4c031a3314a5303f2421cbf202738644336cd0f6ce8f0940f303118a864f5e9a",
     "files": [
       {
         "path": "input/n0.oifits",
-        "sha256": "d71d1370dcdda9177c9cfb0d0fe8f91994689f9b35a85f66c8a9dc20a72ee600",
+        "sha256": "f339181f7539e69f1bccb52aaac9267deaea4e6c40c02ee03b7fb43c3aecdb42",
         "nights": [
           "mjd60000"
         ],
@@ -71,7 +71,7 @@
       },
       {
         "path": "input/n1.oifits",
-        "sha256": "7b24c35787b2a4b54209c35b083cf45ef4216d7fee52f6ba000d5e1dbfc7ea92",
+        "sha256": "4ed32e4a4691200359bf163843ad1501b330dc2746c467d2cad40616d9c84dc7",
         "nights": [
           "mjd60002"
         ],
@@ -81,12 +81,22 @@
       },
       {
         "path": "input/n2.oifits",
-        "sha256": "9db288f9979e7a0b464574457fcd6e8ba3fb67871821e2a41cf40d32dba593c7",
+        "sha256": "f6be1c1eb552493cc21e347534df873daa50bd19ed4caec2534a2614d6145f34",
         "nights": [
           "mjd60005"
         ],
         "datasets": [
           "mjd60005"
+        ]
+      },
+      {
+        "path": "input/n3.oifits",
+        "sha256": "2e4e68ef8c84a76ec7ed5cd6db2427881e304584b240cd708feb5d54cc1790ed",
+        "nights": [
+          "mjd60238"
+        ],
+        "datasets": [
+          "mjd60238"
         ]
       }
     ]
@@ -108,8 +118,8 @@
   "stages": {
     "load": {
       "status": "complete",
-      "started": "2026-12-20T04:12:45+00:00",
-      "finished": "2026-12-20T04:12:45+00:00",
+      "started": "2026-12-21T05:08:13+00:00",
+      "finished": "2026-12-21T05:08:13+00:00",
       "seconds": 0.002,
       "outputs": [
         "stages/load/report.json"
@@ -131,9 +141,9 @@
     },
     "epochs": {
       "status": "complete",
-      "started": "2026-12-20T04:12:45+00:00",
-      "finished": "2026-12-20T04:12:48+00:00",
-      "seconds": 2.936,
+      "started": "2026-12-21T05:08:13+00:00",
+      "finished": "2026-12-21T05:08:17+00:00",
+      "seconds": 3.434,
       "outputs": [
         "stages/epochs/positions.json"
       ],
@@ -154,9 +164,9 @@
     },
     "search": {
       "status": "complete",
-      "started": "2026-12-20T04:12:48+00:00",
-      "finished": "2026-12-20T04:13:05+00:00",
-      "seconds": 16.467,
+      "started": "2026-12-21T05:08:17+00:00",
+      "finished": "2026-12-21T05:08:49+00:00",
+      "seconds": 32.111,
       "outputs": [
         "stages/search/aliases.json",
         "plots/search_bands.png"
@@ -178,9 +188,9 @@
     },
     "modes": {
       "status": "complete",
-      "started": "2026-12-20T04:13:05+00:00",
-      "finished": "2026-12-20T04:13:05+00:00",
-      "seconds": 0.38,
+      "started": "2026-12-21T05:08:49+00:00",
+      "finished": "2026-12-21T05:08:49+00:00",
+      "seconds": 0.387,
       "outputs": [
         "plots/modes_sky.png"
       ],
@@ -201,9 +211,9 @@
     },
     "posterior": {
       "status": "complete",
-      "started": "2026-12-20T04:13:05+00:00",
-      "finished": "2026-12-20T04:13:16+00:00",
-      "seconds": 10.425,
+      "started": "2026-12-21T05:08:49+00:00",
+      "finished": "2026-12-21T05:09:10+00:00",
+      "seconds": 20.122,
       "outputs": [
         "samples.h5",
         "plots/posterior_corner.png",
@@ -226,9 +236,9 @@
     },
     "quicklook": {
       "status": "complete",
-      "started": "2026-12-20T04:13:16+00:00",
-      "finished": "2026-12-20T04:13:16+00:00",
-      "seconds": 0.003,
+      "started": "2026-12-21T05:09:10+00:00",
+      "finished": "2026-12-21T05:09:10+00:00",
+      "seconds": 0.007,
       "outputs": [
         "quicklook.ipynb"
       ],
@@ -248,23 +258,23 @@
       }
     }
   },
-  "created": "2026-12-20T04:12:45+00:00",
-  "updated": "2026-12-20T04:13:16+00:00",
+  "created": "2026-12-21T05:08:13+00:00",
+  "updated": "2026-12-21T05:09:10+00:00",
   "files": {
     "plots/modes_sky.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/posterior_corner.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/posterior_trace.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "plots/search_bands.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "quicklook.ipynb": "ac585e6dcb2fa326dcf370fabe32734741ac6c5d290d1ff61d673a35fe958a9b",
-    "samples.h5": "5bd52cca6b4ce7e021db9a755d886d1d0506a3d641d516e5106712557c544a89",
-    "stages/epochs/positions.json": "2a2e460991eb60bb8cadd115051f29c801573deff8377388418bfd1e8b654f63",
-    "stages/epochs/report.json": "e12cfb9e23789550e73c0e84286ca0d64948a00b7e519eb6de9505da2f906f42",
-    "stages/load/report.json": "30c0cfc7e33d7d7e4aaa5de05c6eafdcb0f7f1fd6186b7bf912ba7167d8714f7",
-    "stages/modes/report.json": "138dacab8db1a57312d331e247f0136d2f8e1250db94d996b73cdeaa77b5bc7f",
-    "stages/posterior/report.json": "dbe8b71d3567c443f0e3d4d82e05349d4310833825565a8b5d356c7e70e39ddb",
+    "samples.h5": "0ebc153ab30ceb60d39b6ec12be4a6eb380e6e2c879ee41481c9dcc532f944e2",
+    "stages/epochs/positions.json": "88cd28b008341c0e7d18f84bb4e02d508907dc7172a93aeb017ff7d8eeb1b8ec",
+    "stages/epochs/report.json": "684d80e9b8918748f0a6df4c1aa7c3bcdca28fa1d5a2d8a56c4bdc31ca921793",
+    "stages/load/report.json": "4e560f6e4e0a0b0c07797fbfed17e4de5a265ab944c3fa624a114f5216dbe5d2",
+    "stages/modes/report.json": "fadf3b69c59434f1e9a19c72429c336b500093f529ec801e4f0ddf1a6206c61c",
+    "stages/posterior/report.json": "8da911220d5fef381ae3fa9e367085d84d25283e79ab52f0b1b8b343de43a2ef",
     "stages/quicklook/report.json": "b796a8b1266d44e277ca1470675c12ad2b92b22a6cd541d1238fd3cf665b192e",
-    "stages/search/aliases.json": "29507c6c835ecda60d99c4e36e7af7c1f81e035e950b3e0b5f578d85a74f2d2b",
-    "stages/search/report.json": "d72135cf850619647bdb3ce4cfa18d285f420caa6f37e77e34755252637a810e",
-    "summary.json": "46911158a78407fb710c6d895a18ebccdcbc63f7fad0aa0f3bc04051ac75ceb1"
+    "stages/search/aliases.json": "5f4fa7835ce40eef2eb24eb964d9814ce9c6664561bc5bb0b840ad283e5647e0",
+    "stages/search/report.json": "cdb5388fa86657b7196a4c3e64d63732d35975bb2dfe53a4e070710ad2d77d9d",
+    "summary.json": "e34749d2cb7dff23e3caa48544ba0594139ae9ac0a7a6c3f6c0885794ec54ecc"
   }
 }

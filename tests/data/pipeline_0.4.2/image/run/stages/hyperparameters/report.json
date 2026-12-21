@@ -1,9 +1,9 @@
 {
   "sigma": 2.0,
-  "length_mas": 1.76647939945696,
+  "length_mas": 1.9793803106646561,
   "length_beam": 1.0,
-  "variant": "iso",
-  "log_z": -47.210268505993966,
+  "variant": "aniso",
+  "log_z": -27.74152324187576,
   "edge": [
     "length min",
     "length max",
@@ -11,10 +11,10 @@
     "sigma max"
   ],
   "scale_by_observable": {
-    "vis": 1.280055722472184,
-    "phi": 0.9402956816245431
+    "vis": 1.2879273143393055,
+    "phi": 0.6946721600568495
   },
-  "gamma": 13.760761407895714,
+  "gamma": 7.386274378135759,
   "warnings": [
     {
       "stage": "hyperparameters",

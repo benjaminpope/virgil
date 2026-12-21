@@ -1,43 +1,55 @@
 {
   "half_width_mas": 14.0,
-  "grid_points": 25,
-  "grid_step_mas": 1.1666666666666667,
-  "grid_step_wanted_mas": 1.0533162922113337,
+  "grid_points": 21,
+  "grid_step_mas": 1.4,
+  "grid_step_wanted_mas": 1.5262358371619402,
   "edge_nights": [],
   "nights": [
     {
       "dataset": "mjd60000",
-      "mjd": 60000.04166666791,
-      "dra_mas": 8.277467005911264,
-      "ddec_mas": -1.2587963475299437,
-      "sep_mas": 8.372635682896057,
-      "flux": 0.33871758893216464,
-      "gap_marginal": 21.69341819546738,
-      "chi2_raw": 1.826456250549012,
+      "mjd": 60000.10416666729,
+      "dra_mas": 8.297476402396418,
+      "ddec_mas": -1.4762275976515593,
+      "sep_mas": 8.427773286485197,
+      "flux": 0.2893512108527166,
+      "gap_marginal": 16.259638188706056,
+      "chi2_raw": 17.364581726831016,
       "edge": false,
       "flags": []
     },
     {
       "dataset": "mjd60002",
-      "mjd": 60002.4416666679,
-      "dra_mas": -1.7065368759690551,
-      "ddec_mas": -4.339712839210059,
-      "sep_mas": 4.663193716311478,
-      "flux": 0.2925937567317448,
-      "gap_marginal": 17.941342932709148,
-      "chi2_raw": 24.74288959584572,
+      "mjd": 60002.504166667284,
+      "dra_mas": -2.161244120995453,
+      "ddec_mas": -4.222545075846227,
+      "sep_mas": 4.743507464744904,
+      "flux": 0.2934742898207342,
+      "gap_marginal": 9.85380209335132,
+      "chi2_raw": 63.40745288146771,
       "edge": false,
       "flags": []
     },
     {
       "dataset": "mjd60005",
-      "mjd": 60005.141666667914,
-      "dra_mas": -9.188418727587603,
-      "ddec_mas": 5.832737161072196,
-      "sep_mas": 10.883375464608172,
-      "flux": 0.2989720332479328,
-      "gap_marginal": 28.969250622999617,
-      "chi2_raw": 4.533114699251842,
+      "mjd": 60005.20416666729,
+      "dra_mas": -9.104072325870064,
+      "ddec_mas": 5.933166470086902,
+      "sep_mas": 10.866765722901944,
+      "flux": 0.280622074485066,
+      "gap_marginal": 15.186385777463045,
+      "chi2_raw": 13.01810376110504,
+      "edge": false,
+      "flags": []
+    },
+    {
+      "dataset": "mjd60238",
+      "mjd": 60238.10416666729,
+      "dra_mas": -4.2688747651746155,
+      "ddec_mas": -3.0084130278023866,
+      "sep_mas": 5.222436280759752,
+      "flux": 0.2777192589669314,
+      "gap_marginal": 11.301335278220904,
+      "chi2_raw": 69.24772668373386,
       "edge": false,
       "flags": []
     }
@@ -47,12 +59,7 @@
     {
       "stage": "epochs",
       "category": "UserWarning",
-      "message": "Raw chi2/N on the quoted errors exceeds 4 (errors underestimated by more than 2) in mjd60002 (24.7), mjd60005 (4.5): fit error scales for these datasets, and do not read a rescaled chi2/N of 1 as a good fit."
-    },
-    {
-      "stage": "epochs",
-      "category": "UserWarning",
-      "message": "max_grid=25 coarsens the position grid step from 1.05 to 1.17 mas; raise max_grid (or grid_step_mas) for a finer search."
+      "message": "Raw chi2/N on the quoted errors exceeds 4 (errors underestimated by more than 2) in mjd60000 (17.4), mjd60002 (63.4), mjd60005 (13.0), mjd60238 (69.2): fit error scales for these datasets, and do not read a rescaled chi2/N of 1 as a good fit."
     }
   ]
 }
