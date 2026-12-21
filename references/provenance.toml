@@ -2723,3 +2723,13 @@ verified = true
 verified_via = "crossref"
 used_in = ["virgil.imaging:kkt_report"]
 note = "J. Res. Natl. Bur. Stand. 49, 409; the conjugate-gradient method and the monotone energy bound 2g'x - x'Hx of its iterates"
+
+[ref.moretoraldo1989]
+authors = "Moré & Toraldo"
+year = 1989
+title = "Algorithms for bound constrained quadratic programming problems"
+doi = "10.1007/BF01396045"
+verified = true
+verified_via = "crossref"
+used_in = ["virgil.imaging:_guard"]
+note = "Numer. Math. 55, 377; the conjugate-gradient step clipped to the box and its decrease along the clipped step (a generalized Cauchy point, after Conn, Gould & Toint 1988, SIAM J. Numer. Anal. 25, 433): the box-constrained soft-mode guard of the Level 1 certificate"

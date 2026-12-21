@@ -17,6 +17,7 @@ from virgil.imaging import (
     KKT_W_TOL,
     TSV,
     Z_TOL,
+    Laplacian,
     LogSum,
     MaxEntropy,
     _band_limit,
@@ -32,6 +33,8 @@ from virgil.models import (
     System,
 )
 from virgil.oidata import OIData
+
+from ._compiles import count_compiles
 
 MAS = onp.pi / 180 / 3600e3  # radians per milliarcsecond
 
@@ -853,13 +856,8 @@ def test_a_fitted_softmax_flux_has_the_z_of_its_pixels():
     assert z[1.04] == pytest.approx(0.870, rel=1e-2)
 
 
-@pytest.mark.parametrize(
-    "regularizer",
-    [MaxEntropy(100.0, path="env"), TSV(1e4, beam_mas=60.0, path="env")],
-)
-def test_a_free_flux_softmax_fit_with_a_strong_penalty_is_certified(
-    regularizer,
-):
+def _free_flux_problem():
+    """An 8x8 softmax image with a fitted flux: the start, priors and noisy data."""
     n, scale = 8, 24.0
     truth = System(
         star=PointSource(),
@@ -870,6 +868,17 @@ def test_a_free_flux_softmax_fit_with_a_strong_penalty_is_certified(
     )
     priors = {**image_priors(start), "env.flux": dist.Uniform(0.01, 5.0)}
     data = DATA.with_model(truth, noise_scale=3.0, key=jax.random.PRNGKey(1))
+    return start, priors, data
+
+
+@pytest.mark.parametrize(
+    "regularizer",
+    [MaxEntropy(100.0, path="env"), TSV(1e4, beam_mas=60.0, path="env")],
+)
+def test_a_free_flux_softmax_fit_with_a_strong_penalty_is_certified(
+    regularizer,
+):
+    start, priors, data = _free_flux_problem()
     result = fit(
         start, priors, data, [regularizer], method="lbfgs", max_steps=3000,
         gtol=1e-9,
@@ -1178,9 +1187,13 @@ def test_a_supported_fit_is_judged_against_its_own_objective(
     assert report["certified"] and report["z_max"] < bound, report["z_max"]
 
 
+def _NO_BOX(n):
+    return onp.full(n, -onp.inf), onp.full(n, onp.inf)
+
+
 def test_a_one_step_guard_has_no_condition_estimate():
     lower, kappa, fired = imaging_module._guard(
-        lambda x: 2 * x, 0.1 * onp.ones(4), onp.ones(4), []
+        lambda x: 2 * x, 0.1 * onp.ones(4), onp.ones(4), [], _NO_BOX(4)
     )
     assert kappa is None and lower > 0 and not fired
 
@@ -1212,7 +1225,7 @@ def test_chi2_red_raw_is_chi2_over_n_independent_on_the_quoted_errors():
 
 def test_a_genuinely_nonfinite_product_never_certifies():
     lower, kappa, fired = imaging_module._guard(
-        lambda x: x * float("nan"), onp.ones(4), onp.ones(4), []
+        lambda x: x * float("nan"), onp.ones(4), onp.ones(4), [], _NO_BOX(4)
     )
     assert onp.isnan(lower) and kappa is None and not fired
 
@@ -1309,3 +1322,226 @@ def test_an_uncertifiable_fit_keeps_the_solvers_verdict(monkeypatch):
         "certified": None,
         "reason": "not certifiable here",
     }
+
+
+def _free_flux_tsv(max_steps, weight=10.0):
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(weight, beam_mas=60.0, path="env")]
+    result = fit(
+        start,
+        priors,
+        data,
+        reg,
+        method="lbfgs",
+        max_steps=max_steps,
+        gtol=1e-9,
+    )
+    return kkt_report(result, priors, data, reg)
+
+
+def test_the_guard_bounds_the_box_constrained_decrement_of_a_free_flux_image():
+    # The unclipped CG step drives faint softmax pixels negative and its bound
+    # is 0.98 nat here (a firing guard) for a fit with z_max 0.013; the clipped
+    # bound is 2.5e-4 (diagnosis of 2026-12-21).
+    with pytest.warns(UserWarning, match="kappa_est"):
+        report = _free_flux_tsv(3000)
+    assert report["z_max"] < Z_TOL
+    assert report["guard"] == "passed" and report["certified"], report
+    assert 0.0 <= report["decrement_lower"] < GUARD_NATS
+    assert report["guard_convex"] is False  # TSV acts on b / sum(b)
+
+
+def test_the_box_clipped_guard_still_fires_on_an_unconverged_fit():
+    report = _free_flux_tsv(5)
+    assert report["guard"] == "fired" and not report["certified"], report
+    assert report["decrement_lower"] > GUARD_NATS
+
+
+def test_the_guard_bound_is_zero_at_a_corner_it_cannot_leave():
+    # the move is -x: x <= 0 on a pixel at its lower bound and wanting down
+    lower, _, fired = imaging_module._guard(
+        lambda x: 2 * x, onp.ones(4), onp.ones(4), [],
+        (onp.full(4, -1.0), onp.zeros(4)),
+    )  # fmt: skip
+    assert lower == 0.0 and not fired
+
+
+def test_the_guard_bound_with_room_is_below_the_unconstrained_one():
+    g, room = 5.0 * onp.ones(4), (onp.full(4, -9.0), onp.full(4, 0.5))
+    free, _, _ = imaging_module._guard(
+        lambda x: 2 * x, g, onp.ones(4), [], _NO_BOX(4)
+    )
+    boxed, _, fired = imaging_module._guard(
+        lambda x: 2 * x, g, onp.ones(4), [], room
+    )
+    assert 0.0 < boxed < free and fired
+    assert boxed == pytest.approx(4 * (5.0 * 0.5 - 0.5**2))  # x = 0.5 each
+
+
+def _tsv_scene():
+    start, priors, data = _problem(10, 24.0)
+    regs = TSV_
+    return start, priors, data, regs, {"gtol": 1e-6}
+
+
+def _sqrt_maxent_scene():
+    start, priors, data = _problem(16, 15.0, "sqrt")
+    return start, priors, data, [MaxEntropy(5.0, path="env")], {}
+
+
+@pytest.mark.parametrize("scene", [_tsv_scene, _sqrt_maxent_scene])
+def test_a_second_certificate_of_the_same_structure_compiles_nothing(scene):
+    # I5a: the certificate's diagonals and guard ran as eager lax.map of fresh
+    # closures, which XLA compiled again on every call (so on every image fit).
+    start, priors, data, regs, options = scene()
+    result = fit(start, priors, data, regs, method="lbfgsb", **options)
+    first = kkt_report(result, priors, data, regs)
+    with count_compiles() as compiles:
+        again = kkt_report(result, priors, data, regs)
+    assert not compiles
+    assert again["z_max"] == first["z_max"]
+
+
+def test_certifying_another_iterate_with_other_pixels_on_the_bound_compiles_nothing():
+    # the guard pads and slices the free face; its shape follows the number of
+    # pixels held on a bound, so those operations must not be XLA programs
+    start, priors, term, regs, truth = _linear_problem(8, 40)
+
+    def report(zeros):
+        pixels = 3 * truth  # all gradients positive: the zeros stay held
+        pixels[:zeros, :zeros] = 0.0
+        result = FitResult(start, {"env.pixels": pixels}, {})
+        return kkt_report(result, priors, (), regs, likelihoods=[term])
+
+    report(2)  # all 64 pixels free
+    with count_compiles() as compiles:
+        report(4)  # 63 free
+        report(5)  # 59 free
+    assert not compiles
+
+
+@pytest.mark.parametrize("free_flux", [True, False])
+@pytest.mark.parametrize(
+    "regularizer",
+    [
+        TSV(1.0, beam_mas=60.0, path="env"),
+        MaxEntropy(1.0, path="env"),
+        Laplacian(1.0, path="env"),
+    ],
+)
+def test_guard_convex_is_false_for_any_penalty_on_a_free_flux_image(
+    regularizer, free_flux
+):
+    n, scale = 8, 24.0
+    eta = onp.log(_disc(n) + 1e-3)
+    model = System(star=PointSource(), env=Image(eta, scale, flux=0.6))
+    priors = image_priors(model)
+    if free_flux:
+        priors["env.flux"] = dist.Uniform(0.01, 5.0)
+    data = DATA.with_model(model, noise_scale=3.0, key=jax.random.PRNGKey(1))
+    values = {"env.log_brightness": eta, "env.flux": 0.6}
+    report = kkt_report(
+        FitResult(model, values, {}), priors, data, [regularizer]
+    )
+    assert report["guard_convex"] is (not free_flux), report["guard"]
+
+
+def test_a_guard_skipped_for_a_non_convex_penalty_reports_guard_convex_false():
+    start, priors, term, _, truth = _linear_problem(8, 40)
+    report = kkt_report(
+        FitResult(start, {"env.pixels": truth}, {}),
+        priors,
+        (),
+        [LogSum(1e-3, path="env")],
+        likelihoods=[term],
+    )
+    assert report["guard"].startswith("skipped")
+    assert report["guard_convex"] is False
+
+
+def test_the_guard_bound_on_a_fixed_flux_group_is_not_vacuous_at_a_faint_pixel():
+    # three pixels of fixed total flux, the first faint (it can fall by 1e-6
+    # at most: up = 1e-6); the box optimum of the model on the zero-sum plane
+    # is x = c (1, -1/2, -1/2), worth 1.5 c - 1.5 c^2
+    c = 1e-6
+    lower, _, fired = imaging_module._guard(
+        lambda x: 2 * x,
+        onp.array([1.0, -0.5, -0.5]),
+        onp.ones(3),
+        [onp.arange(3)],
+        (onp.full(3, -onp.inf), onp.array([c, 1.0, 1.0])),
+    )
+    assert lower == pytest.approx(1.5 * c - 1.5 * c**2, rel=1e-6)
+    assert not fired
+
+
+def test_negative_curvature_at_the_first_step_still_gets_the_gradient_bound():
+    # the model loses 4 + 4 = 8 nats along the clipped gradient in [-1, 1]^4
+    lower, kappa, fired = imaging_module._guard(
+        lambda x: -2 * x,
+        onp.ones(4),
+        onp.ones(4),
+        [],
+        (onp.full(4, -1.0), onp.ones(4)),
+    )  # noqa: E501
+    assert lower == pytest.approx(8.0) and fired and kappa is None
+
+
+def test_the_guard_bound_on_a_group_with_unequal_curvature_is_a_descent_bound():
+    # fixed-flux triple, one faint pixel, curvature spread 100: the
+    # M-projected gradient gains 1.98 nats (the exact box optimum)
+    h = onp.array([1.0, 1.0, 100.0])
+    lower, _, fired = imaging_module._guard(
+        lambda x: h * x,
+        onp.array([60.0, -20.0, -40.0]),
+        h,
+        [onp.arange(3)],
+        (onp.full(3, -onp.inf), onp.array([1e-4, 0.5, 0.5])),
+    )
+    assert lower == pytest.approx(1.98, rel=2e-2) and fired
+
+
+def test_the_guard_bound_is_below_the_box_qp_optimum_with_a_group():
+    from scipy.optimize import minimize
+
+    rng = onp.random.default_rng(3)
+    n = 8
+    a = rng.normal(size=(n, n))
+    h = a @ a.T + 0.1 * onp.eye(n)
+    g = rng.normal(size=n)
+    g -= g.mean()
+    up = rng.uniform(0.01, 1.0, n)
+    down = -rng.uniform(0.01, 1.0, n)
+    lower, _, _ = imaging_module._guard(
+        lambda x: h @ x, g, onp.diag(h), [onp.arange(n)], (down, up)
+    )
+    exact = minimize(
+        lambda y: -(g @ y - 0.5 * y @ h @ y),
+        onp.zeros(n),
+        bounds=list(zip(down, up)),
+        constraints={"type": "eq", "fun": onp.sum},
+        method="SLSQP",
+        options={"ftol": 1e-14, "maxiter": 500},
+    )
+    assert 0.0 < lower <= -exact.fun * (1 + 1e-6)
+
+
+def test_the_guard_bound_on_an_anisotropic_group_is_positive():
+    # Euclidean clipping of g/m is an ascent direction here (bound 0); the
+    # M-metric projection is not (feasible z = (0, -1, 1) gains 1 nat)
+    m = onp.array([0.01, 100.0, 1.0])
+    lower, _, _ = imaging_module._guard(
+        lambda x: m * x,
+        onp.array([2.0, -1.5, -0.5]),
+        m,
+        [onp.arange(3)],
+        (onp.full(3, -onp.inf), onp.array([0.0, 10.0, 10.0])),
+    )
+    assert lower > 0.0
+
+
+def test_a_nan_gradient_never_passes_the_guard():
+    lower, _, fired = imaging_module._guard(
+        lambda x: x, onp.array([onp.nan, 1.0]), onp.ones(2), [], _NO_BOX(2)
+    )
+    assert onp.isnan(lower) and not fired

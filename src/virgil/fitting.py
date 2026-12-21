@@ -2094,17 +2094,37 @@ _MAP_BATCH = 16
 _DIAG_FLOOR = 1e-3
 
 
-def _map(fn, xs):
+# ``eager=True`` (the convergence certificate) maps outside a ``jit``: primitives
+# are then cached by shape, whereas a ``lax.map`` of a fresh closure compiles
+# again on every call, and so on every image fit. Probes stay one at a time,
+# as each holds a full vjp or hvp in memory; columns go in chunks as before.
+def _map(fn, xs, eager=False):
     """``lax.map`` of the column function ``fn`` over ``xs`` in chunks of ``_MAP_BATCH``."""
-    return jax.lax.map(fn, xs, batch_size=min(_MAP_BATCH, len(xs)))
+    if not eager:
+        return jax.lax.map(fn, xs, batch_size=min(_MAP_BATCH, len(xs)))
+    if len(xs) == 0:
+        return jax.vmap(fn)(xs)
+    return np.concatenate(
+        [
+            jax.vmap(fn)(xs[i : i + _MAP_BATCH])
+            for i in range(0, len(xs), _MAP_BATCH)
+        ]
+    )
 
 
-def _with_exact(estimate, exact, entry):
+def _lmap(fn, keys, eager):
+    """``lax.map`` of ``fn`` over ``keys`` one at a time, eagerly or not."""
+    if not eager:
+        return jax.lax.map(fn, keys)
+    return np.stack([fn(k) for k in keys])
+
+
+def _with_exact(estimate, exact, entry, eager=False):
     """``estimate`` with its entries at the NumPy indices ``exact`` replaced by
     ``entry`` mapped over them."""
     if exact is None or len(exact) == 0:
         return estimate
-    return estimate.at[exact].set(_map(entry, np.asarray(exact)))
+    return estimate.at[exact].set(_map(entry, np.asarray(exact), eager))
 
 
 def _one_hot(i, n, dtype):
@@ -2114,7 +2134,7 @@ def _one_hot(i, n, dtype):
 
 # Source: batched one-hot maps and small-block exact entries follow
 # h-greer/hubble precond.py (coron branch), https://github.com/h-greer/hubble
-def _gn_diagonal(rows, x, probes, key=None, exact=None):
+def _gn_diagonal(rows, x, probes, key=None, exact=None, eager=False):
     """The diagonal of JᵀJ for the rows ``rows(x)``: exact (``probes=None``),
     or the mean of ``(Jᵀu)²`` over Rademacher ``u`` (±1) in row space, whose
     mean is the diagonal and which is never negative; for a diagonal J it is
@@ -2129,7 +2149,7 @@ def _gn_diagonal(rows, x, probes, key=None, exact=None):
         return np.sum(jax.jvp(rows, (x,), (e,))[1] ** 2)
 
     if probes is None and n <= m:
-        return _map(column, np.arange(n))
+        return _map(column, np.arange(n), eager)
     _, pull = jax.vjp(rows, x)
     if probes is None:
 
@@ -2138,6 +2158,11 @@ def _gn_diagonal(rows, x, probes, key=None, exact=None):
                 0
             ] ** 2, None
 
+        if eager:
+            total = np.zeros(n, x.dtype)
+            for i in range(m):
+                total = add(total, i)[0]
+            return total
         return jax.lax.scan(add, np.zeros(n, x.dtype), np.arange(m))[0]
 
     def squared(key):
@@ -2145,12 +2170,12 @@ def _gn_diagonal(rows, x, probes, key=None, exact=None):
 
     keys = jax.random.split(jax.random.fold_in(key, 0), probes)
     return _with_exact(
-        np.mean(jax.lax.map(squared, keys), axis=0), exact, column
+        np.mean(_lmap(squared, keys, eager), axis=0), exact, column, eager
     )
 
 
 # deliberate: Hutchinson estimate of the Hessian diagonal (mean of v*Hv over Rademacher v), exact by unit vectors when probes is None
-def _hessian_diagonal(f, x, probes, key=None, exact=None):
+def _hessian_diagonal(f, x, probes, key=None, exact=None, eager=False):
     """The diagonal of the Hessian of ``f`` at ``x``: exact (``probes=None``) or
     the mean of ``v ⊙ Hv`` over Rademacher ``v``, with the coordinates
     ``exact`` (NumPy indices) exact."""
@@ -2164,7 +2189,7 @@ def _hessian_diagonal(f, x, probes, key=None, exact=None):
         return product(_one_hot(i, n, x.dtype))[i]
 
     if probes is None:
-        return _map(entry, np.arange(n))
+        return _map(entry, np.arange(n), eager)
 
     def estimate(key):
         v = jax.random.rademacher(key, (n,), x.dtype)
@@ -2172,12 +2197,14 @@ def _hessian_diagonal(f, x, probes, key=None, exact=None):
 
     keys = jax.random.split(jax.random.fold_in(key, 1), probes)
     return _with_exact(
-        np.mean(jax.lax.map(estimate, keys), axis=0), exact, entry
+        np.mean(_lmap(estimate, keys, eager), axis=0), exact, entry, eager
     )
 
 
 # deliberate: Gauss-Newton curvature JtHJ of a loss quadratic in its parameters, by linearize and Rademacher probes or exact unit vectors
-def _gn_params_diagonal(params, loss, x, probes, key=None, exact=None):
+def _gn_params_diagonal(
+    params, loss, x, probes, key=None, exact=None, eager=False
+):
     """The diagonal of JᵀHJ, J the Jacobian of ``params(x)`` and H the Hessian
     of ``loss`` at ``params(x)``: the Gauss–Newton curvature of a loss that is
     quadratic in its parameters. Exact (``probes=None``) or the mean of
@@ -2196,7 +2223,7 @@ def _gn_params_diagonal(params, loss, x, probes, key=None, exact=None):
         return np.real(sum(leaves))
 
     if probes is None:
-        return _map(entry, np.arange(n))
+        return _map(entry, np.arange(n), eager)
     pull = jax.linear_transpose(push, x)
 
     def estimate(key):
@@ -2205,7 +2232,7 @@ def _gn_params_diagonal(params, loss, x, probes, key=None, exact=None):
 
     keys = jax.random.split(jax.random.fold_in(key, 2), probes)
     return _with_exact(
-        np.mean(jax.lax.map(estimate, keys), axis=0), exact, entry
+        np.mean(_lmap(estimate, keys, eager), axis=0), exact, entry, eager
     )
 
 
