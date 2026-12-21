@@ -188,6 +188,8 @@ def test_the_gate_job_needs_exactly_the_required_jobs():
 
 def test_nothing_the_gate_relies_on_may_fail_silently():
     tests, lint = _workflow("tests.yml"), _workflow("lint.yml")
+    # A called lint must not share a cancel group with another run on the ref.
+    assert "github.workflow != 'lint' && format('-{0}', github.run_id)" in lint
     docs = _workflow("zensical-pages.yml")
     assert "continue-on-error" not in tests
     for text, name in (
