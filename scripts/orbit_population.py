@@ -97,6 +97,7 @@ from scipy import optimize, stats
 from virgil import _orbit_coordinates as oc
 from virgil import orbit_cells as oc_cells
 from virgil._precision import run_in
+from virgil import mode_search
 from virgil.mode_search import ESS_FAIL, M_MIN, W
 from virgil.night_summaries import NightPeak, NightSummary
 from virgil.orbits import KeplerOrbit
@@ -713,7 +714,7 @@ def truth_columns(sysd, out, true_i, t_anchor, oracle, key):
     dim = fit.space.d
     maha = math.inf
     if fit.modes:
-        best = max(fit.modes, key=oc_cells.laplace_log_evidence)
+        best = max(fit.modes, key=mode_search.laplace_log_evidence)
         maha = oc_cells.truth_distance2(fit.space, best, x_true)
     cols = dict(maha2=maha, maha_df=dim)
     orc = oc_cells.oracle_evidence(fit, x_true, key) if oracle else {}
@@ -746,7 +747,7 @@ def _inlier_set(fit):
     """Nights labelled inlier at the fit's best mode."""
     if not fit.modes:
         return None
-    best = max(fit.modes, key=oc_cells.laplace_log_evidence)
+    best = max(fit.modes, key=mode_search.laplace_log_evidence)
     lab = oc_cells._labels(onp.asarray(best.x, fit.space.dtype), fit.space)
     return tuple(int(i) for i in onp.flatnonzero(onp.asarray(lab) >= 0))
 
@@ -877,13 +878,17 @@ def _z_conditional_draws(mix, theta, free, n, rng):
     prob /= prob.sum(0)
     out = onp.empty((len(theta), n, len(free)))
     for i in range(len(theta)):
-        k = rng.choice(len(comps), p=prob[:, i])
-        _, mu, _, gain, c_f = comps[k]
-        r = theta[i] - mu[fix]
-        chol = onp.linalg.cholesky((df + delta[k, i]) / nu * c_f)
-        g = rng.gamma(0.5 * nu, size=n) / (0.5 * nu)
-        e = rng.standard_normal((n, len(free)))
-        out[i] = mu[free] + gain @ r + e @ chol.T / onp.sqrt(g)[:, None]
+        ks = rng.choice(len(comps), size=n, p=prob[:, i])  # per redraw
+        for k in onp.unique(ks):
+            sel = ks == k
+            _, mu, _, gain, c_f = comps[k]
+            r = theta[i] - mu[fix]
+            chol = onp.linalg.cholesky((df + delta[k, i]) / nu * c_f)
+            g = rng.gamma(0.5 * nu, size=sel.sum()) / (0.5 * nu)
+            e = rng.standard_normal((sel.sum(), len(free)))
+            out[i, sel] = (
+                mu[free] + gain @ r + e @ chol.T / onp.sqrt(g)[:, None]
+            )
     return out
 
 
@@ -901,7 +906,9 @@ def ti_share(fit, rng):
     pick = onp.linspace(0, len(xs) - 1, min(N_SHARE_THETA, len(xs)))
     xs = xs[pick.astype(int)]
     with run_in(onp.dtype(space.dtype).name):
-        mix = oc_cells._mixture(space, fit.modes)
+        mix = oc_cells._mixture(
+            space, [*fit.modes, *getattr(fit, "shared", ())]
+        )
         z = _z_conditional_draws(mix, xs[:, fix], free, N_SHARE_Z, rng)
         x = onp.repeat(xs[:, None, :], N_SHARE_Z, 1)
         x[:, :, free] = z
@@ -980,12 +987,12 @@ def banana_measure(f, x0, cov, rho, z_idx, n=BANANA_POINTS, span=BANANA_SPAN):
 
 
 def banana(fit):
-    """The banana measure of a cell's best mode (the highest ``log_target``),
+    """The banana measure of a cell's best mode (the highest Laplace evidence),
     along the period coordinate ``w_P`` and over the Thiele-Innes block, of the
     search objective (the target has no mode in the radius of ``y_z``)."""
     if not fit.modes:
         return math.nan
-    mode = max(fit.modes, key=lambda m: float(m.log_target))
+    mode = max(fit.modes, key=mode_search.laplace_log_evidence)
     space = fit.space
     with run_in(onp.dtype(space.dtype).name):
         return banana_measure(

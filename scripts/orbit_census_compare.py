@@ -217,8 +217,12 @@ def read_run(root, commit, seed, n_systems=N_SYSTEMS):
             if k in rows:
                 raise Refused(f"duplicated system in {d}")
             rows[k] = r
+        retried = set()
         for r in _read_csvs(glob.glob(os.path.join(d, "retry", "part_*.csv"))):
             k = int(r["sys"])
+            if k in retried:
+                raise Refused(f"system {k} retried twice in {d}")
+            retried.add(k)
             if k in rows and rows[k].get("status") == "error":
                 rows[k] = r
     if sorted(rows) != list(range(n_systems)):
@@ -446,7 +450,8 @@ def compare(new, old, base, cls, half=N_HALF):
         != (old[k].get("status"), old[k].get("sky_miss"), is_good(old[k]))
         for k in keys
     )
-    res["inert"] = not changed and not _lnz_moved(new, old)
+    moved = any(res[k]["b"] or res[k]["c"] for k in ("width", "assertion 5"))
+    res["inert"] = not changed and not moved and not _lnz_moved(new, old)
     vals = set(rows.values())
     res["verdict"] = (
         "HARM" if "harm" in vals
@@ -516,6 +521,11 @@ def ladder(rungs, load, half=N_HALF):
                    change=use["change"], below=ref_name)  # fmt: skip
         return res
 
+    blank = None
+    for row in rungs[1:]:
+        if row["commit"] and blank:
+            raise Refused(f"{blank} has no commit but {row['rung']} has one")
+        blank = blank or (None if row["commit"] else row["rung"])
     for row in rungs[1:]:
         name = row["rung"]
         if re.fullmatch(r"B\d+r+", name) or not row["commit"]:
@@ -528,6 +538,7 @@ def ladder(rungs, load, half=N_HALF):
                 first.update(verdict="DROPPED", first=first["verdict"])
                 results.append(first)
                 built_rows = orig_rows
+                drops += 1
                 continue  # a rung that had failed stays dropped
             want = name + "r" * drops
             use = by_name.get(want)
@@ -536,6 +547,10 @@ def ladder(rungs, load, half=N_HALF):
                                     note=f"needs a rebuild named {want}"))  # fmt: skip
                 built_rows = orig_rows
                 continue
+            if (use["class"], use["attempt"] or "1") != (
+                row["class"], row["attempt"] or "1"
+            ):  # fmt: skip
+                raise Refused(f"{want}: class or attempt differs from {name}")
         built_rows = orig_rows
         res = test(use, below_rows, below["rung"])
         results.append(res)
@@ -581,9 +596,14 @@ def ti_rule(rows):
         if (
             not c.get("n_inliers")
             or not c["ess"] < ESS_FAIL
-            or c["class"] == "search_miss"
+            or c["class"] in ("search_miss", "sentinel_fp", "support")
+            or c.get("nonfinite")
         ):
             continue
+        if "ti_share" not in c:
+            raise Refused(
+                "the cells carry no ti_share: B0 ran without --persist"
+            )
         s, b = c.get("ti_share", math.nan), c.get("banana", math.nan)
         if s != s or b != b:
             none += 1
@@ -707,7 +727,7 @@ def run(
         seed1, rungs1 = parse_runs(open(runs_path).read(), 1)
         first = read_run(data, rungs1[0]["commit"], seed1, n_systems)
         _check_pins(first, rungs1[0]["commit"])
-    across = across_batches(head_rows, first)
+    across = across_batches(head_rows, first) if batch != 1 else None
     return head + render(results, across)
 
 

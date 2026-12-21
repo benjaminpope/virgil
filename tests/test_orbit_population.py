@@ -1247,6 +1247,24 @@ def test_the_z_conditional_draws_follow_the_conditional_t():
     assert onp.abs(onp.cov(got.T) - cov).max() < 0.15 * onp.abs(cov).max()
 
 
+def test_the_z_conditional_draws_mix_the_components_per_redraw():
+    a = onp.eye(3)
+    mu = onp.array([[0.0, -3.0, 0.0], [0.0, 3.0, 0.0]])  # equal weight at 0
+    mix = types.SimpleNamespace(
+        mu=mu, chol=onp.stack([onp.linalg.cholesky(a)] * 2),
+        log_w=onp.zeros(2), df=50.0,
+    )  # fmt: skip
+    got = pop._z_conditional_draws(
+        mix,
+        onp.array([[0.0]]),
+        onp.array([1]),
+        40000,
+        onp.random.default_rng(1),
+    )[0, :, 0]
+    assert abs(got.mean()) < 0.1  # one component per row would give +-3
+    assert got.var() > 9.0  # the between-component variance is kept
+
+
 def test_persisted_flagged_cells_carry_the_block_variance_and_ti_columns(
     monkeypatch,
 ):

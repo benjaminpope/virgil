@@ -159,6 +159,39 @@ def test_widening_every_good_fit_fails_the_width_test():
     old = make()
     r = cmpr(new, old)
     assert r["width"]["b"] == N and r["rows"]["width"] != "pass"
+    assert r["verdict"] == "NOT SHOWN"  # not INERT: the posteriors moved
+
+
+def test_a_blank_intermediate_rung_with_a_later_commit_is_refused():
+    runs = _ladder_runs()
+    rungs = [
+        _row("B0", "b0", "baseline"), _row("B1", ""), _row("B2", "b3"),
+    ]  # fmt: skip
+    with pytest.raises(cmp.Refused, match="no commit"):
+        cmp.ladder(rungs, runs.__getitem__, HALF)
+
+
+def test_a_rebuild_keeps_its_class_and_attempt():
+    runs = _ladder_runs()
+    rungs = [
+        _row("B0", "b0", "baseline"), _row("B1", "b1"), _row("B3", "b3"),
+        _row("B3r", "b3r", "M"),
+    ]  # fmt: skip
+    with pytest.raises(cmp.Refused, match="class or attempt"):
+        cmp.ladder(rungs, runs.__getitem__, HALF)
+
+
+def test_a_dropped_first_verdict_counts_as_a_drop_for_the_rebuild_name():
+    runs = _ladder_runs()
+    runs["b4"], runs["b4rr"] = bad(runs["b0"].copy(), []), make()
+    runs["b4"] = {k: dict(v) for k, v in runs["b3"].items()}  # built on B3
+    rungs = [
+        _row("B0", "b0", "baseline"), _row("B1", "b1"), _row("B2", "b2"),
+        _row("B4", "b4"), _row("B4r", "b3r"),
+    ]  # fmt: skip
+    res, _ = cmp.ladder(rungs, runs.__getitem__, HALF)
+    assert [r["verdict"] for r in res][:2] == ["HARM", "DROPPED"]
+    assert res[-1]["verdict"] == "REBUILD" and "B4rr" in res[-1]["note"]
 
 
 def test_failures_that_become_misses_trip_the_newly_answered_guard():
@@ -545,6 +578,15 @@ def test_the_thresholds_are_those_of_the_criteria_file():
     assert cmp.ESS_FAIL == int(
         re.search(r"^ESS_FAIL = (\d+)", ms, re.M).group(1)
     )
+
+
+def test_a_system_retried_twice_is_refused(tmp_path):
+    rows = make(n=40)
+    rows[3]["status"] = "error"
+    retry = [dict(rows[3], status="error")] * 2
+    write_run(tmp_path, "abc1234", rows, n=40, retry=retry)
+    with pytest.raises(cmp.Refused, match="retried twice"):
+        cmp.read_run(str(tmp_path), "abc1234", 20, 40)
 
 
 def test_the_first_baseline_of_a_later_batch_is_pin_checked(tmp_path):
