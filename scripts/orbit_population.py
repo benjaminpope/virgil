@@ -1522,7 +1522,8 @@ def finish(rows, n_sys, out, quiet=False):
         with open(f"{out}.md", "w") as fh:
             fh.write(text)
         print(text)
-    raise SystemExit(0 if verdict == "PASS" else 1)
+    # a subset of a decision seed must not leak pass or fail through Slurm
+    raise SystemExit(0 if quiet or verdict == "PASS" else 1)
 
 
 def main():

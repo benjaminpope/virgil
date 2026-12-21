@@ -54,6 +54,7 @@ LNZ_MOVE = 0.01  # nats: a persisted cell that moves more than this
 STOP_ACROSS = 0.05  # bad fraction of head minus first v2 baseline
 N_SYSTEMS, N_HALF = 800, 400  # a batch: 0-399 without jitter, 400-799 with
 SETS = ("explore_s{seed}", "st400_s{seed}_jit")
+RETIRED_SEEDS = (0, 1)  # diagnosis seeds; 1 is the one registered for #741
 STRING_COLS = {
     "status", "cells_json", "pin", "criteria_commit", "image_sha", "gpu",
     "error", "diag_error", "stratum",
@@ -206,8 +207,11 @@ def _read_csvs(paths):
 def read_run(root, commit, seed, n_systems=N_SYSTEMS):
     """The rows of one commit's run keyed by ``sys``, with the reruns of
     errored systems substituted; refuses missing, duplicated or incomplete."""
+    if seed in RETIRED_SEEDS:
+        raise Refused(f"seed {seed} is retired: not a decision seed")
     rows = {}
-    for tmpl in SETS:
+    half = n_systems // 2
+    for tmpl, lo, hi in zip(SETS, (0, half), (half, n_systems)):
         d = os.path.join(root, commit[:7], tmpl.format(seed=seed))
         main = glob.glob(os.path.join(d, "part_*.csv"))
         if not main:
@@ -216,10 +220,16 @@ def read_run(root, commit, seed, n_systems=N_SYSTEMS):
             k = int(r["sys"])
             if k in rows:
                 raise Refused(f"duplicated system in {d}")
+            if int(r.get("seed", -1)) != seed or not lo <= k < hi:
+                raise Refused(
+                    f"row of seed {r.get('seed')}, system {k} in {d}"
+                )
             rows[k] = r
         retried = set()
         for r in _read_csvs(glob.glob(os.path.join(d, "retry", "part_*.csv"))):
             k = int(r["sys"])
+            if int(r.get("seed", -1)) != seed or not lo <= k < hi:
+                raise Refused(f"retry row of seed {r.get('seed')}, system {k}")
             if k in retried:
                 raise Refused(f"system {k} retried twice in {d}")
             retried.add(k)
@@ -581,9 +591,12 @@ def ti_rule(rows):
     ``ESS_FAIL``, and is not a ``search_miss``), and the medians of the TI'
     share and banana measure of that cell."""
     det = [r for r in rows.values() if is_det(r)]
-    share, banana, none = [], [], 0
+    share, banana, none, no_cells = [], [], 0, 0
     for r in det:
-        if r.get("status") != "failed" or "cells_json" not in r:
+        if r.get("status") != "failed":
+            continue
+        if not r.get("cells_json"):
+            no_cells += 1
             continue
         cells = [
             c
@@ -609,7 +622,19 @@ def ti_rule(rows):
             none += 1
         share.append(s)
         banana.append(b)
+    if no_cells:
+        raise Refused(
+            f"{no_cells} failed systems carry no cells_json: B0 ran without --persist"
+        )
     n_cls = len(share)
+    if (
+        not n_cls
+        or not onp.isfinite(share).any()
+        or not onp.isfinite(banana).any()
+    ):
+        raise Refused(
+            "no values: the proposal-failure class is empty or all NaN"
+        )
     med = (
         lambda v: float(onp.nanmedian(v))
         if onp.isfinite(v).any()
@@ -701,12 +726,28 @@ def render_ti(t):
 
 
 def run(
-    batch, data, runs_path, *, git_state=None, n_systems=N_SYSTEMS, ti=False
+    batch,
+    data,
+    runs_path,
+    *,
+    git_state=None,
+    n_systems=N_SYSTEMS,
+    ti=False,
+    criteria_commit=None,
 ):
     """The report text; ``git_state`` is ``(commit, dirty)`` of the runs file."""
     commit, dirty = git_state if git_state else runs_file_state(runs_path)
     if dirty:
         raise Refused("the runs file has uncommitted changes")
+    crit = criteria_commit
+    if crit is None:  # the criteria file beside the runs file
+        cfile = os.path.join(
+            os.path.dirname(os.path.abspath(runs_path)),
+            "orbit_census_criteria.md",
+        )
+        crit, cdirty = runs_file_state(cfile)
+        if cdirty:
+            raise Refused("the criteria file has uncommitted changes")
     seed, rungs = parse_runs(open(runs_path).read(), batch)
     cache = {}
 
@@ -714,6 +755,12 @@ def run(
         if c not in cache:
             rows = read_run(data, c, seed, n_systems)
             _check_pins(rows, c)
+            pin = next(iter(rows.values()))["criteria_commit"]
+            if pin[:7] != crit[:7]:
+                raise Refused(
+                    f"{c[:7]} ran under criteria {pin[:7]}, the file is at "
+                    f"{crit[:7]}: rerun on change"
+                )
             cache[c] = rows
         return cache[c]
 

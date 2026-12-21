@@ -1320,7 +1320,8 @@ def test_aggregate_only_prints_no_status_and_writes_no_summary(
     assert rows[0]["pin"] == "abc" and rows[0]["gpu"] == "g"
     assert "outside_domain" not in capsys.readouterr().out
     out = str(tmp_path / "o")
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as ex:
         pop.finish(rows, 1, out, quiet=True)
+    assert ex.value.code == 0  # whatever the verdict
     assert (tmp_path / "o.csv").exists() and not (tmp_path / "o.md").exists()
     assert capsys.readouterr().out == ""

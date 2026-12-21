@@ -5,6 +5,7 @@ import copy
 import csv
 import importlib.util
 import json
+import math
 import pathlib
 import re
 import shutil
@@ -616,11 +617,72 @@ def test_the_first_baseline_of_a_later_batch_is_pin_checked(tmp_path):
     write_run(data, "abc1234", unpinned, seed=20, n=40)
     with pytest.raises(cmp.Refused, match="pin"):
         cmp.run(
-            2, str(data), str(runs), git_state=("a" * 40, False), n_systems=40
+            2,
+            str(data),
+            str(runs),
+            git_state=("a" * 40, False),
+            n_systems=40,
+            criteria_commit="c0",
         )
     shutil.rmtree(data / "abc1234")
     write_run(data, "abc1234", pinned(make(n=40), "abc1234"), seed=20, n=40)
     text = cmp.run(
-        2, str(data), str(runs), git_state=("a" * 40, False), n_systems=40
+        2,
+        str(data),
+        str(runs),
+        git_state=("a" * 40, False),
+        n_systems=40,
+        criteria_commit="c0",
     )
     assert "first v2 baseline" in text
+
+
+def test_a_run_under_other_criteria_is_refused(tmp_path):
+    runs = tmp_path / "runs.md"
+    runs.write_text(
+        "## Batch 1 (seed 21)\n\n"
+        "| Rung | Change | Class | Attempt | Reason for a further attempt | Commit | Verdict |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| B0 | main | baseline | | | bbb2222 | |\n"
+    )
+    data = tmp_path / "d"
+    write_run(
+        data, "bbb2222", pinned(make(n=40, seed=21), "bbb2222"), seed=21, n=40
+    )
+    kw = dict(git_state=("a" * 40, False), n_systems=40, ti=False)
+    with pytest.raises(cmp.Refused, match="rerun on change"):
+        cmp.run(1, str(data), str(runs), criteria_commit="d1ffe12", **kw)
+    cmp.run(1, str(data), str(runs), criteria_commit="c0", **kw)
+
+
+def test_retired_seeds_and_foreign_rows_are_refused(tmp_path):
+    for seed in (0, 1):
+        with pytest.raises(cmp.Refused, match="retired"):
+            cmp.read_run(str(tmp_path), "abc1234", seed, 40)
+    rows = make(n=40, seed=21)
+    rows[3]["seed"] = 22
+    write_run(tmp_path / "a", "abc1234", rows, seed=21, n=40)
+    with pytest.raises(cmp.Refused, match="seed"):
+        cmp.read_run(str(tmp_path / "a"), "abc1234", 21, 40)
+    rows = make(n=40, seed=21)
+    rows[3]["sys"] = 30  # a system in the wrong half's file
+    rows[30]["sys"] = 3
+    write_run(tmp_path / "b", "abc1234", rows, seed=21, n=40)
+    with pytest.raises(cmp.Refused):
+        cmp.read_run(str(tmp_path / "b"), "abc1234", 21, 40)
+
+
+def test_the_ti_rule_refuses_an_empty_class_or_missing_cells():
+    rows = make(n=100)
+    with pytest.raises(cmp.Refused, match="no values"):
+        cmp.ti_rule(rows)
+    rows[0].update(status="failed", cells_json="")
+    with pytest.raises(cmp.Refused, match="cells_json"):
+        cmp.ti_rule(rows)
+    rows = make(n=100)
+    rows[0].update(
+        status="failed",
+        cells_json=json.dumps([cell(0, math.nan, math.nan)]),
+    )
+    with pytest.raises(cmp.Refused, match="no values"):
+        cmp.ti_rule(rows)
