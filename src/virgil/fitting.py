@@ -1967,30 +1967,29 @@ _MAP_BATCH = 16
 _DIAG_FLOOR = 1e-3
 
 
+# ``eager=True`` (the convergence certificate) maps outside a ``jit``: primitives
+# are then cached by shape, whereas a ``lax.map`` of a fresh closure compiles
+# again on every call, and so on every image fit. Probes stay one at a time,
+# as each holds a full vjp or hvp in memory; columns go in chunks as before.
 def _map(fn, xs, eager=False):
-    """``lax.map`` of the column function ``fn`` over ``xs`` in chunks of
-    ``_MAP_BATCH``; ``eager`` maps by ``_chunked`` instead."""
-    if eager:
-        return _chunked(fn, xs)
-    return jax.lax.map(fn, xs, batch_size=min(_MAP_BATCH, len(xs)))
-
-
-def _chunked(fn, xs):
-    """``vmap`` of ``fn`` over ``xs`` in eager chunks of ``_MAP_BATCH``. Outside a
-    ``jit`` the primitives are cached by shape, whereas a ``lax.map`` of a fresh
-    closure compiles again on every call (the certificate's, #701)."""
+    """``lax.map`` of the column function ``fn`` over ``xs`` in chunks of ``_MAP_BATCH``."""
+    if not eager:
+        return jax.lax.map(fn, xs, batch_size=min(_MAP_BATCH, len(xs)))
     if len(xs) == 0:
         return jax.vmap(fn)(xs)
-    chunks = [
-        jax.vmap(fn)(xs[i : i + _MAP_BATCH])
-        for i in range(0, len(xs), _MAP_BATCH)
-    ]
-    return np.concatenate(chunks)
+    return np.concatenate(
+        [
+            jax.vmap(fn)(xs[i : i + _MAP_BATCH])
+            for i in range(0, len(xs), _MAP_BATCH)
+        ]
+    )
 
 
 def _lmap(fn, keys, eager):
-    """``lax.map`` of ``fn`` over ``keys`` one at a time, or ``_chunked``."""
-    return _chunked(fn, keys) if eager else jax.lax.map(fn, keys)
+    """``lax.map`` of ``fn`` over ``keys`` one at a time, eagerly or not."""
+    if not eager:
+        return jax.lax.map(fn, keys)
+    return np.stack([fn(k) for k in keys])
 
 
 def _with_exact(estimate, exact, entry, eager=False):
@@ -2012,8 +2011,7 @@ def _gn_diagonal(rows, x, probes, key=None, exact=None, eager=False):
     """The diagonal of JᵀJ for the rows ``rows(x)``: exact (``probes=None``),
     or the mean of ``(Jᵀu)²`` over Rademacher ``u`` (±1) in row space, whose
     mean is the diagonal and which is never negative; for a diagonal J it is
-    exact. When probing, the coordinates ``exact`` (NumPy indices) are exact.
-    ``eager`` runs the maps outside a ``jit``, so that they do not recompile."""
+    exact. When probing, the coordinates ``exact`` (NumPy indices) are exact."""
     n = x.size
     m = jax.eval_shape(rows, x).size
     if m == 0:
@@ -2053,7 +2051,7 @@ def _gn_diagonal(rows, x, probes, key=None, exact=None, eager=False):
 def _hessian_diagonal(f, x, probes, key=None, exact=None, eager=False):
     """The diagonal of the Hessian of ``f`` at ``x``: exact (``probes=None``) or
     the mean of ``v ⊙ Hv`` over Rademacher ``v``, with the coordinates
-    ``exact`` (NumPy indices) exact; ``eager`` as for ``_gn_diagonal``."""
+    ``exact`` (NumPy indices) exact."""
     n = x.size
     grad = jax.grad(f)
 
@@ -2084,7 +2082,7 @@ def _gn_params_diagonal(
     of ``loss`` at ``params(x)``: the Gauss–Newton curvature of a loss that is
     quadratic in its parameters. Exact (``probes=None``) or the mean of
     ``u ⊙ JᵀHJu`` over Rademacher ``u``, with the coordinates ``exact`` (NumPy
-    indices) exact; ``eager`` as for ``_gn_diagonal``."""
+    indices) exact."""
     n = x.size
     theta, push = jax.linearize(params, x)
     grad = jax.grad(loss)
