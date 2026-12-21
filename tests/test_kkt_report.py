@@ -1229,3 +1229,59 @@ def test_a_model_function_with_one_model_per_dataset_has_a_chi2():
     priors = {"flux": dist.Uniform(0.01, 5.0)}
     report = kkt_report(FitResult(model, {"flux": 0.6}, {}), priors, data)
     assert onp.isfinite(report["chi2_red_raw"]) and report["chi2_red_raw"] > 0
+
+
+def _free_flux_tsv(max_steps, weight=10.0):
+    n, scale = 8, 24.0
+    truth = System(
+        star=PointSource(),
+        env=Image(onp.log(_disc(n) + 1e-3), scale, flux=0.6),
+    )
+    start = System(
+        star=PointSource(), env=Image(onp.zeros((n, n)), scale, flux=0.3)
+    )
+    priors = {**image_priors(start), "env.flux": dist.Uniform(0.01, 5.0)}
+    data = DATA.with_model(truth, noise_scale=3.0, key=jax.random.PRNGKey(1))
+    reg = [TSV(weight, beam_mas=60.0, path="env")]
+    result = fit(
+        start, priors, data, reg, method="lbfgs", max_steps=max_steps,
+        gtol=1e-9,
+    )  # fmt: skip
+    return kkt_report(result, priors, data, reg)
+
+
+def test_the_guard_bounds_the_box_constrained_decrement_of_a_free_flux_image():
+    # The unclipped CG step drives faint softmax pixels negative and bounded
+    # 0.98 nat here (a firing guard) for a fit with z_max 0.013; the true
+    # decrement under b >= 0 is below 1e-3 (virgil#701 diagnosis, 2026-12-21).
+    with pytest.warns(UserWarning, match="kappa_est"):
+        report = _free_flux_tsv(3000)
+    assert report["z_max"] < Z_TOL
+    assert report["guard"] == "passed" and report["certified"], report
+    assert 0.0 <= report["decrement_lower"] < GUARD_NATS
+    assert report["guard_convex"] is False  # TSV acts on b / sum(b)
+
+
+def test_the_box_clipped_guard_still_fires_on_an_unconverged_fit():
+    report = _free_flux_tsv(5)
+    assert report["guard"] == "fired" and not report["certified"], report
+    assert report["decrement_lower"] > GUARD_NATS
+
+
+def test_the_guard_bound_is_zero_at_a_corner_it_cannot_leave():
+    # the move is -x: x <= 0 on a pixel at its lower bound and wanting down
+    lower, _, fired = imaging_module._guard(
+        lambda x: 2 * x, onp.ones(4), onp.ones(4), [],
+        (onp.full(4, -1.0), onp.zeros(4)),
+    )  # fmt: skip
+    assert lower == 0.0 and not fired
+
+
+def test_the_guard_bound_with_room_is_below_the_unconstrained_one():
+    g, room = 5.0 * onp.ones(4), (onp.full(4, -9.0), onp.full(4, 0.5))
+    free, _, _ = imaging_module._guard(lambda x: 2 * x, g, onp.ones(4), [])
+    boxed, _, fired = imaging_module._guard(
+        lambda x: 2 * x, g, onp.ones(4), [], room
+    )
+    assert 0.0 < boxed < free and fired
+    assert boxed == pytest.approx(4 * (5.0 * 0.5 - 0.5**2))  # x = 0.5 each
