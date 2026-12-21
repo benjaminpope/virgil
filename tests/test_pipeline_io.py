@@ -1,6 +1,8 @@
 """Pipeline IO: model specs without pickles, processed OIFITS, atomic JSON."""
 
+import contextlib
 import json
+import unittest.mock
 
 import numpy as onp
 import pytest
@@ -341,6 +343,29 @@ def test_data_fingerprint_covers_every_field():
         assert _io.data_fingerprint(other) != base, name
 
 
+@contextlib.contextmanager
+def _other_lapack():
+    """``numpy.linalg.svd`` with another basis for repeated singular values
+    (rotated and flipped), as a different LAPACK build returns."""
+    real = onp.linalg.svd
+
+    def svd(a, *args, **kw):
+        u, s, vh = real(a, *args, **kw)
+        k = int(onp.sum(s > 1e-9 * s.max())) if s.size else 0
+        if k >= 2 and onp.allclose(s[:k], s[0]):  # a repeated value
+            rot = onp.linalg.qr(onp.random.default_rng(3).normal(size=(k, k)))[
+                0
+            ]
+            u = u.copy()
+            vh = vh.copy()
+            u[..., :k] = u[..., :k] @ rot
+            vh[..., :k, :] = rot.T @ vh[..., :k, :]
+        return u, s, vh
+
+    with unittest.mock.patch.object(onp.linalg, "svd", svd):
+        yield
+
+
 def _four_station_data():
     from virgil.coverage import vlti_oidata
 
@@ -352,31 +377,24 @@ def _four_station_data():
     return data
 
 
-def _regauge(data):
-    """The same noise subspace in another orthonormal basis (what a different
-    LAPACK returns for a repeated singular value)."""
-    import equinox as eqx
+def _visphi_data():
+    from tests.test_observables import _tables
+    from virgil.oidata import OIData
+    from virgil.oifits import build_hdulist, read_oifits
 
-    basis = onp.asarray(data.cp_noise.basis)
-    k = basis.shape[1]
-    theta = 0.7  # rotate the first two rows, flip the sign of the last
-    rot = onp.eye(k)
-    rot[:2, :2] = [
-        [onp.cos(theta), -onp.sin(theta)],
-        [onp.sin(theta), onp.cos(theta)],
-    ]
-    rot[-1, -1] = -1.0
-    other = onp.einsum("kl,glm->gkm", rot, basis)
-    assert not onp.array_equal(other, basis)
-    return eqx.tree_at(lambda d: d.cp_noise.basis, data, other)
+    data = OIData(read_oifits(build_hdulist(_tables()), extras=("visphi",)))
+    return data.with_continuum(lines=[(2.163e-6, 2.169e-6)])
 
 
-def test_data_fingerprint_ignores_the_cp_noise_gauge():
-    data = _four_station_data()
-    other = _regauge(data)
+@pytest.mark.parametrize("build", [_four_station_data, _visphi_data])
+def test_data_fingerprint_ignores_the_lapack_gauge(build):
+    data = build()
+    with _other_lapack():
+        other = build()
+    # The derived arrays really differ (so a wrong _DERIVED would fail) ...
+    assert _legacy(other) != _legacy(data)
+    # ... and the portable hash does not see it.
     assert _io.data_fingerprint(other) == _io.data_fingerprint(data)
-    with _io.legacy_fingerprints():  # the old hash is what failed
-        assert _io.data_fingerprint(other) != _io.data_fingerprint(data)
 
 
 def test_data_fingerprint_still_sees_cp_noise_structure():
@@ -418,7 +436,9 @@ def test_resume_of_another_platform_gauge_and_of_changed_data(tmp_path):
     data = _four_station_data()
     record = _record(BinaryPipeline(data, output=tmp_path / "a"))
     # Written elsewhere with another cp_noise basis: still resumes.
-    BinaryPipeline(_regauge(data), output=tmp_path / "b")._check_resume(record)
+    with _other_lapack():
+        elsewhere = _four_station_data()
+    BinaryPipeline(elsewhere, output=tmp_path / "b")._check_resume(record)
     # Real changes are caught, against the portable and the legacy hash.
     changed = data.with_gains(telescope=0.01)
     pipe = BinaryPipeline(changed, output=tmp_path / "c")
@@ -430,3 +450,8 @@ def test_resume_of_another_platform_gauge_and_of_changed_data(tmp_path):
         )._data_fingerprint()
     with pytest.raises(ConfigMismatchError, match="the data differ"):
         pipe._check_resume(record)
+
+
+def _legacy(data):
+    with _io.legacy_fingerprints():
+        return _io.data_fingerprint(data)

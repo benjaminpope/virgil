@@ -102,31 +102,47 @@ def sha256_file(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-# ``cp_noise.basis`` and ``.chol`` come from an SVD with repeated singular
-# values (4+ stations), so their bytes depend on the LAPACK build: they are
-# determined by the other fields and left out of the portable hash.
-_GAUGE_FIELDS = ("basis", "chol")
+# Fields computed from the others by an SVD (repeated singular values, so a
+# platform-dependent basis), a pseudo-inverse or a Cholesky factor of them:
+# their bytes differ between LAPACK builds (macOS Accelerate, Linux OpenBLAS)
+# while the fields that determine them are hashed. Keyed by class name.
+_DERIVED = {
+    "ClosureNoise": ("basis", "chol"),
+    "DifferentialPhase": ("q", "w", "chol"),
+    "FluxSpectrum": ("cont_fit",),
+}
+
+
+def _feed_portable(h, obj):
+    """Add ``obj`` to ``h``, leaving out the ``_DERIVED`` fields wherever they are."""
+    from ..detection import _feed
+
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        skip = _DERIVED.get(type(obj).__name__, ())
+        h.update(f"{type(obj).__module__}.{type(obj).__qualname__}(".encode())
+        for field in dataclasses.fields(obj):
+            if field.name not in skip:
+                h.update(f"{field.name}=".encode())
+                _feed_portable(h, getattr(obj, field.name, "<unset>"))
+        h.update(b")")
+    elif isinstance(obj, (tuple, list)):
+        h.update(f"{type(obj).__name__}:{len(obj)}(".encode())
+        for item in obj:
+            _feed_portable(h, item)
+        h.update(b")")
+    else:
+        _feed(h, obj)
 
 
 def _hash_data(data, portable):
     from ..detection import _feed  # lazy: pulls in JAX
 
     h = hashlib.sha256()
-    if not portable:
+    if portable:
+        h.update(b"portable-v1;")
+        _feed_portable(h, data)
+    else:
         _feed(h, data)
-        return h
-    h.update(b"portable-v1;")
-    _feed(h, type(data))
-    for field in dataclasses.fields(data):
-        value = getattr(data, field.name, "<unset>")
-        h.update(f"{field.name}=".encode())
-        if field.name == "cp_noise" and value is not None:
-            for sub in dataclasses.fields(value):
-                if sub.name not in _GAUGE_FIELDS:
-                    h.update(f"{sub.name}=".encode())
-                    _feed(h, getattr(value, sub.name))
-        else:
-            _feed(h, value)
     return h
 
 
@@ -149,8 +165,9 @@ def data_fingerprint(data):
     Arrays by dtype, shape and bytes, every static field and the class of
     every node (as ``detection._fingerprint``), so a change to the stations,
     ``t_ref``, ``dt``, gains, closure offsets, extra observables or uv grid
-    is noticed as well as one to the observables. The LAPACK-dependent basis
-    of ``cp_noise`` is left out; the data that determine it are hashed.
+    is noticed as well as one to the observables. Fields derived by a
+    LAPACK factorization (``_DERIVED``) are left out; the data that determine
+    them are hashed.
     """
     from ..detection import _Unfingerprintable
 
