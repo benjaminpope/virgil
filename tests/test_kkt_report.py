@@ -1177,9 +1177,13 @@ def test_a_supported_fit_is_judged_against_its_own_objective(
     assert report["certified"] and report["z_max"] < bound, report["z_max"]
 
 
+def _NO_BOX(n):
+    return onp.full(n, -onp.inf), onp.full(n, onp.inf)
+
+
 def test_a_one_step_guard_has_no_condition_estimate():
     lower, kappa, fired = imaging_module._guard(
-        lambda x: 2 * x, 0.1 * onp.ones(4), onp.ones(4), []
+        lambda x: 2 * x, 0.1 * onp.ones(4), onp.ones(4), [], _NO_BOX(4)
     )
     assert kappa is None and lower > 0 and not fired
 
@@ -1211,7 +1215,7 @@ def test_chi2_red_raw_is_chi2_over_n_independent_on_the_quoted_errors():
 
 def test_a_genuinely_nonfinite_product_never_certifies():
     lower, kappa, fired = imaging_module._guard(
-        lambda x: x * float("nan"), onp.ones(4), onp.ones(4), []
+        lambda x: x * float("nan"), onp.ones(4), onp.ones(4), [], _NO_BOX(4)
     )
     assert onp.isnan(lower) and kappa is None and not fired
 
@@ -1254,9 +1258,9 @@ def _free_flux_tsv(max_steps, weight=10.0):
 
 
 def test_the_guard_bounds_the_box_constrained_decrement_of_a_free_flux_image():
-    # The unclipped CG step drives faint softmax pixels negative and bounded
-    # 0.98 nat here (a firing guard) for a fit with z_max 0.013; the true
-    # decrement under b >= 0 is below 1e-3 (virgil#701 diagnosis, 2026-12-21).
+    # The unclipped CG step drives faint softmax pixels negative and its bound
+    # is 0.98 nat here (a firing guard) for a fit with z_max 0.013; the clipped
+    # bound is 2.5e-4 (diagnosis of 2026-12-21).
     with pytest.warns(UserWarning, match="kappa_est"):
         report = _free_flux_tsv(3000)
     assert report["z_max"] < Z_TOL
@@ -1282,7 +1286,9 @@ def test_the_guard_bound_is_zero_at_a_corner_it_cannot_leave():
 
 def test_the_guard_bound_with_room_is_below_the_unconstrained_one():
     g, room = 5.0 * onp.ones(4), (onp.full(4, -9.0), onp.full(4, 0.5))
-    free, _, _ = imaging_module._guard(lambda x: 2 * x, g, onp.ones(4), [])
+    free, _, _ = imaging_module._guard(
+        lambda x: 2 * x, g, onp.ones(4), [], _NO_BOX(4)
+    )
     boxed, _, fired = imaging_module._guard(
         lambda x: 2 * x, g, onp.ones(4), [], room
     )

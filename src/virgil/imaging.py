@@ -4444,9 +4444,9 @@ def _gn_operator(fs):
     return op
 
 
-def _guard(hv, g, m, groups, room=None):
+def _guard(hv, g, m, groups, room):
     """``(lower, kappa, fired)``: CG lower bound on the Newton decrement ½ gᵀH⁻¹g
-    (Hestenes & Stiefel 1952), or with ``room`` on its box-constrained form."""
+    (Hestenes & Stiefel 1952), bounded to the box ``room`` (infinite: none)."""
     # room = (down, up): the move is -x with down <= x <= up. The bound is the
     # best model decrease t gᵀx - ½ t² xᵀHx, t in [0, min(1, t_max)], along a
     # box-clipped step (a feasible point, so valid for any H; Moré & Toraldo
@@ -4507,10 +4507,11 @@ def _guard(hv, g, m, groups, room=None):
         alphas.append(rz / (p @ hp))
         x, r = x + alphas[-1] * p, r - alphas[-1] * hp
         if 0.5 * (g @ x + r @ x) > GUARD_NATS:
-            if room is None:
-                break
             if len(alphas) % 5 == 0:  # the box bound costs two products
-                best, seen = max(best, box_bound(x)), len(alphas)
+                now = box_bound(x)
+                if onp.isnan(now):
+                    return now, None, False
+                best, seen = max(best, now), len(alphas)
                 if best > GUARD_NATS:
                     break
         zz = project(r / m)
@@ -4522,12 +4523,11 @@ def _guard(hv, g, m, groups, room=None):
     k = len(alphas)
     if not k:
         lower = 0.0
-    elif room is None:
-        lower = 0.5 * (2 * g @ x - x @ apply(x))
     else:
-        lower = best if seen == k else max(best, box_bound(x))
-        if onp.isnan(lower):
-            return lower, None, False
+        now = best if seen == k else box_bound(x)
+        if onp.isnan(now):
+            return now, None, False
+        lower = max(best, now)
     kappa = None
     if k > 1:
         main = [
@@ -4689,7 +4689,7 @@ def kkt_report(
     ``support_pull`` is reported, never gated. A dark pixel the data want lit
     gives ``dead_fraction``.
 
-    **Guard.** CG on the pixel Newton system (at most 50 products), clipped to
+    **Guard.** CG on the pixel Newton system (at most 72 products), clipped to
     pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
     above ``GUARD_NATS`` = ½ nat the fit is rejected. Skipped for a non-convex
     penalty; ``guard_convex`` is ``False`` with a free flux. ``kappa_est`` > 100 warns.
