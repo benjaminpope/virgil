@@ -1800,6 +1800,12 @@ _LBFGS_CHUNK = 200
 # swept.
 _LBFGS_ROUND = 2000
 _RESTART_GAIN = 1e-7
+# L-BFGS-B restarts (fresh memory) after an early stall at most this many
+# times (NaN restarts are uncapped, as before): a budget cap, not a tolerance
+# (#701).
+# deliberate: each restart costs a few evaluations at a true noise-floor stall,
+# so the cap bounds that waste; 5 is a budget convention, not swept.
+_RESTART_MAX = 5
 
 
 def _lm_fn(z, args):
@@ -2722,6 +2728,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
 
     undefined = []  # a trial point where the model is NaN (e.g. 0/0)
     nit = nfev = restarts = 0
+    reasons = []
+    stalls = 0
     hit, first_message = False, None
     while True:
         undefined.clear()
@@ -2746,19 +2754,27 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             first_message = res.message
         x = onp.clip(res.x, lower, upper)
         value, grad = evaluate(x)
-        # A line search cannot continue from a NaN: it ends "ABNORMAL". Restart
-        # from the last accepted point, with fresh curvature memory (so a
-        # smaller first step), while that gains loss, as ``_lbfgs`` does.
+        # A line search ends "ABNORMAL" at a NaN, or stalls early (ftol=0, which scipy
+        # reports as success even above gtol)
+        # with stale curvature pairs. Either way restart from the last accepted
+        # point with fresh memory, while the round gained loss, the projected
+        # gradient is above the tolerance and the budgets and the cap remain.
+        # ``_lbfgs`` restarts only a round that hit its step limit: no stall
+        # mechanism is argued for optax (design D-I, 1.7).
         gain = start_value - value
+        reason = "non-finite" if undefined else "stalled"
+        floor = 0.0 if undefined else _RESTART_GAIN
         if (
-            res.success
-            or not undefined
-            or out_of_time
-            or not gain > 0.0  # also true of a NaN
+            out_of_time
+            or not gain > floor  # also true of a NaN
+            or not projected(x, grad) > tolerance
             or nit >= max_steps
             or nfev >= 3 * max_steps
+            or (not undefined and stalls >= _RESTART_MAX)
         ):
             break
+        reasons.append(reason)
+        stalls += not undefined
         x0, start_value = x, value
         restarts += 1
     pg = float(projected(x, grad))
@@ -2785,6 +2801,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         "message": message,
         "pg_norm": pg,
         "restarts": restarts,
+        "restart_reasons": reasons,
         "undefined": hit,
     }
     return unravel(np.asarray(x)), steps, converged, stop, pg, extra

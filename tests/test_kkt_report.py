@@ -324,11 +324,12 @@ def test_band_limit_matches_the_diagnosis_reference():
 
 
 # The band_limit gate that rejected these optima at 10 mas pixels (#751) is out of
-# the verdict. The ring fit itself still stalls on L-BFGS until I3 (#701), so
-# its over-converged case is not reached; the strict xfail goes with I3.
+# the verdict. The ring fit itself still stalls on optax L-BFGS (method="lbfgs"; I3
+# restarts only L-BFGS-B), so its over-converged case is not reached; the strict
+# xfail goes when I5's certificate-driven rounds land.
 _RING_STALLS = pytest.mark.xfail(
     strict=True,
-    reason="the ring fit stalls before the certificate (#701); design D-I, I3",
+    reason="the optax L-BFGS ring fit stalls before the certificate; design D-I, I5",
 )
 
 
