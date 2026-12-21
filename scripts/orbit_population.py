@@ -536,7 +536,13 @@ def sky_columns(sysd, out, p, u, t_anchor, true_i, rng=None):
     ``σ_i · track(θ_i)`` and the truth's is the simulator's ``sign · track``.
     No draws at all: no PIT and a miss."""
     rng = onp.random.default_rng(0) if rng is None else rng
-    nan = dict(pit_sky=math.nan, sky_miss=1, sky_f=math.nan, sky_q99=math.nan)
+    nan = dict(
+        pit_sky=math.nan,
+        sky_miss=1,
+        sky_f=math.nan,
+        sky_q99=math.nan,
+        sky_motion=math.nan,
+    )
     cells = [
         (pi, f) for pi, f in zip(p, out.fits) if f.draws is not None and pi > 0
     ]
@@ -564,8 +570,17 @@ def sky_columns(sysd, out, p, u, t_anchor, true_i, rng=None):
     with run_in(onp.dtype(space.dtype).name):
         track = sysd.get("sign", 1.0) * sky_features(space, truth, t_rel)
         f_true = float(sky_distance(track, mean)[0])
+    # the true track's own motion: a fixed position does no better (criteria
+    # file, "resolved": ``sky_q99 <= sky_motion``)
+    motion = float(sky_distance(track, track.mean(1))[0])
     pit, miss, q99 = weighted_rank(sky_distance(feat, mean), w, f_true, u)
-    return dict(pit_sky=pit, sky_miss=miss, sky_f=f_true, sky_q99=q99)
+    return dict(
+        pit_sky=pit,
+        sky_miss=miss,
+        sky_f=f_true,
+        sky_q99=q99,
+        sky_motion=motion,
+    )
 
 
 def classify(rec, ess_fail=ESS_FAIL):
@@ -800,6 +815,195 @@ def equivariance_columns(sysd, fit_dom, out, key, true_i):
     return cols
 
 
+N_SHARE_THETA, N_SHARE_Z = 256, 64  # draws of theta, and redraws of z each
+BANANA_POINTS, BANANA_SPAN = 9, 2.0  # period-coordinate grid, in Laplace sd
+_NO_TI = dict(ti_share=math.nan, ti_dropped=-1, banana=math.nan)
+
+
+def ti_share_from_lnw(lw):
+    """``(share, dropped)`` of the TI' rule (criteria file): ``lw`` is
+    ``(n_theta, n_z)``, ``n_z`` redraws of z of ln w at each theta. With W the
+    mean within-theta variance and B the variance of the within-theta means
+    less W / n_z (not below 0), the share is W / (W + B). Non-finite entries
+    are dropped; more than half dropped, or no variance: ``nan``."""
+    lw = onp.asarray(lw, float)
+    fin = onp.isfinite(lw)
+    dropped = int((~fin).sum())
+    cnt = fin.sum(1)
+    ok = cnt >= 2
+    if dropped > 0.5 * lw.size or ok.sum() < 2:
+        return math.nan, dropped
+    x = onp.where(fin, lw, 0.0)
+    mean = x.sum(1) / onp.maximum(cnt, 1)
+    var = (((x - mean[:, None]) * fin) ** 2).sum(1) / onp.maximum(cnt - 1, 1)
+    w = var[ok].mean()
+    b = max(mean[ok].var(ddof=1) - (var[ok] / cnt[ok]).mean(), 0.0)
+    return (float(w / (w + b)) if w + b > 0 else math.nan), dropped
+
+
+def _z_conditional_draws(mix, theta, free, n, rng):
+    """``(len(theta), n, len(free))`` draws of the free coordinates from the
+    conditional of the t mixture ``mix`` (defensive prior left out) given the
+    other coordinates ``theta`` (rows): the component with its probability
+    given theta, then its conditional t."""
+    d = len(onp.asarray(mix.mu)[0])
+    fix = onp.setdiff1d(onp.arange(d), free)
+    df = float(mix.df)
+    nu = df + len(fix)
+    comps = []
+    for m, lw in enumerate(onp.asarray(mix.log_w, float)):
+        if not onp.isfinite(lw):
+            continue
+        ch = onp.asarray(mix.chol, float)[m]
+        cov, mu = ch @ ch.T, onp.asarray(mix.mu, float)[m]
+        s_cc = cov[onp.ix_(fix, fix)]
+        gain = cov[onp.ix_(free, fix)] @ onp.linalg.inv(s_cc)
+        c_f = cov[onp.ix_(free, free)] - gain @ cov[onp.ix_(fix, free)]
+        comps.append((lw, mu, s_cc, gain, 0.5 * (c_f + c_f.T)))
+    delta = onp.array(
+        [
+            [r @ onp.linalg.solve(c[2], r) for r in theta - c[1][fix]]
+            for c in comps
+        ]
+    )  # (components, m)
+    logp = onp.array(
+        [
+            c[0] - 0.5 * onp.linalg.slogdet(c[2])[1]
+            - 0.5 * (df + len(fix)) * onp.log1p(dl / df)
+            for c, dl in zip(comps, delta)
+        ]
+    )  # fmt: skip
+    prob = onp.exp(logp - logp.max(0))
+    prob /= prob.sum(0)
+    out = onp.empty((len(theta), n, len(free)))
+    for i in range(len(theta)):
+        k = rng.choice(len(comps), p=prob[:, i])
+        _, mu, _, gain, c_f = comps[k]
+        r = theta[i] - mu[fix]
+        chol = onp.linalg.cholesky((df + delta[k, i]) / nu * c_f)
+        g = rng.gamma(0.5 * nu, size=n) / (0.5 * nu)
+        e = rng.standard_normal((n, len(free)))
+        out[i] = mu[free] + gain @ r + e @ chol.T / onp.sqrt(g)[:, None]
+    return out
+
+
+def ti_share(fit, rng):
+    """``(share, dropped)`` of a cell: ``N_SHARE_THETA`` importance draws
+    equally spaced in stored order, ``N_SHARE_Z`` redraws of z from the modes'
+    conditional given theta each, ln w = ln target - ln q of the full mixture."""
+    ev, space = fit.evidence, fit.space
+    if not fit.modes or ev is None:
+        return math.nan, -1
+    d = space.d
+    free = onp.arange(oc_cells._Z_BLOCK.start, oc_cells._Z_BLOCK.stop)
+    fix = onp.setdiff1d(onp.arange(d), free)
+    xs = onp.asarray(ev.x, float)
+    pick = onp.linspace(0, len(xs) - 1, min(N_SHARE_THETA, len(xs)))
+    xs = xs[pick.astype(int)]
+    with run_in(onp.dtype(space.dtype).name):
+        mix = oc_cells._mixture(space, fit.modes)
+        z = _z_conditional_draws(mix, xs[:, fix], free, N_SHARE_Z, rng)
+        x = onp.repeat(xs[:, None, :], N_SHARE_Z, 1)
+        x[:, :, free] = z
+        flat = np.asarray(x.reshape(-1, d), space.dtype)
+        lw = onp.asarray(
+            jax.vmap(lambda v: oc_cells._target(v, space) - mix.log_q(v))(
+                flat
+            ),
+            float,
+        ).reshape(len(xs), N_SHARE_Z)
+    return ti_share_from_lnw(lw)
+
+
+def _newton_max(f, x, idx, n_iter=50, tol=1e-9):
+    """Maximize ``f`` over the coordinates ``idx`` of ``x`` by damped Newton
+    steps (curvature floored, step halved until ``f`` rises)."""
+    grad, hess = jax.grad(f), jax.hessian(f)
+    x = onp.array(x, float)
+    fx = float(f(np.asarray(x)))
+    for _ in range(n_iter):
+        g = onp.asarray(grad(np.asarray(x)), float)[idx]
+        h = onp.asarray(hess(np.asarray(x)), float)[onp.ix_(idx, idx)]
+        lam, vec = onp.linalg.eigh(-0.5 * (h + h.T))
+        lam = onp.maximum(lam, 1e-6 * max(lam.max(), 1e-12))
+        step = vec @ ((vec.T @ g) / lam)
+        t = 1.0
+        for _ in range(30):
+            y = x.copy()
+            y[idx] += t * step
+            fy = float(f(np.asarray(y)))
+            if onp.isfinite(fy) and fy > fx:
+                break
+            t *= 0.5
+        else:
+            break
+        x, fx = y, fy
+        if onp.abs(t * step).max() < tol:
+            break
+    return x
+
+
+def banana_measure(f, x0, cov, rho, z_idx, n=BANANA_POINTS, span=BANANA_SPAN):
+    """The banana measure of the criteria file: ``f`` (a jax function to
+    maximize) has its mode at ``x0`` with Laplace covariance ``cov``. At
+    ``n`` equally spaced values of coordinate ``rho`` over ``±span`` Laplace
+    sd, the other non-z coordinates sit at their Laplace conditional means and
+    z (``z_idx``) maximizes ``f`` (damped Newton from the mode at the centre,
+    then from the neighbouring solution outwards). Returns the largest
+    Mahalanobis distance, under the Laplace conditional covariance of z given
+    the rest, of the maximizer from its least-squares line in ``rho``."""
+    x0, cov = onp.asarray(x0, float), onp.asarray(cov, float)
+    z_idx = onp.asarray(z_idx)
+    d = len(x0)
+    rest = onp.setdiff1d(onp.arange(d), onp.append(z_idx, rho))
+    rhos = x0[rho] + onp.linspace(-span, span, n) * math.sqrt(cov[rho, rho])
+    mu = onp.empty((n, len(z_idx)))
+    centre = n // 2
+    for order in (range(centre, n), range(centre, -1, -1)):
+        prev = x0[z_idx]
+        for j in order:
+            x = x0.copy()
+            x[rho] = rhos[j]
+            shift = (rhos[j] - x0[rho]) / cov[rho, rho]
+            x[rest] = x0[rest] + cov[rest, rho] * shift
+            x[z_idx] = prev
+            mu[j] = prev = _newton_max(f, x, z_idx)[z_idx]
+    non_z = onp.setdiff1d(onp.arange(d), z_idx)
+    c_zt = cov[onp.ix_(z_idx, non_z)]
+    cond = cov[onp.ix_(z_idx, z_idx)] - c_zt @ onp.linalg.solve(
+        cov[onp.ix_(non_z, non_z)], c_zt.T
+    )
+    design = onp.stack([onp.ones(n), rhos], 1)
+    resid = mu - design @ onp.linalg.lstsq(design, mu, rcond=None)[0]
+    maha2 = onp.einsum("ni,ij,nj->n", resid, onp.linalg.inv(cond), resid)
+    return float(math.sqrt(maha2.max()))
+
+
+def banana(fit):
+    """The banana measure of a cell's best mode (the highest ``log_target``),
+    along the period coordinate ``w_P`` and over the Thiele-Innes block, of the
+    search objective (the target has no mode in the radius of ``y_z``)."""
+    if not fit.modes:
+        return math.nan
+    mode = max(fit.modes, key=lambda m: float(m.log_target))
+    space = fit.space
+    with run_in(onp.dtype(space.dtype).name):
+        return banana_measure(
+            lambda v: oc_cells._objective(v, space),
+            mode.x,
+            mode.cov,
+            0,
+            onp.arange(oc_cells._Z_BLOCK.start, oc_cells._Z_BLOCK.stop),
+        )
+
+
+def ti_columns(fit, key):
+    """``ti_share``, ``ti_dropped`` and ``banana`` of a flagged cell."""
+    seed = onp.asarray(jax.random.key_data(key)).astype(onp.uint32).tolist()
+    share, dropped = ti_share(fit, onp.random.default_rng(seed))
+    return dict(ti_share=share, ti_dropped=dropped, banana=banana(fit))
+
+
 def persist_cells(out, recs, key, store):
     """Block variances of ``ln w`` (into the records) and the baseline arrays
     of every recorded cell (into ``store``, keyed ``c<N>_<name>``); a
@@ -810,6 +1014,11 @@ def persist_cells(out, recs, key, store):
         try:
             k = jax.random.fold_in(key, 200 + rec["cell"])
             rec.update(oc_cells.block_variance(f, k))
+            rec.update(_NO_TI)
+            if rec["flagged"]:
+                rec.update(
+                    ti_columns(f, jax.random.fold_in(key, 300 + rec["cell"]))
+                )
             for name, a in oc_cells.persist_arrays(
                 f, cell_keys[rec["cell"]]
             ).items():
@@ -1208,9 +1417,13 @@ def git_hash():
 
 
 def run_population(
-    seed, start, n_sys, oracle, equiv_every, persist=None, jitter=False
-):
-    """The records of systems ``start .. start + n_sys - 1`` of ``seed``."""
+    seed, start, n_sys, oracle, equiv_every, persist=None, jitter=False,
+    pins=None, quiet=False,
+):  # fmt: skip
+    """The records of systems ``start .. start + n_sys - 1`` of ``seed``; every
+    row carries ``pins`` (``pin``, ``criteria_commit``, ``image_sha``,
+    ``gpu``). ``quiet`` prints the index and the time only."""
+    pins = pins or {}
     root = jax.random.key(seed)
     rows = []
     # float64 throughout: the simulator and the inlier set run outside the
@@ -1260,13 +1473,9 @@ def run_population(
                     row = {**base, "status": "error", "error": repr(err)[:200]}
                     if sysd is not None:
                         row.update(describe(sysd, fit))
-            rows.append(dict(seed=seed, sys=i, **row))
-            print(
-                i,
-                row.get("status"),
-                f"{row.get('seconds', 0):.0f}s",
-                flush=True,
-            )
+            rows.append(dict(seed=seed, sys=i, **pins, **row))
+            status = () if quiet else (row.get("status"),)
+            print(i, *status, f"{row.get('seconds', 0):.0f}s", flush=True)
     return rows
 
 
@@ -1289,17 +1498,20 @@ def read_rows(paths):
     return rows
 
 
-def finish(rows, n_sys, out):
-    """Write ``out.csv`` and ``out.md``; the process exit code is the verdict."""
+def finish(rows, n_sys, out, quiet=False):
+    """Write ``out.csv`` and ``out.md``; the process exit code is the verdict.
+    ``quiet`` (``--aggregate-only``) writes and prints no summary: a decision
+    seed is read through the comparison tool only."""
     names = sorted({k for r in rows for k in r})
     with open(f"{out}.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=names)
         w.writeheader()
         w.writerows(rows)
     text, verdict = summarize(rows, n_sys)
-    with open(f"{out}.md", "w") as fh:
-        fh.write(text)
-    print(text)
+    if not quiet:
+        with open(f"{out}.md", "w") as fh:
+            fh.write(text)
+        print(text)
     raise SystemExit(0 if verdict == "PASS" else 1)
 
 
@@ -1324,6 +1536,14 @@ def main():
         "--jitter", action="store_true",
         help="the jitter arm: inject a between-night jitter drawn from the fit's prior (log-uniform 1 uas to 3 mas) and marginalize it in the fit; scale equivariance is skipped",
     )  # fmt: skip
+    ap.add_argument(
+        "--aggregate-only", action="store_true",
+        help="decision seeds: print no status and write no .md (the CSV is read by orbit_census_compare.py)",
+    )  # fmt: skip
+    for name in ("pin", "criteria-commit", "image-sha", "gpu"):
+        ap.add_argument(
+            f"--{name}", default="", help=f"recorded in every row as {name.replace('-', '_')}"
+        )  # fmt: skip
     ap.add_argument("--start", type=int, default=0, help="first system index")
     ap.add_argument(
         "--merge", nargs="+", metavar="CSV",
@@ -1345,8 +1565,15 @@ def main():
         args.equiv_every,
         args.out if args.persist else None,
         args.jitter,
+        pins=dict(
+            pin=args.pin,
+            criteria_commit=args.criteria_commit,
+            image_sha=args.image_sha,
+            gpu=args.gpu,
+        ),
+        quiet=args.aggregate_only,
     )
-    finish(rows, args.n_sys, args.out)
+    finish(rows, args.n_sys, args.out, quiet=args.aggregate_only)
 
 
 if __name__ == "__main__":

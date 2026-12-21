@@ -1010,6 +1010,7 @@ def test_the_sky_columns_rank_the_truth_among_the_draws_and_flag_a_miss(
         args = (out, onp.array([1.0]), 0.5, 0.0, 0)
         near = pop.sky_columns(sysd, *args)
         assert near["sky_miss"] == 0 and 0.0 <= near["pit_sky"] < 0.5
+        assert near["sky_motion"] > 0.0
         far = pop.KeplerOrbit(7.6, 1.3, 0.4, 60.0, 30.0, 100.0, 8.0)
         bad = pop.sky_columns(dict(sysd, orbit=far, period=7.6), *args)
         assert bad["sky_miss"] == 1 and bad["pit_sky"] == pytest.approx(1.0)
@@ -1179,3 +1180,108 @@ def test_the_label_stream_leaves_the_simulation_and_pit_streams_unchanged():
         pop.label_stream(3, 5).uniform(size=3),
         pop.label_stream(3, 5).uniform(size=3),
     )
+
+
+# ---------------------------------------------------------------------------
+# O1b: the TI' share, banana and pin columns
+# ---------------------------------------------------------------------------
+
+
+def test_the_ti_share_is_one_for_z_only_weights_and_zero_for_theta_only():
+    rng = onp.random.default_rng(0)
+    z_only = rng.normal(size=(32, 64))
+    z_only -= z_only.mean(1, keepdims=True)  # equal means: B = 0
+    assert pop.ti_share_from_lnw(z_only) == (pytest.approx(1.0), 0)
+    theta_only = onp.repeat(rng.normal(size=(32, 1)), 64, 1)
+    theta_only = theta_only + 1e-9 * rng.normal(size=(32, 64))
+    assert pop.ti_share_from_lnw(theta_only)[0] == pytest.approx(0.0, abs=1e-6)
+    both = z_only + onp.repeat(rng.normal(size=(32, 1)) * 3, 64, 1)
+    assert 0.0 < pop.ti_share_from_lnw(both)[0] < 0.2
+
+
+def test_the_ti_share_drops_non_finite_draws_and_gives_up_past_half():
+    rng = onp.random.default_rng(1)
+    lw = rng.normal(size=(32, 64))
+    lw[0, :5] = onp.nan
+    share, dropped = pop.ti_share_from_lnw(lw)
+    assert dropped == 5 and 0.0 < share <= 1.0
+    lw[:, :40] = onp.inf
+    share, dropped = pop.ti_share_from_lnw(lw)
+    assert onp.isnan(share) and dropped > lw.size / 2
+
+
+def _banana_obj(kappa):
+    return lambda v: -0.5 * v[0] ** 2 - 0.5 * (v[1] - kappa * v[0] ** 2) ** 2
+
+
+def test_the_banana_is_zero_for_a_gaussian_and_the_curvature_for_a_banana():
+    with jax.enable_x64(True):
+        args = (onp.zeros(2), onp.eye(2), 0, [1])
+        assert pop.banana_measure(_banana_obj(0.0), *args) == pytest.approx(
+            0.0, abs=1e-6
+        )
+        # mu(rho) = kappa rho^2 on rho = -2..2 (9 points): the largest
+        # residual of its line is kappa (4 - 15/9), in unit conditional sd
+        got = pop.banana_measure(_banana_obj(0.3), *args)
+        assert got == pytest.approx(0.3 * (4 - 15 / 9), rel=1e-6)
+
+
+def test_the_z_conditional_draws_follow_the_conditional_t():
+    df = 5.0
+    a = onp.array([[1.0, 0.3, 0.2], [0.3, 1.5, 0.4], [0.2, 0.4, 2.0]])
+    mu = onp.array([0.5, -1.0, 2.0])
+    mix = types.SimpleNamespace(
+        mu=mu[None], chol=onp.linalg.cholesky(a)[None], log_w=onp.zeros(1),
+        df=df,
+    )  # fmt: skip
+    theta = onp.array([[1.5]])
+    got = pop._z_conditional_draws(
+        mix, theta, onp.array([1, 2]), 40000, onp.random.default_rng(0)
+    )[0]
+    gain = a[1:, :1] / a[0, 0]
+    mean = mu[1:] + gain[:, 0] * (theta[0, 0] - mu[0])
+    assert onp.abs(got.mean(0) - mean).max() < 0.05
+    delta = (theta[0, 0] - mu[0]) ** 2 / a[0, 0]
+    schur = a[1:, 1:] - gain @ gain.T * a[0, 0]
+    cov = (df + delta) / (df + 1 - 2) * schur
+    assert onp.abs(onp.cov(got.T) - cov).max() < 0.15 * onp.abs(cov).max()
+
+
+def test_persisted_flagged_cells_carry_the_block_variance_and_ti_columns(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        pop.oc_cells, "block_variance",
+        lambda f, k: dict(var_lnw_z=1.0, var_lnw_theta=2.0),
+    )  # fmt: skip
+    monkeypatch.setattr(pop.oc_cells, "persist_arrays", lambda f, k: {})
+    monkeypatch.setattr(
+        pop, "ti_columns",
+        lambda f, k: dict(ti_share=0.7, ti_dropped=3, banana=1.2),
+    )  # fmt: skip
+    out = types.SimpleNamespace(fits=[object(), object()], cells=[1, 2])
+    recs = [dict(cell=0, n=1, flagged=True), dict(cell=1, n=2, flagged=False)]
+    pop.persist_cells(out, recs, jax.random.key(0), {})
+    assert recs[0]["ti_share"] == 0.7 and recs[0]["banana"] == 1.2
+    assert recs[0]["var_lnw_z"] == 1.0 and recs[0]["var_lnw_theta"] == 2.0
+    assert onp.isnan(recs[1]["ti_share"]) and onp.isnan(recs[1]["banana"])
+    assert recs[1]["var_lnw_z"] == 1.0
+
+
+def test_aggregate_only_prints_no_status_and_writes_no_summary(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(
+        pop, "draw_nights", lambda rng: dict(times=onp.zeros(2), a=1, rel=1)
+    )
+    default = types.SimpleNamespace(p_cut=1.0, p_max=2.0)
+    monkeypatch.setattr(pop, "fit_domain", lambda n: (default, None))
+    pins = dict(pin="abc", criteria_commit="def", image_sha="i", gpu="g")
+    rows = pop.run_population(0, 0, 1, False, 0, pins=pins, quiet=True)
+    assert rows[0]["pin"] == "abc" and rows[0]["gpu"] == "g"
+    assert "outside_domain" not in capsys.readouterr().out
+    out = str(tmp_path / "o")
+    with pytest.raises(SystemExit):
+        pop.finish(rows, 1, out, quiet=True)
+    assert (tmp_path / "o.csv").exists() and not (tmp_path / "o.md").exists()
+    assert capsys.readouterr().out == ""
