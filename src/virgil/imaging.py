@@ -4207,6 +4207,12 @@ GUARD_NATS = 0.5
 _GUARD_ITERS = 50
 _FLOOR = 1e-12
 _PROBES_MAX, _PROBE_SE = 256, 0.1
+# The guarded penalties. Convex in the pixel fluxes only at fixed flux: on an
+# Image each acts on b/Σb, so with a free flux it is homogeneous of degree 0 in
+# flux and H can be indefinite. The bound below is the model decrease at a
+# box-feasible point, valid for any H (CG stops at non-positive curvature); only
+# its reading as a Newton decrement needs convexity, and the report says
+# "guard_convex": False there.
 _CONVEX = (TSV, TV, MaxEntropy, Laplacian, StarletL1)
 
 
@@ -4302,6 +4308,7 @@ def _flux_space(problem, z, box):
                 sl=sl,
                 shape=x.shape,
                 free=ok,
+                kind=kind,
                 fixed=kind == "softmax" and flux is None,
             )
         spec.append((key, kind, x.shape, sl, flux))
@@ -4356,10 +4363,11 @@ def _data_diagonal(fs):
     def exact(sel):
         sel = onp.asarray(sel, int)
         sub = lambda f: (lambda w: f(v.at[sel].set(w)))  # noqa: E731
-        h = _gn_diagonal(sub(rows), v[sel], None)
+        h = _gn_diagonal(sub(rows), v[sel], None, eager=True)
         if scalar:
             h += np.maximum(
-                _gn_params_diagonal(sub(curv), loss, v[sel], None), 0
+                _gn_params_diagonal(sub(curv), loss, v[sel], None, eager=True),
+                0,
             )
         return onp.asarray(h)
 
@@ -4436,9 +4444,15 @@ def _gn_operator(fs):
     return op
 
 
-def _guard(hv, g, m, groups):
+def _guard(hv, g, m, groups, room):
     """``(lower, kappa, fired)``: CG lower bound on the Newton decrement ½ gᵀH⁻¹g
-    (Hestenes & Stiefel 1952); ``groups`` have their mean projected out."""
+    (Hestenes & Stiefel 1952), bounded to the box ``room`` (infinite: none)."""
+    # room = (down, up): the move is -x with down <= x <= up. The bound is the
+    # best model decrease t gᵀy - ½ t² yᵀHy, t in [0, 1], at y = the box
+    # projection of a candidate (a feasible point, so valid for any H; Moré &
+    # Toraldo 1989): the Jacobi gradient g/m (a descent direction, so never
+    # vacuous) and, every 5th CG iterate (one product a check), the iterate.
+    # ``groups`` have zero sum (fixed total flux).
 
     def project(x):
         for idx in groups:
@@ -4448,10 +4462,45 @@ def _guard(hv, g, m, groups):
     def apply(x):
         return project(onp.array(hv(x), float))
 
+    def clipped(c):
+        # the M-metric projection y = clip(c - λ/m, down, up), with λ per group
+        # (found by bisection) so that its sum is zero
+        down, up = room
+        y = onp.clip(c, down, up)
+        for idx in groups:
+            f = lambda lam: onp.clip(  # noqa: E731
+                c[idx] - lam / m[idx], down[idx], up[idx]
+            ).sum()
+            lo, hi = -1.0, 1.0
+            while f(lo) < 0 and lo > -1e300:
+                lo *= 2
+            while f(hi) > 0 and hi < 1e300:
+                hi *= 2
+            for _ in range(200):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+            y[idx] = onp.clip(c[idx] - lo / m[idx], down[idx], up[idx])
+        return y
+
+    def bound(c):
+        y = clipped(c)
+        hy = apply(y)
+        if not onp.isfinite(hy).all():
+            return float("nan")
+        gy, yhy = g @ y, y @ hy
+        t = min(1.0, gy / yhy) if yhy > 0 else 1.0
+        return float(max(t, 0.0) * gy - 0.5 * max(t, 0.0) ** 2 * yhy)
+
     g = project(g.copy())
     x, r = onp.zeros_like(g), g.copy()
     zz = project(r / m)
     p, rz, alphas, betas = zz.copy(), r @ zz, [], []
+    if not rz > 0:
+        return (float("nan") if onp.isnan(rz) else 0.0), None, False
+    best = bound(zz.copy())
+    if onp.isnan(best) or best > GUARD_NATS:
+        return best, None, bool(best > GUARD_NATS)
+    seen = 0  # the CG iterate the best bound was last taken at
     for _ in range(_GUARD_ITERS):
         hp = apply(p)
         if not onp.isfinite(hp).all():
@@ -4460,8 +4509,13 @@ def _guard(hv, g, m, groups):
             break
         alphas.append(rz / (p @ hp))
         x, r = x + alphas[-1] * p, r - alphas[-1] * hp
-        if 0.5 * (g @ x + r @ x) > GUARD_NATS:
-            break
+        if 0.5 * (g @ x + r @ x) > GUARD_NATS and len(alphas) % 5 == 0:
+            now = bound(x.copy())
+            if onp.isnan(now):
+                return now, None, False
+            best, seen = max(best, now), len(alphas)
+            if best > GUARD_NATS:
+                break
         zz = project(r / m)
         new = r @ zz
         if not new > 0:
@@ -4469,7 +4523,12 @@ def _guard(hv, g, m, groups):
         betas.append(new / rz)
         p, rz = zz + betas[-1] * p, new
     k = len(alphas)
-    lower = 0.5 * (2 * g @ x - x @ apply(x)) if k else 0.0
+    if k and seen != k:
+        now = bound(x.copy())
+        if onp.isnan(now):
+            return now, None, False
+        best = max(best, now)
+    lower = best
     kappa = None
     if k > 1:
         main = [
@@ -4490,7 +4549,10 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
     if not face.any():
         return {"guard": "skipped: no free pixel"}
     if not all(isinstance(r, _CONVEX) for r in regularizers):
-        return {"guard": "skipped: a penalty that is not convex"}
+        return {
+            "guard": "skipped: a penalty that is not convex",
+            "guard_convex": False,
+        }
     prob, v, z_of = fs.prob, fs.v, fs.z_of
     idx = onp.flatnonzero(face)
     gn = _gn_operator(fs)
@@ -4501,22 +4563,29 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
         probes = _DIAG_PROBES
         diag = diag + onp.maximum(
             onp.asarray(
-                _hessian_diagonal(penalty, v, probes, jax.random.PRNGKey(0))
+                _hessian_diagonal(
+                    penalty, v, probes, jax.random.PRNGKey(0), eager=True
+                )
             )[idx],
             0.0,
         )
 
     def hv(y):
-        full = np.zeros(v.size).at[idx].set(y)
-        return (gn(full) + (pen(full) if pen else 0.0))[idx]
+        # pad and slice on the host: the face's shape varies from iterate to
+        # iterate, and a scatter or gather of each shape is an XLA program
+        full = onp.zeros(v.size, v.dtype)
+        full[idx] = y
+        return onp.asarray(gn(full) + (pen(full) if pen else 0.0))[idx]
 
     groups = [
         onp.flatnonzero((idx >= b["sl"].start) & (idx < b["sl"].stop))
         for b in fs.blocks.values()
         if b["fixed"]
     ]
+    xv = onp.asarray(v, float)
+    room = (xv[idx] - fs.hi[idx], xv[idx] - fs.lo[idx])  # the move is -x
     lower, kappa, fired = _guard(
-        hv, d[idx], onp.where(diag > 0, diag, 1.0), groups
+        hv, d[idx], onp.where(diag > 0, diag, 1.0), groups, room
     )
     if onp.isnan(lower):
         return {
@@ -4524,10 +4593,16 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
             "decrement_lower": None,
             "kappa_est": None,
         }
+    blocks = (fs.blocks.get(r.path or ".") for r in regularizers)
+    softmax_free = any(
+        b is not None and b["kind"] == "softmax" and not b["fixed"]
+        for b in blocks
+    )
     return {
         "guard": "fired" if fired else "passed",
         "decrement_lower": lower,
         "kappa_est": kappa,
+        "guard_convex": not softmax_free,
     }
 
 
@@ -4581,6 +4656,7 @@ def _certify(problem, z, box, regularizers):
         "approximate": approximate,
         "decrement_lower": None,
         "kappa_est": None,
+        "guard_convex": None,
         **_soft_mode_guard(fs, d, h, regularizers, pixel & fs.free & ~held),
     }
 
@@ -4619,10 +4695,10 @@ def kkt_report(
     ``support_pull`` is reported, never gated. A dark pixel the data want lit
     gives ``dead_fraction``.
 
-    **Guard.** Conjugate gradients on the pixel Newton system (at most 50
-    products) bound the Newton decrement below by ``decrement_lower``; above
-    ``GUARD_NATS`` = ½ nat the fit is rejected. It is skipped and reported for
-    a non-convex penalty. ``kappa_est`` above 1/``Z_TOL``² = 100 warns.
+    **Guard.** CG on the pixel Newton system (at most 61 products), clipped to
+    pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
+    above ``GUARD_NATS`` = ½ nat the fit is rejected. Skipped for a non-convex
+    penalty; ``guard_convex`` is ``False`` with a free flux. ``kappa_est`` > 100 warns.
 
     **Not proved.** For nonlinear data or a non-convex penalty the certificate
     is local (a saddle can pass); check ``chi2_red_raw`` and start from more

@@ -12,7 +12,10 @@ import pytest
 from virgil._precision import cast_tree, run_in
 from virgil.coverage import ami_grid_record, vlti_oidata
 from virgil.fitting import (
+    _gn_diagonal,
+    _gn_params_diagonal,
     _GradientStoppedLM,
+    _hessian_diagonal,
     _lm_residuals,
     _Objective,
     fit,
@@ -2076,3 +2079,69 @@ def test_an_interior_optimum_started_nearby_is_not_a_bound_stall():
     )
     assert result.info["converged"] is True
     assert result.info["bound_stall"] == ()
+
+
+# I5a: the eager maps of the certificate's diagonals, against analytic ones.
+def _linear_rows(n, m):
+    """A fixed ``m x n`` matrix ``A`` (float32) and its ``diag(AᵀA)``."""
+    k = onp.arange(m * n, dtype=onp.float32).reshape(m, n)
+    a = np.asarray(onp.sin(0.37 * k) + 0.1 * k / (m * n))
+    return a, onp.asarray((a**2).sum(axis=0))
+
+
+@pytest.mark.parametrize("n, m", [(19, 30), (32, 40), (19, 7)])
+def test_eager_gn_diagonal_is_diag_AtA(n, m):
+    # n not a multiple of the chunk (19), a multiple (32), and n > m (the rows loop)
+    a, expected = _linear_rows(n, m)
+    x = np.ones(n, np.float32)
+    got = _gn_diagonal(lambda w: a @ w, x, None, eager=True)
+    onp.testing.assert_allclose(got, expected, rtol=1e-5)
+    probed = _gn_diagonal(
+        lambda w: a @ w,
+        x,
+        16,
+        jax.random.PRNGKey(0),
+        onp.arange(3),
+        eager=True,
+    )
+    onp.testing.assert_allclose(probed[:3], expected[:3], rtol=1e-5)
+
+
+def test_eager_hessian_and_params_diagonals_are_analytic():
+    n, m = 19, 30
+    a, _ = _linear_rows(n, m)
+    q = np.asarray(0.5 + onp.arange(n, dtype=onp.float32))
+    x = np.ones(n, np.float32)
+    quad = lambda w: 0.5 * np.sum(q * w**2)  # noqa: E731
+    exact = _hessian_diagonal(quad, x, None, eager=True)
+    onp.testing.assert_allclose(exact, q, rtol=1e-5)
+    key = jax.random.PRNGKey(0)
+    probed = _hessian_diagonal(quad, x, 16, key, onp.arange(2), eager=True)
+    onp.testing.assert_allclose(
+        probed, q, rtol=1e-5
+    )  # v ⊙ Qv = q for diagonal Q
+    h = np.asarray(1.0 + onp.arange(m, dtype=onp.float32))
+    got = _gn_params_diagonal(
+        lambda w: a @ w,
+        lambda t: 0.5 * np.sum(h * t**2),
+        x,
+        None,
+        eager=True,
+    )
+    onp.testing.assert_allclose(
+        got,
+        (onp.asarray(h)[:, None] * onp.asarray(a) ** 2).sum(axis=0),
+        rtol=1e-5,
+    )
+    # a diagonal parameter map: u ⊙ JᵀHJu = h q² for every Rademacher u
+    hd = np.asarray(1.0 + onp.arange(n, dtype=onp.float32))
+    probed = _gn_params_diagonal(
+        lambda w: q * w,
+        lambda t: 0.5 * np.sum(hd * t**2),
+        x,
+        16,
+        key,
+        onp.arange(3),
+        eager=True,
+    )
+    onp.testing.assert_allclose(probed, hd * q**2, rtol=1e-5)
