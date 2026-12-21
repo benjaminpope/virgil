@@ -60,6 +60,25 @@ def _artefacts(result, run, name):
         assert result.aliases() is not None
 
 
+def _assert_same(a, b, where="summary"):
+    """Equal, with the same keys in the same order; floats to 1e-9 relative.
+
+    A last-bit difference in a quantile between platforms is not a rerun.
+    """
+    if isinstance(a, dict):
+        assert isinstance(b, dict) and list(a) == list(b), where
+        for key in a:
+            _assert_same(a[key], b[key], f"{where}.{key}")
+    elif isinstance(a, list):
+        assert isinstance(b, list) and len(a) == len(b), where
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
+            _assert_same(x, y, f"{where}[{i}]")
+    elif isinstance(a, float):
+        assert isinstance(b, float) and a == pytest.approx(b, rel=1e-9), where
+    else:
+        assert a == b and type(a) is type(b), where
+
+
 @pytest.mark.parametrize("name", CASES)
 def test_a_042_run_folder_loads_and_resumes_without_rerunning(
     name, tmp_path, monkeypatch
@@ -96,7 +115,7 @@ def test_a_042_run_folder_loads_and_resumes_without_rerunning(
             assert set(stage.outputs) <= set(
                 record["stages"][stage.name]["outputs"]
             )
-    assert json.loads((run / "summary.json").read_text()) == json.loads(before)
-    # The same sections and keys, in the same order.
-    assert (run / "summary.json").read_text() == before
+    _assert_same(
+        json.loads((run / "summary.json").read_text()), json.loads(before)
+    )
     assert cli.main(["validate", str(run)]) == 0
