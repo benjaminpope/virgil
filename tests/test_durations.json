@@ -96,6 +96,7 @@
  "tests/test_orbit_cells.py": 926.7,
  "tests/test_orbit_cells_coverage.py": 0.0,
  "tests/test_orbit_cells_recovery.py": 0.0,
+ "tests/test_orbit_census_compare.py": 22.0,
  "tests/test_orbit_coordinates.py": 30.2,
  "tests/test_orbit_jitter.py": 298.1,
  "tests/test_orbit_population.py": 95.9,
