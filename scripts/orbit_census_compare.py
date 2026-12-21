@@ -13,6 +13,9 @@ Each commit's runs are read from ``DIR/<first 7 characters>/<set>/part_*.csv``
 status ``error`` only). Output is aggregate: no system index is ever printed.
 
 Verdicts: MERGE, NOT SHOWN, HARM (precedence over NOT SHOWN), INERT, REFUSED.
+
+Source: no-harm test after Tango (1998) with the exact p-value of Hsueh, Liu &
+Chen (2001); references/provenance.toml.
 """
 
 import argparse

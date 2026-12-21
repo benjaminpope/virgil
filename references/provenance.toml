@@ -2335,6 +2335,26 @@ verified_via = "crossref"
 used_in = ["virgil.mode_search:resample_move"]
 note = "Handbook of Markov Chain Monte Carlo, ch. 5; randomized step size and trajectory length for HMC"
 
+[ref.tango1998]
+authors = "Tango"
+year = 1998
+title = "Equivalence test and confidence interval for the difference in proportions for the paired-sample design"
+doi = "10.1002/(SICI)1097-0258(19980430)17:8<891::AID-SIM780>3.0.CO;2-B"
+verified = true
+verified_via = "crossref"
+used_in = []
+note = "Statistics in Medicine 17, 891; score statistic of the no-harm (non-inferiority) test of the paired census comparison (scripts/orbit_census_compare.py)"
+
+[ref.hsueh2001]
+authors = "Hsueh, Liu & Chen"
+year = 2001
+title = "Unconditional exact tests for equivalence or noninferiority for paired binary endpoints"
+doi = "10.1111/j.0006-341X.2001.00478.x"
+verified = true
+verified_via = "crossref"
+used_in = []
+note = "Biometrics 57, 478; exact p-value maximized over the nuisance discordance, for the no-harm test of the paired census comparison (scripts/orbit_census_compare.py)"
+
 [ref.talts2018]
 authors = "Talts, Betancourt, Simpson, Vehtari & Gelman"
 year = 2018

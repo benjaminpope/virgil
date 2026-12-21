@@ -443,7 +443,7 @@ def test_the_thresholds_are_those_of_the_criteria_file():
     for name in ("P_FAIL", "P_MISS", "CONFIDENCE", "E_ECC", "BINS"):
         want = float(re.search(rf"^{name} = ([0-9.e-]+)", src, re.M).group(1))
         assert getattr(cmp, name) == want, name
-    pytest.importorskip("jax")
-    from virgil.mode_search import ESS_FAIL
-
-    assert cmp.ESS_FAIL == ESS_FAIL
+    ms = (ROOT / "src" / "virgil" / "mode_search.py").read_text()
+    assert cmp.ESS_FAIL == int(
+        re.search(r"^ESS_FAIL = (\d+)", ms, re.M).group(1)
+    )
