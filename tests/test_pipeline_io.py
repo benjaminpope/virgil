@@ -339,3 +339,94 @@ def test_data_fingerprint_covers_every_field():
     }
     for name, other in changed.items():
         assert _io.data_fingerprint(other) != base, name
+
+
+def _four_station_data():
+    from virgil.coverage import vlti_oidata
+
+    data = vlti_oidata(
+        hour_angles_h=(-1.0, 0.0),
+        wavelengths_m=onp.linspace(2.0e-6, 2.4e-6, 3),
+    )
+    assert data.cp_noise is not None  # 4 stations: SVD-derived basis
+    return data
+
+
+def _regauge(data):
+    """The same noise subspace in another orthonormal basis (what a different
+    LAPACK returns for a repeated singular value)."""
+    import equinox as eqx
+
+    basis = onp.asarray(data.cp_noise.basis)
+    k = basis.shape[1]
+    theta = 0.7  # rotate the first two rows, flip the sign of the last
+    rot = onp.eye(k)
+    rot[:2, :2] = [
+        [onp.cos(theta), -onp.sin(theta)],
+        [onp.sin(theta), onp.cos(theta)],
+    ]
+    rot[-1, -1] = -1.0
+    other = onp.einsum("kl,glm->gkm", rot, basis)
+    assert not onp.array_equal(other, basis)
+    return eqx.tree_at(lambda d: d.cp_noise.basis, data, other)
+
+
+def test_data_fingerprint_ignores_the_cp_noise_gauge():
+    data = _four_station_data()
+    other = _regauge(data)
+    assert _io.data_fingerprint(other) == _io.data_fingerprint(data)
+    with _io.legacy_fingerprints():  # the old hash is what failed
+        assert _io.data_fingerprint(other) != _io.data_fingerprint(data)
+
+
+def test_data_fingerprint_still_sees_cp_noise_structure():
+    import equinox as eqx
+
+    data = _four_station_data()
+    groups = onp.asarray(data.cp_noise.groups)
+    other = eqx.tree_at(lambda d: d.cp_noise.groups, data, groups[::-1].copy())
+    assert _io.data_fingerprint(other) != _io.data_fingerprint(data)
+
+
+def _record(pipe):
+    return {
+        "config": dict(pipe.settings),
+        "model": pipe._model_digest(),
+        "pipeline": pipe.NAME,
+        "inputs": {"data_sha256": pipe._data_fingerprint()},
+    }
+
+
+def test_resume_accepts_the_legacy_hash_and_upgrades_it(tmp_path):
+    from virgil.pipeline import BinaryPipeline
+
+    data = _four_station_data()
+    pipe = BinaryPipeline(data, output=tmp_path / "run")
+    record = _record(pipe)
+    with _io.legacy_fingerprints():
+        legacy = pipe._data_fingerprint()
+    assert legacy != record["inputs"]["data_sha256"]
+    record["inputs"]["data_sha256"] = legacy
+    pipe._check_resume(record)  # same platform: resumes
+    assert record["inputs"]["data_sha256"] == pipe._data_fingerprint()
+
+
+def test_resume_of_another_platform_gauge_and_of_changed_data(tmp_path):
+    from virgil.pipeline import BinaryPipeline
+    from virgil.pipeline._core import ConfigMismatchError
+
+    data = _four_station_data()
+    record = _record(BinaryPipeline(data, output=tmp_path / "a"))
+    # Written elsewhere with another cp_noise basis: still resumes.
+    BinaryPipeline(_regauge(data), output=tmp_path / "b")._check_resume(record)
+    # Real changes are caught, against the portable and the legacy hash.
+    changed = data.with_gains(telescope=0.01)
+    pipe = BinaryPipeline(changed, output=tmp_path / "c")
+    with pytest.raises(ConfigMismatchError, match="the data differ"):
+        pipe._check_resume(record)
+    with _io.legacy_fingerprints():
+        record["inputs"]["data_sha256"] = BinaryPipeline(
+            data, output=tmp_path / "d"
+        )._data_fingerprint()
+    with pytest.raises(ConfigMismatchError, match="the data differ"):
+        pipe._check_resume(record)

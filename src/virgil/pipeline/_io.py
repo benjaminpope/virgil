@@ -10,6 +10,7 @@ a recursive spec of public virgil classes (see :func:`model_spec`).
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import dataclasses
 import hashlib
 import importlib
@@ -101,24 +102,70 @@ def sha256_file(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def data_fingerprint(data):
-    """Hash of every field of an ``OIData``, for the resume check.
+# ``cp_noise.basis`` and ``.chol`` come from an SVD with repeated singular
+# values (4+ stations), so their bytes depend on the LAPACK build: they are
+# determined by the other fields and left out of the portable hash.
+_GAUGE_FIELDS = ("basis", "chol")
 
-    This is ``detection._fingerprint`` (arrays by dtype, shape and bytes,
-    every static field, the class of every node), so a change to the
-    stations, ``t_ref``, ``dt``, gains, closure offsets, extra
-    observables or uv grid is noticed as well as one to the observables.
-    """
-    from ..detection import _fingerprint  # lazy: pulls in JAX
 
-    digest = _fingerprint(data)
-    if digest is None:
+def _hash_data(data, portable):
+    from ..detection import _feed  # lazy: pulls in JAX
+
+    h = hashlib.sha256()
+    if not portable:
+        _feed(h, data)
+        return h
+    h.update(b"portable-v1;")
+    _feed(h, type(data))
+    for field in dataclasses.fields(data):
+        value = getattr(data, field.name, "<unset>")
+        h.update(f"{field.name}=".encode())
+        if field.name == "cp_noise" and value is not None:
+            for sub in dataclasses.fields(value):
+                if sub.name not in _GAUGE_FIELDS:
+                    h.update(f"{sub.name}=".encode())
+                    _feed(h, getattr(value, sub.name))
+        else:
+            _feed(h, value)
+    return h
+
+
+_legacy = contextvars.ContextVar("virgil_legacy_fingerprint", default=False)
+
+
+@contextlib.contextmanager
+def legacy_fingerprints():
+    """Make :func:`data_fingerprint` give the 0.4.2 hash (for the resume check)."""
+    token = _legacy.set(True)
+    try:
+        yield
+    finally:
+        _legacy.reset(token)
+
+
+def _digest(data, portable):
+    from ..detection import _Unfingerprintable
+
+    try:
+        return _hash_data(data, portable).hexdigest()[:16]
+    except _Unfingerprintable:
         raise ValueError(
             "The data cannot be fingerprinted (a field holds an object "
             "that cannot be hashed reproducibly), so a pipeline run "
             "cannot check that it resumes on the same data."
-        )
-    return digest
+        ) from None
+
+
+def data_fingerprint(data):
+    """Platform-independent hash of an ``OIData``, for the resume check.
+
+    Arrays by dtype, shape and bytes, every static field and the class of
+    every node (as ``detection._fingerprint``), so a change to the stations,
+    ``t_ref``, ``dt``, gains, closure offsets, extra observables or uv grid
+    is noticed as well as one to the observables. The LAPACK-dependent basis
+    of ``cp_noise`` is left out; the data that determine it are hashed.
+    """
+    return _digest(data, not _legacy.get())
 
 
 # === HDF5 ===
