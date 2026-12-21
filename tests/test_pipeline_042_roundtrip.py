@@ -74,7 +74,9 @@ def _assert_same(a, b, where="summary"):
         for i, (x, y) in enumerate(zip(a, b, strict=True)):
             _assert_same(x, y, f"{where}[{i}]")
     elif isinstance(a, float):
-        assert isinstance(b, float) and a == pytest.approx(b, rel=1e-9), where
+        assert isinstance(b, float) and a == pytest.approx(
+            b, rel=1e-9, abs=0
+        ), where
     else:
         assert a == b and type(a) is type(b), where
 

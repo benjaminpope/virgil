@@ -2310,7 +2310,13 @@ def _best_row(compare):
 @in_float64
 def _nuts(p, model, priors, start):
     return _common_nuts(
-        p, model, priors, start, dense_mass=True, flat_coordinates=True
+        p,
+        model,
+        p.processed,
+        priors,
+        start,
+        dense_mass=True,
+        flat_coordinates=True,
     )
 
 

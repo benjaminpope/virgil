@@ -558,12 +558,13 @@ def _diagnostics(arrays):
     }
 
 
-def _nuts(p, model, priors, start, *, dense_mass, **model_kw):
-    """NUTS of pipeline ``p`` on ``model`` from ``start``: ``(samples, stats)``."""
+def _nuts(p, model, data, priors, start, *, dense_mass, **model_kw):
+    """NUTS of pipeline ``p`` on ``model`` and ``data`` from ``start``:
+    ``(samples, stats)``. The caller casts ``data`` (star: ``in_float64``)."""
     from ..likelihood import numpyro_model
 
     posterior = numpyro_model(
-        model, priors, p.processed, noise=p._noise(), **model_kw
+        model, priors, data, noise=p._noise(), **model_kw
     )
     mcmc = _run_chains(
         posterior, p.settings, start, dense_mass=dense_mass, priors=priors
