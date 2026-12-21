@@ -19,6 +19,9 @@ of a run on main, or the nightly's ``junit-*`` artifacts) and writes
     gh run download RUN_ID -R benjaminpope/virgil -D /tmp/junit
     python scripts/update_test_durations.py /tmp/junit/*/*.xml
 
+``--profile-table test-profile-*.jsonl`` instead prints the per-test compile
+and memory tables that tests.yml adds to the run summary.
+
 Only the standard library is used.
 """
 
@@ -141,11 +144,94 @@ def integration_tests():
     return {line for line in out.splitlines() if "::" in line}
 
 
+def profile_table(files, top=50):
+    """Markdown tables of the tests that compile longest and use most memory.
+
+    ``files`` are the ``test-profile-<pid>.jsonl`` files that
+    ``tests/_compiles.py::TestProfiler`` writes (``VIRGIL_TEST_PROFILE=1``).
+    A test seen twice (a rerun) keeps its larger figures; a truncated line (a
+    killed worker's last write) is skipped.
+    """
+    numeric = (
+        "wall_s",
+        "compile_s",
+        "compiles",
+        "trace_s",
+        "cache_s",
+        "cached",
+        "peak_mb",
+        "rise_mb",
+    )
+    rows = {}
+    for path in files:
+        for line in Path(path).read_text().splitlines():
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+                r["test"] = re.sub(r"@[^\]]*$", "", r["test"])
+                r = {"test": r["test"], **{k: r.get(k, 0) for k in numeric}}
+            except (ValueError, KeyError):
+                print(f"{path}: skipped a malformed line", file=sys.stderr)
+                continue
+            old = rows.setdefault(r["test"], r)
+            for k in numeric:
+                old[k] = max(old[k], r[k])
+    if not rows:
+        return "No test profile records.\n"
+    total = sum(r["compile_s"] for r in rows.values())
+    wall = sum(r["wall_s"] for r in rows.values())
+    out = [
+        f"### Test profile: {len(rows)} tests, {wall:.0f} s in tests, "
+        f"{total:.0f} s of it XLA compile\n"
+    ]
+    for title, key, cols in (
+        (
+            f"Top {top} by compile seconds (persistent-cache hits excluded)",
+            ("compile_s",),
+            ("compile_s", "compiles", "cache_s", "trace_s", "wall_s"),
+        ),
+        (
+            f"Top {top} by peak memory (whole worker process RSS, MB)",
+            ("peak_mb", "rise_mb"),
+            ("peak_mb", "rise_mb", "compile_s", "wall_s"),
+        ),
+        (
+            f"Top {top} by rise in the worker's high-water mark (MB)",
+            ("rise_mb", "peak_mb"),
+            ("rise_mb", "peak_mb", "compile_s", "wall_s"),
+        ),
+    ):
+        out.append(f"**{title}**\n")
+        out.append("| test | " + " | ".join(cols) + " |")
+        out.append("|---|" + "---:|" * len(cols))
+        ranked = sorted(rows.values(), key=lambda r: [-r[k] for k in key])
+        for r in ranked[:top]:
+            cells = " | ".join(f"{r[c]:g}" for c in cols)
+            name = r["test"].replace("|", "\\|")
+            out.append(f"| `{name}` | {cells} |")
+        out.append("")
+    return "\n".join(out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("reports", nargs="+", type=Path)
+    parser.add_argument("reports", nargs="*", type=Path)
     parser.add_argument("--over-budget", type=float, metavar="SECONDS")
+    parser.add_argument(
+        "--profile-table",
+        nargs="+",
+        type=Path,
+        metavar="JSONL",
+        help="print the top-50 compile and memory tables (markdown) from "
+        "test-profile-*.jsonl files and exit (tests.yml run summary)",
+    )
     args = parser.parse_args()
+    if args.profile_table:
+        print(profile_table(args.profile_table))
+        return
+    if not args.reports:
+        parser.error("give JUnit reports, or --profile-table")
 
     for path, files in (
         (DURATIONS, per_file(args.reports, marked("acceptance"))),

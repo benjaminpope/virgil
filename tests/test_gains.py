@@ -437,3 +437,76 @@ def test_numpyro_model_warns_of_zero_size_arrays_with_parallel_chains(
         warnings.simplefilter("error")
         monkeypatch.setattr(likelihood, "_host_devices", lambda: 1)
         numpyro_model(build, priors, v2_only)
+
+
+def _chromatic_data():
+    """Two epochs, the second at longer wavelengths (so its median differs)."""
+    data = _data(n_frame=2, n_wave=6)
+    wavel = onp.asarray(data.wavel).copy()
+    wavel[wavel.size // 2 :] *= 1.1
+    data = data.set("wavel", wavel)
+    return data, float(onp.median(wavel))
+
+
+def test_with_gains_select_and_split_by_epoch_commute():
+    data, ref = _chromatic_data()
+    kwargs = {"telescope": 0.02, "baseline": 0.01, "chromatic": 0.03}
+    cut = 2.25e-6
+    first = data.with_gains(**kwargs).select(wavel_min=cut)
+    assert first.gains.wavel_ref == pytest.approx(ref)
+    second = data.select(wavel_min=cut).with_gains(**kwargs, wavel_ref=ref)
+    a, b = (float(model_loglike(TRUTH, d)) for d in (first, second))
+    assert a == pytest.approx(b, rel=1e-6)
+
+    whole = data.with_gains(**kwargs)
+    split_first = whole.split_by_epoch()
+    split_second = [
+        p.with_gains(**kwargs, wavel_ref=ref) for p in data.split_by_epoch()
+    ]
+    for p, q in zip(split_first, split_second):
+        assert float(model_loglike(TRUTH, p)) == pytest.approx(
+            float(model_loglike(TRUTH, q)), rel=1e-6
+        )
+    assert sum(float(model_loglike(TRUTH, p)) for p in split_first) == (
+        pytest.approx(float(model_loglike(TRUTH, whole)), rel=1e-6)
+    )
+
+
+def test_subset_prunes_empty_groups_but_keeps_declared_terms():
+    data = _data(n_frame=2)
+    mode = onp.zeros((1, data.u.size))
+    mode[0, data.u.size // 2 :] = 1.0  # frame 1 only
+    gains = data.with_gains(telescope=0.02, modes=mode)
+    first = gains.split_by_epoch()[0]
+    assert first.gains.groups == ("telescope",)
+    assert first.gains.declared == ("telescope", "modes")
+    shared = {"vis_gain_modes": 0.5, "vis_gain_telescope": 0.05}
+    fixed = model_loglike(TRUTH, first, **shared)
+    rebuilt = data.split_by_epoch()[0].with_gains(telescope=0.02)
+    assert float(fixed) == pytest.approx(
+        float(model_loglike(TRUTH, rebuilt, vis_gain_telescope=0.05)),
+        rel=1e-6,
+    )
+    # The pruned term is irrelevant: the surviving width is what counts.
+    other = model_loglike(
+        TRUTH, first, vis_gain_modes=0.0, vis_gain_telescope=0.05
+    )
+    assert float(fixed) == pytest.approx(float(other), rel=1e-6)
+    parts = gains.split_by_epoch()
+    assert sum(float(model_loglike(TRUTH, p)) for p in parts) == pytest.approx(
+        float(model_loglike(TRUTH, gains)), rel=1e-6
+    )
+    with pytest.raises(ValueError, match="no modes"):
+        model_loglike(TRUTH, first, vis_gain_chromatic=0.01)
+
+
+def test_wavel_ref_is_a_checked_float_and_jits():
+    data = _data()
+    ref = np.median(data.wavel)  # a jax array: stored as a hashable float
+    gains = data.with_gains(chromatic=0.02, wavel_ref=ref)
+    assert type(gains.gains.wavel_ref) is float
+    loglike = jax.jit(lambda d: model_loglike(TRUTH, d))(gains)
+    assert onp.isfinite(float(loglike))
+    for bad in (0.0, -1e-6, float("nan")):
+        with pytest.raises(ValueError, match="wavel_ref"):
+            data.with_gains(chromatic=0.02, wavel_ref=bad)
