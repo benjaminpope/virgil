@@ -10,6 +10,7 @@ a recursive spec of public virgil classes (see :func:`model_spec`).
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import dataclasses
 import hashlib
 import importlib
@@ -101,24 +102,83 @@ def sha256_file(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+# Fields computed from the others by an SVD (repeated singular values, so a
+# platform-dependent basis), a pseudo-inverse or a Cholesky factor of them:
+# their bytes differ between LAPACK builds (macOS Accelerate, Linux OpenBLAS)
+# while the fields that determine them are hashed. Keyed by class name.
+_DERIVED = {
+    "ClosureNoise": ("basis", "chol"),
+    "DifferentialPhase": ("q", "w", "chol"),
+    "FluxSpectrum": ("cont_fit",),
+}
+
+
+def _feed_portable(h, obj):
+    """Add ``obj`` to ``h``, leaving out the ``_DERIVED`` fields wherever they are."""
+    from ..detection import _feed
+
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        skip = _DERIVED.get(type(obj).__name__, ())
+        h.update(f"{type(obj).__module__}.{type(obj).__qualname__}(".encode())
+        for field in dataclasses.fields(obj):
+            if field.name not in skip:
+                h.update(f"{field.name}=".encode())
+                _feed_portable(h, getattr(obj, field.name, "<unset>"))
+        h.update(b")")
+    elif isinstance(obj, (tuple, list)):
+        h.update(f"{type(obj).__name__}:{len(obj)}(".encode())
+        for item in obj:
+            _feed_portable(h, item)
+        h.update(b")")
+    else:
+        _feed(h, obj)
+
+
+def _hash_data(data, portable):
+    from ..detection import _feed  # lazy: pulls in JAX
+
+    h = hashlib.sha256()
+    if portable:
+        h.update(b"portable-v1;")
+        _feed_portable(h, data)
+    else:
+        _feed(h, data)
+    return h
+
+
+_legacy = contextvars.ContextVar("virgil_legacy_fingerprint", default=False)
+
+
+@contextlib.contextmanager
+def legacy_fingerprints():
+    """Make :func:`data_fingerprint` give the 0.4.2 hash (for the resume check)."""
+    token = _legacy.set(True)
+    try:
+        yield
+    finally:
+        _legacy.reset(token)
+
+
 def data_fingerprint(data):
-    """Hash of every field of an ``OIData``, for the resume check.
+    """Platform-independent hash of an ``OIData``, for the resume check.
 
-    This is ``detection._fingerprint`` (arrays by dtype, shape and bytes,
-    every static field, the class of every node), so a change to the
-    stations, ``t_ref``, ``dt``, gains, closure offsets, extra
-    observables or uv grid is noticed as well as one to the observables.
+    Arrays by dtype, shape and bytes, every static field and the class of
+    every node (as ``detection._fingerprint``), so a change to the stations,
+    ``t_ref``, ``dt``, gains, closure offsets, extra observables or uv grid
+    is noticed as well as one to the observables. Fields derived by a
+    LAPACK factorization (``_DERIVED``) are left out; the data that determine
+    them are hashed.
     """
-    from ..detection import _fingerprint  # lazy: pulls in JAX
+    from ..detection import _Unfingerprintable
 
-    digest = _fingerprint(data)
-    if digest is None:
+    try:
+        return _hash_data(data, not _legacy.get()).hexdigest()[:16]
+    except _Unfingerprintable:
         raise ValueError(
             "The data cannot be fingerprinted (a field holds an object "
             "that cannot be hashed reproducibly), so a pipeline run "
             "cannot check that it resumes on the same data."
-        )
-    return digest
+        ) from None
 
 
 # === HDF5 ===
