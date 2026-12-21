@@ -43,6 +43,7 @@ from ._geometry import (
     pixel_offsets,
 )
 from ._deprecate import external_stacklevel, renamed
+from ._noise_scale import NoiseGroups
 from ._utils import mas2rad, rad2mas
 from .fitting import fit
 from .imaging import kkt_report
@@ -483,8 +484,9 @@ class ComplexVisData(eqx.Module):
             fitted offsets then use ``offsets="spread"``); ``"direct"``
             never uses it. Each ``fit`` rebuilds the precompute: reuse
             ``toeplitz(...)`` for repeated fits. ``numpyro_model`` and
-            ``cross_validate`` stay direct (it re-profiles each fold: use
-            ``sigmas=True``).
+            ``cross_validate`` stay direct; with ``sigmas="profile"``,
+            ``cross_validate`` scores each held-out fold at the training
+            fold's ``ŝ``.
 
         Notes
         -----
@@ -589,6 +591,69 @@ class ComplexVisData(eqx.Module):
         )
         n = onp.bincount(onp.asarray(self.ddid)[mask_], minlength=n_ddid)
         return onp.asarray(chi2), n
+
+    # -- noise groups -------------------------------------------------
+
+    def noise_groups(self):
+        """The noise groups of the data: one per ddid label.
+
+        !!! warning "Provisional"
+            May change in any 0.4.x release without a deprecation cycle.
+
+        Returns
+        -------
+        NoiseGroups
+            ``labels`` are the original ``DATA_DESC_ID`` of each label,
+            ``rows`` the indices of its points, ``n`` its number of real
+            data (two per point). Radio errors scale per ddid only; a finer
+            level is a later addition.
+        """
+        ddid = onp.asarray(self.ddid)
+        rows = [onp.flatnonzero(ddid == d) for d in range(len(self.ddid_ids))]
+        return NoiseGroups(
+            tuple(self.ddid_ids), tuple(rows), tuple(2 * r.size for r in rows)
+        ).check()
+
+    def with_error_scale(self, scale):
+        """A copy of the data with the quoted errors multiplied by ``s_d``
+        per ddid label: the weights become ``w / s_d²``.
+
+        Parameters
+        ----------
+        scale : float, (n_ddid,) array, dict or SigmaScale
+            One positive scale for all, one per ddid label (in the order of
+            ``ddid_ids``), a dictionary ``{DATA_DESC_ID: s}`` (labels not
+            listed keep 1), or a [`SigmaScale`][virgil.radio.SigmaScale] from
+            ``sigma_scale(by="ddid")`` (an upper bound; a ddid with no
+            pairs keeps 1).
+
+        Raises
+        ------
+        ValueError
+            For a scale that is not finite and positive, a wrong length, or
+            an unknown ``DATA_DESC_ID``.
+        """
+        n = len(self.ddid_ids)
+        if isinstance(scale, SigmaScale):
+            if tuple(scale.labels) != tuple(self.ddid_ids):
+                raise ValueError(
+                    "The SigmaScale is not by ddid: use sigma_scale(by='ddid')."
+                )
+            s = onp.where(onp.isfinite(scale.s), scale.s, 1.0)
+        elif isinstance(scale, dict):
+            unknown = sorted(set(scale) - set(self.ddid_ids))
+            if unknown:
+                raise ValueError(
+                    f"Unknown DATA_DESC_ID {unknown}; have "
+                    f"{list(self.ddid_ids)}."
+                )
+            s = onp.array([scale.get(i, 1.0) for i in self.ddid_ids], float)
+        else:
+            s = onp.broadcast_to(onp.asarray(scale, float), (n,)).copy()
+        if not (onp.all(onp.isfinite(s)) and onp.all(s > 0)):
+            raise ValueError("The error scales must be finite and positive.")
+        w = onp.asarray(self.weight) / s[onp.asarray(self.ddid)] ** 2
+        return eqx.tree_at(lambda d: d.weight, self, w)
 
     # -- diagnostics --------------------------------------------------
 
@@ -711,6 +776,7 @@ class ComplexVisData(eqx.Module):
             lag = (far_sum / far_n) / (near_sum / near_n)
         return SigmaScale(
             labels=tuple(labels),
+            n_rows=onp.bincount(group, minlength=ng),
             n_pairs=npair,
             s=s[:, 2],
             s_se=se[:, 2],
@@ -1018,9 +1084,11 @@ class SigmaScale:
     ``s_im`` are the real and imaginary estimates; ``n_pairs`` the pairs
     used; ``lag_ratio`` the far-pair to adjacent-pair mean-square difference.
     All are upper bounds on the true scale (sky change inflates them).
+    ``n_rows`` is the number of points of each group.
     """
 
     labels: tuple
+    n_rows: onp.ndarray
     n_pairs: onp.ndarray
     s: onp.ndarray
     s_se: onp.ndarray
@@ -1029,6 +1097,30 @@ class SigmaScale:
     s_im: onp.ndarray
     s_im_se: onp.ndarray
     lag_ratio: onp.ndarray
+
+    @property
+    def pooled(self):
+        """Pooled ``s²``, **report-only**: it rescales nothing.
+
+        A dict with ``pair_weighted`` (``Σ P_d s_d² / Σ P_d``, the
+        estimator's own weights) and ``row_weighted`` (``Σ N_d s_d² / Σ
+        N_d`` over the points). A fit's expected χ² is ``Σ_d N_d s_d²``, so
+        the row-weighted value is the one to compare with χ²/N; the two
+        differ when pairs per point vary by group. Groups without pairs are
+        left out. Apply the per-group ``s`` with
+        [`with_error_scale`][virgil.radio.ComplexVisData.with_error_scale]
+        instead.
+        """
+        ok = self.n_pairs > 0
+        s2 = onp.where(ok, self.s, 0.0) ** 2
+        out = {}
+        for name, w in (
+            ("pair_weighted", self.n_pairs),
+            ("row_weighted", self.n_rows),
+        ):
+            w = onp.where(ok, w, 0).astype(float)
+            out[name] = float(w @ s2 / w.sum()) if w.sum() else float("nan")
+        return out
 
 
 def _read_ddid(sub, pair, chan_freq, stride, column, conjugate, u_sign):

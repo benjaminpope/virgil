@@ -190,7 +190,7 @@ number of points of each ddid.
     `result.info["derived"]["cal.sigma"]` and
     [`data.sigma_hat`][virgil.radio.ComplexVisData.sigma_hat] computes it for any
     values. Held-out data are not scored with their own `ŝ`: pass the training
-    `ŝ` as `data.term(..., sigma=ŝ)`, and use `sigmas=True` with `cross_validate`. The loss it returns is `½χ²(ŝ) + log_norm(ŝ) = Σ_d N_d (1 + 2 ln ŝ_d)`, the profile of the joint loss, so losses compare across fits of the same data, profiled or not. The reported χ² is at `ŝ` (so it is `2 N_d` per ddid by construction): quote the
+    `ŝ` as `data.term(..., sigma=ŝ)`; `cross_validate` does this itself for a profiled term. The loss it returns is `½χ²(ŝ) + log_norm(ŝ) = Σ_d N_d (1 + 2 ln ŝ_d)`, the profile of the joint loss, so losses compare across fits of the same data, profiled or not. The reported χ² is at `ŝ` (so it is `2 N_d` per ddid by construction): quote the
     χ² at the quoted errors, `Σ_d 2 N_d ŝ_d²`, instead.
 
 ??? note "Compiling with the data as arguments"
@@ -481,6 +481,13 @@ for label, s, se in zip(res.labels, res.s, res.s_se):
 
     the same for Im, and `ŝ` combines the two. Standard errors are the sample
     errors of those means.
+
+**Applying the scales.** `data.with_error_scale(res)` divides the weights of each ddid by its `ŝ²`
+(`res` from `sigma_scale(by="ddid")`); it also takes a float, an array per ddid, or a dict
+`{DATA_DESC_ID: s}`. `data.noise_groups()` lists the groups (one per ddid, `n = 2 N_d`). `res.pooled` gives one
+`s²` pooled over ddids, pair-weighted and row-weighted, **for reporting only**: it rescales nothing, and the
+two differ when the pairs per point vary by ddid. The expected χ² is `Σ_d N_d s_d²`, so quote the raw χ²/N
+at the quoted errors first; a rescaled χ² near 1 is true by construction and is no evidence of a good fit.
 
 ??? note "Caveats"
 

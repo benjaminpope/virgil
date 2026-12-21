@@ -22,7 +22,7 @@ from virgil import (
 )
 from virgil._geometry import _FT_DEFAULTS
 from virgil._utils import mas2rad, rad2mas
-from virgil.radio import C_LIGHT
+from virgil.radio import C_LIGHT, SigmaScale
 from tests._shared import brute_dirty_image
 
 
@@ -1101,3 +1101,69 @@ def test_fit_compiles_once_across_masks_and_weights(monkeypatch):
     assert second.info["chi2"][-1] != pytest.approx(
         first.info["chi2"][-1], rel=1e-3
     )
+
+
+def test_noise_groups_and_per_ddid_scales_recover_each_ddid():
+    """Each ddid's own s² is recovered and applied: after the rescale the
+    per-ddid scale estimate is 1; the pooled s² is report-only."""
+    scales, data = _sigma_data()
+    groups = data.noise_groups()
+    assert groups.labels == (0, 1, 2) and groups.total == len(data)
+    assert groups.n == tuple(2 * len(r) for r in groups.rows)
+    res = data.sigma_scale()
+    rescaled = data.with_error_scale(res)
+    again = rescaled.sigma_scale()
+    ddid = onp.asarray(data.ddid)
+    for k, s in enumerate(scales):
+        w0, w1 = onp.asarray(data.weight), onp.asarray(rescaled.weight)
+        assert abs(res.s[k] - s) < 3 * res.s_se[k]
+        onp.testing.assert_allclose(
+            w1[ddid == k], w0[ddid == k] / res.s[k] ** 2, rtol=1e-12
+        )
+        assert abs(again.s[k] - 1.0) < 3 * again.s_se[k]
+    # the pooled s^2 is a report: it leaves the data as they were
+    assert set(res.pooled) == {"pair_weighted", "row_weighted"}
+    onp.testing.assert_array_equal(data.weight, _sigma_data()[1].weight)
+
+
+def test_with_error_scale_forms_and_errors():
+    _, data = _sigma_data()
+    w = onp.asarray(data.weight)
+    ddid = onp.asarray(data.ddid)
+    out = data.with_error_scale({1: 2.0})
+    onp.testing.assert_allclose(
+        onp.asarray(out.weight), w / onp.where(ddid == 1, 4.0, 1.0)
+    )
+    out = data.with_error_scale(onp.array([1.0, 2.0, 4.0]))
+    onp.testing.assert_allclose(
+        onp.asarray(out.weight), w / onp.array([1.0, 4.0, 16.0])[ddid]
+    )
+    onp.testing.assert_allclose(
+        onp.asarray(data.with_error_scale(3.0).weight), w / 9.0
+    )
+    for bad in (0.0, -1.0, onp.nan, {7: 1.0}, onp.ones(2)):
+        with pytest.raises(ValueError):
+            data.with_error_scale(bad)
+    with pytest.raises(ValueError):
+        data.with_error_scale(data.sigma_scale(by=None))
+
+
+def test_pooled_sigma_scale_weights_differ_and_are_report_only():
+    """A11: pair- and row-weighted pooled s² follow their formulas, and they
+    differ when pairs per row vary by ddid."""
+    res = SigmaScale(
+        labels=(0, 1),
+        n_rows=onp.array([100, 100]),
+        n_pairs=onp.array([10, 40]),
+        s=onp.array([1.0, 2.0]),
+        s_se=onp.zeros(2),
+        s_re=onp.zeros(2),
+        s_re_se=onp.zeros(2),
+        s_im=onp.zeros(2),
+        s_im_se=onp.zeros(2),
+        lag_ratio=onp.ones(2),
+    )
+    pooled = res.pooled
+    assert abs(pooled["pair_weighted"] - (10 * 1 + 40 * 4) / 50) < 1e-12
+    assert abs(pooled["row_weighted"] - (1 + 4) / 2) < 1e-12
+    assert pooled["pair_weighted"] != pooled["row_weighted"]
