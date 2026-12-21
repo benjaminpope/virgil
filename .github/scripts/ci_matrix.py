@@ -123,6 +123,17 @@ def changed_source_globs(files):
     return sorted(set(globs))
 
 
+def tier_of(event, full_label=False, tier=""):
+    """``nightly``, ``main``, ``full`` or ``gate``: the tier ``choose`` builds."""
+    if event == "schedule":
+        return "nightly"
+    if event == "push" or (event == "workflow_dispatch" and tier == "main"):
+        return "main"
+    if full_label or event == "workflow_dispatch":
+        return "full"
+    return "gate"
+
+
 def choose(
     event,
     full_label=False,
@@ -132,15 +143,10 @@ def choose(
     extra_integration=(),
 ):
     """The job matrix for a workflow event, as ``{"include": [...]}``."""
-    nightly = event == "schedule"
-    main_tier = event == "push" or (
-        event == "workflow_dispatch" and tier == "main"
-    )
-    full = (
-        nightly
-        or full_label
-        or (event == "workflow_dispatch" and not main_tier)
-    )
+    name = tier_of(event, full_label, tier)
+    nightly = name == "nightly"
+    main_tier = name == "main"
+    full = name in ("nightly", "full")
     integration = full or main_tier
     integration_files = (
         list(

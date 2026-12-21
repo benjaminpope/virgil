@@ -7,6 +7,12 @@ on:
   pull_request:
   # Dispatched on the lock-upgrade branch by lock-upgrade.yml.
   workflow_dispatch:
+  # Called by tests.yml (release-gate): the outputs prove the jobs ran, as a
+  # called workflow reports success when its jobs skip.
+  workflow_call:
+    outputs:
+      ruff_ok: {value: "${{ jobs.lint.outputs.ok }}"}
+      checks_ok: {value: "${{ jobs.checks.outputs.ok }}"}
 
 concurrency:
   group: lint-${{ github.workflow }}-${{ github.ref }}
@@ -27,6 +33,7 @@ jobs:
   lint:
     name: Ruff check
     runs-on: ubuntu-latest
+    outputs: {ok: "${{ steps.ok.outputs.ok }}"}
     permissions:
       contents: read
       pull-requests: write  # only for the size comment below
@@ -87,6 +94,9 @@ jobs:
       # --diff prints the changes ruff would make, so the log shows the fix.
       - name: ruff format --check
         run: uvx ruff@${RUFF_VERSION} format --diff --force-exclude src tests examples scripts
+
+      - id: ok
+        run: echo ok=true >> "$GITHUB_OUTPUT"
 
   # The single-use private helper gate (rule 8 in AGENTS.md): fails if the PR
   # adds a private def that is called once, unless exempt. Read-only token.
@@ -184,6 +194,7 @@ jobs:
   checks:
     name: docs sync, notebook outputs, package layout
     runs-on: ubuntu-latest
+    outputs: {ok: "${{ steps.ok.outputs.ok }}"}
     timeout-minutes: 10
     steps:
       - name: checkout
@@ -197,3 +208,6 @@ jobs:
 
       - name: tests/lint
         run: .venv/bin/python -m pytest tests/lint -rs
+
+      - id: ok
+        run: echo ok=true >> "$GITHUB_OUTPUT"
