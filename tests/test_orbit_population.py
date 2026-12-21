@@ -1268,6 +1268,27 @@ def test_persisted_flagged_cells_carry_the_block_variance_and_ti_columns(
     assert recs[1]["var_lnw_z"] == 1.0
 
 
+def test_a_failing_ti_diagnostic_never_costs_the_baseline_arrays(monkeypatch):
+    monkeypatch.setattr(
+        pop.oc_cells, "block_variance",
+        lambda f, k: dict(var_lnw_z=1.0, var_lnw_theta=2.0),
+    )  # fmt: skip
+    monkeypatch.setattr(
+        pop.oc_cells, "persist_arrays", lambda f, k: dict(mode_x=onp.zeros(2))
+    )  # fmt: skip
+
+    def boom(f, k):
+        raise ValueError("non-PD")
+
+    monkeypatch.setattr(pop, "ti_columns", boom)
+    out = types.SimpleNamespace(fits=[object()], cells=[1])
+    recs = [dict(cell=0, n=1, flagged=True)]
+    store = {}
+    pop.persist_cells(out, recs, jax.random.key(0), store)
+    assert "c1_mode_x" in store and "persist_error" not in recs[0]
+    assert "non-PD" in recs[0]["ti_error"] and onp.isnan(recs[0]["banana"])
+
+
 def test_aggregate_only_prints_no_status_and_writes_no_summary(
     monkeypatch, tmp_path, capsys
 ):

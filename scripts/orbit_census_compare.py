@@ -480,34 +480,25 @@ def _strata(rows):
 # --- the ladder -----------------------------------------------------------
 def ladder(rungs, load, half=N_HALF):
     """Compare every rung with the rung below and B0; returns ``(results,
-    head)`` (the rows of the last rung that merged, B0 if none). ``load(commit)`` gives a run's rows. A rung that is not MERGE is
-    dropped; the rungs above it need a rebuild (a row named ``<rung>r``), and
-    its first verdict no longer counts. At most ``MAX_M_TESTS`` class-M
-    tests."""
+    head)`` (the rows of the last rung that merged, B0 if none).
+    ``load(commit)`` gives a run's rows.
+
+    A rung that is not MERGE is dropped. Each rung above a drop is first
+    compared with the rung directly below it as built: a rung that fails that
+    first verdict stays dropped. Otherwise it needs a rebuild, a row named
+    ``<rung>`` plus one ``r`` per drop below it (a rebuild that fails is a
+    further drop). At most ``MAX_M_TESTS`` class-M tests, first verdicts
+    included."""
     if not rungs or not rungs[0]["commit"]:
         raise Refused("B0 has no commit")
     base_rows = load(rungs[0]["commit"])
     results = []
-    below, below_rows, gap, n_m = rungs[0], base_rows, False, 0
+    below, below_rows, drops, n_m = rungs[0], base_rows, 0, 0
+    built_rows = base_rows  # the previous original rung's run, as built
     by_name = {r["rung"]: r for r in rungs}
-    for row in rungs[1:]:
-        name = row["rung"]
-        if re.fullmatch(r"B\d+r+", name):
-            continue  # rebuilds are looked up from their original
-        use = row
-        if gap:
-            rebuilt = [
-                by_name[k] for k in by_name if re.fullmatch(rf"{name}r+", k)
-            ]
-            rebuilt = [r for r in rebuilt if r["commit"]]
-            if not rebuilt:
-                if row["commit"]:
-                    results.append(dict(rung=name, verdict="REBUILD",
-                                        note="a rung below was dropped"))  # fmt: skip
-                continue
-            use = rebuilt[-1]
-        if not use["commit"]:
-            continue
+
+    def test(use, ref_rows, ref_name):
+        nonlocal n_m
         cls = use["class"]
         if cls not in ("C", "M"):
             raise Refused(f"{use['rung']}: class must be C or M, not {cls!r}")
@@ -520,14 +511,38 @@ def ladder(rungs, load, half=N_HALF):
                 raise Refused(
                     f"more than {MAX_M_TESTS} class-M tests in a seed"
                 )
-        res = compare(load(use["commit"]), below_rows, base_rows, cls, half)
+        res = compare(load(use["commit"]), ref_rows, base_rows, cls, half)
         res.update(rung=use["rung"], attempt=attempt, reason=use["reason"],
-                   change=use["change"], below=below["rung"])  # fmt: skip
+                   change=use["change"], below=ref_name)  # fmt: skip
+        return res
+
+    for row in rungs[1:]:
+        name = row["rung"]
+        if re.fullmatch(r"B\d+r+", name) or not row["commit"]:
+            continue  # rebuilds are looked up from their original
+        orig_rows = load(row["commit"])
+        use = row
+        if drops:
+            first = test(row, built_rows, "the rung as built")
+            if first["verdict"] != "MERGE":
+                first.update(verdict="DROPPED", first=first["verdict"])
+                results.append(first)
+                built_rows = orig_rows
+                continue  # a rung that had failed stays dropped
+            want = name + "r" * drops
+            use = by_name.get(want)
+            if use is None or not use["commit"]:
+                results.append(dict(rung=name, verdict="REBUILD",
+                                    note=f"needs a rebuild named {want}"))  # fmt: skip
+                built_rows = orig_rows
+                continue
+        built_rows = orig_rows
+        res = test(use, below_rows, below["rung"])
         results.append(res)
         if res["verdict"] == "MERGE":
             below, below_rows = use, load(use["commit"])
         else:
-            gap = True
+            drops += 1
     return results, below_rows
 
 
@@ -602,6 +617,9 @@ def render(results, across=None):
         lines.append(f"## {r['rung']}")
         if r["verdict"] == "REBUILD":
             lines += [f"REBUILD: {r['note']}; no MERGE", ""]
+            continue
+        if r["verdict"] == "DROPPED":
+            lines += [f"Stays dropped: first verdict {r['first']}", ""]
             continue
         lines += [
             f"{r['change']} (class {r['class']}, attempt {r['attempt']}"
@@ -688,6 +706,7 @@ def run(
     if batch != 1:  # the first v2 baseline is B0 of batch 1
         seed1, rungs1 = parse_runs(open(runs_path).read(), 1)
         first = read_run(data, rungs1[0]["commit"], seed1, n_systems)
+        _check_pins(first, rungs1[0]["commit"])
     across = across_batches(head_rows, first)
     return head + render(results, across)
 

@@ -7,6 +7,7 @@ import importlib.util
 import json
 import pathlib
 import re
+import shutil
 
 import numpy as onp
 import pytest
@@ -65,7 +66,40 @@ def test_the_constrained_mle_is_the_root_of_the_quadratic():
     assert cmp.tango_q(n, b, c, d) == pytest.approx(got, rel=1e-3)
 
 
+def brute_force_p(n, b, c, delta):
+    """The maximized exact p-value by direct enumeration (scipy's
+    multinomial pmf), sharing only the statistic T with the tool."""
+    t_obs = cmp.tango_t(n, b, c, delta)
+    tabs = [(i, j) for i in range(n + 1) for j in range(n + 1 - i)]
+    tabs = [
+        (i, j) for i, j in tabs if cmp.tango_t(n, i, j, delta) <= t_obs + 1e-12
+    ]
+    x = onp.array([(i, j, n - i - j) for i, j in tabs])
+    best = 0.0
+    for q in cmp.Q_GRID:
+        rest = 1 - 2 * q - delta
+        if rest <= 0:
+            continue
+        pmf = stats.multinomial(n, [q + delta, q, rest]).pmf(x)
+        best = max(best, float(onp.nansum(pmf)))
+    return best
+
+
+def test_the_exact_p_value_matches_direct_enumeration():
+    for n, b, c in (
+        (50, 3, 0),
+        (50, 4, 4),
+        (50, 0, 6),
+        (50, 1, 5),
+        (30, 2, 1),
+    ):
+        want = brute_force_p(n, b, c, 0.025)
+        assert cmp.no_harm_p(n, b, c, 0.025) == pytest.approx(want, abs=1e-9)
+
+
 def test_no_harm_p_matches_hand_values():
+    # the design note's own values (D-O section 11, test 2), from its author's
+    # computation, not from this tool
     assert cmp.no_harm_p(616, 13, 7, 0.025) == pytest.approx(0.031, abs=5e-4)
     assert cmp.no_harm_p(616, 14, 6, 0.025) == pytest.approx(0.067, abs=1e-3)
     assert onp.isnan(cmp.no_harm_p(100, 30, 15, 0.025))  # b + c > 0.4 n
@@ -76,7 +110,10 @@ def test_the_no_harm_test_has_size_at_most_five_percent():
     pmap = cmp._no_harm_p_map(n, delta)
     b, c = onp.meshgrid(onp.arange(n + 1), onp.arange(n + 1), indexing="ij")
     reject = onp.nan_to_num(pmap, nan=1.0) <= 0.05
-    for q in (*cmp.Q_GRID[::8], 0.05, 0.1):
+    off_grid = [
+        onp.sqrt(cmp.Q_GRID[i] * cmp.Q_GRID[i + 1]) for i in range(70, 80)
+    ]  # between the grid points near the largest q
+    for q in (*cmp.Q_GRID[::8], 0.05, 0.1, *off_grid, 0.2, 0.249):
         rest = 1 - 2 * q - delta
         if rest <= 0:
             continue
@@ -240,6 +277,67 @@ def test_the_ladder_asks_for_a_rebuild_after_a_drop():
     )  # fmt: skip
     res, head = cmp.ladder(rungs, runs.__getitem__, HALF)
     assert res[1]["rung"] == "B2r" and res[1]["below"] == "B0"
+
+
+def _ladder_runs():
+    def base():  # 40 systems unresolved in B0, so that rebuilds can improve
+        return bad(make(), range(100, 140))
+
+    return {
+        "b0": base(),
+        "b1": bad(base(), range(8)),  # B1: harm, dropped
+        "b2": bad(
+            base(), range(8, 60)
+        ),  # B2: far worse than B1: stays dropped
+        "b3": bad(
+            base(), range(4)
+        ),  # B3: fixes four on B1: clean first verdict
+        "b3r": make(),
+        "b3rr": make(),
+    }
+
+
+def _row(name, commit, cls="C"):
+    return dict(
+        rung=name, change="x", attempt="1", reason="", commit=commit,
+        verdict="", **{"class": cls},
+    )  # fmt: skip
+
+
+def test_a_rung_that_failed_its_first_verdict_stays_dropped():
+    runs = _ladder_runs()
+    rungs = [
+        _row("B0", "b0", "baseline"), _row("B1", "b1"), _row("B2", "b2"),
+        _row("B2r", "b3r"),  # a good rebuild: ignored, B2 had failed
+    ]  # fmt: skip
+    res, _ = cmp.ladder(rungs, runs.__getitem__, HALF)
+    assert [r["verdict"] for r in res] == ["HARM", "DROPPED"]
+    assert [r["rung"] for r in res] == ["B1", "B2"]
+
+
+def test_a_rebuild_needs_one_r_for_each_drop_below_it():
+    runs = _ladder_runs()
+    base = [_row("B0", "b0", "baseline"), _row("B1", "b1"), _row("B3", "b3")]
+    res, _ = cmp.ladder(base + [_row("B3rr", "b3rr")], runs.__getitem__, HALF)
+    assert res[-1]["verdict"] == "REBUILD"  # one drop, but only a rr row
+    res, _ = cmp.ladder(base + [_row("B3r", "b3r")], runs.__getitem__, HALF)
+    assert res[-1]["rung"] == "B3r" and res[-1]["below"] == "B0"
+    assert res[-1]["verdict"] == "MERGE"
+
+
+def test_a_failed_rebuild_is_a_further_drop():
+    runs = _ladder_runs()
+    runs["b3r"] = bad(make(), range(60))  # the rebuild is harmful: dropped too
+    runs["b4"], runs["b4r"], runs["b4rr"] = make(), make(), make()
+    rungs = [
+        _row("B0", "b0", "baseline"), _row("B1", "b1"), _row("B3", "b3"),
+        _row("B3r", "b3r"), _row("B4", "b4"), _row("B4r", "b4r"),
+    ]  # fmt: skip
+    res, _ = cmp.ladder(rungs, runs.__getitem__, HALF)
+    assert res[-1]["rung"] == "B4" and res[-1]["verdict"] == "REBUILD"
+    rungs.append(_row("B4rr", "b4rr"))
+    res, _ = cmp.ladder(rungs, runs.__getitem__, HALF)
+    assert res[-1]["rung"] == "B4rr"
 
 
 def test_a_rebuilt_class_m_rung_counts_towards_five():
@@ -447,3 +545,40 @@ def test_the_thresholds_are_those_of_the_criteria_file():
     assert cmp.ESS_FAIL == int(
         re.search(r"^ESS_FAIL = (\d+)", ms, re.M).group(1)
     )
+
+
+def test_the_first_baseline_of_a_later_batch_is_pin_checked(tmp_path):
+    runs = tmp_path / "runs.md"
+    table = (
+        "| Rung | Change | Class | Attempt | Reason for a further attempt | Commit | Verdict |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| B0 | main | baseline | | | {b0} | |\n"
+        "| B1 | x | C | 1 | | {b1} | |\n"
+    )
+    runs.write_text(
+        "## Batch 1 (seed 20)\n\n" + table.format(b0="abc1234", b1="")
+        + "\n## Batch 2 (seed 21)\n\n" + table.format(b0="bbb2222", b1="ccc3333")
+    )  # fmt: skip
+    data = tmp_path / "d"
+    for commit, seed in (("bbb2222", 21), ("ccc3333", 21)):
+        write_run(
+            data,
+            commit,
+            pinned(make(n=40, seed=seed), commit),
+            seed=seed,
+            n=40,
+        )
+    unpinned = make(n=40)
+    for r in unpinned.values():
+        del r["pin"]
+    write_run(data, "abc1234", unpinned, seed=20, n=40)
+    with pytest.raises(cmp.Refused, match="pin"):
+        cmp.run(
+            2, str(data), str(runs), git_state=("a" * 40, False), n_systems=40
+        )
+    shutil.rmtree(data / "abc1234")
+    write_run(data, "abc1234", pinned(make(n=40), "abc1234"), seed=20, n=40)
+    text = cmp.run(
+        2, str(data), str(runs), git_state=("a" * 40, False), n_systems=40
+    )
+    assert "first v2 baseline" in text

@@ -1014,17 +1014,20 @@ def persist_cells(out, recs, key, store):
         try:
             k = jax.random.fold_in(key, 200 + rec["cell"])
             rec.update(oc_cells.block_variance(f, k))
-            rec.update(_NO_TI)
-            if rec["flagged"]:
-                rec.update(
-                    ti_columns(f, jax.random.fold_in(key, 300 + rec["cell"]))
-                )
             for name, a in oc_cells.persist_arrays(
                 f, cell_keys[rec["cell"]]
             ).items():
                 store[f"c{rec['n']}_{name}"] = a
         except Exception as err:
             rec["persist_error"] = repr(err)[:200]
+        rec.update(_NO_TI)  # its own try: a failure never loses the arrays
+        if rec["flagged"]:
+            try:
+                rec.update(
+                    ti_columns(f, jax.random.fold_in(key, 300 + rec["cell"]))
+                )
+            except Exception as err:
+                rec["ti_error"] = repr(err)[:200]
 
 
 def run_one(
