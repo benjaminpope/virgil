@@ -142,6 +142,8 @@ jobs:
           VIRGIL_FULL_DURATIONS: ${{ matrix.full_durations && '1' || '' }}
           # The matrix id, for the `configs` of tests/known_issues.toml.
           VIRGIL_CI_CONFIG: ${{ matrix.id }}
+          # Per-test compile seconds and peak memory (tests/_compiles.py).
+          VIRGIL_TEST_PROFILE: "1"
           # Seconds per test not marked integration (tests/conftest.py), whenever any
           # warm cache for this job and JAX version is restored (including
           # when PR file changes fall back to the job+JAX restore-key).
@@ -188,6 +190,19 @@ jobs:
             ${{ matrix.skip_acceptance && '-m "not acceptance"' || '' }} \
             ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }} \
             --junitxml=junit-evidence.xml -o junit_family=xunit1
+
+      # Top 50 tests by compile seconds and by peak memory, from the
+      # test-profile-*.jsonl files the Test Suite step wrote (one per worker).
+      - name: test profile
+        if: always()
+        run: |
+          ls test-profile-*.jsonl >/dev/null 2>&1 || exit 0
+          python3 scripts/update_test_durations.py --profile-table test-profile-*.jsonl >> "$GITHUB_STEP_SUMMARY"
+
+      - name: upload test profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "profile-${{ matrix.id }}", path: "test-profile-*.jsonl", retention-days: 30, if-no-files-found: ignore}
 
       - name: kernel log
         if: always() && runner.os == 'Linux'
