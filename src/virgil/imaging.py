@@ -4364,10 +4364,11 @@ def _data_diagonal(fs):
     def exact(sel):
         sel = onp.asarray(sel, int)
         sub = lambda f: (lambda w: f(v.at[sel].set(w)))  # noqa: E731
-        h = _gn_diagonal(sub(rows), v[sel], None)
+        h = _gn_diagonal(sub(rows), v[sel], None, eager=True)
         if scalar:
             h += np.maximum(
-                _gn_params_diagonal(sub(curv), loss, v[sel], None), 0
+                _gn_params_diagonal(sub(curv), loss, v[sel], None, eager=True),
+                0,
             )
         return onp.asarray(h)
 
@@ -4555,14 +4556,19 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
         probes = _DIAG_PROBES
         diag = diag + onp.maximum(
             onp.asarray(
-                _hessian_diagonal(penalty, v, probes, jax.random.PRNGKey(0))
+                _hessian_diagonal(
+                    penalty, v, probes, jax.random.PRNGKey(0), eager=True
+                )
             )[idx],
             0.0,
         )
 
     def hv(y):
-        full = np.zeros(v.size).at[idx].set(y)
-        return (gn(full) + (pen(full) if pen else 0.0))[idx]
+        # pad and slice on the host: the face's shape varies from iterate to
+        # iterate, and a scatter or gather of each shape is an XLA program
+        full = onp.zeros(v.size, v.dtype)
+        full[idx] = y
+        return onp.asarray(gn(full) + (pen(full) if pen else 0.0))[idx]
 
     groups = [
         onp.flatnonzero((idx >= b["sl"].start) & (idx < b["sl"].stop))

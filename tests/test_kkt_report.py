@@ -33,6 +33,8 @@ from virgil.models import (
 )
 from virgil.oidata import OIData
 
+from ._compiles import count_compiles
+
 MAS = onp.pi / 180 / 3600e3  # radians per milliarcsecond
 
 DATA = OIData(ami_grid_record(pitch_m=1.0))
@@ -1285,3 +1287,44 @@ def test_the_guard_bound_with_room_is_below_the_unconstrained_one():
     )
     assert 0.0 < boxed < free and fired
     assert boxed == pytest.approx(4 * (5.0 * 0.5 - 0.5**2))  # x = 0.5 each
+
+def _tsv_scene():
+    start, priors, data = _problem(10, 24.0)
+    regs = TSV_
+    return start, priors, data, regs, {"gtol": 1e-6}
+
+
+def _sqrt_maxent_scene():
+    start, priors, data = _problem(16, 15.0, "sqrt")
+    return start, priors, data, [MaxEntropy(5.0, path="env")], {}
+
+
+@pytest.mark.parametrize("scene", [_tsv_scene, _sqrt_maxent_scene])
+def test_a_second_certificate_of_the_same_structure_compiles_nothing(scene):
+    # I5a: the certificate's diagonals and guard ran as eager lax.map of fresh
+    # closures, which XLA compiled again on every call (so on every image fit).
+    start, priors, data, regs, options = scene()
+    result = fit(start, priors, data, regs, method="lbfgsb", **options)
+    first = kkt_report(result, priors, data, regs)
+    with count_compiles() as compiles:
+        again = kkt_report(result, priors, data, regs)
+    assert not compiles
+    assert again["z_max"] == first["z_max"]
+
+
+def test_certifying_another_iterate_with_other_pixels_on_the_bound_compiles_nothing():
+    # the guard pads and slices the free face; its shape follows the number of
+    # pixels held on a bound, so those operations must not be XLA programs
+    start, priors, term, regs, truth = _linear_problem(8, 40)
+
+    def report(zeros):
+        pixels = 3 * truth  # all gradients positive: the zeros stay held
+        pixels[:zeros, :zeros] = 0.0
+        result = FitResult(start, {"env.pixels": pixels}, {})
+        return kkt_report(result, priors, (), regs, likelihoods=[term])
+
+    report(2)  # all 64 pixels free
+    with count_compiles() as compiles:
+        report(4)  # 63 free
+        report(5)  # 59 free
+    assert not compiles
