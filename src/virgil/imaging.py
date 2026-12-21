@@ -4510,8 +4510,11 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
         )
 
     def hv(y):
-        full = np.zeros(v.size).at[idx].set(y)
-        return (gn(full) + (pen(full) if pen else 0.0))[idx]
+        # pad and slice on the host: the face's shape varies from iterate to
+        # iterate, and a scatter or gather of each shape is an XLA program
+        full = onp.zeros(v.size, v.dtype)
+        full[idx] = y
+        return onp.asarray(gn(full) + (pen(full) if pen else 0.0))[idx]
 
     groups = [
         onp.flatnonzero((idx >= b["sl"].start) & (idx < b["sl"].stop))
