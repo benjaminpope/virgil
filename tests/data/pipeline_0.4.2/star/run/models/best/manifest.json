@@ -1,0 +1,37 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "class": "UniformDisk",
+  "module": "virgil.models",
+  "params": [
+    "diam"
+  ],
+  "value_keys": [
+    "diam"
+  ],
+  "spec": {
+    "$module": {
+      "module": "virgil.models",
+      "class": "UniformDisk",
+      "fields": {
+        "flux": {
+          "$array": "leaf_0",
+          "kind": "jax"
+        },
+        "dra": {
+          "$array": "leaf_1",
+          "kind": "jax"
+        },
+        "ddec": {
+          "$array": "leaf_2",
+          "kind": "jax"
+        },
+        "diam": {
+          "$array": "leaf_3",
+          "kind": "jax"
+        }
+      }
+    }
+  },
+  "rebuildable": true,
+  "error": null
+}

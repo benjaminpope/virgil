@@ -13,19 +13,24 @@ from .._precision import in_float64
 from .._utils import rad2mas
 from . import _checks, _checks_star, _io
 from ._common import (
+    _BASE_DATA_KEYS,
+    _OVERVIEW_OUTPUTS,
+    _POSTERIOR_OUTPUTS,
+    _SAMPLER_DEFAULTS,
+    _SAMPLER_KEYS,
     _chain_health,
     _chi2,
     _chi2_64,
     _corner_trace,
-    _diagnostics,
-    _draws,
     _geometry,
     _integer,
     _load_report,
     _load_start,
     _m2loglike_64,
     _m2loglike_grid,
+    _model_files,
     _noise_quantiles,
+    _nuts as _common_nuts,
     _overview,
     _pair,
     _pick,
@@ -33,13 +38,13 @@ from ._common import (
     _prior_repr,
     _quicklook,
     _refine_diameter,
-    _run_chains,
     _sampler_checks,
     _sampler_report,
     _save,
     _save_fit,
     _save_map_correlation,
     _scales_of,
+    _site_diagnostics,
     _site_summary,
     _validate_common,
     _write_samples,
@@ -253,10 +258,7 @@ class StarPipeline(_Pipeline):
         "wavel_range": None,
         "error_floor": None,
         "error_scale": "quoted",
-        "num_warmup": 1000,
-        "num_samples": 1000,
-        "num_chains": 4,
-        "chain_method": "vectorized",
+        **_SAMPLER_DEFAULTS,
         "seed": 0,
         "batch_size": None,
         "quicklook_execute": True,
@@ -341,35 +343,17 @@ class StarPipeline(_Pipeline):
     def _stages(self):
         fit_outputs = [
             "grids.h5",
-            "models/best/manifest.json",
-            "models/best/values.npz",
-            "models/best/info.json",
+            *_model_files("best"),
             "plots/fit_correlation.png",
             "plots/fit_v2.png",
         ]
         for name in self.names:
-            fit_outputs += [
-                f"models/{name}/manifest.json",
-                f"models/{name}/values.npz",
-                f"models/{name}/info.json",
-            ]
+            fit_outputs += _model_files(name)
         return (
             Stage("load", _load_star, ("stages/load/report.json",)),
-            Stage(
-                "overview",
-                _overview,
-                ("plots/overview_data.png", "plots/overview_uv.png"),
-            ),
+            Stage("overview", _overview, _OVERVIEW_OUTPUTS),
             Stage("fit", _fit, tuple(fit_outputs)),
-            Stage(
-                "posterior",
-                _posterior,
-                (
-                    "samples.h5",
-                    "plots/posterior_corner.png",
-                    "plots/posterior_trace.png",
-                ),
-            ),
+            Stage("posterior", _posterior, _POSTERIOR_OUTPUTS),
             Stage("quicklook", _quicklook, ("quicklook.ipynb",)),
         )
 
@@ -1114,16 +1098,12 @@ def _wall_probe(
 @in_float64
 def _nuts(model, data, p, name, priors, start):  # deliberate: float64 boundary
     """NUTS for one fitted model: ``(samples, stats, summary)``."""
-    from ..likelihood import numpyro_model
-
     entry = models()[name]
     noise = p._noise()
-    posterior = numpyro_model(model, priors, data, noise=noise)
-    mcmc = _run_chains(
-        posterior, p.settings, start, dense_mass=True, priors=priors
+    samples, stats = _common_nuts(
+        p, model, data, priors, start, dense_mass=True
     )
-    samples, stats = _draws(mcmc)
-    diagnostics = {site: _diagnostics([x]) for site, x in samples.items()}
+    diagnostics = _site_diagnostics(samples)
     if entry.derived:
         samples.update(entry.derived(samples))
     reported = list(entry.params) + list(
@@ -1200,19 +1180,7 @@ def _posterior(p):
 
 # === SUMMARY AND CHECKS ===
 
-_DATA_KEYS = (
-    "n_vis",
-    "n_phi",
-    "n_independent",
-    "closure_phases",
-    "wavel_min_m",
-    "wavel_max_m",
-    "baseline_min_m",
-    "baseline_max_m",
-    "resolution_mas",
-    "fov_mas",
-    "freq_max_per_rad",
-)
+_DATA_KEYS = (*_BASE_DATA_KEYS, "freq_max_per_rad")
 
 
 _FIT_KEYS = (
@@ -1226,17 +1194,7 @@ _FIT_KEYS = (
     "lobes",
     "at_bound",
 )
-_POSTERIOR_KEYS = (
-    "models",
-    "best",
-    "sampled",
-    "num_chains",
-    "num_samples",
-    "num_warmup",
-    "r_hat_max",
-    "ess_bulk_min",
-    "divergence_fraction",
-)
+_POSTERIOR_KEYS = ("models", "best", "sampled", *_SAMPLER_KEYS)
 
 
 # deliberate: sampler checks; inlined they take _summarize past MAX_FUNC_LINES (120)

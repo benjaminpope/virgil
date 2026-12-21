@@ -1,0 +1,301 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "class": "System",
+  "module": "virgil.models",
+  "params": [
+    "disk.profile.z",
+    "disk.harmonics.z",
+    "disk.spectral_index.z",
+    "disk.flux",
+    "planet.dra",
+    "planet.ddec",
+    "planet.flux.ratio",
+    "planet.flux.index",
+    "disk.inc",
+    "disk.pa"
+  ],
+  "value_keys": [
+    "disk.flux",
+    "disk.harmonics.z",
+    "disk.inc",
+    "disk.pa",
+    "disk.pa_vec",
+    "disk.profile.z",
+    "disk.spectral_index.z",
+    "planet.ddec",
+    "planet.dra",
+    "planet.flux.index",
+    "planet.flux.ratio"
+  ],
+  "spec": {
+    "$module": {
+      "module": "virgil.models",
+      "class": "System",
+      "fields": {
+        "names": {
+          "$tuple": [
+            "star",
+            "disk",
+            "planet"
+          ]
+        },
+        "parts": {
+          "$tuple": [
+            {
+              "$module": {
+                "module": "virgil.models",
+                "class": "PointSource",
+                "fields": {
+                  "flux": {
+                    "$array": "leaf_0",
+                    "kind": "jax"
+                  },
+                  "dra": {
+                    "$array": "leaf_1",
+                    "kind": "jax"
+                  },
+                  "ddec": {
+                    "$array": "leaf_2",
+                    "kind": "jax"
+                  }
+                }
+              }
+            },
+            {
+              "$module": {
+                "module": "virgil.models",
+                "class": "MultipoleDisk",
+                "fields": {
+                  "flux": {
+                    "$array": "leaf_3",
+                    "kind": "jax"
+                  },
+                  "dra": {
+                    "$array": "leaf_4",
+                    "kind": "jax"
+                  },
+                  "ddec": {
+                    "$array": "leaf_5",
+                    "kind": "jax"
+                  },
+                  "profile": {
+                    "$module": {
+                      "module": "virgil.models",
+                      "class": "RadialGP",
+                      "fields": {
+                        "rule_x": {
+                          "$array": "leaf_6",
+                          "kind": "jax"
+                        },
+                        "rule_w": {
+                          "$array": "leaf_7",
+                          "kind": "jax"
+                        },
+                        "z": {
+                          "$array": "leaf_8",
+                          "kind": "jax"
+                        },
+                        "mu": {
+                          "$array": "leaf_9",
+                          "kind": "jax"
+                        },
+                        "sigma": {
+                          "$array": "leaf_10",
+                          "kind": "jax"
+                        },
+                        "ell": {
+                          "$array": "leaf_11",
+                          "kind": "jax"
+                        },
+                        "r_in": {
+                          "$array": "leaf_12",
+                          "kind": "jax"
+                        },
+                        "r_out": {
+                          "$array": "leaf_13",
+                          "kind": "jax"
+                        },
+                        "nu": {
+                          "$float": "1.5"
+                        },
+                        "jitter": {
+                          "$float": "1e-06"
+                        }
+                      }
+                    }
+                  },
+                  "harmonics": {
+                    "$module": {
+                      "module": "virgil.models",
+                      "class": "Harmonics",
+                      "fields": {
+                        "c": {
+                          "$tuple": []
+                        },
+                        "s": {
+                          "$tuple": []
+                        },
+                        "re": {
+                          "$tuple": []
+                        },
+                        "im": {
+                          "$tuple": []
+                        },
+                        "z": {
+                          "$array": "leaf_14",
+                          "kind": "jax"
+                        },
+                        "prior": {
+                          "$module": {
+                            "module": "virgil.models",
+                            "class": "MultipoleKernel",
+                            "fields": {
+                              "ell_r": {
+                                "$array": "leaf_15",
+                                "kind": "jax"
+                              },
+                              "ell_theta": {
+                                "$array": "leaf_16",
+                                "kind": "jax"
+                              },
+                              "sigma": {
+                                "$array": "leaf_17",
+                                "kind": "jax"
+                              },
+                              "r_in": {
+                                "$array": "leaf_18",
+                                "kind": "jax"
+                              },
+                              "r_out": {
+                                "$array": "leaf_19",
+                                "kind": "jax"
+                              },
+                              "r_ref": null,
+                              "n": 10,
+                              "nu_r": {
+                                "$float": "1.5"
+                              },
+                              "nu_theta": {
+                                "$float": "1.5"
+                              }
+                            }
+                          }
+                        },
+                        "degree": 1,
+                        "form": "positive"
+                      }
+                    }
+                  },
+                  "height": null,
+                  "inc": {
+                    "$array": "leaf_20",
+                    "kind": "jax"
+                  },
+                  "pa": {
+                    "$array": "leaf_21",
+                    "kind": "jax"
+                  },
+                  "blur_fwhm": null,
+                  "spectral_index": {
+                    "$module": {
+                      "module": "virgil.models",
+                      "class": "RadialGPFunction",
+                      "fields": {
+                        "z": {
+                          "$array": "leaf_22",
+                          "kind": "jax"
+                        },
+                        "mu": {
+                          "$array": "leaf_23",
+                          "kind": "jax"
+                        },
+                        "sigma": {
+                          "$array": "leaf_24",
+                          "kind": "jax"
+                        },
+                        "ell": {
+                          "$array": "leaf_25",
+                          "kind": "jax"
+                        },
+                        "r_in": {
+                          "$array": "leaf_26",
+                          "kind": "jax"
+                        },
+                        "r_out": {
+                          "$array": "leaf_27",
+                          "kind": "jax"
+                        },
+                        "nu": {
+                          "$float": "1.5"
+                        },
+                        "jitter": {
+                          "$float": "1e-06"
+                        }
+                      }
+                    }
+                  },
+                  "wavel0": {
+                    "$array": "leaf_28",
+                    "kind": "jax"
+                  },
+                  "frozen": null,
+                  "n_r": 16
+                }
+              }
+            },
+            {
+              "$module": {
+                "module": "virgil.models",
+                "class": "PointSource",
+                "fields": {
+                  "flux": {
+                    "$module": {
+                      "module": "virgil.spectra",
+                      "class": "PowerLaw",
+                      "fields": {
+                        "ratio": {
+                          "$array": "leaf_29",
+                          "kind": "jax"
+                        },
+                        "index": {
+                          "$array": "leaf_30",
+                          "kind": "jax"
+                        },
+                        "wavel0": {
+                          "$array": "leaf_31",
+                          "kind": "jax"
+                        }
+                      }
+                    }
+                  },
+                  "dra": {
+                    "$array": "leaf_32",
+                    "kind": "jax"
+                  },
+                  "ddec": {
+                    "$array": "leaf_33",
+                    "kind": "jax"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "flux": {
+          "$array": "leaf_34",
+          "kind": "jax"
+        },
+        "dra": {
+          "$array": "leaf_35",
+          "kind": "jax"
+        },
+        "ddec": {
+          "$array": "leaf_36",
+          "kind": "jax"
+        }
+      }
+    }
+  },
+  "rebuildable": true,
+  "error": null
+}

@@ -1,0 +1,10 @@
+{
+  "n_members": 2,
+  "warnings": [
+    {
+      "stage": "members",
+      "category": "RuntimeWarning",
+      "message": "fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps."
+    }
+  ]
+}

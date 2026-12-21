@@ -104,6 +104,7 @@
  "tests/test_orbit_search.py": 482.6,
  "tests/test_orbits.py": 95.5,
  "tests/test_pa_round_trip.py": 23.4,
+ "tests/test_pipeline_042_roundtrip.py": 1.0,
  "tests/test_pipeline_binary.py": 312.9,
  "tests/test_pipeline_checks.py": 1.3,
  "tests/test_pipeline_disk.py": 1055.8,

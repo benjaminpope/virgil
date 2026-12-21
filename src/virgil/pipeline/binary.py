@@ -12,18 +12,24 @@ from .._deprecate import external_stacklevel
 from .._geometry import lattice_alias_limit, separation_pa
 from . import _checks, _checks_binary, _io
 from ._common import (
+    _BASE_DATA_KEYS,
+    _OVERVIEW_OUTPUTS,
+    _POSTERIOR_OUTPUTS,
+    _SAMPLER_DEFAULTS,
+    _SAMPLER_KEYS,
     _chain_health,
     _chi2,
     _corner_trace,
     _diagnostics,
-    _draws,
     _geometry,
     _integer,
     _interior_start,
     _load_report,
     _load_start,
+    _model_files,
     _moments,
     _noise_quantiles,
+    _nuts,
     _overview,
     _pair,
     _pick,
@@ -31,12 +37,12 @@ from ._common import (
     _prior_bounds,
     _prior_repr,
     _quicklook,
-    _run_chains,
     _sampler_checks,
     _sampler_report,
     _save,
     _save_map_correlation,
     _scales_of,
+    _site_diagnostics,
     _site_summary,
     _validate_common,
     _write_samples,
@@ -208,10 +214,7 @@ class BinaryPipeline(_Pipeline):
         "wavel_range": None,
         "error_floor": None,
         "error_scale": "quoted",
-        "num_warmup": 1000,
-        "num_samples": 1000,
-        "num_chains": 4,
-        "chain_method": "vectorized",
+        **_SAMPLER_DEFAULTS,
         "seed": 0,
         "batch_size": None,
         "limit_bins": 20,
@@ -327,11 +330,7 @@ class BinaryPipeline(_Pipeline):
     def _stages(self):
         return (
             Stage("load", _load_report, ("stages/load/report.json",)),
-            Stage(
-                "overview",
-                _overview,
-                ("plots/overview_data.png", "plots/overview_uv.png"),
-            ),
+            Stage("overview", _overview, _OVERVIEW_OUTPUTS),
             Stage(
                 "search",
                 _search,
@@ -349,22 +348,9 @@ class BinaryPipeline(_Pipeline):
             Stage(
                 "fit",
                 _fit,
-                (
-                    "models/best/manifest.json",
-                    "models/best/values.npz",
-                    "models/best/info.json",
-                    "plots/fit_correlation.png",
-                ),
+                (*_model_files("best"), "plots/fit_correlation.png"),
             ),
-            Stage(
-                "posterior",
-                _posterior,
-                (
-                    "samples.h5",
-                    "plots/posterior_corner.png",
-                    "plots/posterior_trace.png",
-                ),
-            ),
+            Stage("posterior", _posterior, _POSTERIOR_OUTPUTS),
             Stage("quicklook", _quicklook, ("quicklook.ipynb",)),
         )
 
@@ -746,19 +732,16 @@ def _posterior(p):
     reported = list(fit_report["params"])
     angular = _is_angular(p)
 
-    from ..likelihood import numpyro_model
-
     best = p.output / "models" / "best"
     model = p._sampled_model() if angular else _io.load_model(best)
-    posterior = numpyro_model(model, priors, p.processed, noise=p._noise())
-    mcmc = _run_chains(
-        posterior,
-        p.settings,
+    sampled, stats = _nuts(  # one start per chain, from the fit
+        p,
+        model,
+        p.processed,
+        priors,
         _load_start(best, priors),
         dense_mass=False,
-        priors=priors,
     )
-    sampled, stats = _draws(mcmc)  # one start per chain, from the fit
     samples = dict(sampled)
     if angular:
         # The model's own parameters, derived from the sampled offsets.
@@ -772,7 +755,7 @@ def _posterior(p):
         priors=fit_report["priors"],
     )
 
-    diagnostics = {k: _diagnostics([x]) for k, x in sampled.items()}
+    diagnostics = _site_diagnostics(sampled)
     derived = {}
     if angular:  # an angle through its sine and cosine
         pa = onp.radians(samples["pa"])
@@ -801,18 +784,7 @@ def _posterior(p):
 
 # === SUMMARY AND CHECKS ===
 
-_DATA_KEYS = (
-    "n_vis",
-    "n_phi",
-    "n_independent",
-    "closure_phases",
-    "wavel_min_m",
-    "wavel_max_m",
-    "baseline_min_m",
-    "baseline_max_m",
-    "resolution_mas",
-    "fov_mas",
-)
+_DATA_KEYS = _BASE_DATA_KEYS
 _SEARCH_KEYS = (
     "delta_chi2",
     "log_bayes_factor",
@@ -839,16 +811,7 @@ _LIMITS_KEYS = (
     "deepest_delta_mag",
 )
 _FIT_KEYS = ("params", "converged", "chi2_reduced", "at_bound")
-_POSTERIOR_KEYS = (
-    "params",
-    "noise",
-    "num_chains",
-    "num_samples",
-    "num_warmup",
-    "r_hat_max",
-    "ess_bulk_min",
-    "divergence_fraction",
-)
+_POSTERIOR_KEYS = ("params", "noise", *_SAMPLER_KEYS)
 
 
 def _chi2_checks(search, fit):

@@ -1,0 +1,261 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "binary",
+  "class": "BinaryPipeline",
+  "stability": "provisional",
+  "status": "complete",
+  "error": null,
+  "config": {
+    "sigma": 3.0,
+    "detection_sigma": 1.5,
+    "n_null": 15,
+    "max_sep_mas": 300.0,
+    "fov_fraction": 1.0,
+    "grid_step_mas": null,
+    "max_grid": 13,
+    "flux_range": [
+      0.0001,
+      0.2
+    ],
+    "n_flux": 6,
+    "wavel_range": null,
+    "error_floor": null,
+    "error_scale": "quoted",
+    "num_warmup": 30,
+    "num_samples": 30,
+    "num_chains": 2,
+    "chain_method": "vectorized",
+    "seed": 0,
+    "batch_size": null,
+    "limit_bins": 20,
+    "limit_method": "ruffio",
+    "quicklook_execute": false
+  },
+  "model": {
+    "class": "BinaryModelAngular",
+    "digest": "9480829ce9008aec46ff03929df465b638c83b26ed98708b0efb5393a3acf11a"
+  },
+  "inputs": {
+    "data_sha256": "fc137d529fe77388",
+    "files": [
+      {
+        "path": "input/binary.oifits",
+        "sha256": "219fb2192293a9917caec207e56a29d9e9ac4e15ab8b7a947f06ee8cfa4a9bac"
+      }
+    ]
+  },
+  "provenance": {
+    "virgil": "0.4.2",
+    "jax": "0.12.1",
+    "jaxlib": "0.12.1",
+    "numpyro": "0.22.0",
+    "numpy": "2.5.5",
+    "equinox": "0.13.8",
+    "zodiax": "0.5.0",
+    "h5py": "3.16.0",
+    "python": "3.12.12",
+    "platform": "macOS-26.7.3-arm64-arm-64bit",
+    "backend": "cpu",
+    "x64": false
+  },
+  "stages": {
+    "load": {
+      "status": "complete",
+      "started": "2026-12-21T05:06:08+00:00",
+      "finished": "2026-12-21T05:06:08+00:00",
+      "seconds": 0.015,
+      "outputs": [
+        "stages/load/report.json"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "overview": {
+      "status": "complete",
+      "started": "2026-12-21T05:06:08+00:00",
+      "finished": "2026-12-21T05:06:08+00:00",
+      "seconds": 0.417,
+      "outputs": [
+        "plots/overview_data.png",
+        "plots/overview_uv.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "search": {
+      "status": "complete",
+      "started": "2026-12-21T05:06:08+00:00",
+      "finished": "2026-12-21T05:06:13+00:00",
+      "seconds": 4.445,
+      "outputs": [
+        "grids.h5",
+        "plots/search_delta_chi2.png",
+        "plots/search_snr.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "limits": {
+      "status": "complete",
+      "started": "2026-12-21T05:06:13+00:00",
+      "finished": "2026-12-21T05:06:13+00:00",
+      "seconds": 0.693,
+      "outputs": [
+        "plots/limits_map.png",
+        "plots/limits_contrast_curve.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "fit": {
+      "status": "complete",
+      "started": "2026-12-21T05:06:13+00:00",
+      "finished": "2026-12-21T05:06:15+00:00",
+      "seconds": 1.91,
+      "outputs": [
+        "models/best/manifest.json",
+        "models/best/values.npz",
+        "models/best/info.json",
+        "plots/fit_correlation.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "posterior": {
+      "status": "complete",
+      "started": "2026-12-21T05:06:15+00:00",
+      "finished": "2026-12-21T05:06:22+00:00",
+      "seconds": 7.116,
+      "outputs": [
+        "samples.h5",
+        "plots/posterior_corner.png",
+        "plots/posterior_trace.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "quicklook": {
+      "status": "complete",
+      "started": "2026-12-21T05:06:22+00:00",
+      "finished": "2026-12-21T05:06:22+00:00",
+      "seconds": 0.019,
+      "outputs": [
+        "quicklook.ipynb"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    }
+  },
+  "created": "2026-12-21T05:06:08+00:00",
+  "updated": "2026-12-21T05:06:22+00:00",
+  "files": {
+    "data/processed.oifits": "907ce316cfa18b18d7e201f9115a9fccd43202bd17ee9dc6713c6e54a77ac40f",
+    "grids.h5": "81761e2539824790e21f7b1458c5373524f3b0d3457cbf904f7faaf77a7ee383",
+    "models/best/info.json": "f1ac04e95ce4612da1730eda74c4ce1bdf5655caf9bc3e2fb483004d6cd93539",
+    "models/best/manifest.json": "42d02b323f5f9ff5d8be54e735619d887a070c4db23365b5876f9357421b6291",
+    "models/best/values.npz": "cc45e64fa5583f117e7bc1f2cd2dc9fe78d2d309ccf66b66d641e1d880e9e09e",
+    "plots/fit_correlation.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/limits_contrast_curve.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/limits_map.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/overview_data.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/overview_uv.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/posterior_corner.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/posterior_trace.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/search_delta_chi2.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/search_snr.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "quicklook.ipynb": "ac585e6dcb2fa326dcf370fabe32734741ac6c5d290d1ff61d673a35fe958a9b",
+    "samples.h5": "c2debecedb294984d82766087b7467621f3b10d422b02f7c8db89e748aa51e00",
+    "stages/fit/report.json": "67953d7406fc0fdd9684cc193c5e9c3fae5e152fa1eb971990a731e1e7c6ca60",
+    "stages/limits/report.json": "190a6bf045ceab8311d0b2be8d7f58ec88a195718a8058fbbb7a76e8a990e8ff",
+    "stages/load/report.json": "4668ed024691928462b5274da0aad6a2d108481d0caed203930139ba2dab741e",
+    "stages/overview/report.json": "09d5ba180584956ecc2564eb86b85c742d4e072e399255144c920c2587d5e11e",
+    "stages/posterior/report.json": "68d71987cc83017a948009905dc061397044963d7b764a6d152991bbc450fc0e",
+    "stages/quicklook/report.json": "b796a8b1266d44e277ca1470675c12ad2b92b22a6cd541d1238fd3cf665b192e",
+    "stages/search/report.json": "bbd640229bbd07ffb59339239e8283ad881260d460e2841dc17ac61c8e92ee4d",
+    "summary.json": "6dc52aa53e85d5ef44a339783317f0f754276bbedf54ccd43fa9ac3486ffb199"
+  }
+}

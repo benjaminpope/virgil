@@ -18,8 +18,10 @@ import numpy as onp
 
 from . import _checks, _checks_image, _io
 from ._common import (
+    _OVERVIEW_OUTPUTS,
     _integer,
     _load_report,
+    _model_files,
     _overview_plots,
     _positive,
     _quicklook,
@@ -151,19 +153,15 @@ class ImagingPipeline(_Pipeline):
         return {"class": "Image", "digest": None, "models": ["gp"]}
 
     def _stages(self):
-        model = tuple(
-            f"models/best/{f}"
-            for f in ("manifest.json", "values.npz", "info.json")
-        )
         return (
             Stage("load", _load, ("stages/load/report.json",)),
-            Stage(
-                "overview",
-                _overview,
-                ("plots/overview_data.png", "plots/overview_uv.png"),
-            ),
+            Stage("overview", _overview, _OVERVIEW_OUTPUTS),
             Stage("star", _star, ("stages/star/report.json",)),
-            Stage("hyperparameters", _hyperparameters, ("grids.h5", *model)),
+            Stage(
+                "hyperparameters",
+                _hyperparameters,
+                ("grids.h5", *_model_files("best")),
+            ),
             # No outputs: run_member's folders survive a rerun of this stage.
             Stage("members", _members, ()),
             Stage(
