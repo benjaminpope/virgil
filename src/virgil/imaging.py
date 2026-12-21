@@ -4451,7 +4451,7 @@ def _guard(hv, g, m, groups, room):
     # best model decrease t gᵀy - ½ t² yᵀHy, t in [0, 1], at y = the box
     # projection of a candidate (a feasible point, so valid for any H; Moré &
     # Toraldo 1989): the Jacobi gradient g/m (a descent direction, so never
-    # vacuous) and, every 5th CG iterate (two products a check), the iterate.
+    # vacuous) and, every 5th CG iterate (one product a check), the iterate.
     # ``groups`` have zero sum (fixed total flux).
 
     def project(x):
@@ -4496,7 +4496,7 @@ def _guard(hv, g, m, groups, room):
     zz = project(r / m)
     p, rz, alphas, betas = zz.copy(), r @ zz, [], []
     if not rz > 0:
-        return 0.0, None, False
+        return (float("nan") if onp.isnan(rz) else 0.0), None, False
     best = bound(zz.copy())
     if onp.isnan(best) or best > GUARD_NATS:
         return best, None, bool(best > GUARD_NATS)
@@ -4695,7 +4695,7 @@ def kkt_report(
     ``support_pull`` is reported, never gated. A dark pixel the data want lit
     gives ``dead_fraction``.
 
-    **Guard.** CG on the pixel Newton system (at most 72 products), clipped to
+    **Guard.** CG on the pixel Newton system (at most 61 products), clipped to
     pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
     above ``GUARD_NATS`` = ½ nat the fit is rejected. Skipped for a non-convex
     penalty; ``guard_convex`` is ``False`` with a free flux. ``kappa_est`` > 100 warns.

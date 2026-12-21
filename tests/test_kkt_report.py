@@ -1458,3 +1458,10 @@ def test_the_guard_bound_on_an_anisotropic_group_is_positive():
         (onp.full(3, -onp.inf), onp.array([0.0, 10.0, 10.0])),
     )
     assert lower > 0.0
+
+
+def test_a_nan_gradient_never_passes_the_guard():
+    lower, _, fired = imaging_module._guard(
+        lambda x: x, onp.array([onp.nan, 1.0]), onp.ones(2), [], _NO_BOX(2)
+    )
+    assert onp.isnan(lower) and not fired
