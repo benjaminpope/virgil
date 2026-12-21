@@ -486,8 +486,8 @@ for label, s, se in zip(res.labels, res.s, res.s_se):
 (`res` from `sigma_scale(by="ddid")`); it also takes a float, an array per ddid, or a dict
 `{DATA_DESC_ID: s}`. `data.noise_groups()` lists the groups (one per ddid, `n = 2 N_d`). `res.pooled` gives one
 `s²` pooled over ddids, pair-weighted and row-weighted, **for reporting only**: it rescales nothing, and the
-two differ when the pairs per point vary by ddid. The expected χ² is `Σ_d N_d s_d²`, so quote the raw χ²/N
-at the quoted errors first; a rescaled χ² near 1 is true by construction and is no evidence of a good fit.
+two differ when the pairs per point vary by ddid. With `N_d` complex points the expected χ² is `Σ_d 2 N_d s_d²`, so quote the raw χ²/(2N)
+at the quoted errors first and compare it with the row-weighted value; a rescaled χ² near 1 is true by construction and is no evidence of a good fit.
 
 ??? note "Caveats"
 

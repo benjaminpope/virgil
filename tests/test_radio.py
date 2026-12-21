@@ -1121,9 +1121,12 @@ def test_noise_groups_and_per_ddid_scales_recover_each_ddid():
             w1[ddid == k], w0[ddid == k] / res.s[k] ** 2, rtol=1e-12
         )
         assert abs(again.s[k] - 1.0) < 3 * again.s_se[k]
-    # the pooled s^2 is a report: it leaves the data as they were
-    assert set(res.pooled) == {"pair_weighted", "row_weighted"}
-    onp.testing.assert_array_equal(data.weight, _sigma_data()[1].weight)
+    n_rows = [len(r) for r in groups.rows]
+    assert list(res.n_rows) == n_rows and res.by == "ddid"
+    s2 = onp.asarray(res.s) ** 2
+    assert abs(res.pooled["row_weighted"] - s2 @ n_rows / sum(n_rows)) < 1e-12
+    p = onp.asarray(res.n_pairs)
+    assert abs(res.pooled["pair_weighted"] - s2 @ p / p.sum()) < 1e-12
 
 
 def test_with_error_scale_forms_and_errors():
@@ -1144,8 +1147,9 @@ def test_with_error_scale_forms_and_errors():
     for bad in (0.0, -1.0, onp.nan, {7: 1.0}, onp.ones(2)):
         with pytest.raises(ValueError):
             data.with_error_scale(bad)
-    with pytest.raises(ValueError):
-        data.with_error_scale(data.sigma_scale(by=None))
+    for other in (data.sigma_scale(by=None), data.sigma_scale(by="obs")):
+        with pytest.raises(ValueError):
+            data.with_error_scale(other)
 
 
 def test_pooled_sigma_scale_weights_differ_and_are_report_only():
@@ -1167,3 +1171,24 @@ def test_pooled_sigma_scale_weights_differ_and_are_report_only():
     assert abs(pooled["pair_weighted"] - (10 * 1 + 40 * 4) / 50) < 1e-12
     assert abs(pooled["row_weighted"] - (1 + 4) / 2) < 1e-12
     assert pooled["pair_weighted"] != pooled["row_weighted"]
+
+
+def test_repeated_ddid_across_observations_gets_unique_labels():
+    """A ddid shared by two observations is two groups, scaled separately."""
+    data = ComplexVisData.from_arrays(
+        onp.arange(1.0, 5.0),
+        onp.zeros(4),
+        onp.ones(4),
+        onp.full(4, 100.0),
+        230e9,
+        ddid=[0, 0, 0, 0],
+        obs=[0, 0, 1, 1],
+    )
+    groups = data.noise_groups()
+    assert groups.labels == ((0, 0), (0, 1)) and groups.n == (4, 4)
+    out = data.with_error_scale({(0, 1): 2.0})
+    onp.testing.assert_allclose(
+        onp.asarray(out.weight), [100.0, 100.0, 25.0, 25.0]
+    )
+    with pytest.raises(ValueError):
+        data.with_error_scale({0: 2.0})

@@ -603,16 +603,27 @@ class ComplexVisData(eqx.Module):
         Returns
         -------
         NoiseGroups
-            ``labels`` are the original ``DATA_DESC_ID`` of each label,
-            ``rows`` the indices of its points, ``n`` its number of real
+            ``labels`` are the original ``DATA_DESC_ID`` of each label (the
+            pair ``(DATA_DESC_ID, OBSERVATION_ID)`` when a ddid spans several
+            observations), ``rows`` the indices of its points, ``n`` its number of real
             data (two per point). Radio errors scale per ddid only; a finer
             level is a later addition.
         """
         ddid = onp.asarray(self.ddid)
         rows = [onp.flatnonzero(ddid == d) for d in range(len(self.ddid_ids))]
         return NoiseGroups(
-            tuple(self.ddid_ids), tuple(rows), tuple(2 * r.size for r in rows)
+            self._ddid_labels(), tuple(rows), tuple(2 * r.size for r in rows)
         ).check()
+
+    def _ddid_labels(self):
+        """Unique names of the ddid labels: the original ``DATA_DESC_ID``, or
+        ``(DATA_DESC_ID, OBSERVATION_ID)`` when a ddid spans observations."""
+        if len(set(self.ddid_ids)) == len(self.ddid_ids):
+            return tuple(self.ddid_ids)
+        return tuple(
+            (d, self.obs_ids[o])
+            for d, o in zip(self.ddid_ids, self.ddid_obs, strict=True)
+        )
 
     def with_error_scale(self, scale):
         """A copy of the data with the quoted errors multiplied by ``s_d``
@@ -622,8 +633,10 @@ class ComplexVisData(eqx.Module):
         ----------
         scale : float, (n_ddid,) array, dict or SigmaScale
             One positive scale for all, one per ddid label (in the order of
-            ``ddid_ids``), a dictionary ``{DATA_DESC_ID: s}`` (labels not
-            listed keep 1), or a [`SigmaScale`][virgil.radio.SigmaScale] from
+            ``ddid_ids``), a dictionary keyed by the labels of
+            [`noise_groups`][virgil.radio.ComplexVisData.noise_groups]
+            (``DATA_DESC_ID``, or ``(DATA_DESC_ID, OBSERVATION_ID)`` when a
+            ddid spans observations; labels not listed keep 1), or a [`SigmaScale`][virgil.radio.SigmaScale] from
             ``sigma_scale(by="ddid")`` (an upper bound; a ddid with no
             pairs keeps 1).
 
@@ -631,23 +644,24 @@ class ComplexVisData(eqx.Module):
         ------
         ValueError
             For a scale that is not finite and positive, a wrong length, or
-            an unknown ``DATA_DESC_ID``.
+            an unknown dictionary key.
         """
         n = len(self.ddid_ids)
         if isinstance(scale, SigmaScale):
-            if tuple(scale.labels) != tuple(self.ddid_ids):
+            if scale.by != "ddid" or len(scale.s) != n:
                 raise ValueError(
-                    "The SigmaScale is not by ddid: use sigma_scale(by='ddid')."
+                    "The SigmaScale must come from sigma_scale(by='ddid') of "
+                    "data with these ddid labels."
                 )
             s = onp.where(onp.isfinite(scale.s), scale.s, 1.0)
         elif isinstance(scale, dict):
-            unknown = sorted(set(scale) - set(self.ddid_ids))
+            names = self._ddid_labels()
+            unknown = [k for k in scale if k not in names]
             if unknown:
                 raise ValueError(
-                    f"Unknown DATA_DESC_ID {unknown}; have "
-                    f"{list(self.ddid_ids)}."
+                    f"Unknown ddid labels {unknown}; have {list(names)}."
                 )
-            s = onp.array([scale.get(i, 1.0) for i in self.ddid_ids], float)
+            s = onp.array([scale.get(i, 1.0) for i in names], float)
         else:
             s = onp.broadcast_to(onp.asarray(scale, float), (n,)).copy()
         if not (onp.all(onp.isfinite(s)) and onp.all(s > 0)):
@@ -776,7 +790,6 @@ class ComplexVisData(eqx.Module):
             lag = (far_sum / far_n) / (near_sum / near_n)
         return SigmaScale(
             labels=tuple(labels),
-            n_rows=onp.bincount(group, minlength=ng),
             n_pairs=npair,
             s=s[:, 2],
             s_se=se[:, 2],
@@ -785,6 +798,8 @@ class ComplexVisData(eqx.Module):
             s_im=s[:, 1],
             s_im_se=se[:, 1],
             lag_ratio=lag,
+            n_rows=onp.bincount(group, minlength=ng),
+            by=by,
         )
 
     def _imaging_weights(
@@ -1084,11 +1099,11 @@ class SigmaScale:
     ``s_im`` are the real and imaginary estimates; ``n_pairs`` the pairs
     used; ``lag_ratio`` the far-pair to adjacent-pair mean-square difference.
     All are upper bounds on the true scale (sky change inflates them).
-    ``n_rows`` is the number of points of each group.
+    ``n_rows`` is the number of points of each group and ``by`` the grouping
+    (``"ddid"``, ``"obs"`` or ``None``).
     """
 
     labels: tuple
-    n_rows: onp.ndarray
     n_pairs: onp.ndarray
     s: onp.ndarray
     s_se: onp.ndarray
@@ -1097,6 +1112,8 @@ class SigmaScale:
     s_im: onp.ndarray
     s_im_se: onp.ndarray
     lag_ratio: onp.ndarray
+    n_rows: onp.ndarray | None = None
+    by: str | None = None
 
     @property
     def pooled(self):
@@ -1104,13 +1121,15 @@ class SigmaScale:
 
         A dict with ``pair_weighted`` (``Σ P_d s_d² / Σ P_d``, the
         estimator's own weights) and ``row_weighted`` (``Σ N_d s_d² / Σ
-        N_d`` over the points). A fit's expected χ² is ``Σ_d N_d s_d²``, so
-        the row-weighted value is the one to compare with χ²/N; the two
-        differ when pairs per point vary by group. Groups without pairs are
+        N_d`` over the points). A fit's expected χ² is ``Σ_d 2 N_d s_d²``
+        (two real terms per point), so the row-weighted value is the one to
+        compare with χ²/(2N); the two differ when pairs per point vary by group. Groups without pairs are
         left out. Apply the per-group ``s`` with
         [`with_error_scale`][virgil.radio.ComplexVisData.with_error_scale]
         instead.
         """
+        if self.n_rows is None:
+            raise ValueError("pooled needs n_rows: build it with sigma_scale.")
         ok = self.n_pairs > 0
         s2 = onp.where(ok, self.s, 0.0) ** 2
         out = {}
