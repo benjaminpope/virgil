@@ -95,6 +95,11 @@ if os.environ.get("VIRGIL_TEST_TRACE"):
 
 
 def pytest_configure(config):
+    if os.environ.get("VIRGIL_TEST_PROFILE"):
+        # CI (tests.yml): per-test compile seconds and peak memory.
+        from tests._compiles import TestProfiler
+
+        config.pluginmanager.register(TestProfiler(), "virgil-test-profile")
     config.addinivalue_line(
         "markers",
         "validates(obj, *more, roots, kind='check', tier='A'): virgil objects "

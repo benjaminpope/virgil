@@ -1,0 +1,1 @@
+CI: each test job records every test's XLA compile seconds and peak memory (`VIRGIL_TEST_PROFILE=1`, `tests/_compiles.py`) and prints the top 50 by each in the run summary; the raw records are uploaded as a `profile-*` artifact. No user-visible change.
