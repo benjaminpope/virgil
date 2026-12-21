@@ -2133,3 +2133,15 @@ def test_eager_hessian_and_params_diagonals_are_analytic():
         (onp.asarray(h)[:, None] * onp.asarray(a) ** 2).sum(axis=0),
         rtol=1e-5,
     )
+    # a diagonal parameter map: u ⊙ JᵀHJu = h q² for every Rademacher u
+    hd = np.asarray(1.0 + onp.arange(n, dtype=onp.float32))
+    probed = _gn_params_diagonal(
+        lambda w: q * w,
+        lambda t: 0.5 * np.sum(hd * t**2),
+        x,
+        16,
+        key,
+        onp.arange(3),
+        eager=True,
+    )
+    onp.testing.assert_allclose(probed, hd * q**2, rtol=1e-5)
