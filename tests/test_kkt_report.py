@@ -1444,3 +1444,17 @@ def test_the_guard_bound_is_below_the_box_qp_optimum_with_a_group():
         options={"ftol": 1e-14, "maxiter": 500},
     )
     assert 0.0 < lower <= -exact.fun * (1 + 1e-6)
+
+
+def test_the_guard_bound_on_an_anisotropic_group_is_positive():
+    # Euclidean clipping of g/m is an ascent direction here (bound 0); the
+    # M-metric projection is not (feasible z = (0, -1, 1) gains 1 nat)
+    m = onp.array([0.01, 100.0, 1.0])
+    lower, _, _ = imaging_module._guard(
+        lambda x: m * x,
+        onp.array([2.0, -1.5, -0.5]),
+        m,
+        [onp.arange(3)],
+        (onp.full(3, -onp.inf), onp.array([0.0, 10.0, 10.0])),
+    )
+    assert lower > 0.0
