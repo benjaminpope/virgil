@@ -1302,3 +1302,44 @@ def test_log_evidence_is_finite_for_a_prior_constrained_parameter():
     )
     assert onp.isfinite(ev)
     assert ev == pytest.approx(dense, rel=1e-8)
+
+
+def test_corner_skips_a_fit_that_did_not_converge():
+    # I5: an uncertified fit at its step or time limit (converged=False) is out
+    # of the sweep, like a non-finite one.
+    curve = _curve_from_turns([120, 120, 175, 150, 150])
+    assert curve.corner() == curve.weights[3]
+
+    class Fit:
+        def __init__(self, converged):
+            self.info = {"converged": converged}
+
+    flags = [True, True, True, False, True, True]
+    marked = LCurve(
+        curve.weights,
+        curve.chi2,
+        curve.chi2_red,
+        curve.penalty,
+        [Fit(c) for c in flags],
+        ndata=curve.ndata,
+    )
+    assert marked.corner() == _without(curve, [3]).corner()
+    assert marked.corner() != curve.weights[3]
+
+
+def test_the_flat_start_is_flat_and_needs_complex_visibilities():
+    truth = System(
+        star=PointSource(),
+        env=_image(gaussian_blob(NPIX, SCALE, 40.0, dra=30.0), flux=0.1),
+    )
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(7))
+    start = starting_image(data, start="flat")
+    brightness = onp.asarray(start.env.brightness)
+    assert onp.allclose(brightness, brightness.flat[0])
+    assert brightness.shape == starting_image(data).env.brightness.shape
+    from virgil.coverage import nrm_oidata
+
+    with pytest.raises(ValueError, match="complex visibilities"):
+        starting_image(nrm_oidata(), start="flat")
+    with pytest.raises(ValueError, match="'moments', 'dirty' or 'flat'"):
+        starting_image(data, start="nope")

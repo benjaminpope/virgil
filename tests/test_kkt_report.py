@@ -76,7 +76,9 @@ def _polish(
     result, start, priors, data, regularizers, method, rounds=3, gtol=1e-4
 ):
     """Restart a fit: the stop tolerance is relative to the start gradient, so a
-    restart from a converged point goes on to a tighter one."""
+    restart from a converged point goes on to a tighter one. Since I5 ``fit`` stops
+    at the first certified round, so the tests of the older statistics (``kkt_w``,
+    ``kkt_rel``), which need an over-converged optimum, still polish."""
     for _ in range(rounds):
         result = fit(
             start,
@@ -325,11 +327,13 @@ def test_band_limit_matches_the_diagnosis_reference():
 
 # The band_limit gate that rejected these optima at 10 mas pixels (#751) is out of
 # the verdict. The ring fit itself still stalls on optax L-BFGS (method="lbfgs"; I3
-# restarts only L-BFGS-B), so its over-converged case is not reached; the strict
-# xfail goes when I5's certificate-driven rounds land.
+# restarts only L-BFGS-B), so its over-converged case is not reached. With I5's
+# certificate-driven rounds the fit is now reported failed (limit, z_max 14.3, guard
+# fired, after 20000 steps) instead of converged, but the optimizer still does not
+# reach the certificate: the strict xfail stays until it does.
 _RING_STALLS = pytest.mark.xfail(
     strict=True,
-    reason="the optax L-BFGS ring fit stalls before the certificate; design D-I, I5",
+    reason="the optax L-BFGS ring fit hits the step limit uncertified (z_max 14.3)",
 )
 
 
@@ -1229,3 +1233,79 @@ def test_a_model_function_with_one_model_per_dataset_has_a_chi2():
     priors = {"flux": dist.Uniform(0.01, 5.0)}
     report = kkt_report(FitResult(model, {"flux": 0.6}, {}), priors, data)
     assert onp.isfinite(report["chi2_red_raw"]) and report["chi2_red_raw"] > 0
+
+
+# I5: `fit` decides "converged" with the certificate (design D-I 1.4-1.5).
+def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed():
+    # gtol=0.5 stops L-BFGS-B after 3 steps on its relative test, with z_max
+    # of order 10: before I5 that was converged=True.
+    start, priors, data = _problem(10, 24.0)
+    with pytest.warns(RuntimeWarning, match="certificate failed"):
+        loose = fit(start, priors, data, TSV_, method="lbfgsb", gtol=0.5)
+    assert loose.info["converged"] is False
+    assert loose.info["stop"] in ("stalled", "limit")
+    assert loose.info["certificate"]["z_max"] > Z_TOL
+    assert not kkt_report(loose, priors, data, TSV_)["certified"]
+    solver = fit(
+        start, priors, data, TSV_, method="lbfgsb", gtol=0.5, certify=False
+    )
+    assert solver.info["converged"] is True  # the pre-I5 verdict
+
+
+@pytest.mark.parametrize("steps", [5, 30])
+def test_a_step_capped_image_fit_fails_and_names_the_cap(steps):
+    start, priors, data = _problem(10, 24.0)
+    with pytest.warns(RuntimeWarning, match="max_steps") as warned:
+        capped = fit(
+            start, priors, data, TSV_, method="lbfgsb", max_steps=steps
+        )
+    assert capped.info["converged"] is False and capped.info["stop"] == "limit"
+    assert capped.info["steps"] <= steps
+    assert "certificate failed" in str(warned[0].message)
+
+
+def test_converged_is_certified_for_image_fits():
+    start, priors, data = _problem(10, 24.0)
+    for options in ({}, {"gtol": 1e-2}, {"max_steps": 20}):
+        result = fit(start, priors, data, TSV_, method="lbfgsb", **options)
+        report = kkt_report(result, priors, data, TSV_)
+        assert result.info["converged"] is report["certified"], options
+        assert result.info["certificate"]["z_max"] == pytest.approx(
+            report["z_max"], rel=1e-6
+        )
+
+
+def test_a_fit_that_was_already_certified_is_unchanged_by_the_rule():
+    start, priors, data = _problem(10, 24.0)
+    before = fit(start, priors, data, TSV_, method="lbfgsb", certify=False)
+    assert kkt_report(before, priors, data, TSV_)["certified"]
+    after = fit(start, priors, data, TSV_, method="lbfgsb")
+    assert after.info["converged"] is True
+    assert after.info["certificate"]["rounds"] == 1
+    assert after.info["steps"] == before.info["steps"]
+    assert onp.array_equal(
+        after.values["env.pixels"], before.values["env.pixels"]
+    )
+
+
+def test_rounds_end_stalled_when_the_tolerance_cannot_be_met(monkeypatch):
+    monkeypatch.setattr(imaging_module, "Z_TOL", 1e-300)
+    start, priors, data = _problem(10, 24.0)
+    with pytest.warns(RuntimeWarning, match="certificate failed"):
+        result = fit(start, priors, data, TSV_, method="lbfgsb")
+    assert result.info["converged"] is False
+    assert result.info["stop"] == "stalled"
+
+
+def test_an_uncertifiable_fit_keeps_the_solvers_verdict(monkeypatch):
+    def refuse(*args):
+        raise NotImplementedError("not certifiable here")
+
+    monkeypatch.setattr(imaging_module, "_certify", refuse)
+    start, priors, data = _problem(10, 24.0)
+    result = fit(start, priors, data, TSV_, method="lbfgsb")
+    assert result.info["converged"] is True
+    assert result.info["certificate"] == {
+        "certified": None,
+        "reason": "not certifiable here",
+    }

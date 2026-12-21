@@ -400,6 +400,20 @@ def test_a_stall_that_gains_less_than_the_floor_does_not_restart(monkeypatch):
 
 def test_stall_restarts_are_capped(monkeypatch):
     calls = _stalling_minimize(monkeypatch, rounds=10**6, iterations=1)
-    result = fit(*_stall_problem(), method="lbfgsb", max_steps=3000)
+    # certify=False: this is the inner cap; the outer rounds are tested below.
+    result = fit(
+        *_stall_problem(), method="lbfgsb", max_steps=3000, certify=False
+    )
     assert result.info["restarts"] == _RESTART_MAX == len(calls) - 1
     assert result.info["restart_reasons"] == ["stalled"] * _RESTART_MAX
+
+
+def test_outer_rounds_end_at_the_step_limit_uncertified(monkeypatch):
+    # I5: a solver that stalls every call but gains each time is bounded only by
+    # the step limit, and the fit is failed, not converged.
+    calls = _stalling_minimize(monkeypatch, rounds=10**6, iterations=1)
+    result = fit(*_stall_problem(), method="lbfgsb", max_steps=30)
+    assert not result.info["converged"] and result.info["stop"] == "limit"
+    assert result.info["steps"] == 30 == len(calls)
+    assert result.info["certificate"]["certified"] is False
+    assert result.info["certificate"]["rounds"] > 1

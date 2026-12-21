@@ -150,6 +150,11 @@ class _ImageRegulariser(eqx.Module):
 
     probabilistic = False
 
+    def certify(self, problem, z):
+        """The Level 1 verdict at ``z``, the hook ``fit`` calls at the end of a
+        round (see `kkt_report`); ``None`` where the problem has no image."""
+        return _certificate(problem, z)
+
     beam_mas: float = eqx.field(static=True, default=None)
 
     def _scale(self, model, b):
@@ -836,6 +841,19 @@ def _grid_rotation(observations, rotation_deg="grid"):
     return 0.0
 
 
+def _complex_visibilities(d):
+    """Whether ``d`` has complex visibilities: AMIGO DISCO data, or amplitudes
+    with absolute phases for every sample (linear in the image's flux)."""
+    return d.vis_encoding == "mixed_log_complex" or (
+        d.vis_encoding == "split"
+        and not d.cp_flag
+        and d.phi_mat is None
+        and d.vis_mat is None
+        and d.vis_index is None
+        and d.phi_index is None
+    )
+
+
 def dirty_image(
     data, npix, pixel_scale_mas, flux_ratio=None, rotation_deg=0.0
 ):
@@ -901,14 +919,7 @@ def dirty_image(
             logv[:n] -= onp.mean(logv[:n][informed][shortest])
             vis = onp.exp(logv[:n] + 1j * logv[n:])
             weight = informed.astype(float)
-        elif (
-            d.vis_encoding == "split"
-            and not d.cp_flag
-            and d.phi_mat is None
-            and d.vis_mat is None
-            and d.vis_index is None
-            and d.phi_index is None
-        ):
+        elif _complex_visibilities(d):
             amplitude = onp.asarray(d.vis)
             if d.vis_mode == "v2":
                 amplitude = onp.sqrt(onp.maximum(amplitude, 0.0))
@@ -1036,9 +1047,13 @@ def starting_image(
         Pixels per Nyquist pixel.
     largest_mas : float, optional
         Cap on the data-sized field, which never exceeds λ / B_min.
-    start : {"moments", "dirty"}, optional
-        Starting pixels: the fitted Gaussian, or the positive part of the
-        [`dirty_image`][virgil.imaging.dirty_image] minus the star.
+    start : {"moments", "dirty", "flat"}, optional
+        Starting pixels: the fitted Gaussian, the positive part of the
+        [`dirty_image`][virgil.imaging.dirty_image] minus the star, or (provisional)
+        a flat image, the default of a maximum-entropy fit
+        (Skilling & Bryan 1984; Cornwell & Evans 1985). ``"flat"`` needs
+        complex visibilities, as ``dirty_image`` does: ``ValueError`` otherwise,
+        for with V² or closure phases a flat image is a stationary point.
     hole_mas : float, optional
         Radius of a hole in the support under the star
         (``0.5 * beam(data).minor_mas`` works well).
@@ -1066,6 +1081,14 @@ def starting_image(
     """
     from .models import GaussianDisk
 
+    if start == "flat" and not all(
+        _complex_visibilities(d) for d in _as_list(data)
+    ):
+        raise ValueError(
+            "start='flat' needs complex visibilities (as dirty_image does): "
+            "with V² or closure phases a flat image is a stationary point of "
+            "the fit. Use 'moments' or 'dirty'."
+        )
     envelope, fwhm = _envelope_fit(data, star, aperture_mas)
     fov = image_field(
         data,
@@ -1114,8 +1137,12 @@ def starting_image(
         )
         positive = _pad_brightness(np.maximum(dirty, 0.0), npix)
         image = Image.from_brightness(positive, scale, floor=1e-3, **options)
+    elif start == "flat":
+        image = Image.from_brightness(np.ones((npix, npix)), scale, **options)
     else:
-        raise ValueError(f"start must be 'moments' or 'dirty', not {start!r}.")
+        raise ValueError(
+            f"start must be 'moments', 'dirty' or 'flat', not {start!r}."
+        )
     return System(star=PointSource(), env=image) if star else image
 
 
@@ -1904,6 +1931,18 @@ class LCurve:
     others: tuple = ()
     ndata: object = None
 
+    def _converged(self):
+        """Per fit, whether it did not report ``converged=False``."""
+        if len(self.results) != len(self.weights):
+            return onp.ones(len(self.weights), bool)
+        return onp.array(
+            [
+                getattr(r, "info", {}).get("converged") is not False
+                for r in self.results
+            ],
+            bool,
+        )
+
     def corner(self):
         """The weight at the L-curve's corner, where it turns most sharply.
 
@@ -1914,7 +1953,8 @@ class LCurve:
 
         Before the turns are measured:
 
-        - A fit with a non-finite χ² or penalty is left out.
+        - A fit with a non-finite χ² or penalty, or that did not converge
+          (``converged=False``: uncertified at its step or time limit), is left out.
         - The minimizers of ``½χ² + w·P + R`` have a penalty that never falls as
           ``w`` falls (Hansen 1992), so a fit out of that order was not optimal
           at its weight. Only the fits in every longest non-decreasing run of
@@ -1943,6 +1983,7 @@ class LCurve:
             & onp.isfinite(penalty)
             & (chi2 > 0)
             & (penalty > 0)
+            & self._converged()
         )
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
         order = onp.argsort(-weights, kind="stable")  # strong to weak
@@ -4585,6 +4626,44 @@ def _certify(problem, z, box, regularizers):
     }
 
 
+def _box_offsets(problem, z):
+    """``(lower, upper, offsets)``: the box of ``problem`` at ``z`` and where each
+    coordinate starts in it."""
+    lower, upper = _box(problem, z, strict=False)
+    keys = problem.coordinate_keys
+    sizes = onp.cumsum([0] + [onp.size(z[k]) for k in keys])
+    return lower, upper, dict(zip(keys, sizes))
+
+
+def _verdict(cert):
+    """Whether ``cert`` (from ``_certify``) certifies: ``z_max`` within ``Z_TOL``
+    and a soft-mode guard that neither fired nor met a non-finite product."""
+    unsure = cert["guard"] == "fired" or "non-finite" in cert["guard"]
+    return bool(cert["z_max"] <= Z_TOL) and not unsure
+
+
+def _certificate(problem, z):
+    """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard`` and the
+    ``z_tol`` used; ``certified`` is ``None`` (with a ``reason``) where ``kkt_report``
+    cannot certify, and the whole is ``None`` for a problem without an image."""
+    with run_in("float64"):
+        problem, z = cast_tree((problem, z), "float64")
+        if not _image_kinds(problem, problem.build(z)):
+            return None
+        try:
+            cert = _certify(
+                problem, z, _box_offsets(problem, z), problem.regularizers
+            )
+        except NotImplementedError as error:
+            return {"certified": None, "reason": str(error)}
+    return {
+        "certified": _verdict(cert),
+        "z_max": cert["z_max"],
+        "guard": cert["guard"],
+        "z_tol": Z_TOL,
+    }
+
+
 def kkt_report(
     result,
     priors,
@@ -4666,11 +4745,8 @@ def kkt_report(
         z = problem.init(result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
-        lower, upper = _box(problem, z, strict=False)
+        lower, upper, offsets = _box_offsets(problem, z)
         keys = problem.coordinate_keys
-        offsets = dict(
-            zip(keys, onp.cumsum([0] + [onp.size(z[k]) for k in keys]))
-        )
         images, nuisances = {}, {}
         lone = regularizers[0] if len(regularizers) == 1 else None
         w = weight if weight is not None else getattr(lone, "weight", None)
@@ -4765,8 +4841,7 @@ def kkt_report(
         owner = images.get(key.rpartition(".")[0] or ".")
         if "z" not in entry and owner is not None:
             entry["z"] = owner["z_max"]
-    unsure = cert["guard"] == "fired" or "non-finite" in cert["guard"]
-    certified = bool(cert["z_max"] <= Z_TOL) and not unsure
+    certified = _verdict(cert)
     if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
         warnings.warn(
             f"kkt_report: kappa_est = {cert['kappa_est']:.3g} is above "
