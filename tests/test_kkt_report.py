@@ -17,6 +17,7 @@ from virgil.imaging import (
     KKT_W_TOL,
     TSV,
     Z_TOL,
+    Laplacian,
     LogSum,
     MaxEntropy,
     _band_limit,
@@ -1288,6 +1289,7 @@ def test_the_guard_bound_with_room_is_below_the_unconstrained_one():
     assert 0.0 < boxed < free and fired
     assert boxed == pytest.approx(4 * (5.0 * 0.5 - 0.5**2))  # x = 0.5 each
 
+
 def _tsv_scene():
     start, priors, data = _problem(10, 24.0)
     regs = TSV_
@@ -1328,3 +1330,58 @@ def test_certifying_another_iterate_with_other_pixels_on_the_bound_compiles_noth
         report(4)  # 63 free
         report(5)  # 59 free
     assert not compiles
+
+
+@pytest.mark.parametrize("free_flux", [True, False])
+@pytest.mark.parametrize(
+    "regularizer",
+    [
+        TSV(1.0, beam_mas=60.0, path="env"),
+        MaxEntropy(1.0, path="env"),
+        Laplacian(1.0, path="env"),
+    ],
+)
+def test_guard_convex_is_false_for_any_penalty_on_a_free_flux_image(
+    regularizer, free_flux
+):
+    n, scale = 8, 24.0
+    eta = onp.log(_disc(n) + 1e-3)
+    model = System(star=PointSource(), env=Image(eta, scale, flux=0.6))
+    priors = image_priors(model)
+    if free_flux:
+        priors["env.flux"] = dist.Uniform(0.01, 5.0)
+    data = DATA.with_model(model, noise_scale=3.0, key=jax.random.PRNGKey(1))
+    values = {"env.log_brightness": eta, "env.flux": 0.6}
+    report = kkt_report(
+        FitResult(model, values, {}), priors, data, [regularizer]
+    )
+    assert report["guard_convex"] is (not free_flux), report["guard"]
+
+
+def test_a_skipped_guard_reports_guard_convex_as_none():
+    start, priors, term, _, truth = _linear_problem(8, 40)
+    report = kkt_report(
+        FitResult(start, {"env.pixels": truth}, {}),
+        priors,
+        (),
+        [LogSum(1e-3, path="env")],
+        likelihoods=[term],
+    )
+    assert report["guard"].startswith("skipped")
+    assert report["guard_convex"] is None
+
+
+def test_the_guard_bound_on_a_fixed_flux_group_is_not_vacuous_at_a_faint_pixel():
+    # three pixels of fixed total flux, the first faint (it can fall by 1e-6
+    # at most: up = 1e-6); the box optimum of the model on the zero-sum plane
+    # is x = c (1, -1/2, -1/2), worth 1.5 c - 1.5 c^2
+    c = 1e-6
+    lower, _, fired = imaging_module._guard(
+        lambda x: 2 * x,
+        onp.array([1.0, -0.5, -0.5]),
+        onp.ones(3),
+        [onp.arange(3)],
+        (onp.full(3, -onp.inf), onp.array([c, 1.0, 1.0])),
+    )
+    assert lower == pytest.approx(1.5 * c - 1.5 * c**2, rel=1e-6)
+    assert not fired

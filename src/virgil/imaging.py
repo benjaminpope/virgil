@@ -4207,14 +4207,13 @@ GUARD_NATS = 0.5
 _GUARD_ITERS = 50
 _FLOOR = 1e-12
 _PROBES_MAX, _PROBE_SE = 256, 0.1
-# The guarded penalties. Convex in the pixel fluxes only at fixed flux: TV, TSV
-# and StarletL1 act on b/Σb, so on a free-flux image they are homogeneous of
-# degree 0 in flux and H can be indefinite. The bound below is the model
-# decrease at a box-feasible point, valid for any H (CG stops at non-positive
-# curvature); only its reading as a Newton decrement needs convexity, and the
-# report says "guard_convex": False there.
+# The guarded penalties. Convex in the pixel fluxes only at fixed flux: on an
+# Image each acts on b/Σb, so with a free flux it is homogeneous of degree 0 in
+# flux and H can be indefinite. The bound below is the model decrease at a
+# box-feasible point, valid for any H (CG stops at non-positive curvature); only
+# its reading as a Newton decrement needs convexity, and the report says
+# "guard_convex": False there.
 _CONVEX = (TSV, TV, MaxEntropy, Laplacian, StarletL1)
-_NORMALIZED = (TSV, TV, StarletL1)
 
 
 def _image_kinds(problem, built):
@@ -4447,13 +4446,12 @@ def _gn_operator(fs):
 
 def _guard(hv, g, m, groups, room=None):
     """``(lower, kappa, fired)``: CG lower bound on the Newton decrement ½ gᵀH⁻¹g
-    (Hestenes & Stiefel 1952); ``groups`` have their mean projected out.
-
-    ``room = (down, up)`` bounds the step ``x`` (the move is ``-x``) to the box,
-    ``down <= x <= up``. The bound is then the best model decrease
-    ``t gᵀx - ½ t² xᵀHx``, ``t`` in [0, 1], along the CG iterate clipped to the
-    box (Bertsekas 1982): two more products, and a lower bound on the box-
-    constrained model decrease, not on the unconstrained one."""
+    (Hestenes & Stiefel 1952), or with ``room`` on its box-constrained form."""
+    # room = (down, up): the move is -x with down <= x <= up. The bound is the
+    # best model decrease t gᵀx - ½ t² xᵀHx, t in [0, min(1, t_max)], along a
+    # box-clipped step (a feasible point, so valid for any H; Moré & Toraldo
+    # 1989): the CG iterate, or the clipped Jacobi gradient when clipping spoils
+    # the CG step. ``groups`` have their mean projected out (fixed total flux).
 
     def project(x):
         for idx in groups:
@@ -4464,25 +4462,23 @@ def _guard(hv, g, m, groups, room=None):
         return project(onp.array(hv(x), float))
 
     def clipped(x):
-        """``(x_c, t_max)``: x clipped to the box with each group's sum kept
-        zero by moving only unsaturated coordinates, and the longest feasible
-        fraction of it (the box is closed under shrinking toward 0)."""
+        # clip, then give each group's zero sum back to its unsaturated
+        # coordinates (a group with none left is zeroed); then t_max
         down, up = room
-        for _ in range(4):
+        for _ in range(8):
             x = onp.clip(x, down, up)
             for idx in groups:
                 free = idx[(x[idx] > down[idx]) & (x[idx] < up[idx])]
                 if free.size:
                     x[free] -= x[idx].sum() / free.size
-        x = project(onp.clip(x, down, up))
+        for idx in groups:
+            if abs(x[idx].sum()) > 1e-12 * (abs(x[idx]).sum() + 1e-300):
+                x[idx] = 0.0
         with onp.errstate(divide="ignore", invalid="ignore"):
             cap = onp.where(x > 0, up / x, onp.where(x < 0, down / x, onp.inf))
         return x, float(min(1.0, cap.min(initial=1.0)))
 
     def box_bound(x):
-        """Best model decrease along the clipped iterate and along the clipped
-        Jacobi-scaled gradient (always a descent direction, so the bound is
-        never vacuous when clipping spoils the CG step)."""
         best = 0.0
         for cand in (x.copy(), project(g / m)):
             xc, cap = clipped(cand)
@@ -4498,6 +4494,10 @@ def _guard(hv, g, m, groups, room=None):
     x, r = onp.zeros_like(g), g.copy()
     zz = project(r / m)
     p, rz, alphas, betas = zz.copy(), r @ zz, [], []
+    best, seen = (
+        0.0,
+        0,
+    )  # best box bound so far, and the iterate it was last taken at
     for _ in range(_GUARD_ITERS):
         hp = apply(p)
         if not onp.isfinite(hp).all():
@@ -4506,10 +4506,13 @@ def _guard(hv, g, m, groups, room=None):
             break
         alphas.append(rz / (p @ hp))
         x, r = x + alphas[-1] * p, r - alphas[-1] * hp
-        if 0.5 * (g @ x + r @ x) > GUARD_NATS and (
-            room is None or (len(alphas) % 5 == 0 and box_bound(x) > GUARD_NATS)
-        ):
-            break
+        if 0.5 * (g @ x + r @ x) > GUARD_NATS:
+            if room is None:
+                break
+            if len(alphas) % 5 == 0:  # the box bound costs two products
+                best, seen = max(best, box_bound(x)), len(alphas)
+                if best > GUARD_NATS:
+                    break
         zz = project(r / m)
         new = r @ zz
         if not new > 0:
@@ -4522,7 +4525,7 @@ def _guard(hv, g, m, groups, room=None):
     elif room is None:
         lower = 0.5 * (2 * g @ x - x @ apply(x))
     else:
-        lower = box_bound(x)
+        lower = best if seen == k else max(best, box_bound(x))
         if onp.isnan(lower):
             return lower, None, False
     kappa = None
@@ -4586,14 +4589,14 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
             "decrement_lower": None,
             "kappa_est": None,
         }
-    softmax_free = any(b["kind"] == "softmax" and not b["fixed"] for b in fs.blocks.values())
+    softmax_free = any(
+        b["kind"] == "softmax" and not b["fixed"] for b in fs.blocks.values()
+    )
     return {
         "guard": "fired" if fired else "passed",
         "decrement_lower": lower,
         "kappa_est": kappa,
-        "guard_convex": not (
-            softmax_free and any(isinstance(r, _NORMALIZED) for r in regularizers)
-        ),
+        "guard_convex": not (softmax_free and regularizers),
     }
 
 
@@ -4647,6 +4650,7 @@ def _certify(problem, z, box, regularizers):
         "approximate": approximate,
         "decrement_lower": None,
         "kappa_est": None,
+        "guard_convex": None,
         **_soft_mode_guard(fs, d, h, regularizers, pixel & fs.free & ~held),
     }
 
@@ -4685,15 +4689,10 @@ def kkt_report(
     ``support_pull`` is reported, never gated. A dark pixel the data want lit
     gives ``dead_fraction``.
 
-    **Guard.** Conjugate gradients on the pixel Newton system (at most 50
-    products) give a step, clipped to the box (pixels ≥ 0); the best model
-    decrease along it (or along the clipped gradient) is ``decrement_lower``, a
-    lower bound on the box-constrained decrement. Above ``GUARD_NATS`` = ½ nat
-    the fit is rejected. It is skipped and reported for a non-convex penalty.
-    TV, TSV and starlet act on b/Σb, so with a fitted flux they are not convex
-    in the pixel fluxes: ``guard_convex`` is then ``False`` and the bound is a
-    model decrease, not a Newton decrement. ``kappa_est`` above 1/``Z_TOL``²
-    = 100 warns.
+    **Guard.** CG on the pixel Newton system (at most 50 products), clipped to
+    pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
+    above ``GUARD_NATS`` = ½ nat the fit is rejected. Skipped for a non-convex
+    penalty; ``guard_convex`` is ``False`` with a free flux. ``kappa_est`` > 100 warns.
 
     **Not proved.** For nonlinear data or a non-convex penalty the certificate
     is local (a saddle can pass); check ``chi2_red_raw`` and start from more
