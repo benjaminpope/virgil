@@ -1120,7 +1120,12 @@ def test_noise_groups_and_per_ddid_scales_recover_each_ddid():
         onp.testing.assert_allclose(
             w1[ddid == k], w0[ddid == k] / res.s[k] ** 2, rtol=1e-12
         )
-        assert abs(again.s[k] - 1.0) < 3 * again.s_se[k]
+        onp.testing.assert_array_equal(
+            groups.rows[k], onp.flatnonzero(ddid == k)
+        )
+    onp.testing.assert_allclose(again.s, 1.0, rtol=1e-10)
+    assert rescaled.weight.dtype == data.weight.dtype
+    assert isinstance(rescaled.weight, jax.Array)
     n_rows = [len(r) for r in groups.rows]
     assert list(res.n_rows) == n_rows and res.by == "ddid"
     s2 = onp.asarray(res.s) ** 2
@@ -1192,3 +1197,46 @@ def test_repeated_ddid_across_observations_gets_unique_labels():
     )
     with pytest.raises(ValueError):
         data.with_error_scale({0: 2.0})
+
+
+def test_sigma_scale_end_to_end_with_unequal_pairs_and_an_empty_ddid():
+    """n_rows, both pooled values and the no-pair fallback on a real result."""
+    rng = onp.random.default_rng(5)
+    counts, scales = {0: 8, 1: 1, 2: 5}, {0: 1.0, 1: 1.0, 2: 3.0}
+    cols = {k: [] for k in ("vis", "weight", "ddid", "time")}
+    for d, m in counts.items():
+        w = rng.uniform(1.0, 4.0, m) * 100.0
+        noise = rng.normal(size=m) + 1j * rng.normal(size=m)
+        cols["vis"].append(1.0 + noise * scales[d] / onp.sqrt(w))
+        cols["weight"].append(w)
+        cols["ddid"].append(onp.full(m, d))
+        cols["time"].append(onp.arange(m, dtype=float))
+    c = {k: onp.concatenate(x) for k, x in cols.items()}
+    n = c["vis"].size
+    data = ComplexVisData.from_arrays(
+        onp.arange(1.0, n + 1),
+        onp.zeros(n),
+        c["vis"],
+        c["weight"],
+        230e9,
+        ddid=c["ddid"],
+        time=c["time"],
+        ant1=0,
+        ant2=1,
+        scan=1,
+    )
+    res = data.sigma_scale()
+    assert list(res.n_rows) == [8, 1, 5] and list(res.n_pairs) == [4, 0, 2]
+    s2 = onp.asarray(res.s) ** 2
+    assert res.pooled["pair_weighted"] != res.pooled["row_weighted"]
+    assert (
+        abs(res.pooled["row_weighted"] - (8 * s2[0] + 5 * s2[2]) / 13) < 1e-12
+    )
+    pooled_all = data.sigma_scale(by=None).s[0] ** 2
+    assert abs(res.pooled["pair_weighted"] - pooled_all) < 1e-12 * pooled_all
+    with pytest.warns(UserWarning, match="No pairs"):
+        out = data.with_error_scale(res)
+    ddid = onp.asarray(data.ddid)
+    onp.testing.assert_allclose(
+        onp.asarray(out.weight)[ddid == 1], onp.asarray(data.weight)[ddid == 1]
+    )

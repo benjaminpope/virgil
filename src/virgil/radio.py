@@ -605,8 +605,9 @@ class ComplexVisData(eqx.Module):
         NoiseGroups
             ``labels`` are the original ``DATA_DESC_ID`` of each label (the
             pair ``(DATA_DESC_ID, OBSERVATION_ID)`` when a ddid spans several
-            observations), ``rows`` the indices of its points, ``n`` its number of real
-            data (two per point). Radio errors scale per ddid only; a finer
+            observations), ``rows`` the indices of its complex points (not of the ``2 N``
+            real ``[re, im]`` residual rows of ``term``), ``n`` its number of
+            real data (two per point). Radio errors scale per ddid only; a finer
             level is a later addition.
         """
         ddid = onp.asarray(self.ddid)
@@ -640,10 +641,16 @@ class ComplexVisData(eqx.Module):
             ``sigma_scale(by="ddid")`` (an upper bound; a ddid with no
             pairs keeps 1).
 
+        Returns
+        -------
+        ComplexVisData
+            With ``weight`` of the same type and dtype.
+
         Raises
         ------
         ValueError
-            For a scale that is not finite and positive, a wrong length, or
+            For a scale that is not finite and positive (a ``SigmaScale``
+            entry with no pairs is exempt: it keeps 1), a wrong length, or
             an unknown dictionary key.
         """
         n = len(self.ddid_ids)
@@ -653,7 +660,15 @@ class ComplexVisData(eqx.Module):
                     "The SigmaScale must come from sigma_scale(by='ddid') of "
                     "data with these ddid labels."
                 )
-            s = onp.where(onp.isfinite(scale.s), scale.s, 1.0)
+            none = onp.asarray(scale.n_pairs) == 0
+            used = none & (onp.asarray(scale.n_rows) > 0)
+            if used.any():
+                warnings.warn(
+                    f"No pairs for ddid labels {list(onp.flatnonzero(used))}: "
+                    "their errors keep scale 1.",
+                    stacklevel=2,
+                )
+            s = onp.where(none, 1.0, scale.s)
         elif isinstance(scale, dict):
             names = self._ddid_labels()
             unknown = [k for k in scale if k not in names]
@@ -666,8 +681,10 @@ class ComplexVisData(eqx.Module):
             s = onp.broadcast_to(onp.asarray(scale, float), (n,)).copy()
         if not (onp.all(onp.isfinite(s)) and onp.all(s > 0)):
             raise ValueError("The error scales must be finite and positive.")
-        w = onp.asarray(self.weight) / s[onp.asarray(self.ddid)] ** 2
-        return eqx.tree_at(lambda d: d.weight, self, w)
+        w = onp.asarray(self.weight, float) / s[onp.asarray(self.ddid)] ** 2
+        return eqx.tree_at(
+            lambda d: d.weight, self, np.asarray(w, dtype=self.weight.dtype)
+        )
 
     # -- diagnostics --------------------------------------------------
 
