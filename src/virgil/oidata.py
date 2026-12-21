@@ -2020,6 +2020,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         modes=None,
         *,
         include_extras=True,
+        wavel_ref=None,
     ):
         """A copy of the data with calibration gains correlated across channels.
 
@@ -2046,6 +2047,11 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             restrict gains to ``vis`` (e.g. for
             [`marginal_loglike`][virgil.epochs.marginal_loglike] when both ``vis``
             and amplitude extras are present).
+        wavel_ref : float, optional
+            Reference wavelength of the chromatic shapes (default: the median
+            wavelength of the samples the gains act on). Give
+            ``full.with_gains(...).gains.wavel_ref`` when selecting first, so
+            that ``with_gains`` and ``select`` commute.
 
         Returns
         -------
@@ -2059,6 +2065,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             chromatic,
             modes,
             include_extras=include_extras,
+            wavel_ref=wavel_ref,
         )
         return eqx.tree_at(
             lambda d: d.gains, self, gains, is_leaf=lambda x: x is None
