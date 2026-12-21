@@ -143,19 +143,6 @@ def legacy_fingerprints():
         _legacy.reset(token)
 
 
-def _digest(data, portable):
-    from ..detection import _Unfingerprintable
-
-    try:
-        return _hash_data(data, portable).hexdigest()[:16]
-    except _Unfingerprintable:
-        raise ValueError(
-            "The data cannot be fingerprinted (a field holds an object "
-            "that cannot be hashed reproducibly), so a pipeline run "
-            "cannot check that it resumes on the same data."
-        ) from None
-
-
 def data_fingerprint(data):
     """Platform-independent hash of an ``OIData``, for the resume check.
 
@@ -165,7 +152,16 @@ def data_fingerprint(data):
     is noticed as well as one to the observables. The LAPACK-dependent basis
     of ``cp_noise`` is left out; the data that determine it are hashed.
     """
-    return _digest(data, not _legacy.get())
+    from ..detection import _Unfingerprintable
+
+    try:
+        return _hash_data(data, not _legacy.get()).hexdigest()[:16]
+    except _Unfingerprintable:
+        raise ValueError(
+            "The data cannot be fingerprinted (a field holds an object "
+            "that cannot be hashed reproducibly), so a pipeline run "
+            "cannot check that it resumes on the same data."
+        ) from None
 
 
 # === HDF5 ===
