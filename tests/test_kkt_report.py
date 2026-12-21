@@ -852,13 +852,8 @@ def test_a_fitted_softmax_flux_has_the_z_of_its_pixels():
     assert z[1.04] == pytest.approx(0.870, rel=1e-2)
 
 
-@pytest.mark.parametrize(
-    "regularizer",
-    [MaxEntropy(100.0, path="env"), TSV(1e4, beam_mas=60.0, path="env")],
-)
-def test_a_free_flux_softmax_fit_with_a_strong_penalty_is_certified(
-    regularizer,
-):
+def _free_flux_problem():
+    """An 8x8 softmax image with a fitted flux: the start, priors and noisy data."""
     n, scale = 8, 24.0
     truth = System(
         star=PointSource(),
@@ -869,6 +864,17 @@ def test_a_free_flux_softmax_fit_with_a_strong_penalty_is_certified(
     )
     priors = {**image_priors(start), "env.flux": dist.Uniform(0.01, 5.0)}
     data = DATA.with_model(truth, noise_scale=3.0, key=jax.random.PRNGKey(1))
+    return start, priors, data
+
+
+@pytest.mark.parametrize(
+    "regularizer",
+    [MaxEntropy(100.0, path="env"), TSV(1e4, beam_mas=60.0, path="env")],
+)
+def test_a_free_flux_softmax_fit_with_a_strong_penalty_is_certified(
+    regularizer,
+):
+    start, priors, data = _free_flux_problem()
     result = fit(
         start, priors, data, [regularizer], method="lbfgs", max_steps=3000,
         gtol=1e-9,
@@ -1239,21 +1245,17 @@ def test_a_model_function_with_one_model_per_dataset_has_a_chi2():
 
 
 def _free_flux_tsv(max_steps, weight=10.0):
-    n, scale = 8, 24.0
-    truth = System(
-        star=PointSource(),
-        env=Image(onp.log(_disc(n) + 1e-3), scale, flux=0.6),
-    )
-    start = System(
-        star=PointSource(), env=Image(onp.zeros((n, n)), scale, flux=0.3)
-    )
-    priors = {**image_priors(start), "env.flux": dist.Uniform(0.01, 5.0)}
-    data = DATA.with_model(truth, noise_scale=3.0, key=jax.random.PRNGKey(1))
+    start, priors, data = _free_flux_problem()
     reg = [TSV(weight, beam_mas=60.0, path="env")]
     result = fit(
-        start, priors, data, reg, method="lbfgs", max_steps=max_steps,
+        start,
+        priors,
+        data,
+        reg,
+        method="lbfgs",
+        max_steps=max_steps,
         gtol=1e-9,
-    )  # fmt: skip
+    )
     return kkt_report(result, priors, data, reg)
 
 
@@ -1364,7 +1366,7 @@ def test_guard_convex_is_false_for_any_penalty_on_a_free_flux_image(
     assert report["guard_convex"] is (not free_flux), report["guard"]
 
 
-def test_a_skipped_guard_reports_guard_convex_as_none():
+def test_a_guard_skipped_for_a_non_convex_penalty_reports_guard_convex_false():
     start, priors, term, _, truth = _linear_problem(8, 40)
     report = kkt_report(
         FitResult(start, {"env.pixels": truth}, {}),
@@ -1374,7 +1376,7 @@ def test_a_skipped_guard_reports_guard_convex_as_none():
         likelihoods=[term],
     )
     assert report["guard"].startswith("skipped")
-    assert report["guard_convex"] is None
+    assert report["guard_convex"] is False
 
 
 def test_the_guard_bound_on_a_fixed_flux_group_is_not_vacuous_at_a_faint_pixel():
@@ -1391,3 +1393,54 @@ def test_the_guard_bound_on_a_fixed_flux_group_is_not_vacuous_at_a_faint_pixel()
     )
     assert lower == pytest.approx(1.5 * c - 1.5 * c**2, rel=1e-6)
     assert not fired
+
+
+def test_negative_curvature_at_the_first_step_still_gets_the_gradient_bound():
+    # the model loses 4 + 4 = 8 nats along the clipped gradient in [-1, 1]^4
+    lower, kappa, fired = imaging_module._guard(
+        lambda x: -2 * x,
+        onp.ones(4),
+        onp.ones(4),
+        [],
+        (onp.full(4, -1.0), onp.ones(4)),
+    )  # noqa: E501
+    assert lower == pytest.approx(8.0) and fired and kappa is None
+
+
+def test_the_guard_bound_on_a_group_with_unequal_curvature_is_a_descent_bound():
+    # fixed-flux triple, one faint pixel, curvature spread 100: the
+    # M-projected gradient gains 1.98 nats (the exact box optimum)
+    h = onp.array([1.0, 1.0, 100.0])
+    lower, _, fired = imaging_module._guard(
+        lambda x: h * x,
+        onp.array([60.0, -20.0, -40.0]),
+        h,
+        [onp.arange(3)],
+        (onp.full(3, -onp.inf), onp.array([1e-4, 0.5, 0.5])),
+    )
+    assert lower == pytest.approx(1.98, rel=2e-2) and fired
+
+
+def test_the_guard_bound_is_below_the_box_qp_optimum_with_a_group():
+    from scipy.optimize import minimize
+
+    rng = onp.random.default_rng(3)
+    n = 8
+    a = rng.normal(size=(n, n))
+    h = a @ a.T + 0.1 * onp.eye(n)
+    g = rng.normal(size=n)
+    g -= g.mean()
+    up = rng.uniform(0.01, 1.0, n)
+    down = -rng.uniform(0.01, 1.0, n)
+    lower, _, _ = imaging_module._guard(
+        lambda x: h @ x, g, onp.diag(h), [onp.arange(n)], (down, up)
+    )
+    exact = minimize(
+        lambda y: -(g @ y - 0.5 * y @ h @ y),
+        onp.zeros(n),
+        bounds=list(zip(down, up)),
+        constraints={"type": "eq", "fun": onp.sum},
+        method="SLSQP",
+        options={"ftol": 1e-14, "maxiter": 500},
+    )
+    assert 0.0 < lower <= -exact.fun * (1 + 1e-6)

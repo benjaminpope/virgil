@@ -4448,10 +4448,11 @@ def _guard(hv, g, m, groups, room):
     """``(lower, kappa, fired)``: CG lower bound on the Newton decrement ½ gᵀH⁻¹g
     (Hestenes & Stiefel 1952), bounded to the box ``room`` (infinite: none)."""
     # room = (down, up): the move is -x with down <= x <= up. The bound is the
-    # best model decrease t gᵀx - ½ t² xᵀHx, t in [0, min(1, t_max)], along a
-    # box-clipped step (a feasible point, so valid for any H; Moré & Toraldo
-    # 1989): the CG iterate, or the clipped Jacobi gradient when clipping spoils
-    # the CG step. ``groups`` have their mean projected out (fixed total flux).
+    # best model decrease t gᵀy - ½ t² yᵀHy, t in [0, 1], at y = the box
+    # projection of a candidate (a feasible point, so valid for any H; Moré &
+    # Toraldo 1989): the Jacobi gradient g/m (a descent direction, so never
+    # vacuous) and, every 5th CG iterate (two products a check), the iterate.
+    # ``groups`` have zero sum (fixed total flux).
 
     def project(x):
         for idx in groups:
@@ -4461,43 +4462,45 @@ def _guard(hv, g, m, groups, room):
     def apply(x):
         return project(onp.array(hv(x), float))
 
-    def clipped(x):
-        # clip, then give each group's zero sum back to its unsaturated
-        # coordinates (a group with none left is zeroed); then t_max
+    def clipped(c):
+        # the M-metric projection y = clip(c - λ/m, down, up), with λ per group
+        # (found by bisection) so that its sum is zero
         down, up = room
-        for _ in range(8):
-            x = onp.clip(x, down, up)
-            for idx in groups:
-                free = idx[(x[idx] > down[idx]) & (x[idx] < up[idx])]
-                if free.size:
-                    x[free] -= x[idx].sum() / free.size
+        y = onp.clip(c, down, up)
         for idx in groups:
-            if abs(x[idx].sum()) > 1e-12 * (abs(x[idx]).sum() + 1e-300):
-                x[idx] = 0.0
-        with onp.errstate(divide="ignore", invalid="ignore"):
-            cap = onp.where(x > 0, up / x, onp.where(x < 0, down / x, onp.inf))
-        return x, float(min(1.0, cap.min(initial=1.0)))
+            f = lambda lam: onp.clip(  # noqa: E731
+                c[idx] - lam / m[idx], down[idx], up[idx]
+            ).sum()
+            lo, hi = -1.0, 1.0
+            while f(lo) < 0 and lo > -1e300:
+                lo *= 2
+            while f(hi) > 0 and hi < 1e300:
+                hi *= 2
+            for _ in range(200):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+            y[idx] = onp.clip(c[idx] - lo / m[idx], down[idx], up[idx])
+        return y
 
-    def box_bound(x):
-        best = 0.0
-        for cand in (x.copy(), project(g / m)):
-            xc, cap = clipped(cand)
-            hx = apply(xc)
-            if not onp.isfinite(hx).all():
-                return float("nan")
-            gx, xhx = g @ xc, xc @ hx
-            t = max(min(cap, gx / xhx) if xhx > 0 else cap, 0.0)
-            best = max(best, float(t * gx - 0.5 * t * t * xhx))
-        return best
+    def bound(c):
+        y = clipped(c)
+        hy = apply(y)
+        if not onp.isfinite(hy).all():
+            return float("nan")
+        gy, yhy = g @ y, y @ hy
+        t = min(1.0, gy / yhy) if yhy > 0 else 1.0
+        return float(max(t, 0.0) * gy - 0.5 * max(t, 0.0) ** 2 * yhy)
 
     g = project(g.copy())
     x, r = onp.zeros_like(g), g.copy()
     zz = project(r / m)
     p, rz, alphas, betas = zz.copy(), r @ zz, [], []
-    best, seen = (
-        0.0,
-        0,
-    )  # best box bound so far, and the iterate it was last taken at
+    if not rz > 0:
+        return 0.0, None, False
+    best = bound(zz.copy())
+    if onp.isnan(best) or best > GUARD_NATS:
+        return best, None, bool(best > GUARD_NATS)
+    seen = 0  # the CG iterate the best bound was last taken at
     for _ in range(_GUARD_ITERS):
         hp = apply(p)
         if not onp.isfinite(hp).all():
@@ -4506,14 +4509,13 @@ def _guard(hv, g, m, groups, room):
             break
         alphas.append(rz / (p @ hp))
         x, r = x + alphas[-1] * p, r - alphas[-1] * hp
-        if 0.5 * (g @ x + r @ x) > GUARD_NATS:
-            if len(alphas) % 5 == 0:  # the box bound costs two products
-                now = box_bound(x)
-                if onp.isnan(now):
-                    return now, None, False
-                best, seen = max(best, now), len(alphas)
-                if best > GUARD_NATS:
-                    break
+        if 0.5 * (g @ x + r @ x) > GUARD_NATS and len(alphas) % 5 == 0:
+            now = bound(x.copy())
+            if onp.isnan(now):
+                return now, None, False
+            best, seen = max(best, now), len(alphas)
+            if best > GUARD_NATS:
+                break
         zz = project(r / m)
         new = r @ zz
         if not new > 0:
@@ -4521,13 +4523,12 @@ def _guard(hv, g, m, groups, room):
         betas.append(new / rz)
         p, rz = zz + betas[-1] * p, new
     k = len(alphas)
-    if not k:
-        lower = 0.0
-    else:
-        now = best if seen == k else box_bound(x)
+    if k and seen != k:
+        now = bound(x.copy())
         if onp.isnan(now):
             return now, None, False
-        lower = max(best, now)
+        best = max(best, now)
+    lower = best
     kappa = None
     if k > 1:
         main = [
@@ -4548,7 +4549,10 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
     if not face.any():
         return {"guard": "skipped: no free pixel"}
     if not all(isinstance(r, _CONVEX) for r in regularizers):
-        return {"guard": "skipped: a penalty that is not convex"}
+        return {
+            "guard": "skipped: a penalty that is not convex",
+            "guard_convex": False,
+        }
     prob, v, z_of = fs.prob, fs.v, fs.z_of
     idx = onp.flatnonzero(face)
     gn = _gn_operator(fs)
@@ -4589,14 +4593,16 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
             "decrement_lower": None,
             "kappa_est": None,
         }
+    blocks = (fs.blocks.get(r.path or ".") for r in regularizers)
     softmax_free = any(
-        b["kind"] == "softmax" and not b["fixed"] for b in fs.blocks.values()
+        b is not None and b["kind"] == "softmax" and not b["fixed"]
+        for b in blocks
     )
     return {
         "guard": "fired" if fired else "passed",
         "decrement_lower": lower,
         "kappa_est": kappa,
-        "guard_convex": not (softmax_free and regularizers),
+        "guard_convex": not softmax_free,
     }
 
 
