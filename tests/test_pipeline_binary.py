@@ -850,7 +850,7 @@ def test_prior_bound_fraction_is_the_one_fit_reports():
     LogUniform's in log x, an interval's, and none for a prior whose range
     ends are poles of its flat coordinate (it used to count them)."""
     import numpyro.distributions as dist
-    from virgil.pipeline._common import _bound_samples
+    from virgil._sampling import _bound_samples
     from virgil.priors import IsotropicInclination
 
     uniform = dist.Uniform(0.0, 10.0)

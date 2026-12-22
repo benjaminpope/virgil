@@ -1133,7 +1133,7 @@ def test_a_nan_site_makes_the_worst_chain_health_nan_in_any_order(order):
     whichever the site order, and the checks then fail."""
     import numpy as onp
 
-    from virgil.pipeline._common import _chain_health, _sampler_report
+    from virgil._sampling import _chain_health, _sampler_report
 
     site = {
         "a": {"r_hat": 1.0, "ess_bulk": 900.0},
@@ -1155,7 +1155,7 @@ def test_a_nan_site_makes_the_worst_chain_health_nan_in_any_order(order):
 def test_a_stuck_element_of_a_vector_site_makes_its_diagnostics_nan():
     import numpy as onp
 
-    from virgil.pipeline._common import _diagnostics
+    from virgil._sampling import _diagnostics
 
     rng = onp.random.default_rng(0)
     moving = rng.normal(size=(2, 200, 3))
