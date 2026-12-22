@@ -1285,9 +1285,13 @@ def test_a_model_function_with_one_model_per_dataset_has_a_chi2():
 
 
 # I5: `fit` decides "converged" with the certificate (design D-I 1.4-1.5).
-def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed():
+def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed(
+    monkeypatch,
+):
     # gtol=0.5 stops L-BFGS-B after 3 steps on its relative test, with z_max
-    # of order 10: before I5 that was converged=True.
+    # of order 10: before I5 that was converged=True. The lift would carry
+    # even this fit to its optimum, so it is switched off.
+    monkeypatch.setattr(imaging_module, "_lift", lambda *args: None)
     start, priors, data = _problem(10, 24.0)
     with pytest.warns(RuntimeWarning, match="certificate failed"):
         loose = fit(start, priors, data, TSV_, method="lbfgsb", gtol=0.5)
@@ -1410,8 +1414,11 @@ def test_a_pixel_stuck_near_zero_is_lifted_and_the_fit_certifies(
 def test_a_softmax_fit_certified_in_its_first_round_is_unchanged_by_the_lift():
     _, start, data = _softmax_problem(8, 30.0)
     priors, reg = image_priors(start), [TSV(1.0, beam_mas=60.0)]
-    before = fit(start, priors, data, reg, method="lbfgs", certify=False)
-    after = fit(start, priors, data, reg, method="lbfgs")
+    # from an optimum, so that the first round certifies on every platform
+    best = fit(start, priors, data, reg, method="lbfgs")
+    options = {"method": "lbfgs", "init": best.values}
+    before = fit(start, priors, data, reg, certify=False, **options)
+    after = fit(start, priors, data, reg, **options)
     assert after.info["converged"] is True
     assert after.info["certificate"]["rounds"] == 1
     assert after.info["certificate"]["lifts"] == 0
