@@ -1297,10 +1297,10 @@ def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed
     # gtol=0.5 stops L-BFGS-B after 3 steps on its relative test, with z_max
     # of order 10: before I5 that was converged=True.
     start, priors, data = _problem(10, 24.0)
-    # The flux is fitted too: the test needs a solver that says converged at a
-    # poor point, and a fit that mixes pixels with other parameters still
-    # takes scipy's first step at full length, so still gives one.
-    priors = {**priors, "env.flux": dist.Uniform(0.01, 5.0)}
+    # The image's position is fitted too: the test needs a solver that says
+    # converged at a poor point, and a fit that mixes pixels with other
+    # parameters still takes scipy's first step at full length, so gives one.
+    priors = {**priors, "env.dra": dist.Uniform(-5.0, 5.0)}
     with pytest.warns(RuntimeWarning, match="certificate failed"):
         loose = fit(start, priors, data, TSV_, method="lbfgsb", gtol=0.5)
     assert loose.info["converged"] is False
@@ -1315,9 +1315,9 @@ def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed
 
 @pytest.mark.parametrize("x64", [True, False])
 def test_an_image_only_fit_takes_no_overlong_first_step(x64):
-    # The same fit without the flux. At full length scipy's first step left it
-    # uncertified, at a loss of 1728 in float64 and 295.5 in float32; it now
-    # reaches 243 and 216.
+    # The same fit without the position. At full length scipy's first step
+    # left it uncertified, at a loss of 1728 in float64 and 295.5 in float32;
+    # it now reaches 243 and 216.
     with jax.enable_x64(x64):
         start, priors, data = _problem(10, 24.0)
         result = fit(start, priors, data, TSV_, method="lbfgsb", gtol=0.5)

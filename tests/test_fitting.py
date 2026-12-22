@@ -2005,6 +2005,24 @@ def test_a_step_that_saturates_at_a_pole_is_not_converged():
     assert result.info["bound_stall"] == ("inc",)
 
 
+def test_a_face_on_optimum_at_the_pole_is_converged():
+    # The data's inc is the pole itself: the gradient there points outward.
+    from virgil.priors import IsotropicInclination
+
+    priors = {"inc": IsotropicInclination(0.0, 90.0)}
+    data = _disk_data(0.0, 1.0)
+    result = fit(_flat_disk(30.0), priors, data, init={"inc": 30.0})
+    assert result.info["converged"], result.info
+    assert result.info["bound_stall"] == result.info["at_bound"] == ()
+
+
+def test_a_boxed_start_is_not_moved_in_logit_units():
+    prior = dist.Uniform(100.0, 200.0).expand([2]).to_event(1)
+    objective = _Objective(lambda **_: None, {"x": prior}, (), boxed=True)
+    z = objective.init({"x": np.array([150.0, np.inf])})
+    assert z["x"][0] == 150.0 and 199.0 < z["x"][1] <= 200.0
+
+
 @pytest.mark.parametrize("y_opt", [1e-4, 5e-4])
 def test_a_saturated_neighbour_does_not_hide_an_optimum(y_opt):
     # x ends saturated at its bound; y's optimum, just inside its own, must be

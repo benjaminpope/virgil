@@ -12,6 +12,7 @@ from scipy.special import j0 as scipy_j0
 from virgil import models
 from virgil._geometry import image_coordinates
 from virgil.models import (
+    Harmonics,
     ExpTail,
     Gap,
     GaussianDisk,
@@ -593,7 +594,11 @@ def test_suggest_n_r_warns_when_it_steps_down():
     "disk",
     [
         lambda inc: MultipoleDisk(
-            GaussianRing(8.0, 1.0), inc=inc, pa=30.0, n_r=24
+            GaussianRing(8.0, 1.0),
+            harmonics=Harmonics(c=[0.3], s=[0.5]),  # not its own mirror image
+            inc=inc,
+            pa=30.0,
+            n_r=24,
         ),
         lambda inc: ModulatedGaussianRim(
             diam=16.0, fwhm=2.0, inc=inc, pa=30.0, az_amps=0.7, az_pas=120.0

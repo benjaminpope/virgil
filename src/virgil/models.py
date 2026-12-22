@@ -2003,7 +2003,7 @@ def _lattice_axis(xx, yy):
 
 def _blur_in_plane(image, fwhm, pa, stretch, pixel_scale_mas, xx, yy):
     """``image`` convolved with a Gaussian of FWHM ``fwhm`` (mas) that is
-    isotropic in the plane of a disk inclined by ``stretch = cos(inc)``.
+    isotropic in the plane of a disk inclined by ``stretch = |cos(inc)|``.
 
     The kernel is odd-sized and centred on a pixel, so ``mode="same"`` adds no
     shift. Its minor-axis sigma on the sky is kept at least half a pixel (or
@@ -2056,7 +2056,7 @@ class ModulatedGaussianRim(Component):
     ----------
     diam, fwhm : float or array-like
         Rim diameter, and Gaussian FWHM in the rim plane (``fwhm`` along the
-        projected major axis, ``fwhm * cos(inc)`` along the minor axis on the
+        projected major axis, ``fwhm * |cos(inc)|`` along the minor axis on the
         sky), in mas.
     inc, pa : float or array-like
         Apparent inclination, and position angle of the projected major axis
@@ -2119,7 +2119,7 @@ class ModulatedGaussianRim(Component):
 
     def _ring_angle(self, sky_pa):
         """The in-plane azimuth whose projection points at ``sky_pa``."""
-        # Deprojected first: the rim compresses its minor axis by cos(inc).
+        # Deprojected first: the rim compresses its minor axis by |cos(inc)|.
         d = np.deg2rad(sky_pa - self.pa)
         return self.pa + np.rad2deg(
             np.arctan2(

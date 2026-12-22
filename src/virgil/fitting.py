@@ -173,12 +173,13 @@ def _nudge_inside(prior, start):
     return np.where(inside, start, np.clip(start, lo + eps, hi - eps))
 
 
-def _off_the_ends(prior, z):
+def _off_the_ends(problem, prior, z):
     """``z`` no nearer than ``_NUDGE`` of the range to an interval's ends.
 
-    A start a rounding step inside a bound has an infinite coordinate.
+    A start a rounding step inside a bound has an infinite coordinate. A boxed
+    problem's ``z`` are the values themselves and are left alone.
     """
-    if not _interval(prior):
+    if problem.boxed or not _interval(prior, problem.flat):
         return z
     end = math.log((1.0 - _NUDGE) / _NUDGE)
     return np.clip(z, -end, end)
@@ -343,7 +344,9 @@ class _Objective(eqx.Module):
                 mean = np.asarray(prior.mean, float)
                 if site in values or not bool(np.all(np.isfinite(mean))):
                     mean = _nudge_inside(prior, start)
-                z[site] = _off_the_ends(prior, self.bijection(prior).inv(mean))
+                z[site] = _off_the_ends(
+                    self, prior, self.bijection(prior).inv(mean)
+                )
         for path, prior in self.priors.items():
             if is_angle_vector(prior) and vector_site(path) in values:
                 z[path] = np.asarray(values[vector_site(path)], float)
@@ -369,7 +372,7 @@ class _Objective(eqx.Module):
                 # Also in the fitted coordinate: 1e-5 of 180 degrees from
                 # a pole is 1e-10 of cos i, where the slope vanishes.
                 z[path] = _off_the_ends(
-                    prior, self.bijection(prior).inv(start)
+                    self, prior, self.bijection(prior).inv(start)
                 )
         bad = [p for p, v in z.items() if not bool(np.all(np.isfinite(v)))]
         if bad:
@@ -2831,19 +2834,16 @@ def _box(problem, z, strict=True, pixels=None):
             lo, hi = onp.full(shape, -onp.inf), onp.full(shape, onp.inf)
             flat_real = False
         parent, _, name = path.rpartition(".")
-        image, box = model, None
-        if function:
-            # Only where the built model holds the parameter itself at
-            # ``path``: a transform of it has bounds of its own.
-            try:
-                held = model.get(path)
-            except (AttributeError, KeyError):
-                held = None
-            if not onp.array_equal(held, values[path]):
-                image = None
-        if image is not None:
-            image = image.get(parent) if parent else image
-            box = _box_bounds(image, name)
+        try:
+            image = model.get(parent) if parent else model
+        except (AttributeError, KeyError):
+            image = None  # a function's parameter need not be in the model
+        box = None if image is None else _box_bounds(image, name)
+        # A function model gets the box only where the built model holds the
+        # parameter itself at ``path``: a transform of it has bounds of its own.
+        if function and box is not None:
+            if not onp.array_equal(model.get(path), values[path]):
+                box = None
         if box is not None:
             lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
             if pixels is not None:
@@ -2908,11 +2908,11 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
     # scipy's first trial step has length about 1: enough to take every
     # pixel of a linear image, far smaller than 1, to 0, where the loss is
     # undefined. If every coordinate is such a pixel, it works in ``x /
-    # unit``, the largest; that changes only the first step, and ``gtol *
-    # unit`` there is ``gtol`` in ``x``. A fit that mixes pixels with other
-    # parameters keeps the old first step: rescaling it too changed fits
-    # that did not stall.
-    largest = max((p.max(initial=0.0) for p in pixels), default=0.0)
+    # unit``, the largest; that changes only a round's first step, and ``gtol
+    # * unit`` there is ``gtol`` in ``x`` (stricter next to a bound). A fit
+    # that mixes pixels with other parameters keeps the old first step:
+    # rescaling it too changed fits that did not stall.
+    largest = x0.max(initial=0.0)  # a pixel's, where unit uses it
     images_only = sum(p.size for p in pixels) == x0.size
     unit = float(min(largest, 1.0)) if images_only and largest > 0 else 1.0
 
