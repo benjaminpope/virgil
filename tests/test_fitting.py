@@ -2160,7 +2160,8 @@ def test_rounds_that_gain_nothing_end_stalled():
 
 
 @pytest.mark.parametrize(
-    "ends, certified", [((4.0, 0.0), True), ((3.0, 3.0), False)]
+    "ends, certified",
+    [((4.0, 0.0), True), ((3.0, 3.0), False), ((4.0, 4.0), False)],
 )
 def test_a_lifted_round_that_gains_nothing_yields_to_a_plain_restart(
     monkeypatch, ends, certified
@@ -2180,7 +2181,7 @@ def test_a_lifted_round_that_gains_nothing_yields_to_a_plain_restart(
 
     def hook(asked, z):
         lift = lambda z, loss: {"x": z["x"] - 0.5}  # noqa: E731
-        return {"certified": z["x"] <= 0, "lift": lift}
+        return {"certified": z["x"] <= 0, "lift": lift, "at": z["x"]}
 
     first = ({"x": 5.0}, {"x": 3.0}, 1, True, None, None)
     z, steps, converged, stop, _, verdict = virgil.fitting._certified(
@@ -2191,7 +2192,9 @@ def test_a_lifted_round_that_gains_nothing_yields_to_a_plain_restart(
         None if certified else "stalled"
     )
     assert z["x"] == (0.0 if certified else 3.0)
-    assert (verdict["rounds"], verdict["lifts"], steps) == (3, 1, 3)
+    assert verdict["at"] == z["x"]  # the verdict is of the point returned
+    rounds = 2 if ends[1] == 4.0 else 3  # a dropped last round is not counted
+    assert (verdict["rounds"], verdict["lifts"], steps) == (rounds, 1, 3)
 
 
 def test_a_cap_reached_uncertified_is_a_failure_that_names_the_cap():

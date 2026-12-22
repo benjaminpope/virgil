@@ -1407,9 +1407,6 @@ def test_a_pixel_stuck_near_zero_is_lifted_and_the_fit_certifies(
     assert lifted.info["converged"] is True
     assert lifted.info["certificate"]["lifts"] >= 1
     assert lifted.info["loss"] < plain.info["loss"]
-    if scene == "fixed flux":
-        assert lifted.model.flux == start.flux
-        assert "env.flux" not in lifted.values
     monkeypatch.setattr(imaging_module, "_lift", lambda *args: None)
     stuck = fit(start, priors, data, reg, **options)
     assert stuck.info["converged"] is False

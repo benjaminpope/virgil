@@ -1361,9 +1361,12 @@ def _certified(problems, solve, first, limits):
     z0, z, steps, converged, stop, grad_norm = first
     loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
     before, rounds, lifts, lifted, idle = None, 1, 0, False, set()
+    known = None  # the verdict of a point already certified
     while True:
         # a diverged or failed solve has nothing to certify (and may hold NaN)
-        verdict = None if stop in ("non-finite", "failed") else hook(asked, z)
+        verdict, known = known, None
+        if verdict is None and stop not in ("non-finite", "failed"):
+            verdict = hook(asked, z)
         if verdict is None or verdict["certified"] is None:  # cannot say
             return z, steps, converged, stop, grad_norm, verdict
         verdict["rounds"], verdict["lifts"] = rounds, lifts
@@ -1403,7 +1406,7 @@ def _certified(problems, solve, first, limits):
             ended = stop in ("time", "non-finite", "failed") or steps >= limit
             z, grad_norm = kept
             if lifted and not ended:  # the plain start is still to try
-                converged, stop = False, None
+                converged, stop, known = False, None, verdict
                 continue
             stop = (
                 stop
