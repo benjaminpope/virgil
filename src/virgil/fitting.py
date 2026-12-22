@@ -1080,13 +1080,22 @@ def fit(
                 grad_norm,
             ),
         )
+        # a softmax Image's pixels are being fitted, in single precision
+        softmax32 = (
+            dtype == "float32"
+            and isinstance(model, SourceModel)
+            and any(
+                prefix + "log_brightness" in problem.coordinate_keys
+                for prefix, _ in _scene_images(model)
+            )
+        )
         _warn_verdict(
             converged,
             lambda: _not_converged(
                 method, stop, steps, limit, dtype, time_limit
             )
             + _certificate_note(certificate),
-            dtype == "float32" and _softmax_fitted(problem, model),
+            softmax32,
         )
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
@@ -2702,14 +2711,6 @@ def _float32_warned_once(said=None):
         yield said
     finally:
         _FLOAT32_SAID.reset(token)
-
-
-def _softmax_fitted(problem, model):
-    """Whether the pixels of a softmax ``Image`` in ``model`` are being fitted."""
-    return isinstance(model, SourceModel) and any(
-        prefix + "log_brightness" in problem.coordinate_keys
-        for prefix, _ in _scene_images(model)
-    )
 
 
 def _warn_verdict(converged, failure, softmax32):
