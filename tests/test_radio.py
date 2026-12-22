@@ -24,6 +24,7 @@ from virgil import (
 from virgil._geometry import _FT_DEFAULTS
 from virgil._utils import mas2rad, rad2mas
 from virgil.radio import C_LIGHT, SigmaScale
+from tests._compiles import count_compiles
 from tests._shared import brute_dirty_image
 
 
@@ -1102,6 +1103,39 @@ def test_fit_compiles_once_across_masks_and_weights(monkeypatch):
     assert second.info["chi2"][-1] != pytest.approx(
         first.info["chi2"][-1], rel=1e-3
     )
+
+
+@pytest.mark.filterwarnings("ignore:fit.*did not converge")
+def test_a_repeat_fit_of_a_chunked_radio_term_compiles_nothing():
+    """The certificate differentiates the chunked term too; it compiles once."""
+    import numpyro.distributions as dist
+
+    from virgil.imaging import MaxEntropy
+
+    data, nuis, scene, values = _big_term_problem(n=4000)
+    priors = nuis.priors()
+    priors["log_brightness"] = dist.Normal(0.0, 3.0)
+
+    def model(**v):
+        return scene(v)
+
+    def run(weight):
+        return fit(
+            model,
+            priors,
+            data=(),
+            likelihoods=[data.term(scene, nuis, chunk_size=2000)],
+            regularizers=[MaxEntropy(weight)],
+            init=dict(values),
+            method="lbfgs",
+            max_steps=2,
+        )
+
+    first = run(1e3)
+    assert first.info["certificate"] is not None  # the certificate ran
+    with count_compiles() as compiles:
+        run(2e3)
+    assert not compiles
 
 
 def test_noise_groups_and_per_ddid_scales_recover_each_ddid():

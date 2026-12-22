@@ -308,6 +308,42 @@ def test_a_line_search_that_meets_an_undefined_point_restarts(monkeypatch):
     assert "ABNORMAL" in result.info["message"]  # the first round's message
 
 
+def test_the_undefined_flag_and_restarts_count_over_certificate_rounds(
+    monkeypatch,
+):
+    # An undefined point in round 1; Z_TOL = 1e-300 makes every round uncertified,
+    # so later rounds follow. Their clean verdicts do not clear the flag.
+    import virgil.fitting as fitting
+    import virgil.imaging as imaging
+
+    truth = _scene(_disc(0.5))
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(1), noise_scale=3.0)
+    start = _scene(onp.full((NPIX, NPIX), 0.5 / NPIX**2))
+    original, calls = fitting._value_and_gradient, []
+
+    def undefined_once(problem, template, scale, x):
+        calls.append(1)
+        value, grad = original(problem, template, scale, x)
+        if len(calls) == 6:
+            return value * np.nan, grad * np.nan
+        return value, grad
+
+    monkeypatch.setattr(fitting, "_value_and_gradient", undefined_once)
+    monkeypatch.setattr(imaging, "Z_TOL", 1e-300)
+    with pytest.warns(RuntimeWarning, match="certificate failed"):
+        result = fit(
+            start,
+            image_priors(start),
+            data,
+            [TSV(0.02, path="env", beam_mas=60.0)],
+            method="lbfgsb",
+            max_steps=3000,
+        )
+    assert result.info["certificate"]["rounds"] >= 2
+    assert result.info["undefined"] and result.info["restarts"] >= 1
+    assert "non-finite" in result.info["restart_reasons"]
+
+
 def test_a_start_that_overshoots_to_zero_flux_still_converges():
     # No monkeypatch: a uniform start 1e3 times too bright, whose line search
     # clips a trial point to the all-zero image where the model is 0/0.

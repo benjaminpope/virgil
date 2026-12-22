@@ -61,6 +61,7 @@ from .angles import is_angle_vector
 from .fitting import (
     _DIAG_PROBES,
     _EXACT_DIAG,
+    _forward_summary,
     FitResult,
     _box,
     _gn_diagonal,
@@ -1087,7 +1088,7 @@ def starting_image(
         raise ValueError(
             "start='flat' needs complex visibilities (as dirty_image does): "
             "with V² or closure phases a flat image is a stationary point of "
-            "the fit. Use 'moments' or 'dirty'."
+            "the fit. Use 'moments'."
         )
     envelope, fwhm = _envelope_fit(data, star, aperture_mas)
     fov = image_field(
@@ -4291,6 +4292,96 @@ def _lift_support(problem, kinds):
     return eqx.tree_at(lambda q: q.model, problem, model)
 
 
+class _FluxMap(eqx.Module):
+    """``v -> z``: flux-space coordinates back to the fit's own (a pytree, so that
+    the jitted functions below take it as an argument and compile once)."""
+
+    z: dict
+    spec: list = eqx.field(static=True)
+    inverse: dict
+    floor: jax.Array  # an array: a Python float is static, so recompiles
+
+    def __call__(self, v):
+        out = dict(self.z)
+        for key, kind, shape, start, stop, flux in self.spec:
+            f = v[start:stop]
+            if kind == "sqrt":
+                f = np.sqrt(f + self.floor)  # d/df stays finite at f = 0
+            elif kind == "softmax":
+                if flux is not None:
+                    out[flux] = self.inverse[flux].inv(np.sum(f))
+                f = np.log(f + self.floor)
+            out[key] = f.reshape(shape)
+        return out
+
+
+# The certificate's derivatives, jitted with the problem as an argument: run
+# eagerly, a likelihood with a scan (a radio term) compiles again on every call.
+@eqx.filter_jit
+def _loss_gradient(prob, z_of, v):
+    return jax.grad(lambda w: prob.loss(z_of(w)))(v)
+
+
+def _scalar_parts(prob, z_of):
+    scalar = [t for t in prob.likelihoods if _scalar(t)]
+
+    def curv(w):
+        values = prob.constrain(z_of(w))
+        return [t.curvature_params(values) for t in scalar]
+
+    def loss(theta):
+        return sum(t.curvature_loss(p) for t, p in zip(scalar, theta))
+
+    return scalar, curv, loss
+
+
+@eqx.filter_jit
+def _exact_diagonal(prob, z_of, v, sel):
+    scalar, curv, loss = _scalar_parts(prob, z_of)
+    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
+    sub = lambda f: (lambda w: f(v.at[sel].set(w)))  # noqa: E731
+    h = _gn_diagonal(sub(rows), v[sel], None)
+    if scalar:
+        h += np.maximum(_gn_params_diagonal(sub(curv), loss, v[sel], None), 0)
+    return h
+
+
+@eqx.filter_jit
+def _row_count(prob, z_of, v):
+    return prob.curvature_rows(z_of(v), skip_scalar=True).size
+
+
+@eqx.filter_jit
+def _row_pull(prob, z_of, v, u):
+    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
+    return jax.vjp(rows, v)[1](u)[0]
+
+
+@eqx.filter_jit
+def _gn_product(prob, z_of, v, x):
+    scalar, curv, loss = _scalar_parts(prob, z_of)
+    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
+    _, push = jax.linearize(rows, v)
+    out = jax.linear_transpose(push, v)(push(x))[0]
+    if scalar:
+        theta, push_p = jax.linearize(curv, v)
+        hess = jax.jvp(jax.grad(loss), (theta,), (push_p(x),))[1]
+        out = out + jax.linear_transpose(push_p, v)(hess)[0]
+    return out
+
+
+@eqx.filter_jit
+def _penalty_product(prob, z_of, v, x):
+    grad = jax.grad(lambda w: prob.penalty(z_of(w)))
+    return jax.jvp(grad, (v,), (x,))[1]
+
+
+@eqx.filter_jit
+def _penalty_diagonal(prob, z_of, v, key):
+    penalty = lambda w: prob.penalty(z_of(w))  # noqa: E731
+    return _hessian_diagonal(penalty, v, _DIAG_PROBES, key)
+
+
 def _flux_space(problem, z, box):
     """Namespace of ``problem`` at ``z`` with images in absolute flux per pixel
     (``prob``, ``v``, ``z_of``, ``lo``, ``hi``, ``free``, ``blocks``, ``nuis``)."""
@@ -4328,6 +4419,12 @@ def _flux_space(problem, z, box):
             if image.support is not None:
                 ok = onp.asarray(image.support).ravel() != 0
             if kind == "softmax":
+                if onp.ndim(image.flux) or not isinstance(
+                    image.flux, (int, float, jax.Array, onp.ndarray)
+                ):
+                    raise NotImplementedError(
+                        f"the certificate needs a plain flux of {parent or 'the image'}."
+                    )
                 f = float(image.flux) * onp.asarray(image.brightness).ravel()
                 path = f"{parent}.flux" if parent else "flux"
                 flux = (
@@ -4358,18 +4455,15 @@ def _flux_space(problem, z, box):
 
     floor = _FLOOR * (peak if peak > 0 else 1.0)
 
-    def z_of(v):
-        out = dict(z)
-        for key, kind, shape, sl, flux in spec:
-            f = v[sl]
-            if kind == "sqrt":
-                f = np.sqrt(f + floor)  # d/df stays finite at f = 0
-            elif kind == "softmax":
-                if flux is not None:
-                    out[flux[0]] = flux[1].inv(np.sum(f))
-                f = np.log(f + floor)
-            out[key] = f.reshape(shape)
-        return out
+    z_of = _FluxMap(
+        {k: np.asarray(a) for k, a in z.items()},
+        tuple(
+            (key, kind, shape, sl.start, sl.stop, flux and flux[0])
+            for key, kind, shape, sl, flux in spec
+        ),
+        {flux[0]: flux[1] for *_, flux in spec if flux},
+        np.asarray(floor),
+    )
 
     cat = onp.concatenate
     return types.SimpleNamespace(
@@ -4389,26 +4483,10 @@ def _data_diagonal(fs):
     """``(H, path, approximate)``: data-only Gauss–Newton diagonal by the
     ``"linear"``, ``"exact"`` or ``"hutchinson"`` path (Bekas 2007)."""
     prob, v, z_of = fs.lifted, fs.v, fs.z_of
-    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
     scalar = [t for t in prob.likelihoods if _scalar(t)]
-
-    def curv(w):
-        values = prob.constrain(z_of(w))
-        return [t.curvature_params(values) for t in scalar]
-
-    def loss(theta):
-        return sum(t.curvature_loss(p) for t, p in zip(scalar, theta))
-
-    def exact(sel):
-        sel = onp.asarray(sel, int)
-        sub = lambda f: (lambda w: f(v.at[sel].set(w)))  # noqa: E731
-        h = _gn_diagonal(sub(rows), v[sel], None, eager=True)
-        if scalar:
-            h += np.maximum(
-                _gn_params_diagonal(sub(curv), loss, v[sel], None, eager=True),
-                0,
-            )
-        return onp.asarray(h)
+    exact = lambda sel: onp.asarray(  # noqa: E731
+        _exact_diagonal(prob, z_of, v, np.asarray(sel, int))
+    )
 
     pixel = onp.zeros(v.size, bool)
     sample, rng = [], onp.random.default_rng(0)
@@ -4428,7 +4506,7 @@ def _data_diagonal(fs):
         h = onp.where(pixel, pix.mean(), 0.0)
         h[nuis] = probe[len(sample) :]
         return h, "linear", False
-    m = jax.eval_shape(rows, v).size
+    m = int(_row_count(prob, z_of, v))
     # exact: min(coordinates, rows) passes; scalar χ² terms cost one per coordinate
     if v.size <= _EXACT_DIAG or (not scalar and m <= _EXACT_DIAG):
         return exact(onp.arange(v.size)), "exact", False
@@ -4437,13 +4515,16 @@ def _data_diagonal(fs):
             "kkt_report cannot certify a scalar-χ² term that is not linear "
             f"in the image on more than {_EXACT_DIAG} coordinates."
         )
-    _, pull = jax.vjp(rows, v)
     total = square = onp.zeros(v.size)
     seen = pixel & fs.free
     keys = jax.random.split(jax.random.PRNGKey(0), _PROBES_MAX)
     for n, key in enumerate(keys, 1):
         q = (
-            onp.asarray(pull(jax.random.rademacher(key, (m,), v.dtype))[0])
+            onp.asarray(
+                _row_pull(
+                    prob, z_of, v, jax.random.rademacher(key, (m,), v.dtype)
+                )
+            )
             ** 2
         )
         total, square = total + q, square + q * q
@@ -4454,34 +4535,6 @@ def _data_diagonal(fs):
             break
     mean[nuis] = exact(nuis)
     return mean, "hutchinson", True
-
-
-def _gn_operator(fs):
-    """``x -> JᵀHJ x``: the data's Gauss–Newton Hessian-vector product at
-    ``fs.v``, linearized once (curvature rows and scalar-χ² terms)."""
-    prob, v, z_of = fs.prob, fs.v, fs.z_of
-    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
-    _, push = jax.linearize(rows, v)
-    pull = jax.linear_transpose(push, v)
-    scalar = [t for t in prob.likelihoods if _scalar(t)]
-
-    def curv(w):
-        values = prob.constrain(z_of(w))
-        return [t.curvature_params(values) for t in scalar]
-
-    def loss(theta):
-        return sum(t.curvature_loss(p) for t, p in zip(scalar, theta))
-
-    if scalar:
-        theta, push_p = jax.linearize(curv, v)
-        pull_p = jax.linear_transpose(push_p, v)
-        hess = jax.linearize(jax.grad(loss), theta)[1]
-
-    def op(x):
-        out = pull(push(x))[0]
-        return out + pull_p(hess(push_p(x)))[0] if scalar else out
-
-    return op
 
 
 def _guard(hv, g, m, groups, room):
@@ -4595,17 +4648,11 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
         }
     prob, v, z_of = fs.prob, fs.v, fs.z_of
     idx = onp.flatnonzero(face)
-    gn = _gn_operator(fs)
-    penalty = lambda w: prob.penalty(z_of(w))  # noqa: E731
-    pen = jax.linearize(jax.grad(penalty), v)[1] if regularizers else None
     diag = h[idx]
     if regularizers:
-        probes = _DIAG_PROBES
         diag = diag + onp.maximum(
             onp.asarray(
-                _hessian_diagonal(
-                    penalty, v, probes, jax.random.PRNGKey(0), eager=True
-                )
+                _penalty_diagonal(prob, z_of, v, jax.random.PRNGKey(0))
             )[idx],
             0.0,
         )
@@ -4615,7 +4662,10 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
         # iterate, and a scatter or gather of each shape is an XLA program
         full = onp.zeros(v.size, v.dtype)
         full[idx] = y
-        return onp.asarray(gn(full) + (pen(full) if pen else 0.0))[idx]
+        out = _gn_product(prob, z_of, v, full)
+        if regularizers:
+            out = out + _penalty_product(prob, z_of, v, full)
+        return onp.asarray(out)[idx]
 
     groups = [
         onp.flatnonzero((idx >= b["sl"].start) & (idx < b["sl"].stop))
@@ -4649,11 +4699,18 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
 def _certify(problem, z, box, regularizers):
     """The Level 1 certificate at ``z``: per-image and nuisance ``z`` and the guard."""
     fs = _flux_space(problem, z, box)
-    d = onp.asarray(jax.grad(lambda w: fs.prob.loss(fs.z_of(w)))(fs.v), float)
-    data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
-    dd = onp.asarray(
-        jax.grad(lambda w: data_only.loss(fs.z_of(w)))(fs.v), float
+    here, there = (
+        float(_forward_summary(problem, x)[0]) for x in (z, fs.z_of(fs.v))
     )
+    if onp.isfinite(here) and not abs(there - here) <= 1e-6 * max(
+        1.0, abs(here)
+    ):
+        raise NotImplementedError(
+            "the certificate's flux coordinates do not reproduce this model."
+        )
+    d = onp.asarray(_loss_gradient(fs.prob, fs.z_of, fs.v), float)
+    data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
+    dd = onp.asarray(_loss_gradient(data_only, fs.z_of, fs.v), float)
     h, path, approximate = _data_diagonal(fs)
     x = onp.asarray(fs.v, float)
     with onp.errstate(all="ignore"):
@@ -4735,6 +4792,9 @@ def _certificate(problem, z):
         "z_max": cert["z_max"],
         "guard": cert["guard"],
         "z_tol": Z_TOL,
+        "dead_fraction": max(
+            (i["dead_fraction"] for i in cert["images"].values()), default=0.0
+        ),
     }
 
 

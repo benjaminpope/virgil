@@ -7,8 +7,11 @@ import numpy as onp
 import numpyro.distributions as dist
 import pytest
 
+from virgil import PowerLaw
+from virgil import fitting as fitting_module
 from virgil import imaging as imaging_module
 from virgil.coverage import ami_grid_record
+from virgil._precision import cast_tree
 from virgil.fields import LatentField
 from virgil.fitting import _EXACT_DIAG, FitResult, _Objective, fit
 from virgil.imaging import (
@@ -462,7 +465,10 @@ def _optimum(n=10, scale=24.0, regularizers=()):
 def _dense_z(result, priors, data, key="env.pixels"):
     """Max |z| of a bounded linear image from dense autodiff and a dense Jacobian."""
     with jax.enable_x64(True):
-        problem = _Objective(result.model, priors, data, boxed=True)
+        model, priors, data = cast_tree(
+            (result.model, priors, data), "float64"
+        )
+        problem = _Objective(model, priors, data, boxed=True)
         z = problem.init(result.values)
         x = np.asarray(z[key], float).ravel()
 
@@ -518,8 +524,7 @@ def test_few_data_rows_take_the_exact_path_on_a_large_image():
     assert rows.size < _EXACT_DIAG
     report = kkt_report(shifted, priors, data)
     assert report["path"] == "exact" and not report["approximate"]
-    # float32 sums over 4096 pixels against the float64 dense reference
-    assert report["z_max"] == pytest.approx(onp.abs(z).max(), rel=1e-3)
+    assert report["z_max"] == pytest.approx(onp.abs(z).max(), rel=1e-8)
 
 
 @pytest.mark.parametrize("parametrization", ["softmax", "linear", "sqrt"])
@@ -1568,3 +1573,73 @@ def test_a_nan_gradient_never_passes_the_guard():
         lambda x: x, onp.array([onp.nan, 1.0]), onp.ones(2), [], _NO_BOX(2)
     )
     assert onp.isnan(lower) and not fired
+
+
+# The certificate describes softmax, sqrt and linear pixels with a plain flux;
+# where the model is something else, `fit` keeps the solver's verdict.
+def test_a_spectral_flux_keeps_the_solvers_verdict():
+    n, scale = 8, 24.0
+    truth = System(
+        star=PointSource(),
+        env=Image(onp.log(_disc(n) + 1e-3), scale, flux=0.6),
+    )
+    start = System(
+        star=PointSource(),
+        env=Image(onp.zeros((n, n)), scale, flux=PowerLaw(0.3, 0.0, 1.65e-6)),
+    )
+    data = DATA.with_model(truth, noise_scale=3.0, key=jax.random.PRNGKey(1))
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(start, image_priors(start), data, reg, method="lbfgs")
+    assert (
+        result.info["converged"] is True
+    )  # once a TypeError in `_flux_space`
+    assert result.info["certificate"]["certified"] is None
+
+
+def test_a_prior_on_log_brightness_keeps_the_solvers_verdict():
+    # The certificate takes the pixel coordinate to be free of a prior.
+    _, start, data = _softmax_problem(10, 24.0)
+    priors = {
+        "log_brightness": dist.Normal(np.zeros((10, 10)), 1.0).to_event(2)
+    }
+    result = fit(
+        start, priors, data, [TSV(3.0, beam_mas=60.0)], method="lbfgs"
+    )
+    assert result.info["converged"] is True
+    assert result.info["certificate"]["certified"] is None
+
+
+@pytest.mark.parametrize("bad", [2.0, float("nan")])
+def test_a_later_round_that_ends_worse_keeps_the_last_point(monkeypatch, bad):
+    losses = {0.0: 5.0, 1.0: 3.0}
+    monkeypatch.setattr(
+        fitting_module,
+        "_forward_summary",
+        lambda problem, z: (
+            losses.get(float(z), 4.0 if z == 2.0 else bad),
+            [],
+        ),
+    )
+    z, _, converged, stop, grad_norm, _ = fitting_module._certified(
+        (None, None, lambda asked, z: {"certified": False}),
+        lambda z, left: (2.0, 7, False, None, 0.2),
+        (0.0, 1.0, 10, False, None, 0.5),
+        (100, 1.0),
+    )
+    assert (z, converged, stop, grad_norm) == (1.0, False, "stalled", 0.5)
+
+
+def test_the_failure_warning_counts_the_pixels_stuck_near_zero():
+    cert = {
+        "certified": False,
+        "rounds": 2,
+        "z_max": 3.0,
+        "z_tol": 0.1,
+        "guard": "passed",
+        "dead_fraction": 0.25,
+    }
+    note = fitting_module._certificate_note(cert)
+    assert "25% of the pixels" in note and "start='flat'" in note
+    assert "certify=False" in note
+    assert fitting_module._certificate_note({"certified": None}) == ""
+    assert fitting_module._certificate_note(None) == ""

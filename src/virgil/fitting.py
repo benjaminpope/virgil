@@ -986,6 +986,7 @@ def fit(
                         k: old[k] + extra[k]
                         for k in ("nit", "restarts", "restart_reasons")
                     }
+                    extra["undefined"] = old["undefined"] or extra["undefined"]
                 parts["extra"] = extra
             elif method == "lm":
                 out = (
@@ -1077,14 +1078,7 @@ def fit(
         if converged is False:
             warnings.warn(
                 _not_converged(method, stop, steps, limit, dtype, time_limit)
-                + (
-                    f" The convergence certificate failed after {certificate['rounds']} "
-                    f"round(s): z_max = {certificate['z_max']:.3g} (limit "
-                    f"{certificate['z_tol']:g}), soft-mode guard {certificate['guard']}; "
-                    "see kkt_report."
-                    if certificate and certificate["certified"] is False
-                    else ""
-                ),
+                + _certificate_note(certificate),
                 RuntimeWarning,
                 stacklevel=external_stacklevel(),
             )
@@ -1351,7 +1345,8 @@ def _certified(problems, solve, first, limits):
     loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
     before, rounds = None, 1
     while True:
-        verdict = hook(asked, z)
+        # a diverged or failed solve has nothing to certify (and may hold NaN)
+        verdict = None if stop in ("non-finite", "failed") else hook(asked, z)
         if verdict is None or verdict["certified"] is None:  # cannot say
             return z, steps, converged, stop, grad_norm, verdict
         verdict["rounds"] = rounds
@@ -1374,9 +1369,20 @@ def _certified(problems, solve, first, limits):
         )
         if stop:
             return z, steps, False, stop, grad_norm, verdict
-        before, z0 = after, z
+        before, z0, kept = after, z, (z, grad_norm)
         z, more, converged, stop, grad_norm = solve(z, limit - steps)
         steps, rounds = steps + more, rounds + 1
+        if (
+            not loss(z) <= after
+        ):  # a worse or undefined round: keep the last point
+            stop = (
+                stop
+                if stop == "non-finite"
+                else "limit"
+                if steps >= limit
+                else "stalled"
+            )
+            return kept[0], steps, False, stop, kept[1], verdict
 
 
 # deliberate: fit is over the 120-line cap and the size gate bars growing it, so its convergence verdict (Adam's gradient test, non-finite loss, bound stall) lives here
@@ -2661,6 +2667,26 @@ def _lbfgs_run(
 
 
 # deliberate: message for an unconverged fit saying why; test_unconverged_lm_message_says_why calls it with raw stop codes
+def _certificate_note(certificate):
+    """What a failed certificate adds to the unconverged warning: its numbers,
+    the pixels stuck near zero, and what to try."""
+    if not certificate or certificate["certified"] is not False:
+        return ""
+    note = (
+        f" The convergence certificate failed after {certificate['rounds']} "
+        f"round(s): z_max = {certificate['z_max']:.3g} (limit "
+        f"{certificate['z_tol']:g}), soft-mode guard {certificate['guard']}; "
+        "see kkt_report."
+    )
+    dead = certificate.get("dead_fraction", 0.0)
+    if dead > 0:
+        note += (
+            f" {dead:.0%} of the pixels sit near zero where the data want them "
+            "lit and cannot recover from there; try starting_image(start='flat')."
+        )
+    return note + " certify=False keeps the solver's verdict."
+
+
 def _not_converged(method, stop, steps, limit, dtype, time_limit):
     """The warning for an unconverged fit, saying why it stopped."""
     if stop == "bound":
