@@ -29,9 +29,9 @@ def _in_x64(test):
     caller's default precision, as a user's call would."""
 
     @functools.wraps(test)
-    def wrapper(**fixtures):
+    def wrapper():
         with jax.enable_x64(True):
-            test(**fixtures)
+            test()
 
     return wrapper
 
@@ -116,15 +116,8 @@ def _starts(n):
     ]
 
 
-@pytest.fixture(scope="module")
-def numpyro_samples():
-    """numpyro's NUTS samples of ``_problem``, in float64. A fixture so that its
-    compilation and ``flat_nuts``' are each held to the per-test time budget."""
-    with jax.enable_x64(True):
-        return _numpyro_samples()
-
-
-def _numpyro_samples():
+@_in_x64
+def test_same_posterior_as_numpyro_nuts():
     priors, term = _problem()
     model = numpyro_model(lambda **v: None, priors, (), likelihoods=[term])
     ref = MCMC(
@@ -141,14 +134,8 @@ def _numpyro_samples():
         progress_bar=False,
     )
     ref.run(jax.random.PRNGKey(1))
-    return {k: onp.asarray(v) for k, v in ref.get_samples().items()}
-
-
-@_in_x64
-def test_same_posterior_as_numpyro_nuts(numpyro_samples):
-    priors, term = _problem()
     starts = _starts(2)
-    r = numpyro_samples
+    r = ref.get_samples()
     samples, info = flat_nuts(
         priors,
         [term],

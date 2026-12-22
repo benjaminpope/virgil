@@ -1244,27 +1244,35 @@ def test_a_model_function_with_one_model_per_dataset_has_a_chi2():
     assert onp.isfinite(report["chi2_red_raw"]) and report["chi2_red_raw"] > 0
 
 
-def _free_flux_tsv(max_steps, weight=10.0):
+def _free_flux_tsv(max_steps, weight=10.0, restart=False):
     start, priors, data = _free_flux_problem()
     reg = [TSV(weight, beam_mas=60.0, path="env")]
-    result = fit(
-        start,
-        priors,
-        data,
-        reg,
-        method="lbfgs",
-        max_steps=max_steps,
-        gtol=1e-9,
-    )
+
+    def fit_from(model):
+        return fit(
+            model,
+            priors,
+            data,
+            reg,
+            method="lbfgs",
+            max_steps=max_steps,
+            gtol=1e-9,
+        )
+
+    result = fit_from(start)
+    if restart:
+        # From the zero image the floor sqrt(eps)*g0 sets the tolerance to
+        # 1.2e-5, not gtol, so the first fit can stop at z_max 0.11.
+        result = fit_from(result.model)
     return kkt_report(result, priors, data, reg)
 
 
 def test_the_guard_bounds_the_box_constrained_decrement_of_a_free_flux_image():
     # The unclipped CG step drives faint softmax pixels negative and its bound
-    # is 0.98 nat here (a firing guard) for a fit with z_max 0.013; the clipped
-    # bound is 2.5e-4 (diagnosis of 2026-12-21).
+    # was 0.98 nat (a firing guard) for a fit with z_max 0.013; the clipped
+    # bound was 2.5e-4 (diagnosis of 2026-12-21).
     with pytest.warns(UserWarning, match="kappa_est"):
-        report = _free_flux_tsv(3000)
+        report = _free_flux_tsv(3000, restart=True)
     assert report["z_max"] < Z_TOL
     assert report["guard"] == "passed" and report["certified"], report
     assert 0.0 <= report["decrement_lower"] < GUARD_NATS
