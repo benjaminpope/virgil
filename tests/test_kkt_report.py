@@ -1643,3 +1643,32 @@ def test_the_failure_warning_counts_the_pixels_stuck_near_zero():
     assert "certify=False" in note
     assert fitting_module._certificate_note({"certified": None}) == ""
     assert fitting_module._certificate_note(None) == ""
+
+
+def _flux_map_certificate(model, priors, init, boxed):
+    with jax.enable_x64(True):
+        model, priors, data = cast_tree((model, priors, DATA), "float64")
+        problem = _Objective(model, priors, data, boxed=boxed)
+        return imaging_module._certificate(problem, problem.init(init))
+
+
+def test_the_certificate_is_given_only_where_the_flux_map_reproduces_the_loss():
+    n, scale = 6, 24.0
+    pixels = onp.full((n, n), 0.5 / n**2)
+    scene = _scene(pixels, scale)
+    given = _flux_map_certificate(
+        scene, image_priors(scene), {"env.pixels": pixels}, boxed=True
+    )
+    assert given["certified"] is not None and "z_max" in given
+    beam = onp.linspace(0.2, 1.8, n * n).reshape(n, n)
+
+    def rescaled(pixels):
+        return LinearImage(pixels * beam, scale, reference_flux=0.5)
+
+    refused = _flux_map_certificate(
+        rescaled,
+        {"pixels": dist.ImproperUniform(dist.constraints.real, (), (n, n))},
+        {"pixels": pixels},
+        boxed=False,
+    )
+    assert refused["certified"] is None and "reproduce" in refused["reason"]
