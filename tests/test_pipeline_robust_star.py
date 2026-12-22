@@ -285,8 +285,12 @@ def test_describe_reports_the_unconverged_chains(unconverged):
     assert "[warn] r_hat" in text or "[fail] r_hat" in text
 
 
-def test_chains_that_never_move_still_end_in_failing_checks(data, tmp_path):
-    res = StarPipeline(
+@pytest.fixture
+def fitted_before_sampling(data, tmp_path):
+    """A run through ``fit``, set up to sample chains too short to move. A
+    fixture so that the fits and the sampling, both mostly compilation, are
+    each held to the per-test time budget."""
+    pipeline = StarPipeline(
         data,
         "uniform",
         output=tmp_path / "run",
@@ -295,7 +299,15 @@ def test_chains_that_never_move_still_end_in_failing_checks(data, tmp_path):
         num_warmup=2,
         num_samples=8,
         num_chains=2,
-    ).run(through="posterior")
+    )
+    pipeline.run(through="fit")
+    return pipeline
+
+
+def test_chains_that_never_move_still_end_in_failing_checks(
+    fitted_before_sampling,
+):
+    res = fitted_before_sampling.run(through="posterior")
     assert checks_by_name(res)["ess"].status == "fail"
 
 
