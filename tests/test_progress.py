@@ -343,7 +343,9 @@ def test_lbfgs_chunks_grow_for_a_bar_and_stay_fixed_for_a_callable(
         return run(problem, z, scale, stop_at, *args)
 
     def spy_loop(problem, carry, scale, stop_at, *args):
-        bounds.append(int(stop_at))
+        # _lbfgs_run calls this too, with tracers, if it is not yet compiled
+        if not isinstance(stop_at, jax.core.Tracer):
+            bounds.append(int(stop_at))
         return loop(problem, carry, scale, stop_at, *args)
 
     monkeypatch.setattr(virgil.fitting, "_lbfgs_run", spy_run)

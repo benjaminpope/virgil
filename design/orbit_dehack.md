@@ -177,7 +177,7 @@ core module.
 | Laplace evidence and covariance | `aliases._mode_evidence`; `pipeline/orbit._laplace_mass`; three Hessian→cov routines | `inference.laplace_cov`, `regularized_inverse`, `objective_laplace_covariance`; `fitting.gauss_newton_mass` | **use core** (`inference`); `_laplace_mass` becomes `fitting.gauss_newton_mass` plus the `_Layout` transform |
 | importance-sampled evidence (truncated, defensive mixture, adaptive n, SE) | `aliases._mode_evidence` IS branch, `_band_evidence` | none (`svi` has PSIS diagnostics only) | **move to core**: new `virgil/evidence.py` (`importance_evidence(logpost, modes, covs, in_support, …)` → (ln Ẑ, SE, ESS, p̂_in)) |
 | Savage–Dickey ratio | `epochs.estimate_primary_diameter` (gain test) | none | **move to core**: `evidence.savage_dickey(draws, cond_loglike, grid)` |
-| NUTS setup, mass matrix, chains, deadline | `pipeline/orbit._sample_band`, `_laplace_mass`, `_numpyro_order`, `_SITES` | `pipeline/_common._run_chains`, `_interior_start`, `_diagnostics`; `fitting` NUTS kwargs | **use core** (`pipeline/_common`); orbit supplies only its `_Layout` sites |
+| NUTS setup, mass matrix, chains, deadline | `pipeline/orbit._sample_band`, `_laplace_mass`, `_numpyro_order`, `_SITES` | `_sampling._run_chains`, `_interior_start`, `_diagnostics`; `fitting` NUTS kwargs | **use core** (`_sampling`); orbit supplies only its `_Layout` sites |
 | tempering | `aliases._temper_factors`, `_dof_pairs` | `tempering.estimate_factors`, `block_dof` | **use core**; `_temper_factors` keeps only the per-night fit call |
 | scale (noise) marginal | `epochs._Surface` (closed form, numeric, gain table), `orbit_search._Scorer`/`_band_marginal`/`_newton` | `_marginal.log_integral`, `_linear.LinearMarginal`/`whiten_*`, `likelihood._whiten*` | **move to core**: `_Surface` → `_marginal.BlockScaleMarginal` (generic block-scaled residuals); `orbit_search` copies deleted; gains integrated via `_linear` |
 | flux marginal (log-uniform) | `orbit_search._band_marginal`; `epoch_positions` third grid axis | `grid_fit._log_uniform_evidence`, `LinearFluxGrid` | **use core** (`grid_fit`) |
@@ -793,7 +793,7 @@ Orbit files (orbit physics and the driver only):
 | `aliases.py` | band enumeration, the seven-stage driver, `AliasResult` | 3,459 → 1,400 |
 | `_seeding.py` (new, from `arcs.py`) | peak mixtures, EM, `seed_profile`, `select_bands` | 645 → 300 |
 | `orbit_search.py` | retired (deprecated in 0.4.2, removed in 0.5) | 1,110 → 0 (0.5) |
-| `pipeline/orbit.py` | I/O, checks, figures; NUTS via `pipeline/_common` | 1,678 → 1,000 |
+| `pipeline/orbit.py` | I/O, checks, figures; NUTS via `_sampling` | 1,678 → 1,000 |
 | **orbit total** | | **11,476 → 5,350** |
 
 Core modules (generic, §1.5):

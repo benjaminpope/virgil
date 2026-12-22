@@ -70,6 +70,7 @@ SRC_TEST_GLOBS = {
     "fitting": ["test_fit*.py"],
     "inference": ["test_sampling.py", "test_evidence.py"],
     "night_summaries": ["test_night_*.py"],
+    "_sampling": ["test_pipeline_*.py", "test_orbit_posterior_mass.py"],
 }
 # Shared helpers: a change reaches every test file that imports them.
 SHARED_TEST_HELPERS = ("tests/_orbit_pipeline.py", "tests/_orbit_toy.py")

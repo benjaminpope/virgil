@@ -179,6 +179,100 @@ def _dense_flux_cov(block, pred):
     return cov
 
 
+def _independent_diffphase_logpdf(block, pred, prior_width):
+    """The block's log density, from its samples' labels and errors alone: none of
+    ``q``, ``w``, ``grid`` or ``basis``, which ``_dense_diffphase_cov`` reads.
+
+    Per frame, take each line channel's departure from a straight continuum in
+    1/λ (only its telescope differences, if ``closure_free``); an orthonormal basis of the projection's column
+    space fixes the outputs up to a rotation, which leaves the density unchanged.
+    With ``prior_width``, every channel is kept and the offsets and slopes are
+    marginalized instead.
+    """
+    sample, frame = onp.asarray(block.sample), onp.asarray(block.frame)
+    wavel = onp.asarray(block.wavel, float)
+    stations = onp.asarray(block.stations)
+    phase = onp.angle(onp.asarray(pred))[sample]
+    resid = onp.angle(onp.exp(1j * (phase - onp.asarray(block.values, float))))
+    errors = onp.asarray(block.errors, float)
+    maps, priors = [], []
+    for f in onp.unique(frame):
+        in_frame = onp.flatnonzero(frame == f)
+        channels = onp.unique(wavel[in_frame])
+        pairs = onp.unique(stations[in_frame], axis=0)
+        inc = onp.zeros((len(pairs), stations.max() + 1))
+        inc[onp.arange(len(pairs)), pairs[:, 0]] = 1.0
+        inc[onp.arange(len(pairs)), pairs[:, 1]] = -1.0
+        line = (channels >= LINE[0]) & (channels <= LINE[1])
+        x = 1.0 / channels
+        x = (x - x.mean()) / (x.max() - x.min())
+        fit = onp.stack([onp.ones_like(x), x], axis=1)
+        if prior_width is None:
+            cont = onp.zeros((channels.size, channels.size))
+            cont[:, ~line] = fit @ onp.linalg.pinv(fit[~line])
+            chan_op = (onp.eye(channels.size) - cont)[line]
+        else:
+            chan_op = onp.eye(channels.size)
+        base_op = onp.eye(len(pairs))
+        if block.closure_free:
+            base_op = inc @ onp.linalg.pinv(inc)
+        a = onp.kron(base_op, chan_op)
+        u, s, _ = onp.linalg.svd(a, full_matrices=False)
+        t = u[:, s > 1e-9 * s.max()].T @ a
+        index = [
+            in_frame[
+                onp.flatnonzero(
+                    (stations[in_frame] == pair).all(1)
+                    & (wavel[in_frame] == w)
+                )[0]
+            ]
+            for pair in pairs
+            for w in channels
+        ]
+        full = onp.zeros((t.shape[0], sample.size))
+        full[:, index] = t
+        maps.append(full)
+        priors.append(
+            None
+            if prior_width is None
+            else t @ onp.kron(onp.eye(len(pairs)), fit * prior_width)
+        )
+    t = onp.vstack(maps)
+    cov = t * errors**2 @ t.T
+    if prior_width is not None:
+        u = block_diag(*priors)
+        cov = cov + u @ u.T
+    if block.modes is not None:
+        u = t @ onp.asarray(block.modes, float).T
+        cov = cov + u @ u.T
+    return multivariate_normal.logpdf(t @ resid, cov=cov)
+
+
+@pytest.mark.parametrize("closure_free", [False, True])
+@pytest.mark.parametrize("prior_width", [None, (0.12, 0.08)])
+def test_diffphase_likelihood_matches_an_independent_projection(
+    prior_width, closure_free
+):
+    base = _two_epoch_oidata(("visphi",)).select(observables=("visphi",))
+    rng = onp.random.default_rng(32)
+    modes = rng.normal(0.0, 0.05, (2, base.u.size))
+    noisy = base.with_continuum(
+        lines=[LINE], prior_width=prior_width, modes=modes
+    ).with_model(_scene(), key=jax.random.PRNGKey(8))
+    # Without closure phases the block keeps every baseline; also check the
+    # telescope-differenced projection that data with closure phases take.
+    block = noisy.extras[0].rebuild(closure_free=closure_free)
+    noisy = eqx.tree_at(lambda d: d.extras, noisy, (block,))
+    with jax.enable_x64(True):
+        d64 = cast_tree(noisy, "float64")
+        o64 = cast_tree(_scene(dra=0.62, ddec=0.14), "float64")
+        (block,) = d64.extras
+        assert block.closure_free == closure_free
+        pred = o64.model(d64.u, d64.v, d64.wavel)
+        expected = _independent_diffphase_logpdf(block, pred, prior_width)
+        assert abs(float(model_loglike(o64, d64)) - expected) < 1e-10
+
+
 # === API INVARIANTS: PARTIAL UPDATES, KINDS GUARDS, AND CHROMATIC SELECT ===
 
 
@@ -778,6 +872,39 @@ def test_joint_vis2_corrflux_gain_modes_dense_mvn_and_zero_bleed():
         assert abs(ll_vis_a - ll_vis_b) < 1e-14
 
 
+def _independent_gain_columns(data, pred, flux_modes):
+    """U of the joint (V², corrflux) covariance D + U Uᵀ for the gains and flux
+    scale of the test below, from the data's labels: no ``GainModes``."""
+    n_vis, block = data.vis.size, data.extras[0]
+    sample = onp.r_[onp.arange(n_vis), onp.asarray(block.sample)]
+    frame = onp.asarray(data.frame)[sample]
+    stations = onp.asarray(data.stations)[sample]
+    jac = onp.r_[2.0 * pred[:n_vis], pred[n_vis:]]
+    corr = onp.arange(sample.size) >= n_vis
+    columns = []
+    for f in onp.unique(frame):
+        here = frame == f
+        for tel in onp.unique(stations[here]):
+            columns.append(0.04 * jac * (here & (stations == tel).any(1)))
+        for pair in onp.unique(stations[here], axis=0):
+            columns.append(0.03 * jac * (here & (stations == pair).all(1)))
+        # One flux scale per frame (sd 0.37 on a mean of 3.7) and its slope.
+        row = here & corr
+        wavel = onp.asarray(block.wavel, float)[row[n_vis:]]
+        x = (wavel - 0.5 * (wavel.min() + wavel.max())) / (
+            0.5 * onp.ptp(wavel)
+        )
+        for width, shape in ((0.37 / 3.7, 1.0), (0.06, x)):
+            column = onp.zeros(sample.size)
+            column[row] = width * pred[row] * shape
+            columns.append(column)
+    for mode in flux_modes:
+        column = onp.zeros(sample.size)
+        column[n_vis:] = mode * pred[n_vis:]
+        columns.append(column)
+    return onp.stack(columns, axis=1)
+
+
 def test_corrflux_only_flux_gains_and_exact_1x_simulated_covariance():
     raw = _two_epoch_oidata(("visamp",), amptyp="correlated flux").select(
         observables=("vis", "corrflux")
@@ -808,22 +935,32 @@ def test_corrflux_only_flux_gains_and_exact_1x_simulated_covariance():
     theo_cov = onp.asarray(
         template.gains.covariance(errs, j_vec, template.gains.widths), float
     )
+    # The same joint (V², corrflux) covariance written out from the priors.
+    u_gain = _independent_gain_columns(template, pred, flux_modes)
+    assert onp.allclose(
+        theo_cov, onp.diag(errs**2) + u_gain @ u_gain.T, rtol=1e-5, atol=1e-7
+    )
     cf_theo_var = onp.diag(theo_cov)[n_vis:] - errs[n_vis:] ** 2
 
     n_mc = 400
+    draws = [
+        template.with_model(
+            scene, key=jax.random.PRNGKey(500 + i), noise_scale=0.0
+        )
+        for i in range(n_mc)
+    ]
     cf_draws = onp.stack(
-        [
-            onp.asarray(
-                template.with_model(
-                    scene, key=jax.random.PRNGKey(500 + i), noise_scale=0.0
-                )
-                .extras[0]
-                .values,
-                float,
-            )
-            for i in range(n_mc)
-        ]
+        [onp.asarray(d.extras[0].values, float) for d in draws]
     )
+    # Every element of the joint covariance of the draws, within 6 standard
+    # errors (2e4 elements; the log-normal V² gains add under 1%).
+    joint = onp.hstack(
+        [onp.stack([onp.asarray(d.vis, float) for d in draws]), cf_draws]
+    )
+    expected = u_gain @ u_gain.T
+    var = onp.diag(expected)
+    se = onp.sqrt((onp.outer(var, var) + expected**2) / n_mc)
+    assert onp.max(onp.abs(onp.cov(joint.T) - expected) / se) < 6.0
     emp_var = onp.var(cf_draws, axis=0, ddof=1)
     ratio = float(onp.median(emp_var / cf_theo_var))
     # Must be ~1.0 (sampling sd ~0.07 for N=400), strictly ruling out 2.0x.
@@ -900,15 +1037,29 @@ def test_six_way_commutativity_flux_scale_gains_and_select():
 # === GATE 1e: epochs._Surface (marginal_loglike) 1D Quadrature Parity ===
 
 
+def _log_scale_integral(resid, c0, u_ut, grid):
+    """ln ∫ f dt over t = ln s for the covariance s² c0 + u_ut, by trapezoid."""
+    # _Surface omits the constants at s = 1: -(n/2) ln 2π and -½ ln det c0.
+    half_logdet0 = onp.sum(onp.log(onp.diag(onp.linalg.cholesky(c0))))
+    log_f = []
+    for t in grid:
+        chol = onp.linalg.cholesky(onp.exp(2.0 * t) * c0 + u_ut)
+        z = onp.linalg.solve(chol, resid)
+        half_logdet = onp.sum(onp.log(onp.diag(chol)))
+        log_f.append(-0.5 * (z @ z) - half_logdet + half_logdet0)
+    log_f = onp.array(log_f)
+    peak = log_f.max()
+    return peak + onp.log(onp.trapezoid(onp.exp(log_f - peak), grid))
+
+
 def _dense_visphi_surface_integral(model, data, s_max=30.0, n_grid=3001):
-    """Reference 1D integral over t = ln s for vis + visphi surface."""
+    """Reference for the vis + visphi surface: one 1D integral per block."""
     bound = onp.log(s_max)
     grid = onp.linspace(-bound, bound, n_grid)
     (block,) = data.extras
     cvis = model.model(data.u, data.v, data.wavel)
     pred_phi = onp.asarray(block.predict(model, cvis), float)
-    y_phi = onp.asarray(block.data(), float)
-    resid_phi = pred_phi - y_phi
+    resid_phi = pred_phi - onp.asarray(block.data(), float)
 
     # White-noise covariance C_0 vs fixed prior + mode covariance U U^T.
     block_white = eqx.tree_at(
@@ -918,31 +1069,29 @@ def _dense_visphi_surface_integral(model, data, s_max=30.0, n_grid=3001):
         is_leaf=lambda x: x is None,
     )
     c0 = _dense_diffphase_cov(block_white)
-    c_full = _dense_diffphase_cov(block)
-    u_ut = c_full - c0
-    eff_s1 = onp.sqrt(onp.diag(c0))
+    u_ut = _dense_diffphase_cov(block) - c0
 
-    # Integrate the visphi block term over t = ln s, matching _Surface._at's
-    # additive normalization (+ sum(log(eff_s1))).
-    log_f = []
-    for t in grid:
-        s2 = onp.exp(2.0 * t)
-        cov_t = s2 * c0 + u_ut
-        chol = onp.linalg.cholesky(cov_t)
-        z = onp.linalg.solve(chol, resid_phi)
-        logdet = 2.0 * onp.sum(onp.log(onp.diag(chol)))
-        log_f.append(-0.5 * (z @ z) - 0.5 * logdet + onp.sum(onp.log(eff_s1)))
-    log_f = onp.array(log_f)
-    peak = log_f.max()
-    phi_int = peak + onp.log(onp.trapezoid(onp.exp(log_f - peak), grid))
+    # V², with any telescope gains written out from the frame and station labels.
+    n_vis = data.vis.size
+    pred_v2 = onp.asarray(data.model(model), float)[:n_vis]
+    frame = onp.asarray(data.frame)[:n_vis]
+    stations = onp.asarray(data.stations)[:n_vis]
+    columns = [onp.zeros(n_vis)]
+    if data.gains is not None:
+        (width,) = onp.asarray(data.gains.widths, float)
+        for f in onp.unique(frame):
+            for tel in onp.unique(stations[frame == f]):
+                here = (frame == f) & (stations == tel).any(1)
+                columns.append(width * 2.0 * pred_v2 * here)
+    u_vis = onp.stack(columns, axis=1)
 
-    vis_only = data.select(observables=("vis",))
-    vis_int = float(marginal_loglike(model, vis_only, s_max=s_max))
-    n_phi_ind = block.n_independent
-    const = -0.5 * n_phi_ind * onp.log(2.0 * onp.pi) - onp.sum(onp.log(eff_s1))
-    # Wait: let's compare model differences (log Bayes factor / relative surface
-    # between two models), which cancels any model-independent normalization!
-    return vis_int + phi_int + const
+    vis_int = _log_scale_integral(
+        pred_v2 - onp.asarray(data.vis, float),
+        onp.diag(onp.asarray(data.d_vis, float) ** 2),
+        u_vis @ u_vis.T,
+        grid,
+    )
+    return vis_int + _log_scale_integral(resid_phi, c0, u_ut, grid)
 
 
 @pytest.mark.parametrize(
@@ -985,14 +1134,16 @@ def test_surface_marginal_loglike_diffphase_quadrature_parity(
         d64 = cast_tree(noisy, "float64")
         m1_64 = cast_tree(m1, "float64")
         m2_64 = cast_tree(m2, "float64")
-        got_diff = float(
-            marginal_loglike(m1_64, d64, s_max=30.0)
-            - marginal_loglike(m2_64, d64, s_max=30.0)
-        )
-        ref_diff = _dense_visphi_surface_integral(
-            m1_64, d64, s_max=30.0
-        ) - _dense_visphi_surface_integral(m2_64, d64, s_max=30.0)
-        assert abs(got_diff - ref_diff) < 1e-4
+        # The evidence itself, not only the difference between two models.
+        got = [
+            float(marginal_loglike(m, d64, s_max=30.0)) for m in (m1_64, m2_64)
+        ]
+        ref = [
+            _dense_visphi_surface_integral(m, d64, s_max=30.0)
+            for m in (m1_64, m2_64)
+        ]
+        assert abs((got[0] - got[1]) - (ref[0] - ref[1])) < 1e-4
+        assert all(abs(g - r) < 1e-4 for g, r in zip(got, ref))
 
         grad_dra = jax.grad(
             lambda dra: marginal_loglike(

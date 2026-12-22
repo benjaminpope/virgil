@@ -6,12 +6,21 @@ import jax.numpy as np
 import numpy as onp
 
 from virgil.amigo import load_oi_data
-from virgil.likelihood import model_loglike, whitened_residuals
+from virgil.coverage import nrm_oidata
+from virgil.likelihood import (
+    model_loglike,
+    posterior_predictive_summary,
+    whitened_residuals,
+)
 from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData
 
 from ._test_data import oidata_sim, true_values
-from tests._shared import CALIBRATED_VISIBILITY  # noqa: E402
+from tests._shared import (  # noqa: E402
+    CALIBRATED_VISIBILITY,
+    dense_closure,
+    dense_loglike,
+)
 
 PRODUCT = CALIBRATED_VISIBILITY
 TRUTH = BinaryModelCartesian(*true_values)
@@ -47,6 +56,13 @@ def test_whitened_residuals_are_residuals_over_sigma_for_small_phases():
     phases, _ = oidata_sim.cp_noise.whiten(delta[n_vis:], errors[n_vis:])
     assert np.allclose(
         whitened[n_vis : n_vis + k], phases, rtol=1e-4, atol=1e-4
+    )
+    # ...and their χ² is the dense Δᵀ C⁻ Δ, C⁻ = diag(1/σ) R⁺ diag(1/σ) with
+    # R = T Tᵀ / 3 (not pinv(C) unless σ is uniform), without cp_noise.
+    chi2, _, rank = dense_closure(oidata_sim, onp.sin(delta[n_vis:]))
+    assert k == rank
+    assert onp.sum(onp.asarray(whitened[n_vis : n_vis + k]) ** 2) == (
+        pytest.approx(chi2, rel=1e-4)
     )
     assert whitened.size == oidata_sim.n_residuals
 
@@ -91,26 +107,29 @@ def test_phase_term_is_von_mises_and_smooth_across_pi():
 )
 def test_model_loglike_is_gaussian_in_whitened_residuals():
     model = BinaryModelCartesian(240.0, 160.0, 6e-4)
-    # The errors that normalize the likelihood: the visibilities' own, and
-    # for the correlated closure phases the Cholesky diagonal of their
-    # covariance, whose log-sum is half its log-determinant.
+    # The normalization: the visibilities' own errors, and ½ ln pdet of the
+    # closure phases' covariance, built densely rather than by cp_noise.
     _, raw = oidata_sim.flatten_data()
     n_vis = oidata_sim.vis.size
-    _, phase_errors = oidata_sim.cp_noise.whiten(
-        np.zeros_like(raw[n_vis:]), raw[n_vis:]
+    _, half_logdet, rank = dense_closure(
+        oidata_sim, onp.zeros(raw.size - n_vis)
     )
-    errors = np.concatenate([raw[:n_vis], phase_errors])
     r = whitened_residuals(model, oidata_sim)
     # The periodic penalty rows (after the whitened ones) are normalized
     # to nothing: they take no part in the density's constant.
-    n_density = errors.size
+    n_density = n_vis + rank
     assert r.size == oidata_sim.n_residuals
     expected = (
         -0.5 * np.sum(r**2)
-        - np.sum(np.log(errors))
+        - np.sum(np.log(raw[:n_vis]))
+        - half_logdet
         - 0.5 * n_density * np.log(2.0 * np.pi)
     )
     assert np.allclose(model_loglike(model, oidata_sim), expected, rtol=1e-6)
+    # ...and the residuals themselves match the dense likelihood.
+    assert model_loglike(model, oidata_sim) == pytest.approx(
+        dense_loglike(oidata_sim, oidata_sim.model(model)), rel=1e-5
+    )
 
 
 @pytest.mark.validates(
@@ -195,3 +214,47 @@ def test_small_phase_errors_keep_the_gaussian_normalizer():
         - 0.5 * r.size * np.log(2.0 * np.pi)
     )
     assert np.allclose(model_loglike(TRUTH, data), gaussian, atol=1e-3)
+
+
+def test_posterior_predictive_phases_are_averaged_on_the_circle():
+    # A nearly equal binary has closure phases either side of ±π, according
+    # to which star is brighter.
+    data = nrm_oidata()
+    flux = onp.linspace(0.85, 1.15, 20)
+    samples = {
+        "dra": onp.full(flux.size, 150.0),
+        "ddec": onp.full(flux.size, 80.0),
+        "flux": flux,
+    }
+    summary = posterior_predictive_summary(samples, BinaryModelCartesian, data)
+    draws = onp.stack(
+        [
+            data.model(BinaryModelCartesian(150.0, 80.0, f))[data.vis.size :]
+            for f in flux
+        ]
+    ).astype(float)
+    mean = onp.asarray(summary["phi_mean"])
+    std = onp.asarray(summary["phi_std"])
+
+    # On [0, 2π) the phases near π are continuous.
+    turned = draws % (2.0 * onp.pi)
+    wraps = onp.all(onp.abs(turned - onp.pi) < 1.0, axis=0) & (
+        onp.ptp(draws, axis=0) > onp.pi
+    )
+    assert wraps.any()
+    off = onp.angle(onp.exp(1j * (mean - turned.mean(axis=0))))
+    assert onp.abs(off[wraps]).max() < 1e-5
+    onp.testing.assert_allclose(
+        std[wraps], turned.std(axis=0)[wraps], rtol=1e-4
+    )
+    assert onp.abs(mean).max() <= onp.pi + 1e-6
+
+    # Away from the wrap the plain mean and scatter are unchanged.
+    clear = onp.all(onp.abs(draws) < 1.0, axis=0)
+    assert clear.any()
+    onp.testing.assert_allclose(
+        mean[clear], draws.mean(axis=0)[clear], atol=1e-6
+    )
+    onp.testing.assert_allclose(
+        std[clear], draws.std(axis=0)[clear], rtol=1e-4, atol=1e-6
+    )

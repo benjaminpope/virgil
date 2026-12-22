@@ -16,27 +16,31 @@ import numpy as onp
 from .._deprecate import external_stacklevel, keyword_only
 from .._geometry import lattice_alias_limit
 from .._precision import run_in
+from .._sampling import (
+    _bound_samples,
+    _chain_health,
+    _deadline_factor,
+    _draws,
+    _interior_start,
+    _run_chains,
+    _sampler_report,
+    _site_diagnostics,
+    _site_summary,
+)
 from . import _checks, _checks_orbit, _io
 from ._common import (
     _POSTERIOR_OUTPUTS,
     _SAMPLER_DEFAULTS,
     _SAMPLER_KEYS,
-    _bound_samples,
-    _chain_health,
     _corner_trace,
-    _draws,
     _geometry,
     _integer,
     _pair,
     _pick,
     _positive,
     _quicklook,
-    _run_chains,
     _sampler_checks,
-    _sampler_report,
     _save,
-    _site_diagnostics,
-    _site_summary,
     _validate_sampler,
     _write_samples,
 )
@@ -1116,7 +1120,6 @@ def _sample_band(  # deliberate: named step
     import numpyro.distributions as dist
 
     from ..aliases import _band_target, _loglike, _physical
-    from ._common import _deadline_factor, _interior_start
 
     s = p.settings
     late = deadline is not None and time.monotonic() >= deadline

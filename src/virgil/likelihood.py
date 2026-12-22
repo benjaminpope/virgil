@@ -34,6 +34,7 @@ from ._utils import (
     concrete,
     inflate_errors,
     is_flux_param,
+    wrap_phase,
 )
 from .angles import is_angle_vector, vector_angle, vector_site
 from .gains import GAIN_GROUPS, OFFSET_GROUPS
@@ -990,7 +991,8 @@ def posterior_predictive_summary(samples, model, data, params=None):
     dict
         ``vis_mean``, ``vis_std``, ``phi_mean`` and ``phi_std``: the mean
         and standard deviation over the samples of each visibility and
-        phase observable.
+        phase observable. Closure and absolute phases, which wrap, are
+        averaged on the circle, with the mean in [-π, π).
     """
     params = list(samples) if params is None else list(params)
     values = np.stack(
@@ -1002,10 +1004,22 @@ def posterior_predictive_summary(samples, model, data, params=None):
     n_vis = np.asarray(data.vis).size
     n_phase = n_vis + np.asarray(data.phi).size
     vis, phi = predictions[:, :n_vis], predictions[:, n_vis:n_phase]
+
+    # Deviations from the circular mean do not jump at ±π, and away from the
+    # wrap their mean and scatter are the plain ones. Kernel phases and DISCO
+    # combinations are not angles.
+    centre = 0.0
+    if data._phases_wrap:
+        centre = np.angle(np.exp(1j * phi).mean(axis=0))
+        phi = wrap_phase(phi - centre)
+    phi_mean = centre + phi.mean(axis=0)
+    if data._phases_wrap:
+        phi_mean = wrap_phase(phi_mean)
+
     return {
         "vis_mean": vis.mean(axis=0),
         "vis_std": vis.std(axis=0),
-        "phi_mean": phi.mean(axis=0),
+        "phi_mean": phi_mean,
         "phi_std": phi.std(axis=0),
     }
 
