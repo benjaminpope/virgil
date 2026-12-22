@@ -56,7 +56,7 @@ import subprocess
 # (tests/conftest.py, VIRGIL_INTEGRATION_FILES).
 ORBIT_PATHS = re.compile(
     r"^(src/virgil/(aliases|arcs|epochs|orbit[a-z_]*|likelihood|tempering|_marginal|_precision|pipeline/(_checks[a-z_]*|_core|disk|image|orbit))"
-    r"|tests/test_(aliases|arcs|epochs|epoch_coarse|orbit[a-z_]*|tempering|pipeline_(disk|robust_disk|image|orbit[a-z_]*)))\.py$"
+    r"|tests/test_(aliases|arcs|epochs|epoch_coarse|orbit[a-z_]*|tempering|tempering_calibration|pipeline_(disk|robust_disk|image|orbit[a-z_]*)))\.py$"
 )
 ORBIT_INTEGRATION_FILES = (
     "test_aliases.py test_epochs.py test_epoch_coarse.py test_orbit*.py test_tempering.py "

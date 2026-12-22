@@ -149,6 +149,7 @@
  "tests/test_stability.py": 0.6,
  "tests/test_svi.py": 215.3,
  "tests/test_tempering.py": 287.8,
+ "tests/test_tempering_calibration.py": 0,
  "tests/test_utils.py": 14.1,
  "tests/test_uv_grid.py": 17.9,
  "tests/test_v2_only.py": 12.9,

@@ -178,6 +178,7 @@ DTYPE_INDEPENDENT = (
     "test_stability.py",
     "test_svi.py",
     "test_tempering.py",
+    "test_tempering_calibration.py",
 )
 
 
