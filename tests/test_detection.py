@@ -1173,6 +1173,23 @@ def test_rescale_errors_flip_warning_allows_for_errors_quoted_too_small(
         rescale_errors(NULL, flipped)
 
 
+def test_rescale_errors_flip_warning_counts_offsets_left_off_the_penalty():
+    # ``scale_penalty=False`` leaves the offsets out of the penalty rows' σ, so
+    # good data with offsets drawn at their stated width looked like a flip.
+    data = (
+        vlti_oidata(sigma_cp_deg=2.0)
+        .with_closure_offsets(baseline=0.3, scale_penalty=False)
+        .with_model(NULL, key=jax.random.PRNGKey(0))
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        rescale_errors(NULL, data)
+    assert not any("180 degrees" in str(w.message) for w in caught)
+    flipped = eqx.tree_at(lambda d: d.phi, data, data.phi + np.pi)
+    with pytest.warns(UserWarning, match="180 degrees"):
+        rescale_errors(NULL, flipped)
+
+
 @pytest.mark.parametrize("name", ["gains", "offsets"])
 def test_rescale_errors_handles_nuisance_data(name):
     from tests.test_noise_scale import _vlti
