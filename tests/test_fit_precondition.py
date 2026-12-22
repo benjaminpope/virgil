@@ -526,7 +526,7 @@ def test_the_fitted_log_brightness_is_gauge_fixed_for_every_method(
             data,
             [TSV(1e2, beam_mas=12.0)],
             init={"log_brightness": b},
-            certify=False,  # the shift must not matter; where the rule stops each fit may
+            certify=False,  # the stop rule may end each fit at a different point
             **options,
         )
         for b in (base, base + 1e5)
@@ -536,7 +536,12 @@ def test_the_fitted_log_brightness_is_gauge_fixed_for_every_method(
     )
     x0, x1 = (onp.asarray(r.values["log_brightness"]) for r in runs)
     lit = _lit(x0, 1e-3)
-    onp.testing.assert_allclose(x1[lit], x0[lit], atol=1e-4)
+    ran = "; ".join(
+        f"converged={r.info['converged']} stop={r.info.get('stop')} "
+        f"steps={r.info['steps']} z_max={(r.info.get('certificate') or {}).get('z_max')}"
+        for r in runs
+    )
+    onp.testing.assert_allclose(x1[lit], x0[lit], atol=1e-4, err_msg=ran)
     onp.testing.assert_allclose(
         runs[1].model.brightness, runs[0].model.brightness, atol=1e-7
     )

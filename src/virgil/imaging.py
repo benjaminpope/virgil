@@ -4505,8 +4505,6 @@ def _data_diagonal(fs):
     nuis = onp.flatnonzero(~pixel)
     probe = exact(onp.concatenate([onp.array(sample, int), nuis]))
     pix = probe[: len(sample)]
-    # a term that holds its own support sees nothing of a masked pixel
-    pix = pix[(pix > 0) | fs.free[onp.array(sample, int)]]
     if len(pix) and pix.min() > 0 and onp.ptp(pix) <= 1e-10 * pix.mean():
         h = onp.where(pixel, pix.mean(), 0.0)
         h[nuis] = probe[len(sample) :]

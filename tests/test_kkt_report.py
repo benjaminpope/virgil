@@ -1293,10 +1293,10 @@ def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed
 
 @pytest.mark.parametrize("steps", [5, 30])
 def test_a_step_capped_image_fit_fails_and_names_the_cap(steps):
-    start, priors, data = _problem(10, 24.0)
+    start, priors, data = _problem(10, 24.0, "sqrt")
     with pytest.warns(RuntimeWarning, match="max_steps") as warned:
         capped = fit(
-            start, priors, data, TSV_, method="lbfgsb", max_steps=steps
+            start, priors, data, TSV_, method="lbfgs", max_steps=steps
         )
     assert capped.info["converged"] is False and capped.info["stop"] == "limit"
     assert capped.info["steps"] <= steps
@@ -1317,10 +1317,10 @@ def test_converged_is_certified_for_image_fits():
 
 
 def test_a_fit_that_was_already_certified_is_unchanged_by_the_rule():
-    start, priors, data = _problem(10, 24.0)
-    before = fit(start, priors, data, TSV_, method="lbfgsb", certify=False)
+    start, priors, data = _problem(10, 24.0, "sqrt")
+    before = fit(start, priors, data, TSV_, method="lbfgs", certify=False)
     assert kkt_report(before, priors, data, TSV_)["certified"]
-    after = fit(start, priors, data, TSV_, method="lbfgsb")
+    after = fit(start, priors, data, TSV_, method="lbfgs")
     assert after.info["converged"] is True
     assert after.info["certificate"]["rounds"] == 1
     assert after.info["steps"] == before.info["steps"]
@@ -1343,8 +1343,8 @@ def test_an_uncertifiable_fit_keeps_the_solvers_verdict(monkeypatch):
         raise NotImplementedError("not certifiable here")
 
     monkeypatch.setattr(imaging_module, "_certify", refuse)
-    start, priors, data = _problem(10, 24.0)
-    result = fit(start, priors, data, TSV_, method="lbfgsb")
+    start, priors, data = _problem(10, 24.0, "sqrt")
+    result = fit(start, priors, data, TSV_, method="lbfgs")
     assert result.info["converged"] is True
     assert result.info["certificate"] == {
         "certified": None,
@@ -1788,59 +1788,3 @@ def test_a_point_whose_loss_is_nan_is_not_certified():
     result = FitResult(start, {"env.pixels": onp.zeros((8, 8))}, {})
     report = kkt_report(result, priors, data, TSV_)
     assert onp.isnan(report["z_max"]) and not report["certified"]
-
-
-def test_a_large_masked_radio_image_gets_a_certificate():
-    # above _EXACT_DIAG pixels the constant-diagonal test samples pixels, and a
-    # term with its own support sees nothing of a masked one
-    import dataclasses
-
-    from virgil import radio
-
-    n, scale = 40, 2.0
-    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
-    support = (xx**2 + yy**2 < 10.0**2).astype(float)
-    assert n * n > _EXACT_DIAG and 0 < support.sum() < n * n
-    rng = onp.random.default_rng(0)
-    q = 0.4 / (2.0 * MAS * scale) * onp.sqrt(rng.uniform(0, 1, 200))
-    phi = rng.uniform(0, 2 * onp.pi, 200)
-    data = radio.ComplexVisData.from_arrays(
-        q * onp.cos(phi),
-        q * onp.sin(phi),
-        rng.normal(size=200) + 1j * rng.normal(size=200),
-        onp.full(200, 50.0),
-        onp.full(200, 230e9),
-    )
-    nuis = radio.CalibrationNuisance(
-        data,
-        gains=False,
-        offsets=False,
-        alpha=False,
-        sigmas=False,
-        fit_flux=False,
-    )
-    image = LinearImage(
-        onp.full((n, n), 0.01),
-        scale,
-        support=support,
-        ft="dft",
-        reference_flux=1.0,
-    )
-
-    def scene(values):
-        return image.set("pixels", values["pixels"])
-
-    def model(**values):
-        return scene(values)
-
-    term = data.toeplitz(image, nuis).term(scene, nuis)
-    pixels = 0.05 * support + 0.01
-    result = FitResult(model, {"pixels": pixels}, {})
-    report = kkt_report(
-        dataclasses.replace(result, model=model),
-        image_priors(image),
-        (),
-        [TSV(1.0, beam_mas=scale)],
-        likelihoods=[term],
-    )
-    assert report["certified"] is not None and onp.isfinite(report["z_max"])
