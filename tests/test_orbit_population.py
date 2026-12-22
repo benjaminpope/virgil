@@ -428,6 +428,7 @@ def _few_posterior_draws(monkeypatch, n_draws=100, n_moves=2, n_warm=40):
     monkeypatch.setattr(mode_search, "N_WARM", n_warm)
 
 
+# Refactor pin: virgil's own output at cdaa3f82825115379e0d7e688ab21812575cf384, not independent values.
 MAIN_P = [
     0.0824096751078581, 0.3332734433161518, 0.14456033264572826,
     0.09721359313839946, 0.07533519955161296, 0.06108624763063713,
@@ -455,10 +456,13 @@ MAIN_MODES = [3, 1, 2, 2, 2, 2, 2, 1, 2, 2, 1, 1]
 def test_position_cells_matches_main_before_the_counters_were_added(
     monkeypatch,
 ):
-    """Refactor equivalence, not a correctness oracle: ``p_pos`` and every
-    cell's ``ln Ẑ`` equal those of ``origin/main`` at
+    """Refactor pin, not evidence of correctness: ``p_pos`` and every cell's
+    ``ln Ẑ`` equal the output of virgil itself at
     cdaa3f82825115379e0d7e688ab21812575cf384, before the step-cap counters and
-    the ``_laplace_modes`` / ``_cell_evidence`` split.
+    the ``_laplace_modes`` / ``_cell_evidence`` split. It uses the old outlier
+    prior, Beta(1/2, 1/2), and the old noise-free chi2, so it says nothing
+    about today's defaults. Independent test of ``ln Ẑ``:
+    ``tests/test_orbit_cells.py::test_the_position_evidence_of_a_tiny_case_matches_prior_importance``.
 
     The system is picked by a rule stated before any result was seen: the
     first system of seed 0 with finite ``p_pos`` on main and a cell with two

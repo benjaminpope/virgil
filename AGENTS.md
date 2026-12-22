@@ -119,7 +119,8 @@ why; never adjust the code or the check until it passes.
    A known failure (intermittent, or one seed or case) goes into
    `tests/known_issues.toml` with an issue, Ben's sign-off date and an expiry,
    and nowhere else: no inline non-strict `xfail`. A deterministic pin stays an
-   inline `xfail(strict=True)`.
+   inline `xfail(strict=True)`. What a changed limit needs: "Test limits" in
+   [CONTRIBUTING.md](CONTRIBUTING.md#making-changes).
 4. **Never silence sampler or optimizer failures.** Do not downgrade
    divergences, non-convergence or high R-hat from `"fail"` to `"warn"`.
 5. **Never game code-shape or docstring gates.** Do not inline multi-step logic
