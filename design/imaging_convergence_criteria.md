@@ -13,8 +13,8 @@ of 2026-12-21; the finishing plan approved by Ben 2026-12-22; Ben's rulings of 2
 
 - The criteria commit is `git log -1 --first-parent --format=%H origin/main -- design/imaging_convergence_criteria.md`,
   after a fetch. It is resolved at submission, not on the compute node. The runner accepts no other, and records it.
-  Both runs use the same one. This file is therefore not edited between the start of run 1 and the end of run 2; rulings
-  made in that time are recorded in virgil-validation and copied here afterwards.
+  Both runs use the same one. This file is therefore not edited between the start of run 1 and the 0.4.3 tag, except to
+  start the one further attempt; rulings made in that time are recorded in virgil-validation and copied here afterwards.
 - Before run 1, a change is a new commit on main with a change-log row, and gives new seeds. After run 1 has started
   there is no re-roll, except as Ben rules under Consequence.
 - There is no hash registry and no override flag.
@@ -95,10 +95,10 @@ Synthetic only; no named target.
 
 **Frozen inputs.** Geometries, noise levels, morphology parameters, true and reference total fluxes, start widths,
 priors, every regularizer constant (`beam_mas`, `epsilon`, the default image), the w_D solver, bracket and tolerance,
-the two sets of ten pilot fits named under Consequence and the exact `fit` calls are in one table in virgil-validation,
-`imaging_convergence/cases.toml`. Its commit is written on the next line, with a change-log row that says what the pilot
-changed, after the pilot and before run 1. The runner refuses any other, and refuses to start while the line says "not
-set".
+the two sets of ten pilot fits named under Consequence, the job time limit per fit, and the exact `fit` and
+`newton_polish` calls are in one table in virgil-validation, `imaging_convergence/cases.toml`. Its commit is written on
+the next line, with a change-log row that says what the pilot changed, after the pilot and before run 1. The runner
+refuses any other, and refuses to start a held-out run while the line says "not set"; the pilot runs before it is set.
 
 Case-table commit: not set.
 
@@ -166,7 +166,8 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
     non-finite bound; and, in a Level 2 report, `decrement_upper` ≤ 0.005 nats. "No free pixel" means that every pixel
     sits on a bound with d_j pointing out of the box; the checker confirms it from its own b and d_j on every path, and
     it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
-    H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`.
+    H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`. For every certified run 1 fit the
+    checker also reports its own exact decrement; fits above ½ nat are listed for Ben, not gated.
   - **H1b**, the polish arm's radio cells (60 fits, run 2), at 64²; this replaces the design's 32² (Ben, 2026-12-22):
     every Level-2-certified fit has max_j |b_j − b*_j|/σ_j ≤ 0.2. This is an empirical criterion: 0.1 by Cauchy–Schwarz
     for quadratic J, with a 2× margin because the entropy is not quadratic.
@@ -191,9 +192,10 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
   - Zeroed pixels: 1% (rounded up) of the lit pixels, drawn at random. Lit means b*_j·(H^d_jj)^½ ≥ 1. An optimum with no
     lit pixel is not eligible.
   - Modes: b* + s·v on the pixels with b* > 0, with s raised from 0 until the exact decrement is first 2 nats. The
-    softest mode is the eigenvector of H at b* on those pixels with the smallest eigenvalue, signed so that its largest
-    component is positive. The out-of-band ln b mode is v_j = b*_j·(−1)^(row + column). An optimum where a pixel reaches
-    its bound first is not eligible and the next is drawn. The number of eligible optima is reported.
+    softest mode is the eigenvector of H at b* on those pixels with the smallest eigenvalue, signed so that its
+    component of largest magnitude is positive. The out-of-band ln b mode is v_j = b*_j·(−1)^(row + column). An optimum
+    where a pixel reaches its bound first is not eligible and the next is drawn. The number of eligible optima is
+    reported.
 - **H3 reachability**, per stratum (data type × regularizer, 12 strata), pooled over morphologies, oversamplings, seeds
   and weights ≥ 0.1 w_D:
   - n = 81 fits per stratum, so a stratum passes with at most 4 uncertified fits (⌊0.05n⌋);
@@ -203,11 +205,12 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
   - no re-rolls;
   - 100% of uncertified fits must report `converged=False`.
 - **H4 no harm.** Over the main-arm pairs where the 0.4.2 fit is certified when the new `kkt_report` is applied to it:
-  every new objective is ≤ the old + 0.01 nats. For radio pairs, one worse fit fails H4. For OI pairs, every exception
-  is listed and Ben rules on the list. Both objectives are evaluated by the new virgil in float64. The number of pairs is
-  reported per stratum; a stratum with none goes to Ben. Both versions run on the same node type and JAX version. Raw
-  χ²/N, old against new, is tabulated. The runtime ratio is per pair, on the `fit` call, compilation included; its
-  median over all pairs above 3× goes to Ben and does not fail H4.
+  every new objective is ≤ the old + 0.01 nats. A missing or non-finite new objective counts as worse. For radio pairs,
+  one worse fit fails H4. For OI pairs, every exception is listed and Ben rules on the list. Both objectives are
+  evaluated by the new virgil in float64. The number of pairs is reported per stratum; a stratum with none goes to Ben.
+  Both versions run on the same node type and JAX version. Raw χ²/N, old against new, is tabulated. The runtime ratio is
+  per pair, on the `fit` call, compilation included; its median over all pairs above 3× goes to Ben and does not fail
+  H4.
 
 ## Records
 
