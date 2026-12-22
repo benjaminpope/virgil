@@ -2796,6 +2796,10 @@ def _box(problem, z, strict=True, pixels=None):
     if problem.noise and strict:
         raise _NoBox("method='lbfgsb' does not fit error terms.")
     lower, upper = [], []
+    model = problem.model
+    function = not isinstance(model, SourceModel)
+    if function:
+        model, values = problem.build(z), problem.constrain(z)
     for path, prior in problem.priors.items():
         base, shape = _base(prior), onp.shape(z[path])
         support = base.support
@@ -2827,16 +2831,15 @@ def _box(problem, z, strict=True, pixels=None):
             lo, hi = onp.full(shape, -onp.inf), onp.full(shape, onp.inf)
             flat_real = False
         parent, _, name = path.rpartition(".")
-        image, box = problem.model, None
-        if not isinstance(image, SourceModel):
+        image, box = model, None
+        if function:
             # Only where the built model holds the parameter itself at
             # ``path``: a transform of it has bounds of its own.
-            image = problem.build(z)
             try:
-                held = image.get(path)
+                held = model.get(path)
             except (AttributeError, KeyError):
                 held = None
-            if not onp.array_equal(held, problem.constrain(z)[path]):
+            if not onp.array_equal(held, values[path]):
                 image = None
         if image is not None:
             image = image.get(parent) if parent else image
@@ -2845,7 +2848,7 @@ def _box(problem, z, strict=True, pixels=None):
             lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
             if pixels is not None:
                 pixels.append(onp.ravel(z[path]))
-        elif not isinstance(problem.model, SourceModel) and flat_real:
+        elif function and flat_real:
             warnings.warn(
                 f"method='lbfgsb' cannot see inside a function model: "
                 f"{path!r} is unbounded, so LinearImage pixels may go "

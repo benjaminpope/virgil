@@ -369,4 +369,11 @@ def test_linear_pixels_keep_their_bound_at_zero():
         ),
         max_steps=2000,
     )
+    # A fit that never left its start would pass the last line alone. The
+    # pixels are random and unresolved, so the gains are what to recover
+    # (relative to observation 0).
+    assert not result.failed
+    assert result.kkt["certified"]
+    gains = onp.array([1.0, 0.9]) / 1.1
+    assert onp.allclose(result.values["cal.gain"], gains, atol=0.02)
     assert float(np.min(result.values["pixels"])) >= 0.0

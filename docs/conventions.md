@@ -229,7 +229,7 @@ Report the image harmonics $I_m$ of a [`MultipoleDisk`][virgil.models.MultipoleD
 
 ### Disk inclination above 90° {#disk-inclination}
 
-The flat disks ([`MultipoleDisk`][virgil.models.MultipoleDisk], [`ModulatedGaussianRim`][virgil.models.ModulatedGaussianRim] and [`MultipoleField`][virgil.fields.MultipoleField]) draw an inclination $i > 90°$ as $180° - i$: the projection is $|\cos i|$. A disk with azimuthal structure is therefore *not* mirrored when seen from behind, and data cannot tell $i$ from $180° - i$. Sample with `IsotropicInclination(0, 90)`: over (0, 180) the posterior has two equal modes.
+The flat disks ([`MultipoleDisk`][virgil.models.MultipoleDisk], [`ModulatedGaussianRim`][virgil.models.ModulatedGaussianRim] and [`MultipoleField`][virgil.fields.MultipoleField]) draw an inclination $i > 90°$ as $180° - i$: the projection is $|\cos i|$. A disk with azimuthal structure is therefore *not* mirrored when seen from behind, and data cannot tell $i$ from $180° - i$. An $i > 90°$ taken from an orbit or astrometry so draws the mirror image (about the major axis) of that orientation. Sample with `IsotropicInclination(0, 90)`: over (0, 180) the posterior has two equal modes.
 
 ### Hierarchical scales {#hierarchical-scales}
 
