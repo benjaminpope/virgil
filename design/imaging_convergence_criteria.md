@@ -27,13 +27,14 @@ of 2026-12-21; the finishing plan approved by Ben 2026-12-22.
 
 ## The certificate under test
 
-J is the negative log posterior in nats (½χ² plus the penalties). b is the image in flux per pixel. The free
-coordinates are every pixel with lo_j < hi_j, from `image.bounds()`, plus the fitted nuisances; pixels outside the
-support are fixed and excluded. d_j = ∂J/∂b_j − μ, with μ = Σ b_j ∂J/∂b_j / F when the total flux F is fixed and
-μ = 0 when it is free. H^d_jj is the data-only Gauss–Newton (Fisher) curvature along coordinate j's free direction:
-e_j − b/F where the flux of a softmax image is fixed, e_j otherwise. The scaled step is
-π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use the same form in the prior's
-coordinate, with the prior's box.
+J is the negative log posterior in nats (½χ² plus the penalties). b is the image in flux per pixel. The free coordinates
+are every pixel with lo_j < hi_j plus the fitted nuisances; pixels outside the support are fixed and excluded. On the
+support the pixel box is [0, ∞) for a softmax or sqrt image, and the fit's own box for a linear one. Softmax and sqrt
+pixels are differentiated at b + 10⁻¹² max_k b_k. A fitted total flux of a softmax image is carried by its pixels, not
+scored as a nuisance. d_j = ∂J/∂b_j − μ, with μ = Σ b_j ∂J/∂b_j / F when the total flux F is fixed and μ = 0 when it is
+free. H^d_jj is the data-only Gauss–Newton (Fisher) curvature along coordinate j's free direction: e_j − b/F where the
+flux of a softmax image is fixed, e_j otherwise. The scaled step is π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and
+z_j = π_j·(H^d_jj)^½; nuisances use the same form in the prior's coordinate, with the prior's box.
 
 **Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates, and
 (b) the soft-mode guard neither fires nor reports a non-finite bound.
@@ -50,13 +51,13 @@ coordinate, with the prior's box.
   The number of fits on path 3 is reported.
 - Level 1 makes no distance claim.
 
-**Level 2** (opt-in gate): an upper bound on the Newton decrement ½gᵀH⁻¹g of the pixel block ≤ **ε = ½τ² =
-0.005 nats**. With X = diag(√b), M = 4X H^D X + (4w/F) I and q = −2X g, where H^D is the full data Gauss–Newton
-matrix, gᵀH⁻¹g = qᵀM⁻¹q, so the gate is ½ × (upper bound on qᵀM⁻¹q) ≤ ε, from
-`qᵀM⁻¹q ≤ (2qᵀx − xᵀMx) + ‖r‖²/λ_lo` with r = q − Mx the true float64 residual and λ_lo = 4w/F. This λ_lo holds when
-the penalty's Hessian in b is (w/F) diag(1/b) (Skilling's entropy, F its reference flux): 4X H^D X is then positive
-semi-definite and λ_min(M) ≥ 4w/F. Computable for a lone `MaxEntropy`, free total flux and a float64 Gauss–Newton
-Hessian–vector product.
+**Level 2** (opt-in gate): an upper bound on the Newton decrement ½gᵀH⁻¹g of the pixel block ≤ **ε = ½τ² = 0.005 nats**.
+With X = diag(√b), M = 4X H^D X + (4w/F₀) I and q = −2X g, where H^D is the full data Gauss–Newton matrix, gᵀH⁻¹g =
+qᵀM⁻¹q, so the gate is ½ × (upper bound on qᵀM⁻¹q) ≤ ε, from `qᵀM⁻¹q ≤ (2qᵀx − xᵀMx) + ‖r‖²/λ_lo` with r = q − Mx the
+true float64 residual and λ_lo = 4w/F₀. Here F₀ is the fixed reference flux of the entropy (`image.reference_flux`), not
+the fitted total F. This λ_lo holds when the penalty's Hessian in b is (w/F₀) diag(1/b) (Skilling's entropy): 4X H^D X
+is then positive semi-definite and λ_min(M) ≥ 4w/F₀. Computable for a lone `MaxEntropy`, free total flux and a float64
+Gauss–Newton Hessian–vector product.
 
 **Verdict and stop rule.** For image fits `converged ⇔ certified`. A fit that reaches `max_steps` or `time_limit`
 uncertified is `converged=False`. `fit` runs rounds until the certificate passes or a round gains nothing
