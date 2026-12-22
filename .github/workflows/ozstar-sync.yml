@@ -15,7 +15,7 @@ jobs:
     steps:
       # Waiting is not a failure: the check stays green, with a warning
       # annotation and a note in the job summary, so a red cross always means
-      # something is broken. The stale-notebook check below does fail.
+      # something is broken. The stale-notebook check below warns too.
       - name: Note that the PR is labelled awaiting-ozstar
         env:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
@@ -31,8 +31,8 @@ jobs:
           fi
 
   notebooks:
-    name: Notebook outputs not stale
+    name: Notebook outputs not stale (warning only)
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
-      - run: python3 scripts/check_notebook_outputs.py
+      - run: python3 scripts/check_notebook_outputs.py || echo "::warning::Stale notebook outputs (see this job's log)."

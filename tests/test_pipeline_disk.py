@@ -374,6 +374,7 @@ def test_settings_and_model_are_validated(data):
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_gp_run_contract(gp_run):
     pipeline, res = gp_run
     assert res.status == "complete"

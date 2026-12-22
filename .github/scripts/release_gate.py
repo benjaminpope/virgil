@@ -80,8 +80,8 @@ def problems(needs, matrix, expected, counts, tier, failed=None):
             for k in keys
             if outputs.get(k) != "true"
         ]
-    if tier not in ("full", "nightly"):
-        out.append(f"tier is {tier}, not full or nightly")
+    if tier != "full":
+        out.append(f"tier is {tier}, not full")
     ids, want = leg_ids(matrix), leg_ids(expected)
     if not want:
         out.append("the expected matrix is empty")

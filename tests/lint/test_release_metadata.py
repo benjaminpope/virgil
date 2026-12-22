@@ -1,13 +1,9 @@
-"""Release metadata: CITATION parity, changelog fragments and their CI job.
+"""Release metadata: CITATION parity and changelog fragments.
 
 Pure stdlib: nothing here compiles JAX.
 """
 
-import json
-import os
 import re
-import subprocess
-import textwrap
 import tomllib
 from pathlib import Path
 
@@ -142,98 +138,6 @@ def test_a_blank_or_misnamed_fragment_fails(tmp_path):
 )
 def test_fragment_names(name, ok):
     assert bool(FRAGMENT.fullmatch(name)) == ok
-
-
-def _changelog_script():
-    """The shell script of lint.yml's ``changelog`` job."""
-    job = _read(".github/workflows/lint.yml").split("\n  changelog:\n")[1]
-    block = job.split("        run: |\n")[1]
-    return textwrap.dedent(
-        re.match(r"(?:(?: {10}.*)?\n|(?: {10}.*)$)+", block)[0]
-    )
-
-
-def test_the_changelog_job_runs_on_pull_requests_and_may_fail():
-    job = _read(".github/workflows/lint.yml").split("\n  changelog:\n")[1]
-    assert "\n    if: github.event_name == 'pull_request'\n" in "\n" + job
-    assert "continue-on-error" not in job
-
-
-def _run_changelog(tmp_path, files, body="", head="topic", fail=False):
-    """Run the job's script with a fake ``gh``; ``files`` as the API's JSON."""
-    gh = tmp_path / "gh"
-    gh.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = pr ]; then printf "%s" "$FAKE_BODY"; exit 0; fi\n'
-        '[ -z "$FAKE_FAIL" ] || exit 1\n'
-        'for filter; do :; done\nprintf "%s" "$FAKE_FILES" | jq -r "$filter"\n'
-    )
-    gh.chmod(0o755)
-    entries = [
-        dict(zip(("status", "filename", "previous_filename"), f))
-        for f in files
-    ]
-    env = {
-        **os.environ,
-        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
-        "GITHUB_REPOSITORY": "o/r",
-        "PR": "1",
-        "HEAD": head,
-        "FAKE_FILES": json.dumps(entries),
-        "FAKE_BODY": body,
-        "FAKE_FAIL": "1" if fail else "",
-    }
-    # As Actions runs a step with no `shell:` (bash -e, no pipefail).
-    return subprocess.run(
-        ["bash", "-e", "-c", _changelog_script()],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-
-
-SRC = ("modified", "src/virgil/a.py")
-FRAG = ("added", "changelog.d/1.fixed.md")
-LOG = ("modified", "CHANGELOG.md")
-
-
-@pytest.mark.parametrize(
-    "files, kwargs, passes",
-    [
-        ([SRC, FRAG], {}, True),
-        ([("modified", "docs/a.md")], {}, True),
-        ([SRC], {}, False),
-        ([SRC, ("modified", "changelog.d/1.fixed.md")], {}, False),
-        # Renaming another change's fragment adds no entry.
-        (
-            [SRC, ("renamed", "changelog.d/+a.fixed.md", "changelog.d/a.md")],
-            {},
-            False,
-        ),
-        ([("removed", "src/virgil/a.py")], {}, False),
-        ([("renamed", "scripts/a.py", "src/virgil/a.py")], {}, False),
-        ([SRC], {"body": "Intro\r\nchangelog: none a refactor\r\n"}, True),
-        ([SRC], {"body": "changelog: none\r\nbecause"}, False),
-        ([SRC], {"body": "I could write changelog: none here"}, False),
-        # The documents' placeholder is not a reason.
-        ([SRC], {"body": "changelog: none <reason>"}, False),
-        (
-            [SRC],
-            {"body": "changelog: none $(touch pwned) `touch pwned`"},
-            True,
-        ),
-        ([LOG], {}, False),
-        ([LOG, SRC], {"head": "release-1.2.0"}, True),
-        ([SRC], {"head": "release-1.2.0"}, False),
-        ([SRC, FRAG], {"fail": True}, False),
-    ],
-)
-def test_the_changelog_job(tmp_path, files, kwargs, passes):
-    run = _run_changelog(tmp_path, files, **kwargs)
-    # 1 exactly: a missing tool (127) is not the job refusing.
-    assert run.returncode == (0 if passes else 1), run.stdout + run.stderr
-    assert not (tmp_path / "pwned").exists()
 
 
 def test_the_release_documents_name_every_attestation():

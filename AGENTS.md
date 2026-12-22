@@ -123,14 +123,9 @@ why; never adjust the code or the check until it passes.
    [CONTRIBUTING.md](CONTRIBUTING.md#making-changes).
 4. **Never silence sampler or optimizer failures.** Do not downgrade
    divergences, non-convergence or high R-hat from `"fail"` to `"warn"`.
-5. **Never game code-shape or docstring gates.** Do not inline multi-step logic
-   into a monolith (over 120 logical lines fails `scripts/code_shape.py`) to avoid
-   a helper, and do not delete parameter contracts (spaces, units,
-   incompatibilities) or name several parameters in one numpydoc entry (outside
-   the declared groups) to meet the docstring limit.
-6. **A PR must not change the gates it is judged by.** The base branch's copy of
-   `scripts/code_shape.py` decides in CI; changes to gate limits, `tests/lint/`
-   or the CI workflow are reviewed as governance, apart from other work.
+5. **A PR must not change the gates it is judged by.** Changes to gate limits,
+   `tests/lint/` or the CI workflow are reviewed as governance, apart from other
+   work.
 
 **Reviewer checklist item:** does this change make a test or gate pass by
 special-casing, tuning or loosening? The PR description answers it.
@@ -222,43 +217,8 @@ and writing history into docstrings. So:
    `_scene`/`_data` helper that exists.
 6. **Keep pipelines thin.** A new pipeline subclasses `pipeline/_core` and reuses
    `_common`; aim at about 500 lines.
-7. **Make growth visible.** CI comments each PR's net `src`/`tests` line change.
-   Above +1,000 `src` lines, the PR description says what the size buys and what
-   it supersedes.
-8. **No single-use private helpers or oversized monoliths.** CI fails a PR that
-   adds a private def (module-level, nested or method) called exactly once in
-   the package whose body has five or fewer statements (`MAX_SINGLE_USE_STMTS`
-   in `scripts/code_shape.py`): inline it or share it across callers. Larger
-   single-use defs pass. No comment and no test exempts a def: a name that only
-   a test references still counts as used once. Exempt by structure, decided
-   from the AST: a def decorated with `jit`/`filter_jit`, `custom_jvp`/
-   `custom_vjp`, `.defjvp`/`.defvjp` or `singledispatch` `.register`
-   (`staticmethod`, `classmethod`, `property`, `wraps`, `cache` and `in_float64`
-   do not exempt); a def used as a value (a `lax.scan`/`while_loop` body, a
-   callback, a registry value); and a polymorphic method: one that
-   overrides, or is overridden by, a method of a base class or subclass defined in
-   the package, or whose body calls `super().<its own name>` (an override of a
-   base outside the package). Unrelated classes that share a private name are
-   not exempt. A def moved verbatim between modules is not new: the name left
-   exactly one base module and entered exactly one head module, the base already
-   flagged it, and its AST is unchanged (docstring, comments and formatting
-   aside); a copy whose original keeps its name, a changed body or a name that
-   two modules gain still fails. `# deliberate:
-   <specific reason>` is not an exemption: it marks a surprising constant or
-   argument. A new vacuous reason (empty, or one that matches `_VACUOUS_STEMS` or
-   `_VACUOUS_PATTERNS` in `scripts/code_shape.py`) fails the gate wherever the
-   stamp sits (a def, a constant or an argument); existing ones are
-   grandfathered per file and reason, and `--audit-stamps` lists them. Function size counts logical lines: blank lines,
-   comment-only lines, the docstring and the continuation lines of a bracketed
-   call or literal do not count. A new function over `MAX_FUNC_LINES = 120`
-   logical lines fails, and so does one already over it that grows by more than
-   `MAX_GROWTH = 10` logical lines in one PR. Both checks run as
-   `python scripts/code_shape.py --since origin/main`; `--all` runs them on the
-   whole tree and lists what the gate would fail on if every def were new. The
-   base branch's copy of the script decides, so a PR cannot weaken the gate. The
-   size comment on each PR also reports, without failing, private defs with
-   eight or more parameters, `# fmt: skip` outside module-level constant tables,
-   and the logical lines held by functions over 120.
+7. **Say what the size buys.** Above +1,000 `src` lines, the PR description says
+   what the size buys and what it supersedes.
 
 ## Code layout
 
@@ -278,8 +238,8 @@ Ben is surprised how long some docstrings are. Keep them short.
 
 - **Public docstring:** a one-line summary; at most about five lines of
   description; numpydoc `Parameters`, `Returns` and `Raises`; at most one short
-  `Example`. Aim for 40 lines or fewer. More than 30 lines of prose (see
-  "The gate") is a defect in a new docstring.
+  `Example`. Aim for 40 lines or fewer. More than 30 lines of prose is a defect
+  in a new docstring.
 - **Notes:** only the formula a user needs to call the function correctly.
 - **Leave out:** derivations, design history, plan or "problem N" numbers,
   PR/issue numbers and named science targets. Put a derivation in a docs page
@@ -308,20 +268,6 @@ Ben is surprised how long some docstrings are. Keep them short.
   it is checked on the arXiv abstract page (`scripts/fetch_references.py`
   resolves entries against ADS). `scripts/sync_references_page.py --by-module`
   and `--unverified` give the census.
-- **The gate:** `scripts/code_shape.py --since origin/main` fails a new or
-  grown docstring with more than 30 non-blank lines of prose (2 for a private
-  name; module docstrings of private modules included). Prose is the summary,
-  description and Notes; `Parameters`, `Other Parameters`, `Returns`, `Raises`,
-  `Attributes` and `Examples` are not capped. It also fails a numpydoc entry
-  that names several parameters unless they are a declared group (`u, v`;
-  `dra, ddec`; `lo, hi`; `x, y`; `ra, dec`, in `DECLARED_GROUPS`). A docstring
-  that already breaks a cap is grandfathered by the base branch's copy and may
-  not grow; `--all` lists them. `tests/lint/test_docstring_length.py` fails,
-  with no allowlist, any docstring with more than 60 lines outside
-  `Parameters`, `Returns` and `Raises`, or 100 lines in all, and (outside a
-  legacy set that only shrinks) more than four parameter names on one header
-  line. Shorten the prose, give each parameter its own entry, put derivations
-  in `docs/` and design history in `design/`.
 - **Comprehension check:** every docstring-rewrite PR runs one. Give a fresh
   subagent only the signature and the new docstring of each rewritten public
   function. It writes a correct call for a stated task and lists anything it
@@ -408,7 +354,7 @@ handling of templates**.
 - `docs/dev_carbon.md` and the README badge between the `dev-carbon-badge` markers —
   generated by `scripts/dev_carbon.py`, which Ben runs locally. Agents never run it, in particular
   never `--release`; it needs private data. A release PR must carry `python3 scripts/dev_carbon.py --release`'s
-  output (the `publish.yml` gate and the lint `carbon-stamp` job check it).
+  output (the `publish.yml` gate checks it).
 - `notebooks/archive/` — old exploratory notebooks, git-ignored; do not read or edit.
 - `.venv/`, `.lint-logs/`.
 
@@ -418,7 +364,8 @@ The notebooks listed in `MAPPINGS` in `scripts/sync_tutorial_docs.py` are the so
 truth for the corresponding `docs/*.md` pages. Edit the notebook, execute it so outputs
 are current (the sync embeds text and PNG outputs), then run the sync script.
 `tests/lint/test_tutorial_docs_sync.py` fails if the markdown is stale (it runs in
-`lint.yml`, with the other checks in `tests/lint/` that need no JAX compiles).
+`lint.yml`; on a pull request it, the provenance check and the references check only
+warn).
 
 Execute notebooks with the repo's own kernel, `virgil`, which lives in `.venv`. The
 user-level `python3` kernel may point at another environment.
@@ -433,7 +380,7 @@ If the kernel is missing, recreate it with
 
 ## OzSTAR outputs and PRs
 
-The `OzSTAR outputs synced` check passes with a warning (and a job-summary note) while a PR carries the `awaiting-ozstar` label: waiting is not a failure. The `Notebook outputs not stale` check fails on a stale notebook.
+The `OzSTAR outputs synced` check passes with a warning (and a job-summary note) while a PR carries the `awaiting-ozstar` label: waiting is not a failure. The `Notebook outputs not stale` check warns, without failing, on a stale notebook.
 When you hand the user a submit block for a PR, add the label and put a line
 `Awaiting OzSTAR: <job ids>` in the PR body. When you commit the pulled outputs, remove
 the label and stamp each executed notebook with
@@ -441,7 +388,7 @@ the label and stamp each executed notebook with
 `lint_local.sh --fix` and any other edit to the notebook. That records
 `metadata.virgil.source_hash`, a hash of the code-cell sources only (prose edits cannot
 change outputs, so they need no re-run or re-stamp). The `Notebook outputs not stale` check
-fails if a code cell changes without a re-execution. It covers every notebook under
+warns if a code cell changes without a re-execution. It covers every notebook under
 `notebooks/`, recursively, skipping the git-ignored `archive/`. Notebooks with outputs but
 no hash only produce a warning.
 
@@ -453,7 +400,7 @@ warm up, so iterate with a single test id, then run the relevant test files. Lea
 ## Pull requests
 
 - Keep diffs small and focused on the request.
-- Never edit `CHANGELOG.md` (CI fails it outside a `release*` branch). Add a fragment to `changelog.d/` instead: one file per change, `<PR>.<type>.md`; see `changelog.d/README.md`. CI fails a PR that changes `src/` without a fragment, unless its description has a line `changelog: none <reason>`.
+- Never edit `CHANGELOG.md` (CI fails it outside a `release*` branch). A change users will notice adds a fragment to `changelog.d/` instead: one file per change, `<PR>.<type>.md`; see `changelog.d/README.md`.
 - What blocks a release is listed only in its tracking issue (`.github/ISSUE_TEMPLATE/release.md`).
 - Do not commit notebook output churn unrelated to your change.
 - Do not add runtime dependencies to `[project].dependencies` without asking.

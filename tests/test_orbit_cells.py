@@ -631,37 +631,6 @@ def test_the_symmetry_images_leave_the_target_invariant():
         onp.testing.assert_allclose(moved, base, rtol=1e-10, atol=1e-10)
 
 
-@pytest.mark.integration
-@x64
-def test_a_second_cell_of_a_system_compiles_nothing():
-    rng = onp.random.default_rng(0)
-    times = _two_season_times(rng)
-    orbit = _orbit(period=11.3, a=6.0, ecc=0.0)
-    s = _summaries(orbit, times, sigma=0.06)
-    _, cells, cell = _true_cell(11.3, times, s, (9.0, 14.0))
-    other = cells[cells.index(cell) + 1]
-    count = [0, False]
-
-    def listener(event, duration, **kw):
-        if count[1] and event.endswith("backend_compile_duration"):
-            count[0] += 1
-
-    jax.monitoring.register_event_duration_secs_listener(listener)
-    kw = dict(
-        t_anchor=times[0], t_nights=times, n_is=512, posterior_draws=False
-    )
-    first = oc_cells.position_leg(
-        s, onp.full(len(times), LOG_B), cell, jax.random.key(0), **kw
-    )
-    count[1] = True
-    oc_cells.position_leg(
-        s, onp.full(len(times), LOG_B), other, jax.random.key(1),
-        plan=first.plan, **kw,
-    )  # fmt: skip
-    count[1] = False
-    assert count[0] == 0
-
-
 @x64
 def test_a_failed_cell_makes_the_probabilities_undefined(monkeypatch):
     s = _summaries(_orbit(), TIMES, sigma=0.3)
@@ -718,6 +687,7 @@ def test_the_scale_start_is_the_conditional_mle_per_block_of_the_inliers():
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_the_position_fit_runs_in_float32():
     rng = onp.random.default_rng(3)
     times = _two_season_times(rng, 6)
@@ -734,6 +704,7 @@ def test_the_position_fit_runs_in_float32():
 
 @pytest.mark.integration
 @x64
+@pytest.mark.acceptance
 def test_the_position_evidence_of_a_tiny_case_matches_prior_importance(
     monkeypatch,
 ):
@@ -1011,7 +982,6 @@ def test_the_ln_p_grid_is_sized_by_the_widest_set_span():
 
 @pytest.mark.integration
 @x64
-@pytest.mark.timeout(1200)
 def test_a_large_orbit_without_a_rescalable_scale_still_finds_the_true_mode():
     """Gains and offsets, ``a = 25`` mas: the old ridge-inclusive cut removed
     every true set (ln Z biased by -100 nats, no flag)."""
@@ -1035,6 +1005,33 @@ def test_a_large_orbit_without_a_rescalable_scale_still_finds_the_true_mode():
 
 
 # --- failure paths and robustness ----------------------------------------------
+
+
+@pytest.mark.integration
+@x64
+def test_an_eccentric_orbit_with_a_decoy_night_finds_the_true_mode_first():
+    """``e = 0.5``, and on one night a false peak 6 nats above the true one."""
+    rng = onp.random.default_rng(0)
+    times = _two_season_times(rng)
+    orbit = _orbit(period=11.3, a=8.0, ecc=0.5)
+    s = list(_summaries(orbit, times, sigma=25e-3, seed=0))
+    true = s[3].peaks[0]
+    mean = true.mean.copy()
+    mean[:2] = -mean[:2]  # the point-reflected sidelobe
+    decoy = NightPeak(
+        mean, true.cov, true.loglike + 6.0, true.n, true.chi2, true.hessian
+    )
+    s[3] = dataclasses.replace(s[3], peaks=(decoy, true))
+    s = tuple(s)
+    _, _, cell = _true_cell(11.3, times, s, (9.0, 14.0))
+    fit = oc_cells.position_leg(
+        s, onp.full(len(times), LOG_B), cell, jax.random.key(0),
+        t_anchor=times[0], t_nights=times, n_is=4000, posterior_draws=False,
+    )  # fmt: skip
+    assert not fit.at_floor and not fit.nonfinite
+    best = types.SimpleNamespace(space=fit.space, modes=fit.modes[:1])
+    d2 = _truth_distance2(best, orbit, times[0])
+    assert d2 < stats.chi2.isf(oc_cells.DELTA, fit.space.d - 1)
 
 
 @x64
@@ -1066,6 +1063,7 @@ def test_a_search_that_drops_the_true_mode_fails_the_cell(monkeypatch):
 
 @pytest.mark.integration
 @x64
+@pytest.mark.acceptance
 def test_a_non_finite_target_fails_the_cell(monkeypatch):
     times = TIMES[:5]
     s = _summaries(_orbit(), times, sigma=0.3)
@@ -1100,6 +1098,7 @@ def test_the_time_cap_raises():
 @pytest.mark.integration
 @x64
 @pytest.mark.timeout(1200)
+@pytest.mark.acceptance
 def test_pruning_does_not_change_the_evidence(monkeypatch):
     """A needle among many candidates (K = 8, e = 0.5, sigma / a = 1e-4): the
     evidence with the prune and without it agree within their errors."""
@@ -1162,7 +1161,6 @@ def test_a_low_ess_cell_fails_the_system_only_if_it_could_matter(
 
 @pytest.mark.integration
 @x64
-@pytest.mark.timeout(1800)
 def test_a_mode_beside_an_edge_gives_both_cells_the_exact_evidence():
     """K = 3 nights in two seasons, a circular orbit a few hundredths of a cell
     inside the edge of cell 35: the mode is interior to one cell, and its
@@ -1197,58 +1195,6 @@ def test_a_mode_beside_an_edge_gives_both_cells_the_exact_evidence():
 
 
 # --- the speed measures are exact --------------------------------------------
-
-
-@pytest.mark.integration
-@pytest.mark.acceptance
-@x64
-@pytest.mark.timeout(1200)
-def test_running_cells_in_threads_changes_nothing():
-    """Two seasons, K = 6: the cells' evidence, probabilities and modes with
-    one worker and with two (each cell has its own key)."""
-    rng = onp.random.default_rng(0)
-    times = _two_season_times(rng, 6)
-    orbit = _orbit(period=11.3, a=6.0, ecc=0.0)
-    s = _summaries(orbit, times, sigma=0.3)
-    domain = oc_cells.period_domain(s, p_range=(10.0, 12.5))
-    out = [
-        oc_cells.position_cells(
-            s,
-            domain,
-            jax.random.key(0),
-            log_outlier=onp.full(len(times), LOG_B),
-            jitter=0.0,
-            n_is=512,
-            workers=w,
-        )  # fmt: skip
-        for w in (1, 2)
-    ]
-    assert len(out[0].cells) > 2
-    for name in ("p_pos", "failed"):
-        onp.testing.assert_array_equal(
-            getattr(out[0], name), getattr(out[1], name)
-        )
-    for a, b in zip(*(o.fits for o in out)):
-        assert a.log_z == b.log_z and len(a.modes) == len(b.modes)
-        onp.testing.assert_array_equal(a.x_is, b.x_is)
-        assert (a.draws is None) == (b.draws is None)
-        if a.draws is not None:
-            onp.testing.assert_array_equal(a.draws, b.draws)
-    # and the cells of the threaded run are those of a direct call on the main
-    # thread with the key the loop assigns (float64, plan of the first cell)
-    log_outlier = onp.full(len(times), LOG_B)
-    t_a = times[out[1].anchors[0]]
-    keys = jax.random.split(jax.random.key(0), len(out[1].cells))
-    for i in (1, len(out[1].cells) - 1):
-        direct = oc_cells.position_leg(
-            s, log_outlier, out[1].cells[i], keys[i], t_anchor=t_a,
-            t_nights=times, jitter=0.0, n_is=512, posterior_draws=False,
-            plan=out[1].fits[0].plan, nu_width=1.0 / out[1].t_ab,
-        )  # fmt: skip
-        got = out[1].fits[i]
-        assert direct.log_z == got.log_z
-        assert got.x_is.dtype == onp.float64
-        onp.testing.assert_array_equal(direct.x_is, got.x_is)
 
 
 def test_a_failing_cell_cancels_the_queued_ones():

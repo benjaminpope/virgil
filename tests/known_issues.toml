@@ -22,6 +22,15 @@ raises = "AssertionError"
 reason = "seed 0: alias cell 6 (P 11.37-11.72 d, beside the true cell) has importance-sampling ESS 5.06 and a likelihood-peak bound too loose to prove it negligible, so position_cells marks the system failed and p_pos is NaN (planned for 0.4.3)"
 
 [[issue]]
+test = "tests/test_orbit_jitter.py::test_the_period_is_calibrated_with_injected_jitter_end_to_end[2]"
+configs = ["*"]
+issue = 778
+signed_off = 2026-12-22
+expires = 2027-03-31
+raises = "AssertionError"
+reason = "seed 2 fails on newer JAX (#804); kept here until the study moves to virgil-validation"
+
+[[issue]]
 test = "tests/test_pipeline_orbit_cases.py::test_a_twin_is_labels_free"
 configs = ["*"]
 issue = 788

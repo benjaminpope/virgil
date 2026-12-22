@@ -678,6 +678,7 @@ GOLDEN = System(
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_the_default_settings_recover_an_injected_disk(tmp_path):
     data = vlti_oidata(
         wavelengths_m=onp.linspace(1.6e-6, 2.4e-6, 5),

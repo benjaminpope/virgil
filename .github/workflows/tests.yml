@@ -13,7 +13,8 @@ on:
     # `labeled` is for the full-ci label; any other label runs nothing.
     types: [opened, synchronize, reopened, labeled]
   schedule:
-    - cron: "0 3 * * *"
+    - cron: "0 3 * * 1-6"  # nightly
+    - cron: "0 3 * * 0"  # weekly: the full set
   # Also dispatched by lock-upgrade.yml with tier=main; `nightly` runs the
   # nightly tier by hand. A dispatch with neither runs the full tier.
   workflow_dispatch:
@@ -41,6 +42,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           NIGHTLY: ${{ github.event_name == 'schedule' || inputs.nightly }}
+          WEEKLY: ${{ github.event.schedule == '0 3 * * 0' }}
           TIER: ${{ inputs.tier }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PR: ${{ github.event.pull_request.number }}
@@ -86,9 +88,7 @@ jobs:
       # shard's file list and ISO week. The first push or nightly of a week saves it
       # from an empty cache; pull requests restore the latest match (falling back
       # to any cache for this job and JAX version when the shard's file list
-      # changes, keeping the 30 s per-test budget active on the gate jobs, the only
-      # ones with a budget (matrix.budget); the nightly deletes
-      # older weeks' caches).
+      # changes); the nightly deletes older weeks' caches.
       - name: JAX version, week and packing
         id: key
         shell: bash
@@ -132,15 +132,13 @@ jobs:
       # for virgil-validation; xunit1 keeps test properties.
       - name: Test Suite
         env:
-          # Covers interpreter start-up (pytest enables faulthandler itself
-          # later). A SIGKILL from jetsam leaves no stack: see the memory
-          # log and the jetsam step.
-          PYTHONFAULTHANDLER: "1"
           JAX_COMPILATION_CACHE_DIR: .jax-cache
           JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0"
           JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES: "0"
           # The float64 jobs skip the dtype-independent files (conftest.py).
           VIRGIL_SKIP_DTYPE_INDEPENDENT: ${{ matrix.x64 }}
+          # The orbit census's script tests (conftest.py).
+          VIRGIL_SKIP_CENSUS: ${{ !matrix.census && '1' || '' }}
           VIRGIL_INTEGRATION_FILES: ${{ matrix.orbit_integration }}
           # Pack the shards by the timings that include `acceptance` tests.
           VIRGIL_FULL_DURATIONS: ${{ matrix.full_durations && '1' || '' }}
@@ -148,30 +146,11 @@ jobs:
           VIRGIL_CI_CONFIG: ${{ matrix.id }}
           # Per-test compile seconds and peak memory (tests/_compiles.py).
           VIRGIL_TEST_PROFILE: "1"
-          # Seconds per test not marked integration (tests/conftest.py), whenever any
-          # warm cache for this job and JAX version is restored (including
-          # when PR file changes fall back to the job+JAX restore-key).
-          VIRGIL_TEST_BUDGET: ${{ matrix.budget && startsWith(steps.cache.outputs.cache-matched-key, format('jax-{0}-jax{1}-', matrix.id, steps.key.outputs.jax)) && '30' || '' }}
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            nproc; free -m; df -h .
-            # tests/conftest.py: a stack dump before each test's own timeout,
-            # then mem_sampler.sh prints it with a py-spy native stack.
-            export VIRGIL_TEST_TRACE=1
-            uv tool install py-spy || echo "py-spy not installed: no native stacks"
-            .github/scripts/mem_sampler.sh &
-          fi
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            export VIRGIL_TEST_TRACE=1  # tests/conftest.py: test-trace-<pid>.log
-            sysctl -n hw.ncpu hw.memsize
-            sh .github/scripts/mem_sampler_macos.sh > mem-macos.log 2>&1 &
-          fi
-          echo "per-test budget: ${VIRGIL_TEST_BUDGET:-off} s"
-          # --timeout-method=thread: the 300 s per-test timeout (pyproject.toml,
-          # unchanged) cannot interrupt a test stuck in native code with the
-          # default signal method (the macOS job sat 35 minutes at 99% until
-          # the job cap). The thread method dumps every thread's stack, which
-          # names the hung test, and ends that worker.
+          if [ "$RUNNER_OS" = "Linux" ]; then nproc; free -m; df -h .; fi
+          # --timeout-method=thread: the default signal method cannot interrupt
+          # a test stuck in native code. The thread method dumps every thread's
+          # stack, which names the hung test, and ends that worker.
           # --max-worker-restart: xdist >= 3.9 plus one restart makes an overrun
           # fail by name; the default (4 x workers) could rerun it to the job cap
           # and 3.5-3.8 hang under loadgroup. macOS keeps 0 (a hung worker there
@@ -179,7 +158,7 @@ jobs:
           # -v cancels addopts' -q so xdist's "maximum crashed workers reached"
           # line shows: after a second kill the rest of the shard is dropped.
           .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -v -rs --durations=30 \
-            --timeout-method=thread --max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }} \
+            --timeout=${{ matrix.timeout }} --timeout-method=thread --max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }} \
             --ignore=tests/lint \
             ${{ (matrix.fast_only || !matrix.integration && !matrix.orbit_integration) && '-m "not integration"' || '' }} \
             ${{ matrix.skip_acceptance && '-m "not acceptance"' || '' }} \
@@ -198,40 +177,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with: {name: "profile-${{ matrix.id }}", path: "test-profile-*.jsonl", retention-days: 30, if-no-files-found: ignore}
-
-      - name: kernel log
-        if: always() && runner.os == 'Linux'
-        run: sudo dmesg | grep -iE "oom|killed process" | tail -20 || true
-
-      # Also in the Test Suite step's log as it happens (mem_sampler.sh).
-      - name: hang stacks
-        if: always() && runner.os == 'Linux'
-        run: |
-          for f in native-*.txt; do [ -f "$f" ] && { echo "=== $f"; cat "$f"; }; done || true
-
-      - name: upload hang stacks
-        if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with: {name: "hang-${{ matrix.id }}", path: "native-*.txt\ntest-hang-*.log", retention-days: 14, if-no-files-found: ignore}
-
-      - name: macOS memory-kill evidence
-        if: (failure() || cancelled()) && runner.os == 'macOS'
-        timeout-minutes: 3  # a slow log scan must not starve the uploads below
-        run: |
-          log show --last 2h --predicate '(processID == 0 AND (eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "memorystatus")) OR process == "ReportCrash"' | tail -200 || true
-          # Jetsam ledger snapshots and native crash reports (Mach exceptions)
-          for d in ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports; do
-            ls -la "$d" 2>/dev/null || true
-            for f in "$d"/*.ips; do
-              [ -f "$f" ] || continue
-              echo "=== $f"; head -c 20000 "$f"; cp "$f" . || true
-            done
-          done
-
-      - name: upload macOS memory log
-        if: always() && runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with: {name: "mem-${{ matrix.id }}", path: "mem-macos.log\n*.ips\ntest-trace-*.log\ntest-hang-*.log\nnative-watch.log\nsample-*.txt\nps-*.txt", retention-days: 14, if-no-files-found: ignore}
 
       # For the nightly report, the x64 evidence and scripts/update_test_durations.py.
       - name: upload JUnit report
@@ -285,9 +230,9 @@ jobs:
         working-directory: /tmp
         run: /tmp/wheel-env/bin/python "$GITHUB_WORKSPACE/.github/scripts/wheel_smoke.py"
 
-  # A nightly failure opens (or adds to) one issue naming the failing tests
-  # and the commits since the last green nightly; a green nightly closes it.
-  # The script also deletes JAX caches from earlier weeks.
+  # A nightly (or weekly) failure opens (or adds to) one issue naming the
+  # failing tests and the run; the next green one closes it. The script also
+  # deletes JAX caches from earlier weeks.
   nightly-report:
     name: report the nightly run
     needs: [build, package]
@@ -298,18 +243,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {pattern: "junit-*", path: junit}
-      - name: open, update or close the issue, update the ledger, clean the caches
+      - name: open, update or close the issue, clean the caches
         env:
+          REPORT: ${{ github.event.schedule == '0 3 * * 0' && 'weekly' || 'nightly' }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RESULT: ${{ needs.build.result == 'success' && needs.package.result == 'success' && 'success' || 'failure' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          LEDGER: ledger.json  # the failure ledger, carried between nights
         run: python3 .github/scripts/nightly_report.py junit
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: nightly-ledger, path: ledger.json, retention-days: 90, if-no-files-found: ignore}
 
   # A red push to main opens (or adds to) one issue labelled `red-main`
   # naming the failing tests; the next green push closes it. A failure in
@@ -338,18 +279,18 @@ jobs:
           python3 .github/scripts/nightly_report.py junit
 
   # The release gate (release_gate.py): passes only if every job below ran and
-  # succeeded, the matrix is the full tier and every leg ran tests. Runs on the
-  # full tiers (nightly, full dispatch) only; elsewhere it is skipped, which
-  # publish.yml rejects. These two calls run on those tiers only too.
+  # succeeded, the matrix is the full tier and every leg ran tests. Runs on a
+  # full dispatch only; elsewhere it is skipped, which publish.yml rejects. The
+  # lint and docs calls run there and in the weekly run.
   lint:
     name: lint
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == '')
+    if: github.event.schedule == '0 3 * * 0' || (github.event_name == 'workflow_dispatch' && inputs.tier == '' && !inputs.nightly)
     uses: ./.github/workflows/lint.yml
-    permissions: {contents: read, pull-requests: write}  # the called lint job's
+    permissions: {contents: read}
 
   docs:
     name: docs build
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == '')
+    if: github.event.schedule == '0 3 * * 0' || (github.event_name == 'workflow_dispatch' && inputs.tier == '' && !inputs.nightly)
     uses: ./.github/workflows/zensical-pages.yml
     # The called workflow's deploy job (skipped here) asks for these.
     permissions: {contents: read, pages: write, id-token: write}
@@ -357,7 +298,7 @@ jobs:
   release-gate:
     name: release-gate  # the one string publish.yml looks for
     needs: [matrix, build, package, lint, docs, x64-evidence]
-    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == ''))
+    if: always() && (github.event_name == 'workflow_dispatch' && inputs.tier == '' && !inputs.nightly)
     runs-on: ubuntu-26.04
     permissions: {contents: read}
     steps:

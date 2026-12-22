@@ -1110,3 +1110,129 @@ def test_profiled_gradient_vanishes_where_a_ddid_has_no_power():
     assert float(np.sum(grad * direction)) == pytest.approx(
         float(fd), rel=1e-4, abs=1e-6
     )
+
+
+# --- Behaviour of the shared radio terms
+
+NPIX = 8
+
+
+def _ddid_data(n=240, seed=3, antennas=False):
+    rng = onp.random.default_rng(seed)
+    ddid = rng.integers(0, 4, n)
+    obs = onp.asarray(DDID_OBS)[ddid]
+    freq = CENTRES[ddid] * (1.0 + rng.uniform(-0.01, 0.01, n))
+    q = (
+        0.4
+        / (2.0 * 4.848136811095360e-9 * PIXEL)
+        * onp.sqrt(rng.uniform(0, 1, n))
+    )
+    phi = rng.uniform(0, 2 * onp.pi, n)
+    u, v = q * onp.cos(phi), q * onp.sin(phi)
+    weight = rng.uniform(0.5, 2.0, n) * 1e2
+    vis = rng.normal(size=n) + 1j * rng.normal(size=n)
+    extra = {}
+    if antennas:  # drawn last, so the other cases' data are unchanged
+        a1 = rng.integers(0, 4, n)
+        extra = dict(
+            ant1=a1,
+            ant2=a1 + rng.integers(1, 3, n),
+            time=onp.sort(rng.uniform(0, 100, n)),
+            scan=rng.integers(0, 3, n),
+        )
+    return ComplexVisData.from_arrays(
+        u, v, vis, weight, freq, ddid=ddid + 5, obs=obs + 2, **extra
+    )
+
+
+def _ddid_setup(sigmas, antennas=False):
+    data = _ddid_data(antennas=antennas)
+    nuis = CalibrationNuisance(
+        data, alpha=0.7, sigmas=sigmas, antenna_gains=antennas
+    )
+    rng = onp.random.default_rng(11)
+    values = {k: np.asarray(x) for k, x in nuis.defaults().items()}
+    values["cal.flux"] = np.asarray(0.9)
+    values["cal.gain"] = np.asarray([1.15])
+    values["cal.offset"] = np.asarray([[0.4, -0.7]])
+    if sigmas is True:
+        values["cal.sigma"] = np.asarray([0.9, 1.1, 1.2, 0.8])
+    values["eta"] = np.asarray(rng.normal(size=(NPIX, NPIX)))
+    template = Image(np.zeros((NPIX, NPIX)), PIXEL)
+    return data, nuis, values, template
+
+
+def _eta_scene(values):
+    return Image(values["eta"], PIXEL, ft="dft")
+
+
+def test_toeplitz_never_carries_antenna_gains():
+    data, nuis, _, template = _ddid_setup("profile", antennas=True)
+    with pytest.raises(ValueError, match="antenna gains"):
+        data.toeplitz(template, nuis)
+
+
+@pytest.mark.parametrize("sigmas", ["profile", True, False])
+def test_has_log_norm_agrees(sigmas):
+    data, nuis, _, template = _ddid_setup(sigmas)
+    direct = data.term(_eta_scene, nuis, chi2="direct")
+    toeplitz = data.toeplitz(template, nuis, offsets="spread").term(
+        _eta_scene, nuis
+    )
+    assert direct.has_log_norm == toeplitz.has_log_norm == bool(sigmas)
+
+
+@pytest.mark.parametrize("branch", ["direct", "toeplitz"])
+def test_fixed_sigma_errors(branch):
+    def term(nuis, data, template, **kw):
+        if branch == "direct":
+            return data.term(_eta_scene, nuis, **kw)
+        tdata = data.toeplitz(template, nuis, offsets="spread")
+        return tdata.term(_eta_scene, nuis, **kw)
+
+    data, nuis, _, template = _ddid_setup(True)
+    with pytest.raises(ValueError, match="needs sigmas='profile'"):
+        term(nuis, data, template, sigma=[1.0] * 4)
+    data, nuis, _, template = _ddid_setup("profile")
+    with pytest.raises(ValueError, match="sigma must have shape"):
+        term(nuis, data, template, sigma=[1.0, 2.0])
+
+
+def test_taper_fwhm_mas_property_warns():
+    data = _ddid_data()
+    nuis = CalibrationNuisance(data, blur_fwhm_mas=2.0)
+    with pytest.warns(FutureWarning, match="blur_fwhm_mas"):
+        assert nuis.taper_fwhm_mas == 2.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert nuis.blur_fwhm_mas == 2.0
+
+
+def _resolve_chi2(monkeypatch, chi2):
+    from virgil import _nufft_spread
+    from virgil._geometry import _FT_DEFAULTS
+
+    def broken():
+        raise ImportError("nufftax moved its spreader")
+
+    monkeypatch.setattr(_nufft_spread, "_nufftax", broken)
+    monkeypatch.setitem(_FT_DEFAULTS, "toeplitz_min_points", 0)
+    monkeypatch.setitem(_FT_DEFAULTS, "toeplitz_points_per_pixel", 0)
+    data = _ddid_data()
+    nuis = CalibrationNuisance(data, alpha=0.7, offsets=False)
+    values = {k: np.asarray(x) for k, x in nuis.defaults().items()}
+    values["eta"] = np.zeros((NPIX, NPIX))
+    term = data.term(_eta_scene, nuis, chi2=chi2)
+    return term, term.resolve(values, False)
+
+
+def test_auto_falls_back_to_direct_without_the_spreader(monkeypatch):
+    with pytest.warns(UserWarning, match="nufftax moved") as caught:
+        term, (resolved, form) = _resolve_chi2(monkeypatch, "auto")
+    assert len(caught) == 1
+    assert resolved is term and form.startswith("direct (auto)")
+
+
+def test_explicit_toeplitz_raises_without_the_spreader(monkeypatch):
+    with pytest.raises(ImportError, match="nufftax moved"):
+        _resolve_chi2(monkeypatch, "toeplitz")

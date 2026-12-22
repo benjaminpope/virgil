@@ -584,6 +584,7 @@ def _single(k):
 
 @pytest.mark.integration
 @pytest.mark.filterwarnings("ignore:fit_orbit_aliases")  # f, poor-fit
+@pytest.mark.acceptance
 def test_tempering_turns_an_overconfident_band_probability_into_a_calibrated_one():
     # Eight correlated channels (ρ = 0.85, f ≈ 5.5) with noise 3.5 times the
     # quoted errors (χ²/N = 11 at the best band). The untempered evidence
@@ -859,6 +860,7 @@ def test_the_block_dof_reproduces_the_tempering_in_marginal_loglike():
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_a_checkpoint_with_tempering_on_roundtrips_and_depends_on_f(
     monkeypatch, tmp_path
 ):
