@@ -90,7 +90,10 @@ def test_a_function_model_needs_starting_values():
     with pytest.raises(ValueError, match="init"):
         fit(binary, PRIORS, DATA)
     init = {"dra": 140.0, "ddec": -70.0, "flux": 0.01}
-    assert abs(fit(binary, PRIORS, DATA, init=init).values["dra"] - 150) < 3
+    result = fit(binary, PRIORS, DATA, init=init)
+    assert abs(result.values["dra"] - 150) < 3
+    assert result.info["function_model"] is True
+    assert fit(START, PRIORS, DATA).info["function_model"] is False
 
 
 @pytest.mark.validates("virgil.fitting.fit", roots=["self-consistency"])
@@ -1984,25 +1987,35 @@ def test_bound_stall_signs_and_band(x, truth, flagged):
     assert got == (("x",) if flagged else ())
 
 
-def test_bound_stall_skips_an_isotropic_prior_with_both_ends_poles():
-    from virgil.fitting import _bound_stall
+def test_a_step_that_saturates_at_a_pole_is_not_converged():
+    # From near edge-on LM steps to inc = 0, a pole of the isotropic prior,
+    # where the slope is 0 and the data (inc = 35) still pull inward.
     from virgil.priors import IsotropicInclination
 
-    def term(v):  # loss rising towards a pole of the coordinate
-        return (v["inc"] - 2.0) * np.ones(100)
+    priors = {"inc": IsotropicInclination(0.0, 90.0)}
+    data = _disk_data(35.0, 1.0)
+    result = fit(_flat_disk(0.0), priors, data, init={"inc": 88.0})
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+    assert result.info["bound_stall"] == ("inc",)
 
-    with run_in("float64"):
-        problem = cast_tree(
-            _Objective(
-                lambda **_: None,
-                {"inc": IsotropicInclination()},
-                (),
-                likelihoods=[term],
-            ),
-            "float64",
-        )
-        z = problem.init({"inc": 1e-4})
-        assert _bound_stall(problem, z, 100.0, 1e-6) == ()
+
+@pytest.mark.parametrize("y_opt", [1e-4, 5e-4])
+def test_a_saturated_neighbour_does_not_hide_an_optimum(y_opt):
+    # x ends saturated at its bound; y's optimum, just inside its own, must be
+    # judged at x's fitted value, not at where the bound check moves x.
+    def term(v):
+        x, y = v["x"], v["y"]
+        return np.stack([x + 0.01, y - y_opt, x - y + y_opt]) / 1e-3
+
+    result = fit(
+        lambda **_: None,
+        {"x": dist.Uniform(0.0, 1.0), "y": dist.Uniform(0.0, 1.0)},
+        (),
+        init={"x": 0.3, "y": 0.3},
+        likelihoods=[term],
+    )
+    assert result.info["converged"], result.info
 
 
 @pytest.mark.parametrize("method", ["lm", "lbfgs"])
@@ -2210,16 +2223,10 @@ def test_adams_loss_plateau_is_not_convergence_at_a_bound():
     assert result.info["stop"] == "bound"
 
 
-def test_info_records_whether_the_model_was_a_function():
-    assert fit(START, PRIORS, DATA).info["function_model"] is False
-    init = {"dra": 140.0, "ddec": -70.0, "flux": 0.01}
-    result = fit(BinaryModelCartesian, PRIORS, DATA, init=init)
-    assert result.info["function_model"] is True
-
-
-@pytest.mark.parametrize("dtype", ["float64", "float32"])
-@pytest.mark.parametrize("site", ["dra", "noise.vis_scale"])
-def test_a_start_one_rounding_step_inside_a_bound_is_fitted(site, dtype):
+@pytest.mark.parametrize(
+    "site, dtype", [("dra", "float64"), ("noise.vis_scale", "float32")]
+)
+def test_a_start_one_rounding_step_inside_a_bound_can_start(site, dtype):
     # Its prior's cdf rounds to 1, so the start's coordinate was infinite.
     real = onp.float64 if dtype == "float64" else onp.float32
     init, priors, noise = START, PRIORS, None

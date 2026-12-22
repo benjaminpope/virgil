@@ -1368,9 +1368,8 @@ def _bound_stall(problem, z, scale, tolerance):
     if not sites:
         return ()  # no full-model gradient for an unbounded fit
     end = math.log((1.0 - _SATURATED) / _SATURATED)
-    z = {**z, **{site: np.clip(z[site], -end, end) for site in sites}}
-    gradient = _gradient(problem, z, scale)
-    values = problem.constrain(z)
+    inner = {**z, **{site: np.clip(z[site], -end, end) for site in sites}}
+    gradient, at_inner = (_gradient(problem, v, scale) for v in (z, inner))
     stalled = []
     for site, (prior, (_, low, high)) in sites.items():
         bijection = problem.bijection(prior)
@@ -1381,21 +1380,19 @@ def _bound_stall(problem, z, scale, tolerance):
         )
         t, slope = jax.jvp(
             lambda zk: (to_interval(zk) - low) / (high - low),
-            (z[site],),
-            (np.ones_like(z[site]),),
+            (inner[site],),
+            (np.ones_like(inner[site]),),
         )
-        t, slope, g = (
-            onp.asarray(a, float) for a in (t, slope, gradient[site])
-        )
+        # Only a moved coordinate takes the gradient at the moved point: the
+        # move of a neighbour would change the gradient of the others.
+        g = np.where(inner[site] == z[site], gradient[site], at_inner[site])
+        t, slope, g = (onp.asarray(a, float) for a in (t, slope, g))
         with onp.errstate(divide="ignore", invalid="ignore"):
             g = onp.where(slope > 0, g / slope, 0.0)
         inward = onp.where(t < 0.5, -g, g)
-        # Sphere coordinate poles are not prior bounds: ``_bound_fraction`` is
-        # None (both ends) or NaN (one end) there.
-        fraction = _bound_fraction(prior, values[site], problem.flat)
-        if fraction is None:
-            continue
-        at_end = (onp.minimum(t, 1 - t) < _AT_BOUND) & ~onp.isnan(fraction)
+        # Every end, the poles of isotropic priors too: a step saturates
+        # there as well, and at a true optimum g points outward.
+        at_end = onp.minimum(t, 1 - t) < _AT_BOUND
         if onp.any(at_end & (inward > _SIGMOID_SLOPE * float(tolerance))):
             stalled.append(site)
     return tuple(stalled)

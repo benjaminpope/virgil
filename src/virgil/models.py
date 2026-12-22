@@ -4844,7 +4844,7 @@ def multipole_disk_cvis(
         - 1`` is order ``m``; keeping the brightness non-negative is the
         caller's task); ring heights above the disk plane in mas, shape
         ``(n_r,)`` (``None`` is flat); minor-axis foreshortening on the sky
-        (default ``cos(inc)``; negative mirrors the azimuth).
+        (default ``|cos(inc)|``; negative mirrors the azimuth).
 
     Returns
     -------

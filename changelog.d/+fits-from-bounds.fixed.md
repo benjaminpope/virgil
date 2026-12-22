@@ -1,1 +1,0 @@
-`fit` starting at inclination 0° or 180° with `IsotropicInclination` leaves the pole, and `method="lbfgsb"` keeps linear pixels non-negative when a function model builds the image (`fit_staged_nuisances` crashed)

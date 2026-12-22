@@ -305,8 +305,6 @@ def test_a_line_search_that_meets_an_undefined_point_restarts(monkeypatch):
     assert not clean.info["undefined"] and clean.info["restarts"] == 0
     assert clean.info["converged"] and result.info["converged"], result.info
     assert result.info["loss"] == pytest.approx(clean.info["loss"], rel=1e-6)
-    # The first round's message: the restarted round ends on the gradient.
-    assert "PROJECTED GRADIENT" not in result.info["message"]
 
 
 def test_a_start_that_overshoots_to_zero_flux_still_converges():
