@@ -212,7 +212,7 @@ and writing history into docstrings. So:
    virgil-validation or a notebook until then, and land them provisional.
 3. **Docstrings say what, docs say why** (next section).
 4. **Reuse before writing a numerical helper.** Check `_linear`, `_grid`,
-   `_geometry`, `_utils`, `_gauss_newton`, `_flat` and `_precision`, and
+   `_geometry`, `_utils`, `_gauss_newton`, `_flat`, `_precision` and `_sampling`, and
    `pipeline/_common`, before adding a quadrature, solver or linear-algebra routine.
 5. **Tests share helpers.** Put shared fixtures in `tests/conftest.py`, and
    shared constants and helpers in `tests/_shared.py` or data in `tests/_test_data.py`

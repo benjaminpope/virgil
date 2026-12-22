@@ -45,7 +45,7 @@ from virgil.pipeline import (  # noqa: E402
     load,
 )
 from virgil.pipeline import _io, cli, disk  # noqa: E402
-from virgil.pipeline._common import _quantiles  # noqa: E402
+from virgil._sampling import _quantiles  # noqa: E402
 
 pytestmark = pytest.mark.xdist_group("pipeline_disk")
 

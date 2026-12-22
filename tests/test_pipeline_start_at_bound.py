@@ -15,7 +15,7 @@ from virgil import BinaryModelCartesian, OIData
 from virgil.pipeline import BinaryPipeline
 from virgil.pipeline import _checks as checks
 from virgil._geometry import separation_pa
-from virgil.pipeline._common import _START_INSET, _interior_start, _run_chains
+from virgil._sampling import _START_INSET, _interior_start, _run_chains
 from virgil.pipeline.binary import _fit_start
 from virgil.pipeline.disk import _inside_priors
 
