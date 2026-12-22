@@ -67,9 +67,10 @@ def test_flux_is_recovered_from_the_visibility_against_a_star(par):
     pix = _blob(0.5)
     x = pix if par == "linear" else np.sqrt(pix)
     im = LinearImage(x, SCALE, parametrization=par, reference_flux=0.5)
-    # Float32: each pixel carries a few roundings and the sum up to NPIX**2 - 1,
-    # together at most 2 NPIX**2 u = NPIX**2 eps, relative (all terms positive).
-    # ``brightness`` divides by one such sum and takes another: the same bound.
+    # Float32, to leading order in NPIX**2: two sums of positive terms (the
+    # blob's normalisation, then this one), NPIX**2 u each, so NPIX**2 eps
+    # relative; the few per-pixel roundings are not counted. ``brightness``
+    # divides by one such sum and takes another: the same bound.
     rtol = tol(0.0, NPIX**2 * EPS32)
     assert abs(float(im.total_flux) - 0.5) < tol(1e-12, 0.5 * rtol)
     assert abs(float(im.brightness.sum()) - 1.0) < tol(1e-12, rtol)
@@ -184,7 +185,7 @@ def test_max_entropy_skilling_form_and_refusal():
         np.sqrt(pix), SCALE, parametrization="sqrt", reference_flux=0.5
     )
     mem = MaxEntropy(1.0)
-    b = onp.asarray(pix) / 0.5
+    b = onp.asarray(pix, dtype=onp.float64) / 0.5
     q = onp.full(b.shape, 1.0 / b.size)
     want = onp.sum(b * onp.log(b / q) - b + q)
     assert float(mem.value(im)) == pytest.approx(
