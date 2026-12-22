@@ -115,10 +115,6 @@ jobs:
     steps:
       - name: checkout
         uses: actions/checkout@v4
-        with:
-          # The merge commit and its base parent, which the test-limit check
-          # compares (the base branch may have moved on since).
-          fetch-depth: 2
 
       - name: no new single-use private helpers
         run: |
@@ -131,19 +127,6 @@ jobs:
             script="$tool/$script"
           fi
           python3 "$script" --since "origin/$BASE"
-
-      # "Test limits" in CONTRIBUTING.md. As above, the base branch's copy
-      # decides; until it has one, the PR's own runs. HEAD^1 is the base this
-      # merge commit was made from.
-      - name: changed test limits give a reason
-        run: |
-          script=scripts/check_test_limits.py
-          git rev-parse --verify -q "origin/$BASE^{commit}" >/dev/null
-          if git cat-file -e "origin/$BASE:$script" 2>/dev/null; then
-            git show "origin/$BASE:$script" > "$RUNNER_TEMP/limits.py"
-            script="$RUNNER_TEMP/limits.py"
-          fi
-          python3 -I "$script" --since HEAD^1
 
   # A PR that bumps project.version must carry a carbon-page refresh for it
   # (`python3 scripts/dev_carbon.py --release`); publish.yml enforces the

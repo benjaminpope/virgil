@@ -8,7 +8,7 @@ title: "Release vX.Y.Z"
 
 Scope (pasted from the release plan; 0.4.3 shown):
 - [ ] [S1] Main green, and the last nightly before the cut green or every failure a `known_issues.toml` entry.
-- [ ] [S2] CI and release gates rebuilt: C1–C9, C11 merged.
+- [ ] [S2] CI and release gates rebuilt: C1–C5, C8 (written rules) and C9b merged. C6, C7, C9a, C10 and C11 moved to 0.4.4 (Ben, 2026-12-22).
 - [ ] [S3] Python 3.11 dropped: `requires-python >= 3.12`.
 - [ ] [S4] Radio CLEAN seeding fixed (R1).
 - [ ] [S5] Held 0.4.2 PRs each merged or closed with a reason (Z4, Z5).
