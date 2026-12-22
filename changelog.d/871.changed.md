@@ -1,0 +1,1 @@
+Add a `release-gate` job to tests.yml that passes only if every required job (matrix, lint, docs build, wheel, x64 evidence) ran and succeeded in the full tier with every leg running tests; `publish.yml` checks only that job.

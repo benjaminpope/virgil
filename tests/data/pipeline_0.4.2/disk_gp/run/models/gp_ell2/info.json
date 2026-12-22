@@ -1,0 +1,22 @@
+{
+  "method": "lm",
+  "converged": true,
+  "stop": null,
+  "steps": 68,
+  "loss": 89.47112681647317,
+  "chi2": [
+    43.15462544503965
+  ],
+  "likelihood_forms": [],
+  "ndata": [
+    60
+  ],
+  "chi2_red": 0.7192437574173275,
+  "grad_norm": 7.648556918207454e-05,
+  "post_step": false,
+  "precondition": null,
+  "precondition_rounds": [],
+  "at_bound": [],
+  "bound_stall": [],
+  "derived": {}
+}

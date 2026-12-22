@@ -314,8 +314,16 @@ class _Pipeline:
             for key in sorted(set(stored) | set(self.settings))
             if stored.get(key) != self.settings.get(key)
         ]
-        if record["inputs"]["data_sha256"] != self._data_fingerprint():
-            diffs.append("the data differ")
+        stored_hash = record["inputs"]["data_sha256"]
+        if stored_hash != self._data_fingerprint():
+            # A 0.4.2 folder holds the old, platform-dependent hash: accept
+            # it on the platform that wrote it, and store the portable one.
+            with _io.legacy_fingerprints():
+                legacy = self._data_fingerprint()
+            if stored_hash == legacy:
+                record["inputs"]["data_sha256"] = self._data_fingerprint()
+            else:
+                diffs.append("the data differ")
         if record.get("model") != self._model_digest():
             diffs.append("the model template differs")
         if record.get("pipeline") != self.NAME:

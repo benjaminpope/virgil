@@ -401,6 +401,32 @@ def test_uniform_only_run_and_error_scale(data, tmp_path):
     assert "error_scale" in [c.name for c in res.checks]
 
 
+def test_nuts_data_reach_the_likelihood_in_float64(
+    data, tmp_path, monkeypatch
+):
+    """With an ``error_floor`` the floored errors are float32 off x64; the
+    NUTS boundary (``in_float64``) casts them, as before CS-F3."""
+    from virgil import likelihood
+
+    seen = []
+    original = likelihood.numpyro_model
+
+    def spy(model, priors, d, **kw):
+        seen.append(d.d_vis.dtype)
+        return original(model, priors, d, **kw)
+
+    monkeypatch.setattr(likelihood, "numpyro_model", spy)
+    StarPipeline(
+        data,
+        "uniform",
+        output=tmp_path / "run",
+        error_floor={"vis": 0.02},
+        quicklook_execute=False,
+        **TINY,
+    ).run(through="posterior")
+    assert seen and all(dtype == onp.float64 for dtype in seen)
+
+
 # --- resume -------------------------------------------------------------------
 
 

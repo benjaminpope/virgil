@@ -203,7 +203,7 @@ Releases go to PyPI as `virgil-astro` (the import name is `virgil`) through `.gi
    ```bash
    gh workflow run tests.yml --ref <release branch>
    ```
-   `publish.yml` refuses to build unless `tests.yml` succeeded in the full tier (macOS, py3.13 and the dependency floors) on exactly the tagged commit, so a release can never ship untested code. A red `main` opens an issue labelled `red-main`; close it first.
+   That run's `release-gate` job passes only if every job it needs (the matrix, lint, the docs build, the wheel and the x64 evidence) ran and succeeded, the matrix is the full tier and every leg ran tests; `publish.yml` refuses to build unless it passed on exactly the tagged commit, so a skipped job can never let a release through. A red `main` opens an issue labelled `red-main`; close it first.
    Check the nightly run (the integration set included) with `gh run list --workflow tests.yml --event schedule --branch main --limit 2`. A red nightly is a finding to fix, or to record under the release notes' known issues; it is not waited out.
 4. **Evidence gate** ([virgil-validation](https://github.com/benjaminpope/virgil-validation), its method page "Release gate"). All three must hold for the release commit:
    - virgil-validation's tier A passes against that commit (`pytest -m "not slow"` there, with virgil installed from the commit);

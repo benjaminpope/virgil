@@ -1,0 +1,62 @@
+{
+  "delta_chi2": 300.17095947265625,
+  "log_bayes_factor": 139.8866424560547,
+  "max_snr": 16.927200317382812,
+  "dra_mas": 120.0,
+  "ddec_mas": 60.00000762939453,
+  "flux": 0.011830263771116734,
+  "local_nsigma": 12.949953079223633,
+  "global_nsigma": 1.5341205443525463,
+  "global_nsigma_method": "simulated null: Gaussian noise at the quoted errors",
+  "false_alarm_probability": 0.0625,
+  "n_null_above": 0,
+  "global_nsigma_is_lower_bound": true,
+  "n_null": 15,
+  "max_sep_mas": 300.0,
+  "alias_cap_mas": null,
+  "grid_step_mas": 60.0,
+  "grid_step_wanted_mas": 67.2151006849458,
+  "grid_shape": [
+    11,
+    11,
+    6
+  ],
+  "peak_index": [
+    7,
+    6,
+    3
+  ],
+  "chi2_null": 350.7707212116296,
+  "n_independent": 36,
+  "warnings": [
+    {
+      "stage": "search",
+      "category": "CheckWarning",
+      "message": "detection_statistics(): the optimizer did not converge at 1 of 121 grid positions (0.8%); values there may be inaccurate.",
+      "check": "convergence",
+      "counts": {
+        "failed": 1,
+        "total": 121
+      }
+    },
+    {
+      "stage": "search",
+      "category": "CheckWarning",
+      "message": "detection_statistics(): the flux axis does not resolve the likelihood peak (0.048 steps across its FWHM, under 2), so log_bayes_factor is inaccurate; refine the flux axis near the best flux.",
+      "check": "flux_axis_resolution",
+      "counts": {
+        "steps": 0.04816258326172829
+      }
+    },
+    {
+      "stage": "search",
+      "category": "CheckWarning",
+      "message": "optimized_flux_grid(): the optimizer did not converge at 1 of 121 grid positions (0.8%); values there may be inaccurate.",
+      "check": "convergence",
+      "counts": {
+        "failed": 1,
+        "total": 121
+      }
+    }
+  ]
+}

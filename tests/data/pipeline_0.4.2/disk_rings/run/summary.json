@@ -1,0 +1,468 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "disk",
+  "stability": "provisional",
+  "status": "complete",
+  "worst_check": "fail",
+  "data": {
+    "n_vis": 45,
+    "n_phi": 15,
+    "n_independent": 60,
+    "closure_phases": true,
+    "wavel_min_m": 1.6000000186977559e-06,
+    "wavel_max_m": 2.4000000848900527e-06,
+    "baseline_min_m": 38.56546461071569,
+    "baseline_max_m": 99.92082854755897,
+    "resolution_mas": 1.6514259271527303,
+    "fov_mas": 12.83623981974049
+  },
+  "model": {
+    "name": "rings",
+    "label": "Gaussian rings",
+    "resolution_mas": 1.6514259271527303,
+    "r_in_mas": 1.6514259271527303,
+    "r_out_mas": 12.0,
+    "n_r_rings": 32,
+    "n_r_gp": 16,
+    "n_channels": 5,
+    "colour": true,
+    "wavel0_m": 1.9999999949504854e-06,
+    "ell_mas": [
+      2.860353610765068,
+      8.581060832295206
+    ],
+    "star": {
+      "shape": "point source",
+      "diameter_mas": null,
+      "spectrum": "grey"
+    }
+  },
+  "geometry": {
+    "inc_deg": 84.93287658691406,
+    "pa_deg": 43.426979064941406,
+    "r_mas": 5.514364719390869,
+    "sigma_mas": 0.9876018166542053,
+    "flux": 0.45181238651275635,
+    "chi2_reduced": 6.033194729525823,
+    "converged": true,
+    "gp_sigma": 1.6437262328045519,
+    "laplace_sd": {
+      "inc": 7.710425729207965,
+      "pa": 1.236588539821162,
+      "r1": 0.045800908617372106,
+      "s1": 0.030835128318570944,
+      "f1": 0.002339094020894074
+    },
+    "grid": {
+      "shape": [
+        5,
+        6
+      ],
+      "best_index": [
+        2,
+        4
+      ],
+      "n_minima": 1,
+      "rivals": []
+    }
+  },
+  "profile": {
+    "candidates": [
+      {
+        "n": 1,
+        "name": "rings_1",
+        "chi2": 69.82318706378612,
+        "chi2_reduced": 1.1637197843964353,
+        "n_free": 12,
+        "bic": 118.95532181045132,
+        "converged": true,
+        "planet": true,
+        "unresolved": [],
+        "pruned": [
+          {
+            "r": 5.5504889488220215,
+            "s": 0.9473230838775635,
+            "f": 0.0987682193517685,
+            "delta_bic": -16.711468683524572
+          }
+        ],
+        "backfit": [
+          {
+            "pass": 1,
+            "ring": 1,
+            "dropped_r": 5.002342224121094,
+            "scan_r": 4.128564817881825,
+            "scan_f": 0.4168486483119414,
+            "chi2_reduced": 1.0328084962172082,
+            "inc": 64.59110260009766,
+            "pa": 37.445648193359375,
+            "radii": [
+              5.550543308258057,
+              5.002372741699219
+            ],
+            "delta_bic": -7.860094558509445e-05,
+            "n_unresolved": 1,
+            "converged": true,
+            "accepted": false
+          },
+          {
+            "pass": 1,
+            "ring": 2,
+            "dropped_r": 5.5504889488220215,
+            "scan_r": 11.559981490069113,
+            "scan_f": 0.15538424037693635,
+            "chi2_reduced": 1.0857860112438618,
+            "inc": 61.22261047363281,
+            "pa": 36.75699234008789,
+            "radii": [
+              5.054316997528076,
+              11.66058349609375
+            ],
+            "delta_bic": 3.1785723006536273,
+            "n_unresolved": 0,
+            "converged": true,
+            "accepted": false
+          }
+        ]
+      }
+    ]
+  },
+  "chi2": {
+    "n_independent": 60,
+    "error_scale": "quoted",
+    "error_scale_factor": null,
+    "reduced": {
+      "rings_1": 1.1637197843964353
+    },
+    "error_scales": null
+  },
+  "compare": {
+    "best": "rings_1",
+    "rows": [
+      {
+        "n": 1,
+        "name": "rings_1",
+        "chi2": 69.82318706378612,
+        "chi2_reduced": 1.1637197843964353,
+        "n_free": 12,
+        "bic": 118.95532181045132,
+        "converged": true,
+        "planet": true,
+        "unresolved": [],
+        "pruned": [
+          {
+            "r": 5.5504889488220215,
+            "s": 0.9473230838775635,
+            "f": 0.0987682193517685,
+            "delta_bic": -16.711468683524572
+          }
+        ],
+        "backfit": [
+          {
+            "pass": 1,
+            "ring": 1,
+            "dropped_r": 5.002342224121094,
+            "scan_r": 4.128564817881825,
+            "scan_f": 0.4168486483119414,
+            "chi2_reduced": 1.0328084962172082,
+            "inc": 64.59110260009766,
+            "pa": 37.445648193359375,
+            "radii": [
+              5.550543308258057,
+              5.002372741699219
+            ],
+            "delta_bic": -7.860094558509445e-05,
+            "n_unresolved": 1,
+            "converged": true,
+            "accepted": false
+          },
+          {
+            "pass": 1,
+            "ring": 2,
+            "dropped_r": 5.5504889488220215,
+            "scan_r": 11.559981490069113,
+            "scan_f": 0.15538424037693635,
+            "chi2_reduced": 1.0857860112438618,
+            "inc": 61.22261047363281,
+            "pa": 36.75699234008789,
+            "radii": [
+              5.054316997528076,
+              11.66058349609375
+            ],
+            "delta_bic": 3.1785723006536273,
+            "n_unresolved": 0,
+            "converged": true,
+            "accepted": false
+          }
+        ],
+        "log_evidence": -78.4286283494809,
+        "radii": [
+          4.992272853851318
+        ],
+        "widths": [
+          1.0246119499206543
+        ],
+        "fluxes": [
+          0.3992244601249695
+        ],
+        "sd": {
+          "inc": 13.508091084250658,
+          "pa": 2.056212103648838,
+          "r1": 0.08001630859876563,
+          "s1": 0.04605989304255117,
+          "f1": 0.004656950354639808,
+          "a1": 0.08144632169769096,
+          "h1_re1": 0.048868965284239604,
+          "h1_im1": 0.3108398738082134,
+          "dra": 0.25920986002218177,
+          "ddec": 0.15932279113838557,
+          "fp": 0.0036682136703125165,
+          "ap": 0.4896810201406087
+        },
+        "params": {
+          "inc": 62.08535385131836,
+          "pa": 36.42464828491211,
+          "r1": 4.992272853851318,
+          "s1": 1.0246119499206543,
+          "f1": 0.3992244601249695,
+          "a1": -0.09661074727773666,
+          "h1_re1": 0.25912782549858093,
+          "h1_im1": -0.0689062625169754,
+          "dra": -6.132476329803467,
+          "ddec": -2.9442782402038574,
+          "fp": 0.04993502050638199,
+          "ap": 0.5107831954956055
+        }
+      }
+    ],
+    "residual_search": {
+      "delta_chi2": 4.55236959050427,
+      "dra_mas": 10.734268526492746,
+      "ddec_mas": 2.4771388907290954,
+      "flux": 0.004235128031538957
+    },
+    "raised_search": null
+  },
+  "disk": {
+    "model": "rings",
+    "best": "rings_1",
+    "n_rings": 1,
+    "rings": [
+      {
+        "r_mas": 4.992272853851318,
+        "sigma_mas": 1.0246119499206543,
+        "flux": 0.3992244601249695
+      }
+    ],
+    "inc_deg": 62.08535385131836,
+    "pa_deg": 36.42464828491211,
+    "companion": {
+      "dra_mas": -6.132476329803467,
+      "ddec_mas": -2.9442782402038574,
+      "flux": 0.04993502050638199,
+      "spectral_index": 0.5107831954956055,
+      "detection_delta_chi2": 71.87864646355179
+    }
+  },
+  "posterior": {
+    "best": "rings_1",
+    "params": {
+      "a1": {
+        "median": -0.12722606504873502,
+        "q16": -0.18858153501248806,
+        "q84": -0.07037395048780237,
+        "std": 0.08456336344742896,
+        "r_hat": 0.9632976755776177,
+        "ess_bulk": 30.35134672000729
+      },
+      "ap": {
+        "median": 0.7859136395298194,
+        "q16": 0.09633983754549691,
+        "q84": 1.148037900204055,
+        "std": 0.5436815109640984,
+        "r_hat": 1.0065138151011808,
+        "ess_bulk": 29.532429205811802
+      },
+      "ddec": {
+        "median": -2.9174657775265436,
+        "q16": -3.0909428672001833,
+        "q84": -2.7936524945400665,
+        "std": 0.16480968362697962,
+        "r_hat": 0.9488752658806611,
+        "ess_bulk": 43.876184649109575
+      },
+      "dra": {
+        "median": -6.173339372472116,
+        "q16": -6.438518560546299,
+        "q84": -5.933274789551043,
+        "std": 0.27746955823950037,
+        "r_hat": 0.951514047772766,
+        "ess_bulk": 37.32368408063326
+      },
+      "f1": {
+        "median": 0.4005351233193305,
+        "q16": 0.3958897365084557,
+        "q84": 0.40486943554118826,
+        "std": 0.004528924528216166,
+        "r_hat": 0.9898333480371768,
+        "ess_bulk": 27.45947143253815
+      },
+      "fp": {
+        "median": 0.048521646793718815,
+        "q16": 0.0451675510137356,
+        "q84": 0.05239538931704842,
+        "std": 0.0035252090457746853,
+        "r_hat": 1.1185473911890682,
+        "ess_bulk": 5.9080704234782475
+      },
+      "h1_im1": {
+        "median": -0.17211508296948436,
+        "q16": -0.5955694395235454,
+        "q84": 0.1996452941339441,
+        "std": 0.3837560733394389,
+        "r_hat": 1.0811311152607967,
+        "ess_bulk": 16.039864894282577
+      },
+      "h1_re1": {
+        "median": 0.28698432746061286,
+        "q16": 0.2325665562320981,
+        "q84": 0.41918427842453015,
+        "std": 0.09298388683517836,
+        "r_hat": 1.1219580652664551,
+        "ess_bulk": 17.70000019053326
+      },
+      "inc": {
+        "median": 80.01627887027175,
+        "q16": 48.3030342442174,
+        "q84": 84.63390052504924,
+        "std": 16.08062334767948,
+        "r_hat": 1.1354016287966875,
+        "ess_bulk": 5.11761732578831
+      },
+      "pa": {
+        "median": 36.22453835126325,
+        "q16": 35.06185213815554,
+        "q84": 37.33392744643245,
+        "std": 2.562288897701615,
+        "r_hat": 0.9938315027713805,
+        "ess_bulk": 25.764106003704736
+      },
+      "r1": {
+        "median": 5.042543856877076,
+        "q16": 4.940540811226342,
+        "q84": 5.09670942375124,
+        "std": 0.08476613926486493,
+        "r_hat": 1.1184337063474183,
+        "ess_bulk": 8.41717972044037
+      },
+      "s1": {
+        "median": 1.028292689431333,
+        "q16": 0.9801757672238038,
+        "q84": 1.05914569194323,
+        "std": 0.045524871137399586,
+        "r_hat": 0.9769710313474644,
+        "ess_bulk": 28.916353952463155
+      }
+    },
+    "noise": null,
+    "num_chains": 2,
+    "num_samples": 20,
+    "num_warmup": 20,
+    "r_hat_max": 1.1354016287966875,
+    "ess_bulk_min": 5.11761732578831,
+    "divergence_fraction": 0.0
+  },
+  "warnings": [
+    {
+      "stage": "overview",
+      "category": "UserWarning",
+      "message": "suggest_n_r wants 24 radial nodes but the profile cannot build that many; using 16: the Hankel quadrature may be under-resolved on the longest baselines."
+    }
+  ],
+  "checks": [
+    {
+      "name": "chi2_reduced",
+      "status": "pass",
+      "value": 1.1637197843964353,
+      "threshold": 2.0,
+      "message": "χ²/N = 1.16 for the Gaussian rings fit on quoted errors: consistent with the quoted errors."
+    },
+    {
+      "name": "ring_count",
+      "status": "warn",
+      "value": null,
+      "threshold": 3.0,
+      "message": "With 1 ring: ring 1 is narrower than the half-fringe, so its width is not resolved."
+    },
+    {
+      "name": "outer_edge",
+      "status": "pass",
+      "value": 1.0248225273623375e-07,
+      "threshold": 0.01,
+      "message": "1e-05 per cent of the light is within one half-fringe of the outer edge."
+    },
+    {
+      "name": "inclination",
+      "status": "pass",
+      "value": 62.08535385131836,
+      "threshold": 15.0,
+      "message": "Inclination 62.1° with a single minimum of the geometry grid."
+    },
+    {
+      "name": "absorbed_companion",
+      "status": "pass",
+      "value": 4.55236959050427,
+      "threshold": 25.0,
+      "message": "No significant point source remains in the residuals (Δχ² = 4.55)."
+    },
+    {
+      "name": "at_bound",
+      "status": "pass",
+      "value": [],
+      "threshold": null,
+      "message": "No fitted parameter sits at a prior bound."
+    },
+    {
+      "name": "laplace_pd",
+      "status": "pass",
+      "value": 0,
+      "threshold": 0,
+      "message": "The Laplace covariance is positive definite."
+    },
+    {
+      "name": "prior_bound",
+      "status": "warn",
+      "value": 0.175,
+      "threshold": 0.05,
+      "message": "Posterior mass piles up at a prior bound for inc: widen the prior or check the model."
+    },
+    {
+      "name": "r_hat",
+      "status": "fail",
+      "value": 1.1354016287966875,
+      "threshold": 1.01,
+      "message": "Largest R-hat 1.1354: the chains have not converged."
+    },
+    {
+      "name": "ess",
+      "status": "fail",
+      "value": 5.11761732578831,
+      "threshold": 400.0,
+      "message": "Smallest bulk ESS 5: too few independent samples."
+    },
+    {
+      "name": "divergences",
+      "status": "pass",
+      "value": 0.0,
+      "threshold": 0.01,
+      "message": "Divergent transitions: 0 per cent: none."
+    },
+    {
+      "name": "stage_warnings",
+      "status": "warn",
+      "value": 1,
+      "threshold": 0,
+      "message": "1 warning(s) were raised inside the stages: suggest_n_r wants 24 radial nodes but the profile cannot build that many; using 16: the Hankel quadrature may be under-resolved on the longest baselines.. See the 'warnings' list of summary.json."
+    }
+  ]
+}

@@ -1,0 +1,240 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "image",
+  "stability": "provisional",
+  "status": "complete",
+  "worst_check": "fail",
+  "data": {
+    "n_vis": 9,
+    "n_phi": 3,
+    "n_independent": 12,
+    "closure_phases": true,
+    "baseline_min_m": 38.56546461071569,
+    "baseline_max_m": 99.92082854755897,
+    "wavel_min_m": 1.6499999446750735e-06,
+    "wavel_max_m": 1.6499999446750735e-06,
+    "resolution_mas": 1.7030329103713084,
+    "fov_mas": 8.824914268025145,
+    "lambda_over_b_mas": 3.406065820742617,
+    "n_by_observable": {
+      "vis": 9,
+      "phi": 3
+    },
+    "quoted_errors": {
+      "vis": {
+        "all_equal": true,
+        "n_bad": 0
+      },
+      "phi": {
+        "all_equal": true,
+        "n_bad": 0
+      }
+    },
+    "data_sha256": "696e825ea7321f9e",
+    "processed_oifits_skipped": null,
+    "warnings": []
+  },
+  "field": {
+    "field_requested_mas": 8.824914268025145,
+    "pixel_scale_mas": 1.1353552735808723,
+    "npix": 8,
+    "beam": {
+      "major_mas": 7.944150025308308,
+      "minor_mas": 1.9793803106646561,
+      "pa_deg": 122.24176985288364
+    },
+    "warnings": []
+  },
+  "star": {
+    "decision": "on",
+    "member_star": true,
+    "delta_log_z": null,
+    "warnings": []
+  },
+  "hyperparameters": {
+    "sigma": 2.0,
+    "length_mas": 1.9793803106646561,
+    "length_beam": 1.0,
+    "variant": "aniso",
+    "log_z": -27.74152324187576,
+    "edge": [
+      "length min",
+      "length max",
+      "sigma min",
+      "sigma max"
+    ],
+    "scale_by_observable": {
+      "vis": 1.2879273143393055,
+      "phi": 0.6946721600568495
+    },
+    "gamma": 7.386274378135759,
+    "warnings": [
+      {
+        "stage": "hyperparameters",
+        "category": "RuntimeWarning",
+        "message": "fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps."
+      }
+    ]
+  },
+  "members": {
+    "n_members": 2,
+    "warnings": [
+      {
+        "stage": "members",
+        "category": "RuntimeWarning",
+        "message": "fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps."
+      }
+    ]
+  },
+  "fit": {
+    "chi2": 63.10336663941189,
+    "chi2_reduced": 5.258613886617657,
+    "n_by_observable": {
+      "vis": 9,
+      "phi": 3,
+      "total": 12
+    },
+    "chi2_red_by_observable": {
+      "vis": 6.867695853895165,
+      "phi": 0.43136798478513544,
+      "total": 5.258613886617657
+    },
+    "short_baseline_mean": -3.35306575699445,
+    "short_baseline_error": 0.7071067811865475,
+    "flip_dchi2": 12.49155044555664,
+    "edge_flux": 0.18370264768600464,
+    "chi2_red_mixture": {
+      "vis": 0.749382789480173,
+      "phi": 0.10922362071536508
+    },
+    "star_fraction": 0.4581258636340947,
+    "n_members": 2,
+    "n_kept": 2,
+    "dropped": {},
+    "spread": 0.0046239569783210754,
+    "warnings": [
+      {
+        "stage": "combine",
+        "category": "UserWarning",
+        "message": "Only 2 of 2 members were kept (fewer than min_kept=3), so the spread is not a useful map. Look at Ensemble.summary() for where they were dropped."
+      }
+    ]
+  },
+  "quicklook": {
+    "executed": false,
+    "warnings": []
+  },
+  "warnings": [
+    {
+      "stage": "hyperparameters",
+      "category": "RuntimeWarning",
+      "message": "fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps."
+    },
+    {
+      "stage": "members",
+      "category": "RuntimeWarning",
+      "message": "fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps."
+    },
+    {
+      "stage": "combine",
+      "category": "UserWarning",
+      "message": "Only 2 of 2 members were kept (fewer than min_kept=3), so the spread is not a useful map. Look at Ensemble.summary() for where they were dropped."
+    }
+  ],
+  "checks": [
+    {
+      "name": "chi2_reduced",
+      "status": "fail",
+      "value": 5.258613886617657,
+      "threshold": 2.7424575339466846,
+      "message": "χ²/N = 5.26 for the total of the image on quoted errors: the model does not describe the data, or the errors are much too small."
+    },
+    {
+      "name": "chi2_reduced_vis",
+      "status": "fail",
+      "value": 6.867695853895165,
+      "threshold": 3.0974627634729526,
+      "message": "χ²/N = 6.87 for the vis of the image on quoted errors: the model does not describe the data, or the errors are much too small."
+    },
+    {
+      "name": "chi2_reduced_phi",
+      "status": "warn",
+      "value": 0.43136798478513544,
+      "threshold": 5.422078732079377,
+      "message": "χ²/N = 0.431 for the phi of the image on quoted errors: errors likely overestimated."
+    },
+    {
+      "name": "quoted_errors",
+      "status": "warn",
+      "value": [
+        "phi",
+        "vis"
+      ],
+      "threshold": null,
+      "message": "The quoted errors are all equal in phi, vis: they look like placeholders, so the hyperparameters and every χ²/N are suspect."
+    },
+    {
+      "name": "error_scale",
+      "status": "pass",
+      "value": 1.2879273143393055,
+      "threshold": 2.0,
+      "message": "Estimated error scales vis = 1.29, phi = 0.695: close to the quoted errors."
+    },
+    {
+      "name": "effective_parameters",
+      "status": "pass",
+      "value": 0.38447713515535337,
+      "threshold": 0.2,
+      "message": "The data measure γ = 7.39 parameters for N = 12 data."
+    },
+    {
+      "name": "short_baselines",
+      "status": "warn",
+      "value": -4.74195106907036,
+      "threshold": 3.0,
+      "message": "Mean residual on the shortest baselines -4.74σ. The image misses flux here, or the calibration is biased."
+    },
+    {
+      "name": "star",
+      "status": "pass",
+      "value": null,
+      "threshold": 5.0,
+      "message": "Set by hand (star=True)."
+    },
+    {
+      "name": "orientation",
+      "status": "pass",
+      "value": 12.49155044555664,
+      "threshold": 9.0,
+      "message": "Turning the image by 180° raises χ² by 12.5."
+    },
+    {
+      "name": "edges",
+      "status": "warn",
+      "value": 0.18370264768600464,
+      "threshold": 0.01,
+      "message": "The fit is on the hyperparameter grid edge (length min, length max, sigma min, sigma max) and 18.4% of the flux in the outer pixels: the grid or the field is too small."
+    },
+    {
+      "name": "ensemble_kept",
+      "status": "warn",
+      "value": 2,
+      "threshold": 3,
+      "message": "Only 2 of 2 members are in the mean (fewer than 3, or under half): the sigma map is not a useful map."
+    },
+    {
+      "name": "ensemble_spread",
+      "status": "pass",
+      "value": 0.0046239569783210754,
+      "threshold": 0.5,
+      "message": "The kept members differ by 0.462% of the flux. The spread is over starts, grids and fields at shared hyperparameters: it excludes hyperparameter uncertainty and any error every member shares."
+    },
+    {
+      "name": "stage_warnings",
+      "status": "warn",
+      "value": 3,
+      "threshold": 0,
+      "message": "3 warning(s) were raised inside the stages: fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps.; fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps.; Only 2 of 2 members were kept (fewer than min_kept=3), so the spread is not a useful map. Look at Ensemble.summary() for where they were dropped.. See the 'warnings' list of summary.json."
+    }
+  ]
+}

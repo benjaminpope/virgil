@@ -1,5 +1,6 @@
 """virgil.radio: complex-visibility data, calibration nuisances, helpers."""
 
+import dataclasses
 import os
 
 import equinox as eqx
@@ -22,7 +23,7 @@ from virgil import (
 )
 from virgil._geometry import _FT_DEFAULTS
 from virgil._utils import mas2rad, rad2mas
-from virgil.radio import C_LIGHT
+from virgil.radio import C_LIGHT, SigmaScale
 from tests._shared import brute_dirty_image
 
 
@@ -1101,3 +1102,198 @@ def test_fit_compiles_once_across_masks_and_weights(monkeypatch):
     assert second.info["chi2"][-1] != pytest.approx(
         first.info["chi2"][-1], rel=1e-3
     )
+
+
+def test_noise_groups_and_per_ddid_scales_recover_each_ddid():
+    """Each ddid's own s² is recovered and applied: after the rescale the
+    per-ddid scale estimate is 1; the pooled s² is report-only."""
+    scales, data = _sigma_data()
+    groups = data.noise_groups()
+    assert groups.labels == (0, 1, 2) and groups.total == len(data)
+    assert groups.n == tuple(2 * len(r) for r in groups.rows)
+    res = data.sigma_scale()
+    rescaled = data.with_error_scale(res)
+    again = rescaled.sigma_scale()
+    ddid = onp.asarray(data.ddid)
+    for k, s in enumerate(scales):
+        w0, w1 = onp.asarray(data.weight), onp.asarray(rescaled.weight)
+        assert abs(res.s[k] - s) < 3 * res.s_se[k]
+        onp.testing.assert_allclose(
+            w1[ddid == k], w0[ddid == k] / res.s[k] ** 2, rtol=1e-12
+        )
+        onp.testing.assert_array_equal(
+            groups.rows[k], onp.flatnonzero(ddid == k)
+        )
+    onp.testing.assert_allclose(again.s, 1.0, rtol=1e-10)
+    assert rescaled.weight.dtype == data.weight.dtype
+    assert isinstance(rescaled.weight, jax.Array)
+    n_rows = [len(r) for r in groups.rows]
+    assert list(res.n_rows) == n_rows and res.by == "ddid"
+    s2 = onp.asarray(res.s) ** 2
+    assert abs(res.pooled["row_weighted"] - s2 @ n_rows / sum(n_rows)) < 1e-12
+    p = onp.asarray(res.n_pairs)
+    assert abs(res.pooled["pair_weighted"] - s2 @ p / p.sum()) < 1e-12
+
+
+def test_with_error_scale_forms_and_errors():
+    _, data = _sigma_data()
+    w = onp.asarray(data.weight)
+    ddid = onp.asarray(data.ddid)
+    out = data.with_error_scale({1: 2.0})
+    onp.testing.assert_allclose(
+        onp.asarray(out.weight), w / onp.where(ddid == 1, 4.0, 1.0)
+    )
+    out = data.with_error_scale(onp.array([1.0, 2.0, 4.0]))
+    onp.testing.assert_allclose(
+        onp.asarray(out.weight), w / onp.array([1.0, 4.0, 16.0])[ddid]
+    )
+    onp.testing.assert_allclose(
+        onp.asarray(data.with_error_scale(3.0).weight), w / 9.0
+    )
+    for bad in (0.0, -1.0, onp.nan, {7: 1.0}, onp.ones(2)):
+        with pytest.raises(ValueError):
+            data.with_error_scale(bad)
+    for other in (data.sigma_scale(by=None), data.sigma_scale(by="obs")):
+        with pytest.raises(ValueError):
+            data.with_error_scale(other)
+
+
+def test_pooled_sigma_scale_weights_differ_and_are_report_only():
+    """A11: pair- and row-weighted pooled s² follow their formulas, and they
+    differ when pairs per row vary by ddid."""
+    res = SigmaScale(
+        labels=(0, 1),
+        n_rows=onp.array([100, 100]),
+        n_pairs=onp.array([10, 40]),
+        s=onp.array([1.0, 2.0]),
+        s_se=onp.zeros(2),
+        s_re=onp.zeros(2),
+        s_re_se=onp.zeros(2),
+        s_im=onp.zeros(2),
+        s_im_se=onp.zeros(2),
+        lag_ratio=onp.ones(2),
+    )
+    pooled = res.pooled
+    assert abs(pooled["pair_weighted"] - (10 * 1 + 40 * 4) / 50) < 1e-12
+    assert abs(pooled["row_weighted"] - (1 + 4) / 2) < 1e-12
+    assert pooled["pair_weighted"] != pooled["row_weighted"]
+
+
+def test_repeated_ddid_across_observations_gets_unique_labels():
+    """A ddid shared by two observations is two groups, scaled separately."""
+    data = ComplexVisData.from_arrays(
+        onp.arange(1.0, 5.0),
+        onp.zeros(4),
+        onp.array([1.0, 1.1, 0.9, 1.2]),
+        onp.full(4, 100.0),
+        230e9,
+        ddid=[0, 0, 0, 0],
+        obs=[20, 20, 21, 21],
+        time=[0.0, 1.0, 0.0, 1.0],
+        ant1=0,
+        ant2=1,
+        scan=1,
+    )
+    groups = data.noise_groups()
+    assert groups.labels == ((0, 20), (0, 21)) and groups.n == (4, 4)
+    # a result from this very data is accepted although its labels repeat
+    res = data.sigma_scale()
+    assert res.labels == (0, 0)
+    assert data.with_error_scale(res).weight.shape == data.weight.shape
+    out = data.with_error_scale({(0, 21): 2.0})
+    onp.testing.assert_allclose(
+        onp.asarray(out.weight), [100.0, 100.0, 25.0, 25.0]
+    )
+    with pytest.raises(ValueError):
+        data.with_error_scale({0: 2.0})
+
+
+def test_sigma_scale_end_to_end_with_unequal_pairs_and_an_empty_ddid():
+    """n_rows, both pooled values and the no-pair fallback on a real result."""
+    rng = onp.random.default_rng(5)
+    counts, scales = {0: 8, 1: 1, 2: 5}, {0: 1.0, 1: 1.0, 2: 3.0}
+    cols = {k: [] for k in ("vis", "weight", "ddid", "time")}
+    for d, m in counts.items():
+        w = rng.uniform(1.0, 4.0, m) * 100.0
+        noise = rng.normal(size=m) + 1j * rng.normal(size=m)
+        cols["vis"].append(1.0 + noise * scales[d] / onp.sqrt(w))
+        cols["weight"].append(w)
+        cols["ddid"].append(onp.full(m, d))
+        cols["time"].append(onp.arange(m, dtype=float))
+    c = {k: onp.concatenate(x) for k, x in cols.items()}
+    n = c["vis"].size
+    data = ComplexVisData.from_arrays(
+        onp.arange(1.0, n + 1),
+        onp.zeros(n),
+        c["vis"],
+        c["weight"],
+        230e9,
+        ddid=c["ddid"],
+        time=c["time"],
+        ant1=0,
+        ant2=1,
+        scan=1,
+    )
+    res = data.sigma_scale()
+    assert list(res.n_rows) == [8, 1, 5] and list(res.n_pairs) == [4, 0, 2]
+    s2 = onp.asarray(res.s) ** 2
+    assert res.pooled["pair_weighted"] != res.pooled["row_weighted"]
+    assert (
+        abs(res.pooled["row_weighted"] - (8 * s2[0] + 5 * s2[2]) / 13) < 1e-12
+    )
+    pooled_all = data.sigma_scale(by=None).s[0] ** 2
+    assert abs(res.pooled["pair_weighted"] - pooled_all) < 1e-12 * pooled_all
+    with pytest.warns(UserWarning, match="No pairs"):
+        out = data.with_error_scale(res)
+    ddid = onp.asarray(data.ddid)
+    onp.testing.assert_allclose(
+        onp.asarray(out.weight)[ddid == 1], onp.asarray(data.weight)[ddid == 1]
+    )
+
+
+def _replace(res, **kw):
+    return dataclasses.replace(res, **kw)
+
+
+def test_with_error_scale_rejects_mismatched_scales():
+    """Every wrong-shaped or foreign scale raises; none is applied by position."""
+    _, data = _sigma_data()  # ddids (0, 1, 2)
+    res = data.sigma_scale()
+    other = ComplexVisData.from_arrays(
+        onp.arange(1.0, 7.0),
+        onp.zeros(6),
+        onp.ones(6),
+        onp.full(6, 100.0),
+        230e9,
+        ddid=[10, 10, 11, 11, 12, 12],
+    )
+    with pytest.raises(ValueError, match="SigmaScale"):
+        other.with_error_scale(res)  # same length, other ddids
+    # a by="obs" result of the right length is not a per-ddid result
+    with pytest.raises(ValueError, match="SigmaScale"):
+        data.with_error_scale(_replace(res, by="obs"))
+    for bad in ([2.0], data.sigma_scale(by=None).s, onp.ones((3, 1))):
+        with pytest.raises(ValueError, match="scalar or have shape"):
+            data.with_error_scale(bad)
+    for bad in (onp.inf, onp.array([1.0, onp.inf, 1.0])):
+        with pytest.raises(ValueError, match="finite and positive"):
+            data.with_error_scale(bad)
+    # a non-finite s on a ddid that has pairs raises, not 1.0
+    s = onp.asarray(res.s).copy()
+    s[1] = onp.nan
+    with pytest.raises(ValueError, match="finite and positive"):
+        data.with_error_scale(_replace(res, s=s))
+
+
+def test_chi2_by_ddid_scales_as_one_over_s_squared():
+    data = _data()  # three ddids over two observations
+    nuis = CalibrationNuisance(data)
+    scene = _image()
+    values = _values(nuis, **{"cal.flux": 0.2})
+    s = onp.array([1.5, 0.5, 2.0])
+    c0, n0 = data.chi2_by_ddid(lambda v: scene, values, nuis)
+    c1, n1 = data.with_error_scale(s).chi2_by_ddid(
+        lambda v: scene, values, nuis
+    )
+    onp.testing.assert_allclose(c1, c0 / s**2, rtol=1e-10)
+    assert list(n0) == list(n1)

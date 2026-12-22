@@ -254,7 +254,8 @@ jobs:
   x64-evidence:
     name: join the x64 evidence
     needs: build
-    if: always() && github.ref == 'refs/heads/main'
+    # main, and the full tiers (a release branch), which release-gate requires.
+    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == ''))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -336,3 +337,39 @@ jobs:
         run: |
           if [ "$RESULT" = skipped ]; then echo "nothing to report"; exit 0; fi
           python3 .github/scripts/nightly_report.py junit
+
+  # The release gate (release_gate.py): passes only if every job below ran and
+  # succeeded, the matrix is the full tier and every leg ran tests. Runs on the
+  # full tiers (nightly, full dispatch) only; elsewhere it is skipped, which
+  # publish.yml rejects. These two calls run on those tiers only too.
+  lint:
+    name: lint
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == '')
+    uses: ./.github/workflows/lint.yml
+    permissions: {contents: read, pull-requests: write}  # the called lint job's
+
+  docs:
+    name: docs build
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == '')
+    uses: ./.github/workflows/zensical-pages.yml
+    # The called workflow's deploy job (skipped here) asks for these.
+    permissions: {contents: read, pages: write, id-token: write}
+
+  release-gate:
+    name: release-gate  # the one string publish.yml looks for
+    needs: [matrix, build, package, lint, docs, x64-evidence]
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tier == ''))
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: .github/scripts}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "junit-*", path: junit}
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          MATRIX: ${{ needs.matrix.outputs.matrix }}
+          EVENT: ${{ github.event_name }}
+          NIGHTLY: ${{ github.event_name == 'schedule' || inputs.nightly }}
+          TIER: ${{ inputs.tier }}
+        run: python3 .github/scripts/release_gate.py junit

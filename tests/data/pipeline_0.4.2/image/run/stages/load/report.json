@@ -1,0 +1,30 @@
+{
+  "n_vis": 9,
+  "n_phi": 3,
+  "n_independent": 12,
+  "closure_phases": true,
+  "baseline_min_m": 38.56546461071569,
+  "baseline_max_m": 99.92082854755897,
+  "wavel_min_m": 1.6499999446750735e-06,
+  "wavel_max_m": 1.6499999446750735e-06,
+  "resolution_mas": 1.7030329103713084,
+  "fov_mas": 8.824914268025145,
+  "lambda_over_b_mas": 3.406065820742617,
+  "n_by_observable": {
+    "vis": 9,
+    "phi": 3
+  },
+  "quoted_errors": {
+    "vis": {
+      "all_equal": true,
+      "n_bad": 0
+    },
+    "phi": {
+      "all_equal": true,
+      "n_bad": 0
+    }
+  },
+  "data_sha256": "696e825ea7321f9e",
+  "processed_oifits_skipped": null,
+  "warnings": []
+}

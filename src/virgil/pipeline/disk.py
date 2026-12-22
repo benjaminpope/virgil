@@ -14,27 +14,31 @@ import numpy as onp
 from .._precision import in_float64
 from . import _checks, _checks_disk, _io
 from ._common import (
+    _BASE_DATA_KEYS,
+    _OVERVIEW_OUTPUTS,
+    _SAMPLER_DEFAULTS,
+    _SAMPLER_KEYS,
     _chain_health,
     _chi2_64,
-    _diagnostics,
-    _draws,
     _geometry,
     _integer,
     _interior_start,
     _load_report,
     _m2loglike_64,
+    _model_files,
     _noise_quantiles,
+    _nuts as _common_nuts,
     _overview_plots,
     _pick,
     _positive,
     _prior_bounds,
     _quicklook,
-    _run_chains,
     _sampler_checks,
     _sampler_report,
     _save,
     _save_fit,
     _scales_of,
+    _site_diagnostics,
     _site_summary,
     _validate_common,
     _write_samples,
@@ -280,10 +284,7 @@ class DiskPipeline(_Pipeline):
         "error_scale": "auto",
         "batch_size": None,
         "posterior": False,
-        "num_warmup": 1000,
-        "num_samples": 1000,
-        "num_chains": 4,
-        "chain_method": "vectorized",
+        **_SAMPLER_DEFAULTS,
         "seed": 0,
         "quicklook_execute": True,
     }
@@ -434,11 +435,7 @@ class DiskPipeline(_Pipeline):
     def _stages(self):
         return (
             Stage("load", _load_disk, ("stages/load/report.json",)),
-            Stage(
-                "overview",
-                _overview,
-                ("plots/overview_data.png", "plots/overview_uv.png"),
-            ),
+            Stage("overview", _overview, _OVERVIEW_OUTPUTS),
             Stage(
                 "geometry",
                 _geometry_stage,
@@ -487,14 +484,6 @@ def _error_mode(settings, name, data=None):
         )
         return "quoted"
     return "rescale"
-
-
-def _model_files(name):
-    """The files ``_save_fit`` writes for the model ``models/<name>``."""
-    return tuple(
-        f"models/{name}/{f}"
-        for f in ("manifest.json", "values.npz", "info.json")
-    )
 
 
 # === CONTEXT: THE RESOLUTION SCALE AND THE DEFAULTS THAT FOLLOW ===
@@ -867,26 +856,34 @@ def _fit_rings(p, shape, init):
 
 def _fold_fit(ctx, shape, priors, model, values):
     """The fit with ``pa`` folded into [0°, 180°), the harmonics turned to match."""
-    pa = float(onp.asarray(values["pa"]))
-    if 0.0 <= pa < 180.0:
+    parity = _ring_parity(shape.n, shape.degree)
+    out = _fold_pa(values, "pa", parity, vec_site="pa_vec")
+    if out is values:
         return model, values
-    out = dict(values)
-    folded = pa % 180.0
-    out["pa"] = onp.asarray(folded)
-    if "pa_vec" in out:
-        angle = math.radians(folded)
-        out["pa_vec"] = onp.asarray([math.cos(angle), math.sin(angle)])
-    if (pa % 360.0) >= 180.0:
-        # pa + 180° is the same disk once order-m harmonics get (-1)^m
-        for i in range(1, shape.n + 1):
-            for j in range(1, shape.degree + 1):
-                for part in ("re", "im"):
-                    key = f"h{i}_{part}{j}"
-                    out[key] = onp.asarray(out[key]) * (-1.0) ** j
     scene = _builder(ctx, shape)(
         **{k: onp.asarray(out[k]) for k in priors if k in out}
     )
     return scene, out
+
+
+def _ring_parity(n, degree):
+    """The harmonics' signs that keep the disk the same under ``pa`` + 180°: (-1)^j at order ``j``."""
+    return {
+        f"h{i}_{part}{j}": (-1.0) ** j
+        for i in range(1, n + 1)
+        for j in range(1, degree + 1)
+        for part in ("re", "im")
+    }
+
+
+def _gp_parity(degree):
+    """The same for the Gaussian process's latent harmonics (orders on axis 1)."""
+    orders = onp.arange(1, degree + 1, dtype=float)
+    return (
+        {"disk.harmonics.z": ((-1.0) ** orders)[None, :, None]}
+        if degree
+        else {}
+    )
 
 
 # === STAGE: GEOMETRY ===
@@ -1220,13 +1217,24 @@ def _ring_start(ctx, held, n, new):
             ctx.halffringe,
             new["f"],
         )
+    return _fill_rings(ctx, start, n)
+
+
+def _ring_defaults(ctx, ring, colour, degree):
+    """Starting colour and harmonics of ring ``ring``: the one source of them."""
+    out = {f"a{ring}": _colour_start(ctx)} if colour else {}
+    for j in range(1, degree + 1):
+        out[f"h{ring}_re{j}"] = 0.0
+        out[f"h{ring}_im{j}"] = 0.0
+    return out
+
+
+def _fill_rings(ctx, v, n):
+    """``v`` with the defaults of rings ``1..n`` filled in where it has none."""
     for ring in range(1, n + 1):
-        if ctx.colour:
-            start.setdefault(f"a{ring}", _colour_start(ctx))
-        for j in range(1, ctx.degree + 1):
-            start.setdefault(f"h{ring}_re{j}", 0.0)
-            start.setdefault(f"h{ring}_im{j}", 0.0)
-    return start
+        for k, x in _ring_defaults(ctx, ring, ctx.colour, ctx.degree).items():
+            v.setdefault(k, x)
+    return v
 
 
 # Module-level so functools.partial(_scan_model, ...) gives a stable jit cache key.
@@ -1234,11 +1242,7 @@ def _scan_model(ctx, shape, base, *, rnew, fnew):
     v = dict(base)
     i = shape.n
     v[f"r{i}"], v[f"s{i}"], v[f"f{i}"] = rnew, ctx.halffringe, fnew
-    if shape.colour:
-        v[f"a{i}"] = _colour_start(ctx)
-    for j in range(1, shape.degree + 1):
-        v[f"h{i}_re{j}"] = 0.0
-        v[f"h{i}_im{j}"] = 0.0
+    v.update(_ring_defaults(ctx, i, shape.colour, shape.degree))
     return _ring_scene(ctx, shape, v)
 
 
@@ -1489,13 +1493,7 @@ def _fill_new(ctx, held, n):
     """``held`` values with placeholders for ring ``n`` (the scan replaces them)."""
     v = dict(held)
     v[f"r{n}"], v[f"s{n}"], v[f"f{n}"] = ctx.r_in, ctx.halffringe, 0.01
-    for ring in range(1, n + 1):
-        if ctx.colour:
-            v.setdefault(f"a{ring}", _colour_start(ctx))
-        for j in range(1, ctx.degree + 1):
-            v.setdefault(f"h{ring}_re{j}", 0.0)
-            v.setdefault(f"h{ring}_im{j}", 0.0)
-    return v
+    return _fill_rings(ctx, v, n)
 
 
 def _plot_profile_fits(p, candidates, key, label):
@@ -1654,30 +1652,17 @@ def _gp_fit(p, ell, planet, geo, degree=None, release=False, max_steps=None):
         start = {k: v for k, v in values.items() if k in priors}
         start["disk.inc"] = max(float(geo["inc"]), 5.0)
         result = fit(template, priors, data, init=start, **p._progress_kw)
-        values = _fold_gp_values(ctx, result.values, degree)
+        # latents turn with pa folded to [0, 180)
+        parity = _gp_parity(ctx.degree if degree is None else degree)
+        values = _fold_pa(
+            result.values,
+            "disk.pa",
+            {k: v for k, v in parity.items() if k in result.values},
+            vec_site="disk.pa_vec",
+        )
         info = result.info
     model = _apply(template, values, priors)
     return _finish(model, values, info, priors, data), priors
-
-
-# deliberate: turns latent harmonics with pa folded to [0, 180); pinned by test_fold_gp_values_turns_the_harmonics
-def _fold_gp_values(ctx, values, degree=None):
-    """``_fold_fit`` for the Gaussian process: ``pa`` in [0°, 180°), latents turned."""
-    pa = float(onp.asarray(values["disk.pa"]))
-    if 0.0 <= pa < 180.0:
-        return values
-    out = dict(values)
-    folded = pa % 180.0
-    out["disk.pa"] = onp.asarray(folded)
-    if "disk.pa_vec" in out:
-        angle = math.radians(folded)
-        out["disk.pa_vec"] = onp.asarray([math.cos(angle), math.sin(angle)])
-    degree = ctx.degree if degree is None else degree
-    site = "disk.harmonics.z"
-    if degree and (pa % 360.0) >= 180.0 and site in out:
-        orders = onp.arange(1, degree + 1, dtype=float)
-        out[site] = onp.asarray(out[site]) * ((-1.0) ** orders)[None, :, None]
-    return out
 
 
 # deliberate: start selection by frozen-geometry chi2; test_geometry_search_leaves_a_wrong_mode scores it directly
@@ -2296,19 +2281,36 @@ def _plot_summary_file(p, model):
 # === STAGE: POSTERIOR ===
 
 
-# deliberate: fold about the MAP, harmonics flipped by parity; pinned by test_fold_pa_keeps_the_disk
-def _fold_pa(samples, pa_site, parity, centre):
-    """``pa`` folded to within 90° of ``centre``, the ``parity``-signed harmonics flipped."""
-    pa = onp.asarray(samples[pa_site], dtype=float)
-    # fold about the MAP, not a fixed angle, which would split a posterior near it
-    turns = onp.floor((pa - centre + 90.0) / 180.0)
+def _fold_pa(values, pa_site, parity, centre=None, vec_site=None):
+    """``pa`` folded by 180° turns, each odd turn flipping the ``parity``-signed sites.
+
+    To within 90° of ``centre``, or without it into [0°, 180°) with ``vec_site`` rewritten.
+    """
+    # a fitted point (no centre) already inside [0°, 180°) is returned as given
+    pa = onp.asarray(values[pa_site], dtype=float)
+    if centre is None:
+        if 0.0 <= pa < 180.0:
+            return values
+        turns = pa // 180.0
+    else:
+        # fold about the MAP, not a fixed angle, which would split a posterior near it
+        turns = onp.floor((pa - centre + 90.0) / 180.0)
     flip = (turns % 2.0) == 1.0
-    out = dict(samples)
-    out[pa_site] = pa - 180.0 * turns
+    out = dict(values)
+    out[pa_site] = onp.asarray(pa - 180.0 * turns)
+    if centre is None and vec_site in out:
+        angle = math.radians(float(out[pa_site]))
+        out[vec_site] = onp.asarray([math.cos(angle), math.sin(angle)])
     for site, sign in parity.items():
-        x = onp.asarray(samples[site], dtype=float)
-        f = flip.reshape(flip.shape + (1,) * (x.ndim - flip.ndim))
-        out[site] = onp.where(f, x * onp.asarray(sign, dtype=float), x)
+        if centre is None:
+            # a fitted point: the harmonics keep their dtype when not flipped
+            x = onp.asarray(values[site])
+            out[site] = x * sign if flip else values[site]
+        else:
+            # samples are cast to float64, as the posterior fold always did
+            x = onp.asarray(values[site], dtype=float)
+            f = flip.reshape(flip.shape + (1,) * (x.ndim - flip.ndim))
+            out[site] = onp.where(f, x * onp.asarray(sign, dtype=float), x)
     return out
 
 
@@ -2320,15 +2322,15 @@ def _best_row(compare):
 # deliberate: float64 boundary (in_float64) around the NUTS run
 @in_float64
 def _nuts(p, model, priors, start):
-    from ..likelihood import numpyro_model
-
-    posterior = numpyro_model(
-        model, priors, p.processed, noise=p._noise(), flat_coordinates=True
+    return _common_nuts(
+        p,
+        model,
+        p.processed,
+        priors,
+        start,
+        dense_mass=True,
+        flat_coordinates=True,
     )
-    mcmc = _run_chains(
-        posterior, p.settings, start, dense_mass=True, priors=priors
-    )
-    return _draws(mcmc)
 
 
 def _posterior(p):
@@ -2346,12 +2348,7 @@ def _posterior(p):
         priors = _ring_priors(ctx, shape)
         start = {k: onp.asarray(values[k]) for k in priors}
         start["pa_vec"] = onp.asarray(values["pa_vec"])
-        parity = {
-            f"h{i}_{part}{j}": (-1.0) ** j
-            for i in range(1, shape.n + 1)
-            for j in range(1, ctx.degree + 1)
-            for part in ("re", "im")
-        }
+        parity = _ring_parity(shape.n, ctx.degree)
         model, pa_site, centre = (
             _builder(ctx, shape),
             "pa",
@@ -2371,12 +2368,7 @@ def _posterior(p):
         angle = math.radians(float(geo["pa"]))
         start["disk.inc"] = onp.asarray(max(float(geo["inc"]), 5.0))
         start["disk.pa_vec"] = onp.asarray([math.cos(angle), math.sin(angle)])
-        orders = onp.arange(1, ctx.degree + 1, dtype=float)
-        parity = (
-            {"disk.harmonics.z": ((-1.0) ** orders)[None, :, None]}
-            if ctx.degree
-            else {}
-        )
+        parity = _gp_parity(ctx.degree)
         pa_site, centre = "disk.pa", float(geo["pa"])
     samples, stats = _nuts(p, model, priors, start)
     samples = _fold_pa(
@@ -2390,7 +2382,7 @@ def _posterior(p):
         for k, x in samples.items()
         if onp.issubdtype(x.dtype, onp.floating)
     }
-    diagnostics = {k: _diagnostics([x]) for k, x in floats.items()}
+    diagnostics = _site_diagnostics(floats)
     summary = {
         k: _site_summary(x, diagnostics[k], angle=k == pa_site, period=180.0)
         for k, x in floats.items()
@@ -2417,18 +2409,7 @@ def _posterior(p):
 
 # === SUMMARY AND CHECKS ===
 
-_DATA_KEYS = (
-    "n_vis",
-    "n_phi",
-    "n_independent",
-    "closure_phases",
-    "wavel_min_m",
-    "wavel_max_m",
-    "baseline_min_m",
-    "baseline_max_m",
-    "resolution_mas",
-    "fov_mas",
-)
+_DATA_KEYS = _BASE_DATA_KEYS
 _OVERVIEW_KEYS = (
     "resolution_mas",
     "r_in_mas",
@@ -2453,17 +2434,7 @@ _GEOMETRY_KEYS = (
     "laplace_sd",
     "grid",
 )
-_POSTERIOR_KEYS = (
-    "best",
-    "params",
-    "noise",
-    "num_chains",
-    "num_samples",
-    "num_warmup",
-    "r_hat_max",
-    "ess_bulk_min",
-    "divergence_fraction",
-)
+_POSTERIOR_KEYS = ("best", "params", "noise", *_SAMPLER_KEYS)
 
 
 def _chi2_checks(entry, compare):

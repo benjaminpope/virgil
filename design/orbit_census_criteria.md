@@ -62,16 +62,24 @@ rule once, in aggregate, on the first v2 baseline.
 - **The failure class** is *proposal failure*: the system failed, and among its flagged cells that matter the one with
   the largest upper bound `ln mass + ln sup L` has a found mode and ESS below `ESS_FAIL`, and is not a `search_miss`.
   It need not be the true cell. Search misses, sentinel false positives and support failures are tabled but do not count:
-  a better proposal cannot repair them. The class counts from 5% of the detectable systems.
+  a better proposal cannot repair them. The class counts from 5% of the detectable systems. A flagged cell other than the
+  true cell has no oracle and so is never a `search_miss`; it counts.
 - **TI′ share of that cell:** take 256 of its importance draws, equally spaced in stored order. For each, redraw z = (y_z,
-  w_a) 64 times from the conditional of the modes' mixture given θ (component drawn with its probability given θ, then its
-  conditional t; the defensive prior share is left out). With W the mean over θ of the within-θ variance of ln w, and B the
+  w_a) 64 times from the conditional given θ of the cell's importance mixture without its defensive prior share: every
+  component of it (the cell's modes, the neighbour modes shared across its edges, and the images of all of these under
+  the target's symmetries), each drawn with its probability given θ, then its conditional t. `ln w = ln target − ln q`,
+  with q the full mixture of the cell's importance sampling, prior share included. With W the mean over θ of the within-θ variance of ln w, and B the
   variance of the within-θ means less W/64 (not below 0), the share is W / (W + B). Non-finite ln w are dropped and
   counted; with more than half dropped the cell has no share. `var_lnw_z` and `var_lnw_theta` stay as diagnostics.
 - **Banana measure of that cell's best mode:** nine equally spaced values of the chart's period coordinate over ±2 Laplace
-  sd. At each, θ's other coordinates sit at their Laplace conditional means, and μ maximizes the target over z by damped
+  sd. At each, θ's other coordinates sit at their Laplace conditional means, and μ maximizes the search objective over z, the
+  target plus 3 ln|y_z| (`orbit_cells._objective`), which places the modes and their Laplace covariances, by damped
   Newton steps, started from the mode at the centre and from the neighbouring solution going outwards. The measure is the
   largest Mahalanobis distance, under the Laplace conditional covariance of z, between μ and its least-squares line.
+  The likelihood depends on y_z through its direction only, so the target has no maximum in |y_z|. Its radial factor
+  e^{−|y_z|²/2} peaks at y_z = 0, where the direction is undefined. The objective is the target in polar coordinates of
+  y_z: its maximizer in |y_z| is √3 whatever θ, and its maximizer in the direction of y_z and in w_a is the target's.
+  "The mode" and "Laplace" are the objective's.
 - **Decision:** the medians over the class, against 50% and 1. Systems without a value are counted and left out.
 
 ## Quadrature references
@@ -282,6 +290,8 @@ their number. The verdict stands, and such a fix goes to Ben with its derivation
   evidence, and the change needs one of the routes under Scope.
 - `REFUSED`: incomplete or mismatched input.
 
+Precedence: HARM, then INERT, then NOT SHOWN, then MERGE.
+
 Only `MERGE` merges, except that Ben may merge a change whose only failing row is a sky SBC that fails in both runs.
 
 A rung without `MERGE` is dropped for the batch. Each rung above it is rebuilt on the rung below the gap, rerun on the same
@@ -306,3 +316,4 @@ retired seeds.
 | Date | Change | After seeing a result it affects? |
 |---|---|---|
 | 2026-12 | Paired merge rule; inputs of the TI′ rule, including "informative" | No run scored with it exists; census results on seed 0 were known |
+| 2026-12-22 | TI′ rule inputs made exact: banana μ maximizes the search objective (target + 3 ln\|y_z\|), as the target has no mode in \|y_z\|; the share redraws z from every component of the cell's IS mixture (modes, shared neighbour modes, symmetry images), defensive prior left out; a flagged cell without an oracle is not a search miss. Verdict precedence HARM > INERT > NOT SHOWN > MERGE stated. Ben's ruling, 2026-12-22: "Approve as drafted" | No: no run scored with the TI′ rule or the merge rule exists; B0 of batch 1 has not run |

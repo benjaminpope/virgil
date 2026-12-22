@@ -1,0 +1,39 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "class": "BinaryModelAngular",
+  "module": "virgil.models",
+  "params": [
+    "sep",
+    "pa",
+    "flux"
+  ],
+  "value_keys": [
+    "ddec",
+    "dra",
+    "flux",
+    "sep",
+    "pa"
+  ],
+  "spec": {
+    "$module": {
+      "module": "virgil.models",
+      "class": "BinaryModelAngular",
+      "fields": {
+        "sep": {
+          "$array": "leaf_0",
+          "kind": "jax"
+        },
+        "pa": {
+          "$array": "leaf_1",
+          "kind": "jax"
+        },
+        "flux": {
+          "$array": "leaf_2",
+          "kind": "jax"
+        }
+      }
+    }
+  },
+  "rebuildable": true,
+  "error": null
+}

@@ -1,6 +1,11 @@
-"""LinearImage: linear and sqrt pixel images (design/bounded_pixels.md §2–3)."""
+"""LinearImage: linear and sqrt pixel images (design/bounded_pixels.md §2–3).
 
-import jax
+The tests run at JAX's ambient precision: float32 in the float32 CI jobs and
+float64 in the x64 ones. Where a float64 tolerance is below float32 rounding,
+the float32 one is the worst-case rounding bound for a sum over the
+``NPIX**2`` pixels, ``n u`` per sum with ``u = eps / 2``.
+"""
+
 import jax.numpy as np
 import numpy as onp
 import pytest
@@ -18,14 +23,32 @@ from virgil.models import (
 )
 from virgil.oidata import OIData
 
+from tests._shared import COMPLEX, EPS32, FLOAT, tol
+
 NPIX, SCALE, BEAM = 12, 10.0, 60.0
 DATA = OIData(ami_grid_record(pitch_m=0.7))
 
 
 @pytest.fixture(autouse=True)
-def _x64():
-    with jax.enable_x64(True):
-        yield
+def _precision():
+    """Fail, rather than pass in float64, if the x64 flag has leaked."""
+    image = LinearImage(np.ones((2, 2)), SCALE)
+    assert image.brightness.dtype == FLOAT
+
+
+def _entropy_rounding(mem, image):
+    """Float32 bound on the absolute error of ``mem.value(image)``.
+
+    ``value`` cancels sum(b ln b), sum(b ln q), sum(b) and 1, so its rounding
+    scales with those magnitudes (conditioning), not with itself: NPIX**2 u per
+    sum, a few u per logarithm and product.
+    """
+    b = onp.asarray(mem.pixels(image), dtype=onp.float64)
+    b_ln_b = b * onp.log(b)
+    b_ln_q = b * onp.log(1.0 / b.size)
+    sums = onp.abs(b_ln_b - b_ln_q).sum() + b.sum() + 1.0
+    logs = onp.abs(b_ln_b).sum() + onp.abs(b_ln_q).sum()
+    return float(mem.weight) * EPS32 * (NPIX**2 * sums + 4.0 * logs)
 
 
 def _blob(flux=0.5):
@@ -44,8 +67,13 @@ def test_flux_is_recovered_from_the_visibility_against_a_star(par):
     pix = _blob(0.5)
     x = pix if par == "linear" else np.sqrt(pix)
     im = LinearImage(x, SCALE, parametrization=par, reference_flux=0.5)
-    assert abs(float(im.total_flux) - 0.5) < 1e-12
-    assert abs(float(im.brightness.sum()) - 1.0) < 1e-12
+    # Float32, to leading order in NPIX**2: two sums of positive terms (the
+    # blob's normalisation, then this one), NPIX**2 u each, so NPIX**2 eps
+    # relative; the few per-pixel roundings are not counted. ``brightness``
+    # divides by one such sum and takes another: the same bound.
+    rtol = tol(0.0, NPIX**2 * EPS32)
+    assert abs(float(im.total_flux) - 0.5) < tol(1e-12, 0.5 * rtol)
+    assert abs(float(im.brightness.sum()) - 1.0) < tol(1e-12, rtol)
     scene = System(star=PointSource(), env=im)
     u, v = np.asarray([29.7]), np.asarray([0.0])
     vis = abs(complex(scene.model(u, v, 4.8e-6)[0]))
@@ -92,7 +120,14 @@ def test_matches_image_in_a_system_to_1e8(par):
     u, v = DATA.u, DATA.v
     got = lin.model(u, v, 4.8e-6)
     want = ref.model(u, v, 4.8e-6)
-    assert onp.max(onp.abs(onp.asarray(got - want))) < 1e-8
+    assert lin.env.brightness.dtype == FLOAT
+    assert got.dtype == want.dtype == COMPLEX
+    # Float32: |V| <= 1, and each of the two independent evaluations is within
+    # NPIX**2 u of exact (positive pixels summed, phases below one turn), so
+    # they differ by at most NPIX**2 eps.
+    assert onp.max(onp.abs(onp.asarray(got - want))) < tol(
+        1e-8, NPIX**2 * EPS32
+    )
 
 
 def test_support_pixels_stay_exactly_zero():
@@ -134,8 +169,13 @@ def test_regularizers_act_on_pixels_over_reference_flux(reg):
     assert onp.allclose(reg.pixels(scaled), 2.0 * pix / 0.5)
     # Same as an Image's unit-sum pixels when the flux is the reference.
     img = Image.from_brightness(pix / pix.sum(), SCALE, floor=0.0)
+    # Float32, worst case, in units of NPIX**2 eps (u = eps / 2): the blob's
+    # normalising sum and the Image's flux sum, squared by TSV (2); each value
+    # summing its M positive terms, M u twice (M = 576 starlet coefficients,
+    # 4; fewer for TV and TSV); per-pixel log and softmax roundings amplified
+    # by differencing (under 0.32, from the float64 values). Under 6 together.
     assert float(reg.value(scene)) == pytest.approx(
-        float(reg.value(img)), rel=1e-6
+        float(reg.value(img)), rel=tol(1e-6, 6 * NPIX**2 * EPS32)
     )
     # The normaliser is the fixed reference flux, not the fitted one: doubling
     # the flux scales a quadratic penalty by 4 and a linear one by 2.
@@ -150,15 +190,22 @@ def test_max_entropy_skilling_form_and_refusal():
         np.sqrt(pix), SCALE, parametrization="sqrt", reference_flux=0.5
     )
     mem = MaxEntropy(1.0)
-    b = onp.asarray(pix) / 0.5
+    b = onp.asarray(pix, dtype=onp.float64) / 0.5
     q = onp.full(b.shape, 1.0 / b.size)
     want = onp.sum(b * onp.log(b / q) - b + q)
-    assert float(mem.value(im)) == pytest.approx(float(want), rel=1e-6)
+    assert float(mem.value(im)) == pytest.approx(
+        float(want),
+        rel=tol(1e-6, 0.0),
+        abs=tol(1e-12, _entropy_rounding(mem, im)),
+    )
     # At the default the entropy is zero and its minimum is interior.
     flat = LinearImage(
         np.full((NPIX, NPIX), 1.0 / NPIX**2), SCALE, parametrization="sqrt"
     )
-    assert abs(float(mem.value(flat))) < 1e-12
+    # Float32: the value is a difference of O(1) terms, so the error is
+    # absolute: at most NPIX**2 u from sum(b) and as much again from the
+    # per-pixel logarithms (b ~ q = 1 / NPIX**2), hence NPIX**2 eps.
+    assert abs(float(mem.value(flat))) < tol(1e-12, NPIX**2 * EPS32)
     with pytest.raises(TypeError, match="sqrt"):
         mem.value(LinearImage(pix, SCALE))
 
@@ -173,7 +220,13 @@ def test_sqrt_max_entropy_fit_reaches_the_default_image():
     assert set(priors) == {"pixels"}
     mem = MaxEntropy(1.0)
     result = fit(start, priors, (), [mem], method="lbfgs", max_steps=500)
-    assert float(mem.value(result.model)) < 1e-6 * float(mem.value(start))
+    assert result.model.brightness.dtype == FLOAT
+    assert result.model.pixels.dtype == FLOAT
+    # The fit's entropy in float64: at the minimum a float32 ``value`` is all
+    # rounding, of either sign, and can exceed the threshold.
+    b = onp.asarray(result.model.pixels, dtype=onp.float64) ** 2 / 0.5
+    entropy = onp.sum(b * onp.log(b * NPIX**2) - b + 1.0 / NPIX**2)
+    assert entropy < 1e-6 * float(mem.value(start))
     flat = 0.5 / NPIX**2
     assert onp.allclose(result.model.fluxes, flat, atol=1e-3 * flat)
     linear = LinearImage(truth, SCALE)
@@ -187,8 +240,12 @@ def test_max_entropy_residuals_match_value_on_linear_image():
     )
     mem = MaxEntropy(2.0)
     r = mem.residuals(im)
+    # Float32: the residual form is a sum of positive terms, with a smaller
+    # error than ``value``'s, of the same kind.
     assert float(0.5 * np.sum(r**2)) == pytest.approx(
-        float(mem.value(im)), rel=1e-9
+        float(mem.value(im)),
+        rel=tol(1e-9, 0.0),
+        abs=tol(1e-12, _entropy_rounding(mem, im)),
     )
 
 

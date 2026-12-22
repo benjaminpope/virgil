@@ -1,0 +1,29 @@
+{
+  "resolution_mas": 1.6514259271527303,
+  "r_in_mas": 1.6514259271527303,
+  "r_out_mas": 12.0,
+  "n_r_rings": 32,
+  "n_r_gp": 16,
+  "n_channels": 5,
+  "colour": true,
+  "wavel0_m": 1.9999999949504854e-06,
+  "ell_mas": [
+    2.860353610765068,
+    8.581060832295206
+  ],
+  "ell_floor_mas": 1.430176805382534,
+  "star": {
+    "shape": "point source",
+    "diameter_mas": null,
+    "spectrum": "grey"
+  },
+  "companion_max_sep_mas": 12.0,
+  "companion_step_mas": 0.8257129635763651,
+  "warnings": [
+    {
+      "stage": "overview",
+      "category": "UserWarning",
+      "message": "suggest_n_r wants 24 radial nodes but the profile cannot build that many; using 16: the Hankel quadrature may be under-resolved on the longest baselines."
+    }
+  ]
+}

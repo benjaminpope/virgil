@@ -1800,6 +1800,12 @@ _LBFGS_CHUNK = 200
 # swept.
 _LBFGS_ROUND = 2000
 _RESTART_GAIN = 1e-7
+# L-BFGS-B restarts (fresh memory) after an early stall at most this many
+# times (NaN restarts are uncapped, as before): a budget cap, not a tolerance
+# (#701).
+# deliberate: each restart costs a few evaluations at a true noise-floor stall,
+# so the cap bounds that waste; 5 is a budget convention, not swept.
+_RESTART_MAX = 5
 
 
 def _lm_fn(z, args):
@@ -1961,17 +1967,37 @@ _MAP_BATCH = 16
 _DIAG_FLOOR = 1e-3
 
 
-def _map(fn, xs):
+# ``eager=True`` (the convergence certificate) maps outside a ``jit``: primitives
+# are then cached by shape, whereas a ``lax.map`` of a fresh closure compiles
+# again on every call, and so on every image fit. Probes stay one at a time,
+# as each holds a full vjp or hvp in memory; columns go in chunks as before.
+def _map(fn, xs, eager=False):
     """``lax.map`` of the column function ``fn`` over ``xs`` in chunks of ``_MAP_BATCH``."""
-    return jax.lax.map(fn, xs, batch_size=min(_MAP_BATCH, len(xs)))
+    if not eager:
+        return jax.lax.map(fn, xs, batch_size=min(_MAP_BATCH, len(xs)))
+    if len(xs) == 0:
+        return jax.vmap(fn)(xs)
+    return np.concatenate(
+        [
+            jax.vmap(fn)(xs[i : i + _MAP_BATCH])
+            for i in range(0, len(xs), _MAP_BATCH)
+        ]
+    )
 
 
-def _with_exact(estimate, exact, entry):
+def _lmap(fn, keys, eager):
+    """``lax.map`` of ``fn`` over ``keys`` one at a time, eagerly or not."""
+    if not eager:
+        return jax.lax.map(fn, keys)
+    return np.stack([fn(k) for k in keys])
+
+
+def _with_exact(estimate, exact, entry, eager=False):
     """``estimate`` with its entries at the NumPy indices ``exact`` replaced by
     ``entry`` mapped over them."""
     if exact is None or len(exact) == 0:
         return estimate
-    return estimate.at[exact].set(_map(entry, np.asarray(exact)))
+    return estimate.at[exact].set(_map(entry, np.asarray(exact), eager))
 
 
 def _one_hot(i, n, dtype):
@@ -1981,7 +2007,7 @@ def _one_hot(i, n, dtype):
 
 # Source: batched one-hot maps and small-block exact entries follow
 # h-greer/hubble precond.py (coron branch), https://github.com/h-greer/hubble
-def _gn_diagonal(rows, x, probes, key=None, exact=None):
+def _gn_diagonal(rows, x, probes, key=None, exact=None, eager=False):
     """The diagonal of JᵀJ for the rows ``rows(x)``: exact (``probes=None``),
     or the mean of ``(Jᵀu)²`` over Rademacher ``u`` (±1) in row space, whose
     mean is the diagonal and which is never negative; for a diagonal J it is
@@ -1996,7 +2022,7 @@ def _gn_diagonal(rows, x, probes, key=None, exact=None):
         return np.sum(jax.jvp(rows, (x,), (e,))[1] ** 2)
 
     if probes is None and n <= m:
-        return _map(column, np.arange(n))
+        return _map(column, np.arange(n), eager)
     _, pull = jax.vjp(rows, x)
     if probes is None:
 
@@ -2005,6 +2031,11 @@ def _gn_diagonal(rows, x, probes, key=None, exact=None):
                 0
             ] ** 2, None
 
+        if eager:
+            total = np.zeros(n, x.dtype)
+            for i in range(m):
+                total = add(total, i)[0]
+            return total
         return jax.lax.scan(add, np.zeros(n, x.dtype), np.arange(m))[0]
 
     def squared(key):
@@ -2012,12 +2043,12 @@ def _gn_diagonal(rows, x, probes, key=None, exact=None):
 
     keys = jax.random.split(jax.random.fold_in(key, 0), probes)
     return _with_exact(
-        np.mean(jax.lax.map(squared, keys), axis=0), exact, column
+        np.mean(_lmap(squared, keys, eager), axis=0), exact, column, eager
     )
 
 
 # deliberate: Hutchinson estimate of the Hessian diagonal (mean of v*Hv over Rademacher v), exact by unit vectors when probes is None
-def _hessian_diagonal(f, x, probes, key=None, exact=None):
+def _hessian_diagonal(f, x, probes, key=None, exact=None, eager=False):
     """The diagonal of the Hessian of ``f`` at ``x``: exact (``probes=None``) or
     the mean of ``v ⊙ Hv`` over Rademacher ``v``, with the coordinates
     ``exact`` (NumPy indices) exact."""
@@ -2031,7 +2062,7 @@ def _hessian_diagonal(f, x, probes, key=None, exact=None):
         return product(_one_hot(i, n, x.dtype))[i]
 
     if probes is None:
-        return _map(entry, np.arange(n))
+        return _map(entry, np.arange(n), eager)
 
     def estimate(key):
         v = jax.random.rademacher(key, (n,), x.dtype)
@@ -2039,12 +2070,14 @@ def _hessian_diagonal(f, x, probes, key=None, exact=None):
 
     keys = jax.random.split(jax.random.fold_in(key, 1), probes)
     return _with_exact(
-        np.mean(jax.lax.map(estimate, keys), axis=0), exact, entry
+        np.mean(_lmap(estimate, keys, eager), axis=0), exact, entry, eager
     )
 
 
 # deliberate: Gauss-Newton curvature JtHJ of a loss quadratic in its parameters, by linearize and Rademacher probes or exact unit vectors
-def _gn_params_diagonal(params, loss, x, probes, key=None, exact=None):
+def _gn_params_diagonal(
+    params, loss, x, probes, key=None, exact=None, eager=False
+):
     """The diagonal of JᵀHJ, J the Jacobian of ``params(x)`` and H the Hessian
     of ``loss`` at ``params(x)``: the Gauss–Newton curvature of a loss that is
     quadratic in its parameters. Exact (``probes=None``) or the mean of
@@ -2063,7 +2096,7 @@ def _gn_params_diagonal(params, loss, x, probes, key=None, exact=None):
         return np.real(sum(leaves))
 
     if probes is None:
-        return _map(entry, np.arange(n))
+        return _map(entry, np.arange(n), eager)
     pull = jax.linear_transpose(push, x)
 
     def estimate(key):
@@ -2072,7 +2105,7 @@ def _gn_params_diagonal(params, loss, x, probes, key=None, exact=None):
 
     keys = jax.random.split(jax.random.fold_in(key, 2), probes)
     return _with_exact(
-        np.mean(jax.lax.map(estimate, keys), axis=0), exact, entry
+        np.mean(_lmap(estimate, keys, eager), axis=0), exact, entry, eager
     )
 
 
@@ -2722,6 +2755,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
 
     undefined = []  # a trial point where the model is NaN (e.g. 0/0)
     nit = nfev = restarts = 0
+    reasons = []
+    stalls = 0
     hit, first_message = False, None
     while True:
         undefined.clear()
@@ -2746,19 +2781,27 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             first_message = res.message
         x = onp.clip(res.x, lower, upper)
         value, grad = evaluate(x)
-        # A line search cannot continue from a NaN: it ends "ABNORMAL". Restart
-        # from the last accepted point, with fresh curvature memory (so a
-        # smaller first step), while that gains loss, as ``_lbfgs`` does.
+        # A line search ends "ABNORMAL" at a NaN, or stalls early (ftol=0, which scipy
+        # reports as success even above gtol)
+        # with stale curvature pairs. Either way restart from the last accepted
+        # point with fresh memory, while the round gained loss, the projected
+        # gradient is above the tolerance and the budgets and the cap remain.
+        # ``_lbfgs`` restarts only a round that hit its step limit: no stall
+        # mechanism is argued for optax (design D-I, 1.7).
         gain = start_value - value
+        reason = "non-finite" if undefined else "stalled"
+        floor = 0.0 if undefined else _RESTART_GAIN
         if (
-            res.success
-            or not undefined
-            or out_of_time
-            or not gain > 0.0  # also true of a NaN
+            out_of_time
+            or not gain > floor  # also true of a NaN
+            or not projected(x, grad) > tolerance
             or nit >= max_steps
             or nfev >= 3 * max_steps
+            or (not undefined and stalls >= _RESTART_MAX)
         ):
             break
+        reasons.append(reason)
+        stalls += not undefined
         x0, start_value = x, value
         restarts += 1
     pg = float(projected(x, grad))
@@ -2785,6 +2828,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         "message": message,
         "pg_norm": pg,
         "restarts": restarts,
+        "restart_reasons": reasons,
         "undefined": hit,
     }
     return unravel(np.asarray(x)), steps, converged, stop, pg, extra

@@ -1,0 +1,1 @@
+Internal: the pipelines share their summary data and sampler keys, sampler defaults, stage output lists and the NUTS driver through `pipeline/_common.py`; run folders written by 0.4.2 are pinned by a small fixture that must still load and resume; no behaviour change, users will not notice
