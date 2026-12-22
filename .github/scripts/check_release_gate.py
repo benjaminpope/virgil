@@ -15,7 +15,9 @@ Every check must pass, and every failure is listed:
       known-issue: <node id> #<issue>    (the set in tests/known_issues.toml)
 
   The virgil shas (in the second line and in the evidence) are SHA, or an
-  ancestor that differs from it only in the carbon-stamp files;
+  ancestor that differs from it only in the carbon-stamp files. The evidence
+  may be on any commit of virgil-validation; its ``main``'s
+  check_evidence_pin.py judges it;
 - changelog.d/ holds only README.md;
 - re-locking would not move jax, jaxlib, numpy, scipy or ml-dtypes, unless
   the notes say ``lock-stale: <reason>``.
@@ -40,6 +42,7 @@ GATE_JOB = "release-gate"
 # The gate job does not run on other events.
 FULL_EVENTS = ("workflow_dispatch", "schedule")
 VALIDATION_URL = "https://github.com/benjaminpope/virgil-validation"
+PIN_SCRIPT = "scripts/check_evidence_pin.py"
 # The files the carbon refresh writes (CONTRIBUTING.md, "Releasing"), which
 # may change after the manual runs without invalidating them.
 STAMP_FILES = re.compile(
@@ -132,11 +135,14 @@ def attestations(body):
             found[key].append(match.groups())
         else:
             bad.append(f"release notes: malformed line {line!r}")
-    for key in ("evidence-gate", "docs-examples"):
+    for key, value in (
+        ("evidence-gate", "<virgil-validation sha>"),
+        ("docs-examples", "<OzSTAR job id> <virgil sha>"),
+    ):
         if len(found[key]) != 1:
             bad.append(
-                f"release notes: {len(found[key])} `{key}:` lines, "
-                "need exactly one"
+                f"release notes: {len(found[key])} `{key}:` lines, need "
+                f"exactly one `{key}: {value}` (shas in full)"
             )
     return found, bad
 
@@ -186,20 +192,27 @@ def commit_problem(root, sha, tagged):
     return None
 
 
-def fetch_validation(sha, into):
-    """Check out virgil-validation at ``sha`` (any pushed commit) in ``into``."""
-    for args in (
-        ("init", "-q"),
-        ("fetch", "-q", "--depth=1", VALIDATION_URL, sha),
-        ("checkout", "-q", "FETCH_HEAD"),
-    ):
-        git(into, *args, check=True)
+def fetch_validation(sha, into, checker):
+    """Check out virgil-validation at ``sha`` (any pushed commit) in ``into``
+    and write its ``main``'s pin script to ``checker``: the commit under
+    test supplies the evidence, never the rules it is judged by."""
+    git(into, "init", "-q", check=True)
+    fetch = ("fetch", "-q", "--depth=1", VALIDATION_URL)
+    git(into, *fetch, "main", check=True)
+    script = git(into, "show", f"FETCH_HEAD:{PIN_SCRIPT}", check=True).stdout
+    checker.write_text(script, "utf-8")
+    git(into, *fetch, sha, check=True)
+    git(into, "checkout", "-q", "FETCH_HEAD", check=True)
+
+
+def evidence_files(validation):
+    return sorted(Path(validation, "trust", "evidence").glob("*.jsonl"))
 
 
 def evidence_commits(validation):
     """The virgil commits named by the run headers of the evidence."""
     out = set()
-    for path in Path(validation, "trust", "evidence").glob("*.jsonl"):
+    for path in evidence_files(validation):
         for line in path.read_text("utf-8").splitlines():
             record = json.loads(line) if line.strip() else {}
             if record.get("record") == "run":
@@ -211,11 +224,14 @@ def evidence_problems(root, validation_sha, tagged):
     """virgil-validation's evidence at its sha pins an acceptable commit."""
     where = f"virgil-validation {validation_sha}"
     with tempfile.TemporaryDirectory() as tmp:
+        validation = Path(tmp, "validation")
+        validation.mkdir()
+        checker = Path(tmp, "check_evidence_pin.py")
         try:
-            fetch_validation(validation_sha, tmp)
+            fetch_validation(validation_sha, validation, checker)
         except subprocess.CalledProcessError as e:
             return [f"{where}: could not check it out: {e.stderr!r}"]
-        commits = evidence_commits(tmp)
+        commits = evidence_commits(validation)
         # Its script passes an empty evidence directory, so check here.
         if not commits:
             return [f"{where}: no evidence run headers"]
@@ -225,11 +241,12 @@ def evidence_problems(root, validation_sha, tagged):
             if (why := commit_problem(root, c, tagged))
         ]:
             return bad
-        # Its own rules: one commit in every file, from a clean tree. It runs
-        # without this job's token.
+        # virgil-validation's own rules: one commit in every file, from a
+        # clean tree. The files are named, or it would read its own.
         run = subprocess.run(
-            [sys.executable, "-I", "scripts/check_evidence_pin.py"]
-            + ["--release", "--expect", min(commits)],
+            [sys.executable, "-I", str(checker)]
+            + ["--release", "--expect", min(commits)]
+            + [str(f) for f in evidence_files(validation)],
             cwd=tmp,
             env={"PATH": os.environ["PATH"]},
             capture_output=True,

@@ -496,8 +496,15 @@ def test_attestation_lines_parse():
 @pytest.mark.parametrize(
     "body, message",
     [
-        (_notes("evidence-gate"), "0 `evidence-gate:`"),
-        (_notes("docs-examples"), "0 `docs-examples:`"),
+        # The message says what to write.
+        (
+            _notes("evidence-gate"),
+            "exactly one `evidence-gate: <virgil-validation sha>`",
+        ),
+        (
+            _notes("docs-examples"),
+            "exactly one `docs-examples: <OzSTAR job id> <virgil sha>`",
+        ),
         (_notes(extra=[f"evidence-gate: {SHA}"]), "2 `evidence-gate:`"),
         (_notes(extra=[f"docs-examples: 4 {SHA}"]), "2 `docs-examples:`"),
         (_notes(validation=SHA[:7]), "malformed"),
@@ -578,60 +585,71 @@ def test_an_attested_commit_may_differ_only_in_the_carbon_stamp(tmp_path):
 
 
 # A stand-in for virgil-validation's scripts/check_evidence_pin.py.
-PIN_SCRIPT = """import os, pathlib, sys
+PIN_STUB = """import os, pathlib, sys
 assert "GH_TOKEN" not in os.environ
 assert sys.argv[1:3] == ["--release", "--expect"]
-sys.exit(int(pathlib.Path("verdict").read_text()))
+files = sys.argv[4:]
+assert files
+sys.exit(any('"dirty": true' in pathlib.Path(f).read_text() for f in files))
 """
 
 
-def _validation(into, commits, verdict=0):
-    files = {"scripts/check_evidence_pin.py": PIN_SCRIPT}
-    files["verdict"] = str(verdict)
+def _evidence(commits, dirty=False):
+    files = {}
     for i, commit in enumerate(commits):
-        header = {"record": "run", "virgil": {"commit": commit}}
+        virgil = {"commit": commit, "dirty": dirty}
+        header = {"record": "run", "virgil": virgil}
         files[f"trust/evidence/{i}.jsonl"] = json.dumps(header) + "\n"
-    for name, text in files.items():
-        (into / name).parent.mkdir(parents=True, exist_ok=True)
-        (into / name).write_text(text)
+    return files
+
+
+def _fake_fetch(monkeypatch, commits, dirty=False):
+    """virgil-validation with evidence naming ``commits``."""
+
+    def fetch(sha, into, checker):
+        checker.write_text(PIN_STUB)
+        for name, text in _evidence(commits, dirty).items():
+            (into / name).parent.mkdir(parents=True, exist_ok=True)
+            (into / name).write_text(text)
+
+    monkeypatch.setattr(check, "fetch_validation", fetch)
 
 
 @pytest.mark.parametrize(
-    "commits, verdict, message",
+    "commits, dirty, message",
     [
-        ([SHA], 0, None),
-        ([SHA], 1, "failed"),
-        ([], 0, "no evidence run headers"),
-        ([None], 0, "not a commit"),
-        (["f" * 40], 0, "ancestor"),
+        ([SHA], False, None),
+        ([SHA], True, "failed"),
+        ([], False, "no evidence run headers"),
+        ([None], False, "not a commit"),
+        (["f" * 40], False, "ancestor"),
     ],
 )
 def test_the_evidence_must_pin_the_release(
-    tmp_path, monkeypatch, commits, verdict, message
+    tmp_path, monkeypatch, commits, dirty, message
 ):
     _git(tmp_path, "init", "-q")
     monkeypatch.setenv("GH_TOKEN", "secret")
-    monkeypatch.setattr(
-        check,
-        "fetch_validation",
-        lambda sha, into: _validation(Path(into), commits, verdict),
-    )
+    _fake_fetch(monkeypatch, commits, dirty)
     found = check.evidence_problems(tmp_path, "a" * 40, SHA)
     assert found == [] if message is None else message in found[0]
 
 
-def test_the_evidence_may_be_on_any_pushed_commit(tmp_path, monkeypatch):
-    remote, into = tmp_path / "remote", tmp_path / "into"
+@pytest.mark.parametrize("dirty, passes", [(False, True), (True, False)])
+def test_evidence_from_any_commit_is_judged_by_validation_main(
+    tmp_path, monkeypatch, dirty, passes
+):
+    remote = tmp_path / "remote"
     remote.mkdir()
-    into.mkdir()
     _git(remote, "init", "-q", "-b", "main")
-    _commit(remote, {"a": "1"})
+    _commit(remote, {check.PIN_SCRIPT: PIN_STUB})
     _git(remote, "switch", "-qc", "side")
-    on_branch = _commit(remote, {"a": "2"})
+    # The branch's own script would pass anything.
+    weakened = {check.PIN_SCRIPT: "", **_evidence([SHA], dirty)}
+    on_branch = _commit(remote, weakened)
     _git(remote, "switch", "-q", "main")
     monkeypatch.setattr(check, "VALIDATION_URL", remote.as_uri())
-    check.fetch_validation(on_branch, into)
-    assert (into / "a").read_text() == "2"
+    assert (check.evidence_problems(tmp_path, on_branch, SHA) == []) == passes
     (found,) = check.evidence_problems(tmp_path, SHA, SHA)
     assert "could not check it out" in found
 
@@ -709,11 +727,7 @@ def _release(tmp_path, monkeypatch):
         },
     )
     _fake_uv(tmp_path, monkeypatch, "exit 0\n")
-    monkeypatch.setattr(
-        check,
-        "fetch_validation",
-        lambda _, into: _validation(Path(into), [sha]),
-    )
+    _fake_fetch(monkeypatch, [sha])
     return root, sha
 
 
@@ -733,9 +747,7 @@ def _move_the_lock(root, monkeypatch, tmp_path):
 
 
 def _empty_the_evidence(root, monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        check, "fetch_validation", lambda _, i: _validation(Path(i), [])
-    )
+    _fake_fetch(monkeypatch, [])
 
 
 @pytest.mark.parametrize(
