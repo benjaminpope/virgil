@@ -119,7 +119,8 @@ why; never adjust the code or the check until it passes.
    A known failure (intermittent, or one seed or case) goes into
    `tests/known_issues.toml` with an issue, Ben's sign-off date and an expiry,
    and nowhere else: no inline non-strict `xfail`. A deterministic pin stays an
-   inline `xfail(strict=True)`.
+   inline `xfail(strict=True)`. What a changed limit needs: "Test limits" in
+   [CONTRIBUTING.md](CONTRIBUTING.md#making-changes).
 4. **Never silence sampler or optimizer failures.** Do not downgrade
    divergences, non-convergence or high R-hat from `"fail"` to `"warn"`.
 5. **Never game code-shape or docstring gates.** Do not inline multi-step logic
@@ -212,7 +213,7 @@ and writing history into docstrings. So:
    virgil-validation or a notebook until then, and land them provisional.
 3. **Docstrings say what, docs say why** (next section).
 4. **Reuse before writing a numerical helper.** Check `_linear`, `_grid`,
-   `_geometry`, `_utils`, `_gauss_newton`, `_flat` and `_precision`, and
+   `_geometry`, `_utils`, `_gauss_newton`, `_flat`, `_precision` and `_sampling`, and
    `pipeline/_common`, before adding a quadrature, solver or linear-algebra routine.
 5. **Tests share helpers.** Put shared fixtures in `tests/conftest.py`, and
    shared constants and helpers in `tests/_shared.py` or data in `tests/_test_data.py`
@@ -452,7 +453,8 @@ warm up, so iterate with a single test id, then run the relevant test files. Lea
 ## Pull requests
 
 - Keep diffs small and focused on the request.
-- Never edit `CHANGELOG.md` (CI fails it outside a `release*` branch). Add a fragment to `changelog.d/` instead: one file per change, `<PR>.<type>.md`; see `changelog.d/README.md`.
+- Never edit `CHANGELOG.md` (CI fails it outside a `release*` branch). Add a fragment to `changelog.d/` instead: one file per change, `<PR>.<type>.md`; see `changelog.d/README.md`. CI fails a PR that changes `src/` without a fragment, unless its description has a line `changelog: none <reason>`.
+- What blocks a release is listed only in its tracking issue (`.github/ISSUE_TEMPLATE/release.md`).
 - Do not commit notebook output churn unrelated to your change.
 - Do not add runtime dependencies to `[project].dependencies` without asking.
 - The pre-push hook (`.githooks/pre-push`, via `scripts/lint_local.sh`) runs the pinned ruff through `uvx ruff@<version>`, reading the version from `[tool.ruff] required-version`, so it works in fresh worktrees without a `.venv`. Never bypass it.

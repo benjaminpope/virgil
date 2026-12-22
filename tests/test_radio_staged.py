@@ -221,15 +221,9 @@ def test_nan_staged_fit_is_reported_as_failed(monkeypatch):
     assert bool(onp.all(result.edge["cal.gain"]))
 
 
-def test_stage_three_kkt_does_not_depend_on_a_start(monkeypatch):
-    # F29, design D-I 1.4: Stage 3's kkt_report once took a `start`, dividing
-    # the gain gradient by a post-optimisation gradient (grad_rel 1.10 at a
-    # stationary joint solution). `start` now warns and is ignored, so the
-    # report is the same with or without one, and the certificate reads
-    # converged on the stage-three result.
+def _gain_scene():
+    """Three observations with gains 1.18, 1.0 and 0.84 of a smooth source."""
     from virgil import CalibrationNuisance
-    from virgil import radio as radio_module
-    from virgil.imaging import TSV
 
     rng = onp.random.default_rng(121)
     n, scale, npts = 6, 35.0, 180
@@ -273,17 +267,13 @@ def test_stage_three_kkt_does_not_depend_on_a_start(monkeypatch):
     radio = ComplexVisData.from_arrays(
         u, v, vis, weight, onp.full(npts, 230e9), obs=obs
     )
-    real, seen = radio_module.kkt_report, []
+    return radio, scene, n, scale
 
-    def both(*a, **k):
-        plain = real(*a, **k)
-        with pytest.warns(FutureWarning, match="stops working in virgil 0.5"):
-            started = real(*a, start=dict(a[0].values), **k)
-        seen.append((plain, started))
-        return plain
 
-    monkeypatch.setattr(radio_module, "kkt_report", both)
-    staged = fit_staged_nuisances(
+def _stage(radio, scene, n, scale, **fit_kw):
+    from virgil.imaging import TSV
+
+    return fit_staged_nuisances(
         radio,
         scene,
         {"pixels": dist.Uniform(np.zeros((n, n)), np.full((n, n), 2.0))},
@@ -294,9 +284,30 @@ def test_stage_three_kkt_does_not_depend_on_a_start(monkeypatch):
         ),
         bounds={"gain": (0.7, 1.3)},
         weight=50.0,
-        max_steps=1500,
-        gtol=8e-7,
+        **fit_kw,
     )
+
+
+def test_stage_three_kkt_does_not_depend_on_a_start(monkeypatch):
+    # F29, design D-I 1.4: Stage 3's kkt_report once took a `start`, dividing
+    # the gain gradient by a post-optimisation gradient (grad_rel 1.10 at a
+    # stationary joint solution). `start` now warns and is ignored, so the
+    # report is the same with or without one, and the certificate reads
+    # converged on the stage-three result.
+    from virgil import radio as radio_module
+
+    radio, scene, n, scale = _gain_scene()
+    real, seen = radio_module.kkt_report, []
+
+    def both(*a, **k):
+        plain = real(*a, **k)
+        with pytest.warns(FutureWarning, match="stops working in virgil 0.5"):
+            started = real(*a, start=dict(a[0].values), **k)
+        seen.append((plain, started))
+        return plain
+
+    monkeypatch.setattr(radio_module, "kkt_report", both)
+    staged = _stage(radio, scene, n, scale, max_steps=1500, gtol=8e-7)
     ((plain, started),) = seen
     for key in ("z_max", "certified", "converged", "guard", "path"):
         assert started[key] == plain[key], key
@@ -307,6 +318,21 @@ def test_stage_three_kkt_does_not_depend_on_a_start(monkeypatch):
     assert staged.kkt["nuisances"]["cal.gain"]["z"] < Z_TOL
     assert staged.kkt["converged"] is True
     assert not staged.failed
+
+
+def test_a_stalled_stage_three_that_is_certified_has_not_failed():
+    # The solver cannot meet gtol=1e-14 and stalls (before I5 that set
+    # `failed`), but the certificate passes at its optimum.
+    staged = _stage(*_gain_scene(), max_steps=1500, gtol=1e-14)
+    assert not staged.failed
+    assert staged.kkt["certified"]
+    assert staged.stages[2].info["certificate"]["certified"] is True
+
+
+def test_a_stage_three_whose_certificate_fails_has_failed():
+    staged = _stage(*_gain_scene(), max_steps=10, gtol=1e-14)
+    assert not staged.kkt["certified"]
+    assert staged.failed
 
 
 @pytest.mark.parametrize("sigma", [1e-3, 0.3])

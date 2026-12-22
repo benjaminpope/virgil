@@ -61,6 +61,7 @@ from .angles import is_angle_vector
 from .fitting import (
     _DIAG_PROBES,
     _EXACT_DIAG,
+    _forward_summary,
     FitResult,
     _box,
     _gn_diagonal,
@@ -149,6 +150,11 @@ class _ImageRegulariser(eqx.Module):
         return image
 
     probabilistic = False
+
+    def certify(self, problem, z):
+        """The Level 1 verdict at ``z``, the hook ``fit`` calls at the end of a
+        round (see `kkt_report`); ``None`` where the problem has no image."""
+        return _certificate(problem, z)
 
     beam_mas: float = eqx.field(static=True, default=None)
 
@@ -836,6 +842,19 @@ def _grid_rotation(observations, rotation_deg="grid"):
     return 0.0
 
 
+def _complex_visibilities(d):
+    """Whether ``d`` has complex visibilities: AMIGO DISCO data, or amplitudes
+    with absolute phases for every sample (linear in the image's flux)."""
+    return d.vis_encoding == "mixed_log_complex" or (
+        d.vis_encoding == "split"
+        and not d.cp_flag
+        and d.phi_mat is None
+        and d.vis_mat is None
+        and d.vis_index is None
+        and d.phi_index is None
+    )
+
+
 def dirty_image(
     data, npix, pixel_scale_mas, flux_ratio=None, rotation_deg=0.0
 ):
@@ -901,14 +920,7 @@ def dirty_image(
             logv[:n] -= onp.mean(logv[:n][informed][shortest])
             vis = onp.exp(logv[:n] + 1j * logv[n:])
             weight = informed.astype(float)
-        elif (
-            d.vis_encoding == "split"
-            and not d.cp_flag
-            and d.phi_mat is None
-            and d.vis_mat is None
-            and d.vis_index is None
-            and d.phi_index is None
-        ):
+        elif _complex_visibilities(d):
             amplitude = onp.asarray(d.vis)
             if d.vis_mode == "v2":
                 amplitude = onp.sqrt(onp.maximum(amplitude, 0.0))
@@ -1036,9 +1048,13 @@ def starting_image(
         Pixels per Nyquist pixel.
     largest_mas : float, optional
         Cap on the data-sized field, which never exceeds λ / B_min.
-    start : {"moments", "dirty"}, optional
-        Starting pixels: the fitted Gaussian, or the positive part of the
-        [`dirty_image`][virgil.imaging.dirty_image] minus the star.
+    start : {"moments", "dirty", "flat"}, optional
+        Starting pixels: the fitted Gaussian, the positive part of the
+        [`dirty_image`][virgil.imaging.dirty_image] minus the star, or (provisional)
+        a flat image, the default of a maximum-entropy fit
+        (Skilling & Bryan 1984; Cornwell & Evans 1985). ``"flat"`` needs
+        complex visibilities, as ``dirty_image`` does: ``ValueError`` otherwise,
+        for with V² or closure phases a flat image is a stationary point.
     hole_mas : float, optional
         Radius of a hole in the support under the star
         (``0.5 * beam(data).minor_mas`` works well).
@@ -1066,6 +1082,14 @@ def starting_image(
     """
     from .models import GaussianDisk
 
+    if start == "flat" and not all(
+        _complex_visibilities(d) for d in _as_list(data)
+    ):
+        raise ValueError(
+            "start='flat' needs complex visibilities (as dirty_image does): "
+            "with V² or closure phases a flat image is a stationary point of "
+            "the fit. Use 'moments'."
+        )
     envelope, fwhm = _envelope_fit(data, star, aperture_mas)
     fov = image_field(
         data,
@@ -1114,8 +1138,12 @@ def starting_image(
         )
         positive = _pad_brightness(np.maximum(dirty, 0.0), npix)
         image = Image.from_brightness(positive, scale, floor=1e-3, **options)
+    elif start == "flat":
+        image = Image.from_brightness(np.ones((npix, npix)), scale, **options)
     else:
-        raise ValueError(f"start must be 'moments' or 'dirty', not {start!r}.")
+        raise ValueError(
+            f"start must be 'moments', 'dirty' or 'flat', not {start!r}."
+        )
     return System(star=PointSource(), env=image) if star else image
 
 
@@ -1914,7 +1942,8 @@ class LCurve:
 
         Before the turns are measured:
 
-        - A fit with a non-finite χ² or penalty is left out.
+        - A fit with a non-finite χ² or penalty, or that did not converge
+          (``converged=False``: uncertified at its step or time limit), is left out.
         - The minimizers of ``½χ² + w·P + R`` have a penalty that never falls as
           ``w`` falls (Hansen 1992), so a fit out of that order was not optimal
           at its weight. Only the fits in every longest non-decreasing run of
@@ -1938,11 +1967,22 @@ class LCurve:
             else 0.0
         )
         penalty = penalty.astype(float)
+        # a fit that reported ``converged=False`` is left out
+        kept = onp.ones(len(weights), bool)
+        if len(self.results) == len(weights):
+            kept = onp.array(
+                [
+                    getattr(r, "info", {}).get("converged") is not False
+                    for r in self.results
+                ],
+                bool,
+            )
         ok = (
             onp.isfinite(chi2)
             & onp.isfinite(penalty)
             & (chi2 > 0)
             & (penalty > 0)
+            & kept
         )
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
         order = onp.argsort(-weights, kind="stable")  # strong to weak
@@ -4252,6 +4292,99 @@ def _lift_support(problem, kinds):
     return eqx.tree_at(lambda q: q.model, problem, model)
 
 
+class _FluxMap(eqx.Module):
+    """``v -> z``: flux-space coordinates back to the fit's own (a pytree, so that
+    the jitted functions below take it as an argument and compile once)."""
+
+    z: dict
+    spec: list = eqx.field(static=True)
+    problem: _Objective  # its flux priors' bijections: a new object per call is a recompile
+    floor: jax.Array  # an array: a Python float is static, so recompiles
+
+    def __call__(self, v):
+        out = dict(self.z)
+        for key, kind, shape, start, stop, flux in self.spec:
+            f = v[start:stop]
+            if kind == "sqrt":
+                f = np.sqrt(f + self.floor)  # d/df stays finite at f = 0
+            elif kind == "softmax":
+                if flux is not None:
+                    prob = self.problem
+                    out[flux] = prob.bijection(prob.priors[flux]).inv(
+                        np.sum(f)
+                    )
+                f = np.log(f + self.floor)
+            out[key] = f.reshape(shape)
+        return out
+
+
+# The certificate's derivatives, jitted with the problem as an argument: run
+# eagerly, a likelihood with a scan (a radio term) compiles again on every call.
+@eqx.filter_jit
+def _loss_gradient(prob, z_of, v):
+    return jax.grad(lambda w: prob.loss(z_of(w)))(v)
+
+
+def _scalar_parts(prob, z_of):
+    scalar = [t for t in prob.likelihoods if _scalar(t)]
+
+    def curv(w):
+        values = prob.constrain(z_of(w))
+        return [t.curvature_params(values) for t in scalar]
+
+    def loss(theta):
+        return sum(t.curvature_loss(p) for t, p in zip(scalar, theta))
+
+    return scalar, curv, loss
+
+
+@eqx.filter_jit
+def _exact_diagonal(prob, z_of, v, sel):
+    scalar, curv, loss = _scalar_parts(prob, z_of)
+    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
+    sub = lambda f: (lambda w: f(v.at[sel].set(w)))  # noqa: E731
+    h = _gn_diagonal(sub(rows), v[sel], None)
+    if scalar:
+        h += np.maximum(_gn_params_diagonal(sub(curv), loss, v[sel], None), 0)
+    return h
+
+
+@eqx.filter_jit
+def _row_count(prob, z_of, v):
+    return prob.curvature_rows(z_of(v), skip_scalar=True).size
+
+
+@eqx.filter_jit
+def _row_pull(prob, z_of, v, u):
+    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
+    return jax.vjp(rows, v)[1](u)[0]
+
+
+@eqx.filter_jit
+def _gn_product(prob, z_of, v, x):
+    scalar, curv, loss = _scalar_parts(prob, z_of)
+    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
+    _, push = jax.linearize(rows, v)
+    out = jax.linear_transpose(push, v)(push(x))[0]
+    if scalar:
+        theta, push_p = jax.linearize(curv, v)
+        hess = jax.jvp(jax.grad(loss), (theta,), (push_p(x),))[1]
+        out = out + jax.linear_transpose(push_p, v)(hess)[0]
+    return out
+
+
+@eqx.filter_jit
+def _penalty_product(prob, z_of, v, x):
+    grad = jax.grad(lambda w: prob.penalty(z_of(w)))
+    return jax.jvp(grad, (v,), (x,))[1]
+
+
+@eqx.filter_jit
+def _penalty_diagonal(prob, z_of, v, key):
+    penalty = lambda w: prob.penalty(z_of(w))  # noqa: E731
+    return _hessian_diagonal(penalty, v, _DIAG_PROBES, key)
+
+
 def _flux_space(problem, z, box):
     """Namespace of ``problem`` at ``z`` with images in absolute flux per pixel
     (``prob``, ``v``, ``z_of``, ``lo``, ``hi``, ``free``, ``blocks``, ``nuis``)."""
@@ -4289,6 +4422,12 @@ def _flux_space(problem, z, box):
             if image.support is not None:
                 ok = onp.asarray(image.support).ravel() != 0
             if kind == "softmax":
+                if onp.ndim(image.flux) or not isinstance(
+                    image.flux, (int, float, jax.Array, onp.ndarray)
+                ):
+                    raise NotImplementedError(
+                        f"the certificate needs a plain flux of {parent or 'the image'}."
+                    )
                 f = float(image.flux) * onp.asarray(image.brightness).ravel()
                 path = f"{parent}.flux" if parent else "flux"
                 flux = (
@@ -4319,18 +4458,15 @@ def _flux_space(problem, z, box):
 
     floor = _FLOOR * (peak if peak > 0 else 1.0)
 
-    def z_of(v):
-        out = dict(z)
-        for key, kind, shape, sl, flux in spec:
-            f = v[sl]
-            if kind == "sqrt":
-                f = np.sqrt(f + floor)  # d/df stays finite at f = 0
-            elif kind == "softmax":
-                if flux is not None:
-                    out[flux[0]] = flux[1].inv(np.sum(f))
-                f = np.log(f + floor)
-            out[key] = f.reshape(shape)
-        return out
+    z_of = _FluxMap(
+        {k: np.asarray(a) for k, a in z.items()},
+        tuple(
+            (key, kind, shape, sl.start, sl.stop, flux and flux[0])
+            for key, kind, shape, sl, flux in spec
+        ),
+        problem,
+        np.asarray(floor),
+    )
 
     cat = onp.concatenate
     return types.SimpleNamespace(
@@ -4350,26 +4486,10 @@ def _data_diagonal(fs):
     """``(H, path, approximate)``: data-only Gauss–Newton diagonal by the
     ``"linear"``, ``"exact"`` or ``"hutchinson"`` path (Bekas 2007)."""
     prob, v, z_of = fs.lifted, fs.v, fs.z_of
-    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
     scalar = [t for t in prob.likelihoods if _scalar(t)]
-
-    def curv(w):
-        values = prob.constrain(z_of(w))
-        return [t.curvature_params(values) for t in scalar]
-
-    def loss(theta):
-        return sum(t.curvature_loss(p) for t, p in zip(scalar, theta))
-
-    def exact(sel):
-        sel = onp.asarray(sel, int)
-        sub = lambda f: (lambda w: f(v.at[sel].set(w)))  # noqa: E731
-        h = _gn_diagonal(sub(rows), v[sel], None, eager=True)
-        if scalar:
-            h += np.maximum(
-                _gn_params_diagonal(sub(curv), loss, v[sel], None, eager=True),
-                0,
-            )
-        return onp.asarray(h)
+    exact = lambda sel: onp.asarray(  # noqa: E731
+        _exact_diagonal(prob, z_of, v, np.asarray(sel, int))
+    )
 
     pixel = onp.zeros(v.size, bool)
     sample, rng = [], onp.random.default_rng(0)
@@ -4389,21 +4509,25 @@ def _data_diagonal(fs):
         h = onp.where(pixel, pix.mean(), 0.0)
         h[nuis] = probe[len(sample) :]
         return h, "linear", False
-    if v.size <= _EXACT_DIAG:
+    m = int(_row_count(prob, z_of, v))
+    # exact: min(coordinates, rows) passes; scalar χ² terms cost one per coordinate
+    if v.size <= _EXACT_DIAG or (not scalar and m <= _EXACT_DIAG):
         return exact(onp.arange(v.size)), "exact", False
     if scalar:
         raise NotImplementedError(
             "kkt_report cannot certify a scalar-χ² term that is not linear "
             f"in the image on more than {_EXACT_DIAG} coordinates."
         )
-    m = jax.eval_shape(rows, v).size
-    _, pull = jax.vjp(rows, v)
     total = square = onp.zeros(v.size)
     seen = pixel & fs.free
     keys = jax.random.split(jax.random.PRNGKey(0), _PROBES_MAX)
     for n, key in enumerate(keys, 1):
         q = (
-            onp.asarray(pull(jax.random.rademacher(key, (m,), v.dtype))[0])
+            onp.asarray(
+                _row_pull(
+                    prob, z_of, v, jax.random.rademacher(key, (m,), v.dtype)
+                )
+            )
             ** 2
         )
         total, square = total + q, square + q * q
@@ -4414,34 +4538,6 @@ def _data_diagonal(fs):
             break
     mean[nuis] = exact(nuis)
     return mean, "hutchinson", True
-
-
-def _gn_operator(fs):
-    """``x -> JᵀHJ x``: the data's Gauss–Newton Hessian-vector product at
-    ``fs.v``, linearized once (curvature rows and scalar-χ² terms)."""
-    prob, v, z_of = fs.prob, fs.v, fs.z_of
-    rows = lambda w: prob.curvature_rows(z_of(w), skip_scalar=True)  # noqa: E731
-    _, push = jax.linearize(rows, v)
-    pull = jax.linear_transpose(push, v)
-    scalar = [t for t in prob.likelihoods if _scalar(t)]
-
-    def curv(w):
-        values = prob.constrain(z_of(w))
-        return [t.curvature_params(values) for t in scalar]
-
-    def loss(theta):
-        return sum(t.curvature_loss(p) for t, p in zip(scalar, theta))
-
-    if scalar:
-        theta, push_p = jax.linearize(curv, v)
-        pull_p = jax.linear_transpose(push_p, v)
-        hess = jax.linearize(jax.grad(loss), theta)[1]
-
-    def op(x):
-        out = pull(push(x))[0]
-        return out + pull_p(hess(push_p(x)))[0] if scalar else out
-
-    return op
 
 
 def _guard(hv, g, m, groups, room):
@@ -4555,17 +4651,11 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
         }
     prob, v, z_of = fs.prob, fs.v, fs.z_of
     idx = onp.flatnonzero(face)
-    gn = _gn_operator(fs)
-    penalty = lambda w: prob.penalty(z_of(w))  # noqa: E731
-    pen = jax.linearize(jax.grad(penalty), v)[1] if regularizers else None
     diag = h[idx]
     if regularizers:
-        probes = _DIAG_PROBES
         diag = diag + onp.maximum(
             onp.asarray(
-                _hessian_diagonal(
-                    penalty, v, probes, jax.random.PRNGKey(0), eager=True
-                )
+                _penalty_diagonal(prob, z_of, v, jax.random.PRNGKey(0))
             )[idx],
             0.0,
         )
@@ -4575,7 +4665,10 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
         # iterate, and a scatter or gather of each shape is an XLA program
         full = onp.zeros(v.size, v.dtype)
         full[idx] = y
-        return onp.asarray(gn(full) + (pen(full) if pen else 0.0))[idx]
+        out = _gn_product(prob, z_of, v, full)
+        if regularizers:
+            out = out + _penalty_product(prob, z_of, v, full)
+        return onp.asarray(out)[idx]
 
     groups = [
         onp.flatnonzero((idx >= b["sl"].start) & (idx < b["sl"].stop))
@@ -4609,11 +4702,18 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
 def _certify(problem, z, box, regularizers):
     """The Level 1 certificate at ``z``: per-image and nuisance ``z`` and the guard."""
     fs = _flux_space(problem, z, box)
-    d = onp.asarray(jax.grad(lambda w: fs.prob.loss(fs.z_of(w)))(fs.v), float)
-    data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
-    dd = onp.asarray(
-        jax.grad(lambda w: data_only.loss(fs.z_of(w)))(fs.v), float
+    here, there = (
+        float(_forward_summary(problem, x)[0]) for x in (z, fs.z_of(fs.v))
     )
+    if onp.isfinite(here) and not abs(there - here) <= 1e-6 * max(
+        1.0, abs(here)
+    ):
+        raise NotImplementedError(
+            "the certificate's flux coordinates do not reproduce this model."
+        )
+    d = onp.asarray(_loss_gradient(fs.prob, fs.z_of, fs.v), float)
+    data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
+    dd = onp.asarray(_loss_gradient(data_only, fs.z_of, fs.v), float)
     h, path, approximate = _data_diagonal(fs)
     x = onp.asarray(fs.v, float)
     with onp.errstate(all="ignore"):
@@ -4649,7 +4749,7 @@ def _certify(problem, z, box, regularizers):
             for k, sl in fs.nuis.items()
         },
         "z_max": float("nan")
-        if onp.isnan(live).any()
+        if onp.isnan(live).any() or onp.isnan(here)
         else float(onp.max(onp.abs(live), initial=0.0)),
         "z_rms": float(onp.sqrt(onp.mean(live**2))) if live.size else 0.0,
         "path": path,
@@ -4658,6 +4758,47 @@ def _certify(problem, z, box, regularizers):
         "kappa_est": None,
         "guard_convex": None,
         **_soft_mode_guard(fs, d, h, regularizers, pixel & fs.free & ~held),
+    }
+
+
+def _box_offsets(problem, z):
+    """``(lower, upper, offsets)``: the box of ``problem`` at ``z`` and where each
+    coordinate starts in it."""
+    lower, upper = _box(problem, z, strict=False)
+    keys = problem.coordinate_keys
+    sizes = onp.cumsum([0] + [onp.size(z[k]) for k in keys])
+    return lower, upper, dict(zip(keys, sizes))
+
+
+def _verdict(cert):
+    """Whether ``cert`` (from ``_certify``) certifies: ``z_max`` within ``Z_TOL``
+    and a soft-mode guard that neither fired nor met a non-finite product."""
+    unsure = cert["guard"] == "fired" or "non-finite" in cert["guard"]
+    return bool(cert["z_max"] <= Z_TOL) and not unsure
+
+
+def _certificate(problem, z):
+    """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard``, ``z_tol``;
+    ``None`` without an image, ``certified=None`` where ``kkt_report`` cannot say."""
+    with run_in("float64"):
+        problem, z = cast_tree((problem, z), "float64")
+        if not _image_kinds(problem, problem.build(z)):
+            return None
+        try:
+            cert = _certify(
+                problem, z, _box_offsets(problem, z), problem.regularizers
+            )
+        except NotImplementedError as error:
+            return {"certified": None, "reason": str(error)}
+    return {
+        "certified": _verdict(cert),
+        "z_max": cert["z_max"],
+        "guard": cert["guard"],
+        "z_tol": Z_TOL,
+        "dead_fraction": max(
+            (i["dead_fraction"] for i in cert["images"].values()), default=0.0
+        ),
+        **{k: cert[k] for k in ("decrement_lower", "path", "approximate")},
     }
 
 
@@ -4678,11 +4819,10 @@ def kkt_report(
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
 
-    Call with the [`FitResult`][virgil.fitting.FitResult] and the ``priors``,
-    ``data``, ``regularizers``, ``noise`` and ``likelihoods`` it was fitted
-    with. ``"certified"`` (and ``"converged"``) holds when ``z_max`` ≤ ``Z_TOL``
-    = 0.1 and the soft-mode guard has neither fired nor met a non-finite
-    Hessian-vector product (it then reports why it was skipped).
+    Call with the [`FitResult`][virgil.fitting.FitResult] and the arguments it
+    was fitted with. ``"certified"`` (and ``"converged"``) holds when ``z_max`` ≤
+    ``Z_TOL`` = 0.1 and the soft-mode guard has neither fired nor met a
+    non-finite Hessian-vector product (it then reports why it was skipped).
 
     **z.** Each free coordinate has ``z_j = π_j (H_jj)^½``: ``π_j`` is the
     projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
@@ -4691,9 +4831,8 @@ def kkt_report(
     depend on the start. For a softmax image of fixed flux ``H`` is the curvature
     along ``e_j - b/F`` (Gill et al. 1981; Nocedal & Wright 2006): within a factor
     2 of the per-pixel curvature for complex visibilities, unbounded for V², either
-    way. Pixels outside a support are fixed; their
-    ``support_pull`` is reported, never gated. A dark pixel the data want lit
-    gives ``dead_fraction``.
+    way. Pixels outside a support are fixed; their ``support_pull`` is reported,
+    never gated. A dark pixel the data want lit gives ``dead_fraction``.
 
     **Guard.** CG on the pixel Newton system (at most 61 products), clipped to
     pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
@@ -4705,14 +4844,16 @@ def kkt_report(
     than one image. ``decrement_upper`` is ``None`` (Level 2 is not computed).
 
     The report holds ``"images"`` by path (``z_max``, ``z_rms``,
-    ``dark_fraction``, ``dead_fraction``, ``support_pull``), ``"nuisances"``,
-    ``"path"`` (``"linear"``, ``"exact"`` or ``"hutchinson"``; ``approximate``
-    for the last) and the keys named above. The old ``kkt_w``, ``kkt_rel``,
-    ``pg_rel``, ``want_grow``, ``zero_violation`` and ``band_limit`` are report
-    only; ``band_limit`` gates ``converged`` if ``band_tol`` is given. ``start``
-    is ignored with a warning. ``chi2_red_raw`` is χ² per independent point of
-    ``data`` on the quoted errors (``None`` without ``data``; ``likelihoods``
-    terms are not counted).
+    ``dark_fraction``, ``dead_fraction``, ``support_pull``), ``"nuisances"``
+    (``grad_rel`` is relative to the result's own gradient; read ``grad_norm``)
+    and ``"path"`` (``"linear"``, ``"exact"`` or ``"hutchinson"``, the last
+    ``approximate``; exact when the coordinates or the data rows, wrap-penalty
+    rows of correlated closure phases included, number at most 1024). Report only: ``kkt_w``, ``kkt_rel``, ``pg_rel``,
+    ``want_grow``, ``zero_violation`` and ``band_limit``; ``band_limit`` gates ``converged`` if ``band_tol`` is given. A
+    function model needs ``dataclasses.replace(result, model=<function>)``; a fixed-flux softmax image then has no
+    ``kkt_rel``, ``want_grow``, ``kkt_w`` or ``band_limit`` (``band_tol`` raises). ``chi2_red_raw`` is χ² per
+    independent point of ``data`` on the quoted errors (``None`` without ``data``; ``likelihoods`` terms are not
+    counted). Make a new likelihood, regularizer or model function; never change one in place.
 
     Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7;
     [Bertsekas (1982)](../references.md#bertsekas1982) (scaled projected step);
@@ -4727,26 +4868,32 @@ def kkt_report(
             stacklevel=external_stacklevel(),
         )
     with run_in("float64"):
-        problem = cast_tree(
-            _Objective(
-                result.model,
-                priors,
-                data,
-                regularizers,
-                noise,
-                likelihoods,
-                boxed=result.info.get("method", "lbfgsb") == "lbfgsb",
-            ),
-            "float64",
-        )
+        try:
+            problem = cast_tree(
+                _Objective(
+                    result.model,
+                    priors,
+                    data,
+                    regularizers,
+                    noise,
+                    likelihoods,
+                    boxed=result.info.get("method", "lbfgsb") == "lbfgsb",
+                ),
+                "float64",
+            )
+        except (
+            KeyError
+        ) as error:  # a built model has no site for a prior's path
+            raise ValueError(
+                "kkt_report needs the fitted function as the model: pass "
+                "dataclasses.replace(result, model=<the fitted function>); "
+                f"the model has no site for {error.args[0]!r}."
+            ) from error
         z = problem.init(result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
-        lower, upper = _box(problem, z, strict=False)
+        lower, upper, offsets = _box_offsets(problem, z)
         keys = problem.coordinate_keys
-        offsets = dict(
-            zip(keys, onp.cumsum([0] + [onp.size(z[k]) for k in keys]))
-        )
         images, nuisances = {}, {}
         lone = regularizers[0] if len(regularizers) == 1 else None
         w = weight if weight is not None else getattr(lone, "weight", None)
@@ -4772,6 +4919,15 @@ def kkt_report(
                 continue
             out = {}
             top = _peak(grad, None, key, pen)
+            if softmax and not isinstance(problem.model, SourceModel):
+                if f"{parent}.flux".lstrip(".") not in problem.priors:
+                    # a function model with a fixed flux: no template to differentiate
+                    if band_tol is not None:
+                        raise ValueError(
+                            "band_tol needs a model template; a function model has none."
+                        )
+                    images[parent or "."] = {"kind": "softmax"}
+                    continue
             if linear and image.parametrization == "linear":
                 out = _linear_certificate(x, g, image, top, w)[0]
             else:
@@ -4841,8 +4997,7 @@ def kkt_report(
         owner = images.get(key.rpartition(".")[0] or ".")
         if "z" not in entry and owner is not None:
             entry["z"] = owner["z_max"]
-    unsure = cert["guard"] == "fired" or "non-finite" in cert["guard"]
-    certified = bool(cert["z_max"] <= Z_TOL) and not unsure
+    certified = _verdict(cert)
     if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
         warnings.warn(
             f"kkt_report: kappa_est = {cert['kappa_est']:.3g} is above "

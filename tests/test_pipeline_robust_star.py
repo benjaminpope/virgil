@@ -285,6 +285,8 @@ def test_describe_reports_the_unconverged_chains(unconverged):
     assert "[warn] r_hat" in text or "[fail] r_hat" in text
 
 
+@pytest.mark.integration
+@pytest.mark.acceptance
 def test_chains_that_never_move_still_end_in_failing_checks(data, tmp_path):
     res = StarPipeline(
         data,

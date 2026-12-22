@@ -178,7 +178,9 @@ def test_device_cg_matches_reference_cg():
         maxit=300,
         hessian_diag=onp.diag(T),
     )
-    assert ok and rel < 1e-8 and abs(k - k_ref) <= 1
+    # Rounding alone moves the count: the NumPy reference takes 79 to 85
+    # iterations over 300 reorderings of the 48 unknowns, answers within 7e-9.
+    assert ok and rel < 1e-8 and abs(k - k_ref) <= 6
     assert _rel(x, x_ref) < 1e-6
 
 

@@ -6,6 +6,7 @@ Pure stdlib: nothing here compiles JAX.
 import importlib.util
 import json
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -27,32 +28,38 @@ def _ids(jobs):
 
 
 FLOORS = {
-    f"ubuntu-latest-py3.11-x640-lowest-shard{k}of{ci.FLOOR_SHARDS}"
+    f"ubuntu-26.04-py3.12-x640-lowest-shard{k}of{ci.FLOOR_SHARDS}"
     for k in range(1, ci.FLOOR_SHARDS + 1)
 }
 MACOS = {
-    f"macos-latest-py3.11-x640-shard{k}of{ci.MACOS_SHARDS}"
+    f"macos-26-py3.12-x640-shard{k}of{ci.MACOS_SHARDS}"
     for k in range(1, ci.MACOS_SHARDS + 1)
 }
-PY313 = {f"ubuntu-latest-py3.13-x640-shard{k}of2" for k in "12"}
-GATE = {
-    f"ubuntu-latest-py3.12-x64{x}-shard{k}of3" for x in "01" for k in "123"
+PY313 = {f"ubuntu-26.04-py3.13-x640-shard{k}of2" for k in "12"}
+GATE = {f"ubuntu-26.04-py3.12-x640-shard{k}of4" for k in "1234"} | {
+    f"ubuntu-26.04-py3.12-x641-shard{k}of3" for k in "123"
 }
 
 
 # The full tiers run the `acceptance` tests too, in more shards.
 FULL_GATE = {
-    f"ubuntu-latest-py3.12-x640-shard{k}of{ci.FULL_F32_SHARDS}"
+    f"ubuntu-26.04-py3.12-x640-shard{k}of{ci.FULL_F32_SHARDS}"
     for k in range(1, ci.FULL_F32_SHARDS + 1)
 } | {
-    f"ubuntu-latest-py3.12-x641-shard{k}of{ci.FULL_X64_SHARDS}"
+    f"ubuntu-26.04-py3.12-x641-shard{k}of{ci.FULL_X64_SHARDS}"
     for k in range(1, ci.FULL_X64_SHARDS + 1)
 }
 NIGHTLY_EXTRA = {
-    f"ubuntu-latest-py3.{v}-x640{low}-shard{k}of{ci.NIGHTLY_FLOOR_SHARDS}"
-    for v, low in (("13", ""), ("11", "-lowest"))
-    for k in range(1, ci.NIGHTLY_FLOOR_SHARDS + 1)
+    f"ubuntu-26.04-py3.13-x640-shard{k}of{ci.NIGHTLY_PY313_SHARDS}"
+    for k in range(1, ci.NIGHTLY_PY313_SHARDS + 1)
+} | {
+    f"ubuntu-26.04-py3.12-x640-lowest-shard{k}of{ci.NIGHTLY_LOWEST_SHARDS}"
+    for k in range(1, ci.NIGHTLY_LOWEST_SHARDS + 1)
 }
+
+
+def _is_macos(job):
+    return job["os"] == "macos-26"
 
 
 def test_pull_request_runs_only_the_gate():
@@ -125,11 +132,11 @@ def test_dispatch_is_full_and_nightly_is_full_with_integration_everywhere():
         _jobs("pull_request", full_label=True)
     )
     assert not any("canary" in i for i in _ids(nightly))
-    assert all(j["integration"] for j in nightly if j["os"] != "macos-latest")
+    assert all(j["integration"] for j in nightly if not _is_macos(j))
     assert all(
         j["full_durations"]
         for j in nightly
-        if "shard" in j and j["os"] != "macos-latest"
+        if "shard" in j and not _is_macos(j)
     )
 
 
@@ -148,7 +155,7 @@ def test_dispatch_with_main_tier_is_the_main_tier():
 
 
 def test_macos_job_is_float32_and_fast_only():
-    macs = [j for j in _jobs("workflow_dispatch") if j["os"] == "macos-latest"]
+    macs = [j for j in _jobs("workflow_dispatch") if _is_macos(j)]
     assert len(macs) == ci.MACOS_SHARDS
     # One worker per shard: two workers still lost one to a memory kill.
     assert all(
@@ -189,6 +196,7 @@ def test_changed_flags():
         "src/virgil/pipeline/_core.py",
         "tests/test_arcs.py",
         "tests/test_tempering.py",
+        "tests/test_tempering_calibration.py",
         "tests/test_pipeline_orbit_gap.py",
         "tests/test_orbit_positions.py",
         "src/virgil/pipeline/disk.py",
@@ -237,6 +245,11 @@ def test_changed_source_globs():
     ]
     assert ci.changed_source_globs(["src/virgil/pipeline/_common.py"]) == [
         "test_pipeline_*.py"
+    ]
+    assert ci.changed_source_globs(["src/virgil/_sampling.py"]) == [
+        "test_orbit_posterior_mass.py",
+        "test_pipeline_*.py",
+        "test_sampling*.py",
     ]
     assert ci.changed_source_globs(["tests/_orbit_toy.py"]) == [
         "test_pipeline_orbit*.py"
@@ -362,11 +375,11 @@ def test_main_reads_the_environment(monkeypatch, capsys):
     ci.main()
     out = capsys.readouterr().out
     assert out.startswith("matrix=")
-    assert "macos-latest" in out
+    assert "macos-26" in out
     monkeypatch.setenv("NIGHTLY", "false")
     monkeypatch.setenv("TIER", "main")
     ci.main()
-    assert "macos-latest" not in capsys.readouterr().out
+    assert "macos-26" not in capsys.readouterr().out
     monkeypatch.setenv("EVENT", "pull_request")
     monkeypatch.setenv("PR", "123")
     monkeypatch.setattr(
@@ -477,10 +490,22 @@ def test_integration_orbit_tests_are_never_dropped_on_nightly_or_main():
     assert not any(j.get("orbit_integration") for j in full_pr)
 
 
+def test_nightly_floors_run_one_worker():
+    """Two workers' peaks filled the runner on the nightly floors."""
+    floors = [j for j in _jobs("schedule") if j.get("lowest")]
+    assert len(floors) == ci.NIGHTLY_LOWEST_SHARDS
+    assert all(j["workers"] == "1" for j in floors)
+    fast = _jobs("pull_request", pyproject=True)
+    assert not any("workers" in j for j in fast)
+
+
 def _worst_shard_minutes(job, monkeypatch):
     """Estimated wall minutes of the slowest shard of a sharded job: the
-    packing of tests/conftest.py itself, whose summed per-test time halves on
-    the runner's two xdist workers (measured: 50 min wall for 90 summed)."""
+    packing of tests/conftest.py itself, whose summed per-test time (from the
+    Linux reports) halves on two xdist workers (measured: 50 min wall for 90
+    summed). The nightly floors run one worker, so their sum does not halve.
+    macOS also runs one, on cores about twice as fast (nightly 50959229821:
+    32 min wall at most), so it halves too."""
     from tests import conftest
 
     monkeypatch.setenv(
@@ -509,7 +534,8 @@ def _worst_shard_minutes(job, monkeypatch):
     loads = [0.0] * n
     for f in files:
         loads[pack[f]] += durations[f]
-    return max(loads) / 120
+    sequential = job.get("workers") == "1" and not _is_macos(job)
+    return max(loads) / (60 if sequential else 120)
 
 
 def test_nightly_shards_fit_well_inside_the_job_cap(monkeypatch):
@@ -589,7 +615,7 @@ def test_full_durations_reach_the_packer_only_in_the_full_tiers():
     assert all(
         j["full_durations"]
         for j in _jobs("schedule")
-        if "shard" in j and j["os"] != "macos-latest"
+        if "shard" in j and not _is_macos(j)
     )
     # Pull-request and main variants, and the main-tier dispatch, keep the
     # fast-tier packing; a full dispatch packs the full-tier jobs by the
@@ -639,29 +665,33 @@ def _code(text):
     )
 
 
-def test_py311_jobs_run_with_one_pjrt_thread():
-    """jaxlib 0.10.x deadlocks in the LAPACK FFI thread pool on py3.11 (#786).
-
-    Every py3.11 job (macOS, Linux, the floors) and any job resolving jaxlib
-    0.10.x sets PJRT_NPROC=1 in the test step; the script, not ``env``, sets
-    it, since an empty value is not unset.
-    """
-    raw = (ROOT / ".github/workflows/tests.yml").read_text()
-    tests = _code(raw)
-    assert (
-        'if [ "${{ matrix.python-version }}" = "3.11" ]; then '
-        "export PJRT_NPROC=1; fi"
-    ) in tests
-    assert "0.10.*) export PJRT_NPROC=1;; esac" in tests
-    assert "#786" in raw
-    py311 = [
-        j
-        for e in ("pull_request", "push", "schedule", "workflow_dispatch")
-        for j in _jobs(e)
-        if j["python-version"] == "3.11"
+def test_python_range_matches_the_package_metadata():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    assert project["requires-python"] == f">={ci.OLDEST_PYTHON}"
+    versions = [
+        c.rsplit(" ", 1)[1]
+        for c in project["classifiers"]
+        if re.fullmatch(r"Programming Language :: Python :: 3\.\d+", c)
     ]
-    assert any(j["os"] == "macos-latest" for j in py311)
-    assert any(j.get("lowest") for j in py311)
+    assert versions == [ci.OLDEST_PYTHON, ci.NEWEST_PYTHON]
+
+
+def test_check_versions_reports_every_mismatch():
+    check = _script("check_versions")
+    asked = {"jax": {"0.9.0"}, "jaxlib": {"0.9.0"}}
+    good = {"jax": "0.9.0", "jaxlib": "0.9.0"}
+    assert check.problems("3.12.4", good, "3.12", asked) == []
+    assert check.problems("3.12.4", good, "3.12") == []
+    bad = {"jax": "0.9.1", "jaxlib": "0.10.2"}
+    found = check.problems("3.13.0", bad, "3.12", asked)
+    assert [line.split()[0] for line in found] == ["Python", "jax", "jaxlib"]
+    jax_floor = re.search(
+        r'"jax>=([\d.]+)"', (ROOT / "pyproject.toml").read_text()
+    )[1]
+    assert check.allowed("lowest") == {
+        "jax": {jax_floor},
+        "jaxlib": {jax_floor},
+    }
 
 
 def test_main_report_counts_a_timed_out_shard_as_failure():
@@ -730,3 +760,22 @@ def test_retired_markers_are_gone():
         if pattern.search(path.read_text())
     ]
     assert not stale, f"retired markers in {stale}"
+
+
+def test_the_suite_selects_tests_by_the_matrix_flags_only():
+    tests = (ROOT / ".github" / "workflows" / "tests.yml").read_text()
+    suite = tests.split("- name: Test Suite")[1].split("- name:")[0]
+    command = suite[suite.index(".venv/bin/python -m pytest") :]
+    selectors = re.findall(r"^\s*(\$\{\{.*-m .*\}\}) \\$", command, re.M)
+    assert selectors == [
+        "${{ (matrix.fast_only || !matrix.integration && "
+        "!matrix.orbit_integration) && '-m \"not integration\"' || '' }}",
+        "${{ matrix.skip_acceptance && '-m \"not acceptance\"' || '' }}",
+    ]
+    # Nothing else picks or drops tests; the first -m is `python -m pytest`.
+    # Not preceded by a word or a hyphen: the selectors are quoted.
+    options = re.findall(
+        r"(?<![\w-])(-[mk]|--ignore(?:-glob)?|--deselect|--co[\w-]*)", command
+    )
+    assert options == ["-m", "--ignore", "-m", "-m"]
+    assert "--ignore=tests/lint " in command

@@ -11,7 +11,7 @@ permissions:
 jobs:
   synced:
     name: OzSTAR outputs synced
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       # Waiting is not a failure: the check stays green, with a warning
       # annotation and a note in the job summary, so a red cross always means
@@ -32,7 +32,7 @@ jobs:
 
   notebooks:
     name: Notebook outputs not stale
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/check_notebook_outputs.py

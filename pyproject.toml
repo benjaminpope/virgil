@@ -3,7 +3,7 @@ name = "virgil-astro"
 version = "0.4.2"
 description = "VIRGIL, the Versatile Interferometric Reconstruction and Gradient-based Inference Library: modelling and imaging interferometric data in JAX."
 readme = "README.md"
-requires-python =">=3.11"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
@@ -21,8 +21,7 @@ dependencies = [
   # tests.yml installs exactly these, in 3 shards: .github/scripts/ci_matrix.py).
   # jax.enable_x64 needs jax 0.8; blackjax needs 0.9.
   # There is deliberately no upper bound: the other jobs in tests.yml
-  # upgrade to the newest JAX, and uv.lock tracks it too (JAX 0.11 needs
-  # Python 3.12, so Python 3.11 locks the last release that supports it).
+  # upgrade to the newest JAX, and uv.lock tracks it too.
   "jax>=0.9.0",  # blackjax 1.7.1 needs jax 0.9
   "jaxbessel>=0.2.0",
   # Adaptive tempered SMC (virgil.smc).
@@ -43,7 +42,7 @@ dependencies = [
   # scipy.spatial.ConvexHull triangulates the stellar mesh in _elr.py
   # (jax already depends on scipy).
   "scipy>=1.13",
-  "matplotlib>=3.8",
+  "matplotlib>=3.8.4",  # first 3.8 built against numpy 2
   "astropy>=6.1",
 ]
 classifiers=[
@@ -51,7 +50,6 @@ classifiers=[
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Astronomy",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Operating System :: OS Independent",
@@ -86,10 +84,9 @@ orbits = [
   "jaxoplanet>=0.1.0",
 ]
 # virgil.radio.ComplexVisData.read_ms reads CASA measurement sets with
-# casatools, which has no wheels for Python 3.14 yet (3.12 and 3.13 for the
-# newest releases, 3.11 for older ones).
+# casatools, which has wheels for Python 3.12 and 3.13 but not yet 3.14.
 radio = [
-  "casatools>=6.6; python_version < '3.14'",
+  "casatools>=6.7; python_version < '3.14'",  # 6.6 has no 3.12 wheels
 ]
 # Spherical-harmonic stars (HarmonixModel) need jaxoplanet, and harmonix
 # itself (`pip install "harmonix>=0.1.0"`, on PyPI), which is not an extra.
