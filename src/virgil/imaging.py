@@ -4537,26 +4537,6 @@ def _data_diagonal(fs):
     return mean, "hutchinson", True
 
 
-def _project_box(c, m, down, up, groups):
-    """``y = clip(c - λ/m, down, up)``: the projection of ``c`` onto the box in the
-    ``M = diag(m)`` metric, λ per group (by bisection) so that its sum is zero."""
-    y = onp.clip(c, down, up)
-    for idx in groups:
-        f = lambda lam: onp.clip(  # noqa: E731
-            c[idx] - lam / m[idx], down[idx], up[idx]
-        ).sum()
-        lo, hi = -1.0, 1.0
-        while f(lo) < 0 and lo > -1e300:
-            lo *= 2
-        while f(hi) > 0 and hi < 1e300:
-            hi *= 2
-        for _ in range(200):
-            mid = 0.5 * (lo + hi)
-            lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
-        y[idx] = onp.clip(c[idx] - lo / m[idx], down[idx], up[idx])
-    return y
-
-
 def _guard(hv, g, m, groups, room):
     """``(lower, kappa, fired)``: CG lower bound on the Newton decrement ½ gᵀH⁻¹g
     (Hestenes & Stiefel 1952), bounded to the box ``room`` (infinite: none)."""
@@ -4575,8 +4555,28 @@ def _guard(hv, g, m, groups, room):
     def apply(x):
         return project(onp.array(hv(x), float))
 
+    def clipped(c):
+        # the M-metric projection y = clip(c - λ/m, down, up), with λ per group
+        # (found by bisection) so that its sum is zero
+        down, up = room
+        y = onp.clip(c, down, up)
+        for idx in groups:
+            f = lambda lam: onp.clip(  # noqa: E731
+                c[idx] - lam / m[idx], down[idx], up[idx]
+            ).sum()
+            lo, hi = -1.0, 1.0
+            while f(lo) < 0 and lo > -1e300:
+                lo *= 2
+            while f(hi) > 0 and hi < 1e300:
+                hi *= 2
+            for _ in range(200):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+            y[idx] = onp.clip(c[idx] - lo / m[idx], down[idx], up[idx])
+        return y
+
     def bound(c):
-        y = _project_box(c, m, *room, groups)
+        y = clipped(c)
         hy = apply(y)
         if not onp.isfinite(hy).all():
             return float("nan")
@@ -4701,19 +4701,13 @@ def _lift(fs, d, h, z, loss):
     in flux, halved until ``loss`` falls; ``None`` where it cannot."""
     # Pixels only: a nuisance has no vanishing gradient to escape, and a diagonal
     # data-only step would ignore its prior and its coupling to the image. A
-    # fitted softmax flux is the pixels' sum, so it moves with them.
+    # softmax renormalizes, so a fixed flux stays fixed and a free one moves.
     v = onp.asarray(fs.v, float)
     moving = fs.free & (h > 0)
     for sl in fs.nuis.values():
         moving[sl] = False
-    m = onp.where(moving, h, 1.0)
-    groups = [  # a fixed flux keeps its sum
-        b["sl"].start + onp.flatnonzero(moving[b["sl"]])
-        for b in fs.blocks.values()
-        if b["fixed"]
-    ]
-    down, up = (onp.where(moving, end - v, 0.0) for end in (fs.lo, fs.hi))
-    x = _project_box(onp.where(moving, -d / m, 0.0), m, down, up, groups)
+    step = d / onp.where(moving, h, 1.0)
+    x = onp.where(moving, onp.clip(v - step, fs.lo, fs.hi) - v, 0.0)
     start, slope, t = loss(z), d @ x, 1.0
     # until the predicted decrease is below the rounding of the loss
     floor = onp.finfo(next(iter(z.values())).dtype).eps * max(abs(start), 1.0)
@@ -4757,13 +4751,14 @@ def _certify(problem, z, box, regularizers):
         pixel[sl] = True
         n, fx = max(int(ok.sum()), 1), x[sl]
         dark = ok & (fx <= _FROZEN * fx[ok].max(initial=0.0))
-        dead = dark & (onp.abs(zs[sl]) > Z_TOL)
         pull = -dd[sl][~ok] / onp.sqrt(onp.maximum(h[sl][~ok], 1e-300))
         images[name] = {
             "z_max": float(onp.max(onp.abs(zs[sl][ok]), initial=0.0)),
             "z_rms": float(onp.sqrt(onp.sum(zs[sl][ok] ** 2) / n)),
             "dark_fraction": float(dark.sum() / n),
-            "dead_fraction": float(dead.sum() / n),
+            "dead_fraction": float(
+                (dark & (onp.abs(zs[sl]) > Z_TOL)).sum() / n
+            ),
             "support_pull": float(max(pull.max(initial=0.0), 0.0))
             if (~ok).any() and fs.lifted is not fs.prob
             else None,
