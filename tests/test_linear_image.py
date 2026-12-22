@@ -1,4 +1,10 @@
-"""LinearImage: linear and sqrt pixel images (design/bounded_pixels.md §2–3)."""
+"""LinearImage: linear and sqrt pixel images (design/bounded_pixels.md §2–3).
+
+The tests run at JAX's ambient precision: float32 in the float32 CI jobs and
+float64 in the x64 ones. Where a float64 tolerance is below float32 rounding,
+the float32 one is the worst-case rounding bound for a sum over the
+``NPIX**2`` pixels, ``n u`` per sum with ``u = eps / 2``.
+"""
 
 import jax
 import jax.numpy as np
@@ -20,12 +26,12 @@ from virgil.oidata import OIData
 
 NPIX, SCALE, BEAM = 12, 10.0, 60.0
 DATA = OIData(ami_grid_record(pitch_m=0.7))
+EPS32 = float(onp.finfo(onp.float32).eps)
 
 
-@pytest.fixture(autouse=True)
-def _x64():
-    with jax.enable_x64(True):
-        yield
+def _tol(float64, float32):
+    """The tolerance for the precision JAX is running in."""
+    return float64 if jax.config.jax_enable_x64 else float32
 
 
 def _blob(flux=0.5):
@@ -44,8 +50,12 @@ def test_flux_is_recovered_from_the_visibility_against_a_star(par):
     pix = _blob(0.5)
     x = pix if par == "linear" else np.sqrt(pix)
     im = LinearImage(x, SCALE, parametrization=par, reference_flux=0.5)
-    assert abs(float(im.total_flux) - 0.5) < 1e-12
-    assert abs(float(im.brightness.sum()) - 1.0) < 1e-12
+    # Float32: each pixel carries a few roundings and the sum up to NPIX**2 - 1,
+    # together at most 2 NPIX**2 u = NPIX**2 eps, relative (all terms positive).
+    # ``brightness`` divides by one such sum and takes another: the same bound.
+    rtol = _tol(0.0, NPIX**2 * EPS32)
+    assert abs(float(im.total_flux) - 0.5) < _tol(1e-12, 0.5 * rtol)
+    assert abs(float(im.brightness.sum()) - 1.0) < _tol(1e-12, rtol)
     scene = System(star=PointSource(), env=im)
     u, v = np.asarray([29.7]), np.asarray([0.0])
     vis = abs(complex(scene.model(u, v, 4.8e-6)[0]))
@@ -92,7 +102,12 @@ def test_matches_image_in_a_system_to_1e8(par):
     u, v = DATA.u, DATA.v
     got = lin.model(u, v, 4.8e-6)
     want = ref.model(u, v, 4.8e-6)
-    assert onp.max(onp.abs(onp.asarray(got - want))) < 1e-8
+    # Float32: |V| <= 1, and each of the two independent evaluations is within
+    # NPIX**2 u of exact (positive pixels summed, phases below one turn), so
+    # they differ by at most NPIX**2 eps.
+    assert onp.max(onp.abs(onp.asarray(got - want))) < _tol(
+        1e-8, NPIX**2 * EPS32
+    )
 
 
 def test_support_pixels_stay_exactly_zero():
@@ -158,7 +173,10 @@ def test_max_entropy_skilling_form_and_refusal():
     flat = LinearImage(
         np.full((NPIX, NPIX), 1.0 / NPIX**2), SCALE, parametrization="sqrt"
     )
-    assert abs(float(mem.value(flat))) < 1e-12
+    # Float32: the value is a difference of O(1) terms, so the error is
+    # absolute: at most NPIX**2 u from sum(b) and as much again from the
+    # per-pixel logarithms (b ~ q = 1 / NPIX**2), hence NPIX**2 eps.
+    assert abs(float(mem.value(flat))) < _tol(1e-12, NPIX**2 * EPS32)
     with pytest.raises(TypeError, match="sqrt"):
         mem.value(LinearImage(pix, SCALE))
 
@@ -187,8 +205,19 @@ def test_max_entropy_residuals_match_value_on_linear_image():
     )
     mem = MaxEntropy(2.0)
     r = mem.residuals(im)
+    # Float32: ``value`` cancels sum(b ln b), sum(b ln q), sum(b) and 1, so its
+    # rounding scales with those magnitudes (conditioning), not with itself:
+    # NPIX**2 u per sum, a few u per logarithm and product. The residual form
+    # is a sum of positive terms, with a smaller error of the same kind.
+    b = onp.asarray(mem.pixels(im), dtype=onp.float64)
+    b_ln_b = b * onp.log(b)
+    b_ln_q = b * onp.log(1.0 / b.size)
+    sums = onp.abs(b_ln_b - b_ln_q).sum() + b.sum() + 1.0
+    logs = onp.abs(b_ln_b).sum() + onp.abs(b_ln_q).sum()
+    atol = 2.0 * EPS32 * (NPIX**2 * sums + 4.0 * logs)  # weight 2
+    value = float(mem.value(im))
     assert float(0.5 * np.sum(r**2)) == pytest.approx(
-        float(mem.value(im)), rel=1e-9
+        value, rel=_tol(1e-9, 0.0), abs=_tol(1e-12, atol)
     )
 
 

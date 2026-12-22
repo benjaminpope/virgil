@@ -1,4 +1,9 @@
-"""LinearImage in the radio χ²: Σ pixels is the flux in Jy (fit_flux=False)."""
+"""LinearImage in the radio χ²: Σ pixels is the flux in Jy (fit_flux=False).
+
+The tests run at JAX's ambient precision (float32 or float64, by CI job),
+except those that build a Toeplitz term: it refuses float32, so they take the
+``float64`` fixture.
+"""
 
 import jax
 import jax.numpy as np
@@ -22,10 +27,12 @@ from virgil._utils import mas2rad
 PIXEL = 2.0  # mas
 NPIX = 8
 N = 200
+EPS32 = float(onp.finfo(onp.float32).eps)
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def float64():
+    """For the Toeplitz term, which needs float64, the precompute included."""
     with jax.enable_x64(True):
         yield
 
@@ -88,6 +95,7 @@ def test_halving_the_pixels_changes_chi2(parametrization):
     assert abs(_chi2(data, scene, nuis, {"x": half}) - full) > 1e-3 * full
 
 
+@pytest.mark.usefixtures("float64")
 @pytest.mark.parametrize("parametrization", ["sqrt", "linear"])
 @pytest.mark.parametrize("sigmas", [False, "profile"])
 def test_toeplitz_matches_dense(parametrization, sigmas):
@@ -129,7 +137,11 @@ def test_zero_spacing_visibility_is_the_pixel_sum(parametrization):
     x = _x(parametrization)
     image = scene({"x": x})
     model = onp.asarray(data.model(image, {"x": x}, nuis))
-    assert model[-3:] == pytest.approx(float(np.sum(image.fluxes)), rel=1e-12)
+    # Float32: two sums of the NPIX**2 positive fluxes (the DFT at u = 0 and
+    # the one here), plus a division and a product by the total: 2 NPIX**2 u,
+    # that is NPIX**2 eps, relative.
+    rel = 1e-12 if jax.config.jax_enable_x64 else NPIX**2 * EPS32
+    assert model[-3:] == pytest.approx(float(np.sum(image.fluxes)), rel=rel)
     assert onp.allclose(model[-3:].imag, 0.0)
 
 
@@ -187,20 +199,34 @@ def test_wrapped_scenes_equal_the_bare_image():
     rotated = lambda v: Rotated(scene(v), 0.0)  # noqa: E731
     assert _chi2(data, wrapped, nuis, values) == pytest.approx(bare, rel=1e-12)
     assert _chi2(data, rotated, nuis, values) == pytest.approx(bare, rel=1e-12)
-    template = LinearImage(np.ones((NPIX, NPIX)), PIXEL)
-    tchi2 = data.toeplitz(template, nuis).chi2_by_ddid(wrapped, values, nuis)
-    assert tchi2[0][0] == pytest.approx(bare, rel=1e-9)
     free = _nuis(data)
     with pytest.raises(TypeError, match="fit_flux=False"):
         data.model(rotated(values), {**free.defaults(), **values}, free)
 
 
-def test_multi_part_and_toeplitz_refusals():
+@pytest.mark.usefixtures("float64")
+def test_toeplitz_of_a_wrapped_scene_equals_the_bare_image():
+    data, scene = _data(), _scene("linear")
+    nuis = _nuis(data, fit_flux=False)
+    values = {"x": _x("linear")}
+    bare = _chi2(data, scene, nuis, values)
+    wrapped = lambda v: System(env=scene(v))  # noqa: E731
+    template = LinearImage(np.ones((NPIX, NPIX)), PIXEL)
+    tchi2 = data.toeplitz(template, nuis).chi2_by_ddid(wrapped, values, nuis)
+    assert tchi2[0][0] == pytest.approx(bare, rel=1e-9)
+
+
+def test_multi_part_refusal():
     data, x = _data(), _x("linear")
     scene = _scene("linear")({"x": x})
     mixed = System(star=PointSource(), env=scene)
     with pytest.raises(ValueError, match="one LinearImage"):
         data.model(mixed, {"x": x}, _nuis(data, fit_flux=False))
+
+
+@pytest.mark.usefixtures("float64")
+def test_toeplitz_refuses_a_free_flux():
+    data, x = _data(), _x("linear")
     template = LinearImage(np.ones((NPIX, NPIX)), PIXEL)
     nuis = _nuis(data)
     term = data.toeplitz(template, nuis).term(_scene("linear"), nuis)
@@ -209,6 +235,7 @@ def test_multi_part_and_toeplitz_refusals():
         term.chi2_and_log_norm(values)
 
 
+@pytest.mark.usefixtures("float64")
 def test_toeplitz_curvature_is_that_of_the_pixels():
     data = _data()
     nuis = _nuis(data, fit_flux=False)
@@ -239,6 +266,7 @@ def test_mixtures_with_a_free_flux():
         data.model(two, values, free)
 
 
+@pytest.mark.usefixtures("float64")
 def test_zero_pixel_sum_raises_in_both_paths():
     data = _data()
     nuis = _nuis(data, fit_flux=False)
