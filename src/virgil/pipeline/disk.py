@@ -2285,11 +2285,9 @@ def _plot_summary_file(p, model):
 def _fold_pa(values, pa_site, parity, centre=None, vec_site=None):
     """``pa`` folded by 180° turns, each odd turn flipping the ``parity``-signed sites.
 
-    With ``centre`` the fold is to within 90° of it (the posterior samples,
-    about the MAP); without, into [0°, 180°) (a fitted point, returned as
-    given when already inside), and ``vec_site`` is then rewritten from the
-    folded angle.
+    To within 90° of ``centre``, or without it into [0°, 180°) with ``vec_site`` rewritten.
     """
+    # a fitted point (no centre) already inside [0°, 180°) is returned as given
     pa = onp.asarray(values[pa_site], dtype=float)
     if centre is None:
         if 0.0 <= pa < 180.0:
