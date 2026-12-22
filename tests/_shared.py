@@ -1,6 +1,7 @@
 """Constants and helpers several test modules used to copy."""
 
 import json
+import os
 from pathlib import Path
 
 import jax
@@ -293,3 +294,19 @@ def dense_loglike(data, prediction):
         - half_logdet
         - 0.5 * (n_vis + rank) * onp.log(2.0 * onp.pi)
     )
+
+
+EPS32 = float(onp.finfo(onp.float32).eps)
+
+# The precision this CI job asks for. Read from the environment, not from
+# jax.config, so that a test leaking the global x64 flag cannot move it.
+X64 = os.environ.get("JAX_ENABLE_X64", "").lower() in (
+    ("y", "yes", "t", "true", "on", "1")
+)
+FLOAT = onp.float64 if X64 else onp.float32
+COMPLEX = onp.complex128 if X64 else onp.complex64
+
+
+def tol(float64, float32):
+    """The tolerance for the precision the tests run in."""
+    return float64 if X64 else float32
