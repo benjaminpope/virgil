@@ -655,7 +655,9 @@ class ComplexVisData(eqx.Module):
         """
         n = len(self.ddid_ids)
         if isinstance(scale, SigmaScale):
-            if scale.by != "ddid" or len(scale.s) != n:
+            if scale.by != "ddid" or tuple(scale.labels) != tuple(
+                self.ddid_ids
+            ):
                 raise ValueError(
                     "The SigmaScale must come from sigma_scale(by='ddid') of "
                     "data with these ddid labels."
@@ -678,7 +680,13 @@ class ComplexVisData(eqx.Module):
                 )
             s = onp.array([scale.get(i, 1.0) for i in names], float)
         else:
-            s = onp.broadcast_to(onp.asarray(scale, float), (n,)).copy()
+            s = onp.asarray(scale, float)
+            if s.shape not in ((), (n,)):
+                raise ValueError(
+                    f"scale must be a scalar or have shape ({n},), "
+                    f"not {s.shape}."
+                )
+            s = onp.broadcast_to(s, (n,)).copy()
         if not (onp.all(onp.isfinite(s)) and onp.all(s > 0)):
             raise ValueError("The error scales must be finite and positive.")
         w = onp.asarray(self.weight, float) / s[onp.asarray(self.ddid)] ** 2

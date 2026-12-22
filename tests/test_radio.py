@@ -1,5 +1,6 @@
 """virgil.radio: complex-visibility data, calibration nuisances, helpers."""
 
+import dataclasses
 import os
 
 import equinox as eqx
@@ -1183,15 +1184,23 @@ def test_repeated_ddid_across_observations_gets_unique_labels():
     data = ComplexVisData.from_arrays(
         onp.arange(1.0, 5.0),
         onp.zeros(4),
-        onp.ones(4),
+        onp.array([1.0, 1.1, 0.9, 1.2]),
         onp.full(4, 100.0),
         230e9,
         ddid=[0, 0, 0, 0],
-        obs=[0, 0, 1, 1],
+        obs=[20, 20, 21, 21],
+        time=[0.0, 1.0, 0.0, 1.0],
+        ant1=0,
+        ant2=1,
+        scan=1,
     )
     groups = data.noise_groups()
-    assert groups.labels == ((0, 0), (0, 1)) and groups.n == (4, 4)
-    out = data.with_error_scale({(0, 1): 2.0})
+    assert groups.labels == ((0, 20), (0, 21)) and groups.n == (4, 4)
+    # a result from this very data is accepted although its labels repeat
+    res = data.sigma_scale()
+    assert res.labels == (0, 0)
+    assert data.with_error_scale(res).weight.shape == data.weight.shape
+    out = data.with_error_scale({(0, 21): 2.0})
     onp.testing.assert_allclose(
         onp.asarray(out.weight), [100.0, 100.0, 25.0, 25.0]
     )
@@ -1240,3 +1249,51 @@ def test_sigma_scale_end_to_end_with_unequal_pairs_and_an_empty_ddid():
     onp.testing.assert_allclose(
         onp.asarray(out.weight)[ddid == 1], onp.asarray(data.weight)[ddid == 1]
     )
+
+
+def _replace(res, **kw):
+    return dataclasses.replace(res, **kw)
+
+
+def test_with_error_scale_rejects_mismatched_scales():
+    """Every wrong-shaped or foreign scale raises; none is applied by position."""
+    _, data = _sigma_data()  # ddids (0, 1, 2)
+    res = data.sigma_scale()
+    other = ComplexVisData.from_arrays(
+        onp.arange(1.0, 7.0),
+        onp.zeros(6),
+        onp.ones(6),
+        onp.full(6, 100.0),
+        230e9,
+        ddid=[10, 10, 11, 11, 12, 12],
+    )
+    with pytest.raises(ValueError, match="SigmaScale"):
+        other.with_error_scale(res)  # same length, other ddids
+    # a by="obs" result of the right length is not a per-ddid result
+    with pytest.raises(ValueError, match="SigmaScale"):
+        data.with_error_scale(_replace(res, by="obs"))
+    for bad in ([2.0], data.sigma_scale(by=None).s, onp.ones((3, 1))):
+        with pytest.raises(ValueError, match="scalar or have shape"):
+            data.with_error_scale(bad)
+    for bad in (onp.inf, onp.array([1.0, onp.inf, 1.0])):
+        with pytest.raises(ValueError, match="finite and positive"):
+            data.with_error_scale(bad)
+    # a non-finite s on a ddid that has pairs raises, not 1.0
+    s = onp.asarray(res.s).copy()
+    s[1] = onp.nan
+    with pytest.raises(ValueError, match="finite and positive"):
+        data.with_error_scale(_replace(res, s=s))
+
+
+def test_chi2_by_ddid_scales_as_one_over_s_squared():
+    data = _data()  # three ddids over two observations
+    nuis = CalibrationNuisance(data)
+    scene = _image()
+    values = _values(nuis, **{"cal.flux": 0.2})
+    s = onp.array([1.5, 0.5, 2.0])
+    c0, n0 = data.chi2_by_ddid(lambda v: scene, values, nuis)
+    c1, n1 = data.with_error_scale(s).chi2_by_ddid(
+        lambda v: scene, values, nuis
+    )
+    onp.testing.assert_allclose(c1, c0 / s**2, rtol=1e-10)
+    assert list(n0) == list(n1)
