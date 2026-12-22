@@ -1,0 +1,1 @@
+Tests only: fix an intermittent failure in the L-BFGS chunk test, keep two slow tests inside the 30 s budget, and check closure-phase whitening, differential phases and flux gains against independent references.
