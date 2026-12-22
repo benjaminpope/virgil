@@ -28,7 +28,7 @@ Mechanics (every release):
 - [ ] [M12] No finding ruled a virgil bug is open in virgil-validation's ledger without Ben's recorded decision (fixed, or accepted with a reason in the release notes).
 - [ ] [M6] OzSTAR docs cold run passed on the final head; `docs-examples:` line. (CI checks the SHA)
 - [ ] [M7] Lock current for jax, jaxlib, numpy, scipy, ml-dtypes, or a `lock-stale:` line. (CI)
-- [ ] [M8] Carbon stamp is the last commit on the branch. (CI)
+- [ ] [M8] Carbon page refreshed for this version, at most 7 days before the tagged commit, or a `carbon-gate: skip` line. (CI)
 - [ ] [M9] `release-gate` green on that head. (CI)
 - [ ] [M10] Tag that head, publish, check PyPI, merge the branch forward into main.
 
