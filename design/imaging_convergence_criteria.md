@@ -87,13 +87,15 @@ Synthetic only; no named target.
 - **Convex cells** are radio data on a `LinearImage` with a fixed reference flux.
 - **Pixel scale:** Δx = (λ/B_max)/n for n px per λ/B_max, with λ/B_max the smallest over the unflagged samples.
   `nyquist_pixel_scale` is λ/(2 B_max) and `starting_image` uses that divided by `oversample`, so n = 2 × `oversample`:
-  the main arm's n = 4 is `oversample=2`, and n = 2 and 6 are `oversample=1` and `3`.
+  the main arm's n = 4 is `oversample=2`, and n = 2 and 6 are `oversample=1` and `3`. virgil's default starting image, n
+  = 8 (`oversample=4`), is **not tested**. A few pilot fits at n = 8 are run for information only, with no pass rule
+  (Ben, 2026-12-22).
 
 `StarletL1` and `Laplacian` are not tested; no claim is made that such fits certify.
 
 **Frozen inputs.** Geometries, noise levels, morphology parameters, true and reference total fluxes, start widths,
 priors, every regularizer constant (`beam_mas`, `epsilon`, the default image), the w_D solver, bracket and tolerance,
-the ten pilot fits named under Consequence and the exact `fit` calls are in one table in virgil-validation,
+the two sets of ten pilot fits named under Consequence and the exact `fit` calls are in one table in virgil-validation,
 `imaging_convergence/cases.toml`. Its commit is written on the next line, with a change-log row that says what the pilot
 changed, after the pilot and before run 1. The runner refuses any other, and refuses to start while the line says "not
 set".
@@ -165,9 +167,9 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
     sits on a bound with d_j pointing out of the box; the checker confirms it from its own b and d_j on every path, and
     it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
     H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`.
-  - **H1b**, the polish arm's radio cells (60 fits, run 2): every Level-2-certified fit has max_j |b_j − b*_j|/σ_j ≤ 0.2.
-    This is an empirical criterion: 0.1 by Cauchy–Schwarz for quadratic J, with a 2× margin because the entropy is not
-    quadratic.
+  - **H1b**, the polish arm's radio cells (60 fits, run 2), at 64²; this replaces the design's 32² (Ben, 2026-12-22):
+    every Level-2-certified fit has max_j |b_j − b*_j|/σ_j ≤ 0.2. This is an empirical criterion: 0.1 by Cauchy–Schwarz
+    for quadratic J, with a 2× margin because the entropy is not quadratic.
   - **H1c**, the same 60 fits, before the polish: Level 1's distance to b* and κ_s are reported per cell, not gated,
     because Level 1 makes no distance claim. κ_s is the condition number of D^-½ H D^-½ on the free pixels, D =
     diag(H^d).
@@ -177,9 +179,9 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
   on optima drawn without replacement by the held-out seeds. The optima have their own 32² datasets at n = 4. Type t
   (0–4, in the order listed) draws from `default_rng(SeedSequence(entropy, spawn_key=(t,)))`: first a permutation of its
   optima, indexed by (data, morphology, regularizer, weight, seed) in the orders given above with the last fastest, then
-  any pixels. If fewer than 100 optima are eligible, each eligible one is used once; a type with none goes to Ben. For
-  every type the numbers of eligible optima and of trials run are reported. Zero tolerance. Level 2 is judged on the MEM
-  trials only, in run 2.
+  any pixels. If fewer than 100 optima are eligible, each eligible one is used once (Ben's ruling of 2026-12-22: trials
+  only where possible, with the count reported); a type with none goes to Ben. For every type the numbers of eligible
+  optima and of trials run are reported. Zero tolerance. Level 2 is judged on the MEM trials only, in run 2.
   - at b*, Levels 1 and 2 pass;
   - a single-pixel displacement to z = 0.5 fails Level 1;
   - zeroing 1% of lit pixels fails, with `dead_fraction` > 0;
@@ -220,12 +222,14 @@ The test gates the **0.4.3 tag**. The test passes only if H1–H4 all pass. Afte
 allowed: only after a code fix, on new seeds from a new criteria commit, with every arm rerun. Run 1 counts for the tag
 only if ten pilot-seed fits, named in the case table and covering both data types and all three regularizers, give
 bit-identical pixels, fluxes and certificate numbers at its virgil commit and at the release commit on one machine;
-otherwise it is repeated. A repeat uses the same criteria commit and seeds, and replaces run 1. If run 1 failed, only
-the one further attempt applies. If the test does not pass, certification returns to opt-in before the cut (Ben,
-2026-12-22).
+otherwise it is repeated. Run 2 counts only if ten pilot-seed polish fits, named in the case table and covering both
+data types, pass the same check; otherwise it is repeated (Ben, 2026-12-22). A repeat of either run uses the same
+criteria commit and seeds, and replaces that run. If a run failed, only the one further attempt applies. If the test
+does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 
 ## Change log
 
 | Date | Change | After seeing a result it affects? |
 |---|---|---|
 | 2026-12-22 | First version | No: no held-out run or pilot exists |
+| 2026-12-22 | Independent review fixes. Ben's rulings: n = 8 not tested (information-only pilot fits); the ten-fit bit-identity check covers run 2 as well as run 1; H1b at 64², replacing the design's 32²; fewer than 100 H2 trials where no more are eligible, with the count reported | No: no held-out run or pilot exists |
