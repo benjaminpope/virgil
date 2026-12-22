@@ -2018,7 +2018,12 @@ def _render_stats(p, model):
     try:
         wavel = onp.unique(onp.round(onp.asarray(data.wavel, float), 12))
         w0 = wavel[onp.argmin(onp.abs(wavel - ctx.wavel0))]
-        channel = data.select(w0 * (1.0 - 1e-6), w0 * (1.0 + 1e-6))
+        channel = data  # one wavelength needs no selection
+        if wavel.size > 1:
+            try:
+                channel = data.select(w0 * (1.0 - 1e-6), w0 * (1.0 + 1e-6))
+            except ValueError as err:  # lattice and DISCO data cannot be split
+                return {**out, "skipped": str(err)}
         n = int(channel.n_independent)
         # colour removed: the pixel image has one brightness
         if model.disk.spectral_index is not None:
@@ -2480,6 +2485,7 @@ def _fit_checks(entry, settings, overview, geometry, compare):
             compare["render"]["chi2_model"],
             compare["render"]["chi2_render"],
             tolerance=settings["render_tolerance"],
+            skipped=compare["render"].get("skipped"),
         )
         by["inner_edge"] = _checks_disk.inner_edge(
             compare["inner_fraction"],

@@ -6,7 +6,12 @@ import jax.numpy as np
 import numpy as onp
 
 from virgil.amigo import load_oi_data
-from virgil.likelihood import model_loglike, whitened_residuals
+from virgil.coverage import nrm_oidata
+from virgil.likelihood import (
+    model_loglike,
+    posterior_predictive_summary,
+    whitened_residuals,
+)
 from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData
 
@@ -195,3 +200,47 @@ def test_small_phase_errors_keep_the_gaussian_normalizer():
         - 0.5 * r.size * np.log(2.0 * np.pi)
     )
     assert np.allclose(model_loglike(TRUTH, data), gaussian, atol=1e-3)
+
+
+def test_posterior_predictive_phases_are_averaged_on_the_circle():
+    # A nearly equal binary has closure phases either side of ±π, according
+    # to which star is brighter.
+    data = nrm_oidata()
+    flux = onp.linspace(0.85, 1.15, 20)
+    samples = {
+        "dra": onp.full(flux.size, 150.0),
+        "ddec": onp.full(flux.size, 80.0),
+        "flux": flux,
+    }
+    summary = posterior_predictive_summary(samples, BinaryModelCartesian, data)
+    draws = onp.stack(
+        [
+            data.model(BinaryModelCartesian(150.0, 80.0, f))[data.vis.size :]
+            for f in flux
+        ]
+    ).astype(float)
+    mean = onp.asarray(summary["phi_mean"])
+    std = onp.asarray(summary["phi_std"])
+
+    # On [0, 2π) the phases near π are continuous.
+    turned = draws % (2.0 * onp.pi)
+    wraps = onp.all(onp.abs(turned - onp.pi) < 1.0, axis=0) & (
+        onp.ptp(draws, axis=0) > onp.pi
+    )
+    assert wraps.any()
+    off = onp.angle(onp.exp(1j * (mean - turned.mean(axis=0))))
+    assert onp.abs(off[wraps]).max() < 1e-5
+    onp.testing.assert_allclose(
+        std[wraps], turned.std(axis=0)[wraps], rtol=1e-4
+    )
+    assert onp.abs(mean).max() <= onp.pi + 1e-6
+
+    # Away from the wrap the plain mean and scatter are unchanged.
+    clear = onp.all(onp.abs(draws) < 1.0, axis=0)
+    assert clear.any()
+    onp.testing.assert_allclose(
+        mean[clear], draws.mean(axis=0)[clear], atol=1e-6
+    )
+    onp.testing.assert_allclose(
+        std[clear], draws.std(axis=0)[clear], rtol=1e-4, atol=1e-6
+    )

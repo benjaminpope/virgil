@@ -16,7 +16,7 @@ import pytest
 from scipy import special, stats
 
 from tests._compiles import count_compiles
-from virgil.coverage import nrm_oidata
+from virgil.coverage import nrm_oidata, vlti_oidata
 from virgil import detection
 from virgil.detection import (
     STATISTICS,
@@ -1137,6 +1137,17 @@ def test_rescale_errors_warns_when_the_scale_exceeds_two():
     with pytest.warns(UserWarning, match="> 2"):
         _, factors = rescale_errors(NULL, _vis_only(120, 0, 3.0, flux=0.0))
     assert factors["vis"] > 2
+
+
+def test_rescale_errors_warns_of_closure_phases_flipped_by_180_degrees():
+    template = vlti_oidata(sigma_cp_deg=3.0)
+    data = template.with_model(NULL, key=jax.random.PRNGKey(0))
+    flipped = eqx.tree_at(lambda d: d.phi, data, data.phi + np.pi)
+    with pytest.warns(UserWarning, match="180 degrees"):
+        rescale_errors(NULL, flipped)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rescale_errors(NULL, data)
 
 
 @pytest.mark.parametrize("name", ["gains", "offsets"])
