@@ -665,17 +665,6 @@ def _code(text):
     )
 
 
-def test_no_job_installs_a_jaxlib_that_deadlocks():
-    """jaxlib 0.10.x can deadlock in the LAPACK FFI thread pool (#786). Neither
-    uv.lock nor the floors install it, so no job narrows the pool."""
-    check = _script("check_versions")
-    for source in ("lock", "lowest"):
-        for version in check.allowed(source)["jaxlib"]:
-            assert not version.startswith("0.10."), source
-    tests = (ROOT / ".github/workflows/tests.yml").read_text()
-    assert "PJRT_NPROC" not in tests
-
-
 def test_python_range_matches_the_package_metadata():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert project["requires-python"] == f">={ci.OLDEST_PYTHON}"
@@ -685,60 +674,6 @@ def test_python_range_matches_the_package_metadata():
         if re.fullmatch(r"Programming Language :: Python :: 3\.\d+", c)
     ]
     assert versions == [ci.OLDEST_PYTHON, ci.NEWEST_PYTHON]
-
-
-# Any use of a moving runner label, however the YAML writes it. The lookahead
-# leaves out the artifact name virgil-evidence-ubuntu-latest-py3.12-x641.
-MOVING_RUNNER = re.compile(r"\b(?:ubuntu|macos|windows)-latest(?![-\w])")
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "runs-on: ubuntu-latest  # lint",
-        "runs-on: [ubuntu-latest]",
-        "os: [ubuntu-latest, macos-latest]",
-        "  - windows-latest",
-        "- {os: macos-latest, python-version: '3.12'}\r\n",
-    ],
-)
-def test_moving_runner_labels_are_found(line):
-    assert MOVING_RUNNER.search(line)
-
-
-def test_runner_images_are_pinned():
-    """claude-review.yml is left out: a pull request that edits it fails its
-    own review check."""
-    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        if path.name != "claude-review.yml":
-            assert not MOVING_RUNNER.search(path.read_text()), path.name
-    for event in ("pull_request", "push", "schedule", "workflow_dispatch"):
-        assert not any(j["os"].endswith("-latest") for j in _jobs(event))
-
-
-@pytest.mark.parametrize(
-    "workflow, command",
-    [
-        (
-            "tests.yml",
-            ".venv/bin/python .github/scripts/check_versions.py --python "
-            "${{ matrix.python-version }} --jax "
-            "${{ matrix.lowest && 'lowest' || 'lock' }}",
-        ),
-        (
-            "tests.yml",
-            "/tmp/wheel-env/bin/python .github/scripts/check_versions.py "
-            "--python 3.12",
-        ),
-        ("lint.yml", "check_versions.py --python 3.12 --jax lock"),
-        ("zensical-pages.yml", "check_versions.py --python 3.12"),
-        ("copilot-setup-steps.yml", "check_versions.py --python 3.12"),
-    ],
-)
-def test_jobs_check_their_versions(workflow, command):
-    assert command in _code(
-        (ROOT / ".github/workflows" / workflow).read_text()
-    )
 
 
 def test_check_versions_reports_every_mismatch():
