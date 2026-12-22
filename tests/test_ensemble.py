@@ -325,7 +325,7 @@ def test_fields_are_capped_at_one_on_a_uv_lattice():
 
 
 def test_the_default_families_leave_out_starlet_but_accept_it():
-    # starlet fits often fail the certificate (corner() leaves them out)
+    # starlet is opt-in, not one of the default families
     assert "starlet" not in EnsembleSpec().families
     spec = EnsembleSpec(families=("starlet",))
     draws = draw_groups(DATA, 2, jax.random.PRNGKey(0), spec)
