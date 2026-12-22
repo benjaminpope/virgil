@@ -238,6 +238,11 @@ def test_changed_source_globs():
     assert ci.changed_source_globs(["src/virgil/pipeline/_common.py"]) == [
         "test_pipeline_*.py"
     ]
+    assert ci.changed_source_globs(["src/virgil/_sampling.py"]) == [
+        "test_orbit_posterior_mass.py",
+        "test_pipeline_*.py",
+        "test_sampling*.py",
+    ]
     assert ci.changed_source_globs(["tests/_orbit_toy.py"]) == [
         "test_pipeline_orbit*.py"
     ]

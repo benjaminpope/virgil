@@ -10,6 +10,10 @@ import jax
 import jax.numpy as np
 import numpy as onp
 
+from ._flat import _base, _flat_coordinate
+from .fitting import _bound_fraction
+from .likelihood import chain_init_params
+
 
 # Fraction of a prior's range, at either end, counted as "at the bound" for a
 # posterior sample. Deliberately wider than fitting._AT_BOUND (1e-3), which tests
@@ -25,8 +29,6 @@ def _bound_samples(prior, samples):
     LogUniform's in log x, an interval support's, and none for tied terms,
     angle vectors, or priors with a flat coordinate (their ends are poles).
     """
-    from .fitting import _bound_fraction
-
     x = onp.asarray(samples, dtype=float).ravel()
     fraction = _bound_fraction(prior, x)
     if fraction is None:
@@ -68,9 +70,6 @@ def _interior_start(priors, start, inset=_START_INSET):
     value is infinite. Values already inside, and parameters without
     finite bounds, are returned as they were.
     """
-    from ._flat import _base, _flat_coordinate
-    from .fitting import _bound_fraction
-
     out = dict(start)
     for name, value in start.items():
         prior = priors.get(name)
@@ -126,12 +125,9 @@ def _run_chains(
     redrawn until the log-density is finite there (a ``ValueError`` after
     ``_JITTER_TRIES`` draws, never a copy of another chain's start); chain 0 starts at ``start``.
     """
-    import jax
     from jax.flatten_util import ravel_pytree
     from numpyro.infer import MCMC, NUTS
     from numpyro.infer.util import potential_energy
-
-    from .likelihood import chain_init_params
 
     if priors is not None:
         start = _interior_start(priors, start)
