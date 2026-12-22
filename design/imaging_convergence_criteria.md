@@ -29,26 +29,34 @@ of 2026-12-21; the finishing plan approved by Ben 2026-12-22.
 J is the negative log posterior in nats (½χ² plus the penalties). b is the image in flux per pixel. The free
 coordinates are every pixel with lo_j < hi_j, from `image.bounds()`, plus the fitted nuisances; pixels outside the
 support are fixed and excluded. d_j = ∂J/∂b_j − μ, with μ = Σ b_j ∂J/∂b_j / F when the total flux F is fixed and
-μ = 0 when it is free. H^d_jj is the diagonal of the data-only Gauss–Newton (Fisher) matrix. The scaled step is
+μ = 0 when it is free. H^d_jj is the data-only Gauss–Newton (Fisher) curvature along coordinate j's free direction:
+e_j − b/F where the flux of a softmax image is fixed, e_j otherwise. The scaled step is
 π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use the same form in the prior's
 coordinate, with the prior's box.
 
 **Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates, and
-(b) the soft-mode guard does not fire.
+(b) the soft-mode guard neither fires nor reports a non-finite bound.
 
 - **Guard.** Jacobi-preconditioned CG (at most 50 iterations) on the pixel block of the flux-space Newton system, H =
   data Gauss–Newton + the penalty's Hessian, nuisances held fixed. It fires when a lower bound on the decrease of the
   quadratic model inside the box of the pixel bounds, at fixed group flux where the flux is fixed, exceeds **½ nat**.
   The bound is evaluated at feasible points, so it holds for any H. A non-finite bound is reported as such, never
   dropped. It is skipped for a non-convex penalty.
-- **H^d, by path.** (1) Data linear in the image: the constant Σ_i w_i |a(u_i)|², verified by exact Hessian–vector
-  products at 13 pixels to 1e-10 relative, else path 2. (2) Nonlinear data: exact batched autodiff. (3) Otherwise
-  Hutchinson probes until each entry's relative standard error is below 10 %, or 256 probes; `approximate=True`.
+- **H^d, by path.** (1) The diagonal is one constant over the free pixels (data linear in the image, on a free flux or
+  a `LinearImage`: Σ_i w_i |a(u_i)|²), checked by exact Hessian–vector products at up to 13 pixels to 1e-10 relative.
+  (2) Otherwise, exact batched autodiff when there are at most 1024 coordinates in total, nuisances included.
+  (3) Above that, Hutchinson probes until each pixel's relative standard error is below 10 %, or 256 probes;
+  `approximate=True`. So at 64² a fit whose diagonal is not constant (nonlinear data, or a fixed-flux softmax image) is
+  on path 3, and H1a's z reproduction does not cover it.
 - Level 1 makes no distance claim.
 
-**Level 2** (opt-in gate): an upper bound on the Newton decrement of the pixel block ≤ **ε = ½τ² = 0.005 nats**, from
-`bᵀM⁻¹b ≤ (2bᵀx − xᵀMx) + ‖r‖²/λ_lo` with λ_lo = 4w/F and r = b − Mx the true float64 residual. Computable for a lone
-`MaxEntropy`, free total flux and a float64 Gauss–Newton Hessian–vector product.
+**Level 2** (opt-in gate): an upper bound on the Newton decrement ½gᵀH⁻¹g of the pixel block ≤ **ε = ½τ² =
+0.005 nats**. With X = diag(√b), M = 4X H^D X + (4w/F) I and q = −2X g, where H^D is the full data Gauss–Newton
+matrix, gᵀH⁻¹g = qᵀM⁻¹q, so the gate is ½ × (upper bound on qᵀM⁻¹q) ≤ ε, from
+`qᵀM⁻¹q ≤ (2qᵀx − xᵀMx) + ‖r‖²/λ_lo` with r = q − Mx the true float64 residual and λ_lo = 4w/F. This λ_lo holds when
+the penalty's Hessian in b is (w/F) diag(1/b) (Skilling's entropy, F its reference flux): 4X H^D X is then positive
+semi-definite and λ_min(M) ≥ 4w/F. Computable for a lone `MaxEntropy`, free total flux and a float64 Gauss–Newton
+Hessian–vector product.
 
 **Verdict and stop rule.** For image fits `converged ⇔ certified`. A fit that reaches `max_steps` or `time_limit`
 uncertified is `converged=False`. `fit` runs rounds until the certificate passes or a round gains nothing
@@ -87,7 +95,7 @@ It shares no virgil internals.
 - A NumPy certificate and guard with a dense Jacobian and Hessian; z agrees to 1e-6 on paths 1–2.
 - A dense exact decrement.
 - A float64 reference optimum b* on convex cells (dense projected Newton, 32²), with marginal σ from the face-reduced
-  dense inverse.
+  dense inverse of H, the same data Gauss–Newton plus penalty Hessian as in the decrement.
 
 These supply H1 and H2.
 
