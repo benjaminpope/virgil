@@ -406,7 +406,9 @@ def absorbed_companion(
     )
 
 
-def render_consistency(chi2_model, chi2_render, *, tolerance=0.1, floor=0.02):
+def render_consistency(
+    chi2_model, chi2_render, *, tolerance=0.1, floor=0.02, skipped=None
+):
     """Whether the rendered image fits the data as well as the model does.
 
     A rendered image needs more quadrature nodes than the fit, so it can
@@ -420,6 +422,8 @@ def render_consistency(chi2_model, chi2_render, *, tolerance=0.1, floor=0.02):
         Allowed relative difference (default 0.1).
     floor : float, optional
         Allowed absolute difference, in χ²/N (default 0.02).
+    skipped : str, optional
+        Why the check was not run, for the message.
     """
     if not (_finite(chi2_model) and _finite(chi2_render)):
         return Check(
@@ -427,7 +431,9 @@ def render_consistency(chi2_model, chi2_render, *, tolerance=0.1, floor=0.02):
             "warn",
             None,
             tolerance,
-            "The rendered image's χ² could not be computed.",
+            "The rendered image's χ² could not be computed."
+            if skipped is None
+            else f"The rendered image was not checked: {skipped}",
         )
     gap = abs(chi2_render - chi2_model)
     # Allowed gap is relative plus a floor, so a near-zero chi-squared passes.

@@ -30,7 +30,8 @@ pytest.importorskip("h5py")
 pytest.importorskip("nbclient")
 
 from tests._shared import executed_quicklook  # noqa: E402
-from virgil.coverage import vlti_oidata  # noqa: E402
+from virgil.coverage import ami_grid_record, vlti_oidata  # noqa: E402
+from virgil.oidata import OIData  # noqa: E402
 from virgil.models import (  # noqa: E402
     GaussianRing,
     Harmonics,
@@ -1373,6 +1374,58 @@ def test_gp_render_check_runs_and_passes_on_a_well_sampled_disc(gp_run):
     # Direct call on the best model gives the same numbers.
     again = disk._render_stats(pipeline, res.model())
     assert again["chi2_render"] == pytest.approx(render["chi2_render"])
+
+
+def _disco(wavelengths):
+    """AMI DISCO data of a ring that NIRISS resolves, one block per wavelength."""
+    records = [
+        ami_grid_record(wavelength_m=w, pitch_m=0.6) for w in wavelengths
+    ]
+    record = records[0]
+    if len(records) > 1:
+        a, b = records
+        record = {
+            k: onp.concatenate([a[k], b[k]])
+            for k in ("u", "v", "disco_coefficients", "disco_sigma")
+        }
+        record["wavelength_m"] = onp.repeat(wavelengths, a["u"].size)
+        order = onp.argsort(record["disco_sigma"])  # the reader requires it
+        for k in ("disco_coefficients", "disco_sigma"):
+            record[k] = record[k][order]
+        for k in ("disco_logamp_model_operator", "disco_phase_model_operator"):
+            zero = onp.zeros_like(a[k])
+            record[k] = onp.block([[a[k], zero], [zero, b[k]]])[order]
+    truth = System(
+        star=PointSource(flux=1.0),
+        ring=MultipoleDisk(
+            GaussianRing(250.0, 60.0), inc=50.0, pa=30.0, flux=0.4, n_r=48
+        ),
+    )
+    return OIData(record).with_model(truth, key=jax.random.PRNGKey(3))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("wavelengths", [(4.3e-6,), (4.3e-6, 4.8e-6)])
+def test_gp_compare_runs_on_disco_data(wavelengths, tmp_path, monkeypatch):
+    # DISCO data cannot be split by wavelength, which the render check did.
+    monkeypatch.setattr(disk, "_GEOMETRY_LATTICE_INC", ())
+    monkeypatch.setattr(disk, "_GEOMETRY_LATTICE_PA", ())
+    pipeline = DiskPipeline(
+        _disco(wavelengths),
+        output=tmp_path / "run",
+        **{**_TINY, "n_inc": 3, "r_out_mas": 600.0},
+    )
+    res = pipeline.run(through="compare")
+    render = pipeline._report("compare")["render"]
+    check = next(c for c in res.checks if c.name == "render_consistency")
+    if len(wavelengths) == 1:
+        assert "skipped" not in render
+        assert onp.isfinite(render["chi2_model"])
+        assert onp.isfinite(render["chi2_render"])
+    else:  # skipped, and not reported as passing
+        assert render["chi2_render"] is None
+        assert check.status == "warn"
+        assert "not checked" in check.message
 
 
 def test_length_scale_message_is_honest_about_the_extension():
