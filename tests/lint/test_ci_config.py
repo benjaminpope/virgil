@@ -745,7 +745,7 @@ def test_the_suite_selects_tests_by_the_matrix_flags_only():
     # Nothing else picks or drops tests; the first -m is `python -m pytest`.
     # Not preceded by a word or a hyphen: the selectors are quoted.
     options = re.findall(
-        r"(?<![\w-])(-[mk]|--ignore(?:-glob)?|--deselect)", command
+        r"(?<![\w-])(-[mk]|--ignore(?:-glob)?|--deselect|--co[\w-]*)", command
     )
     assert options == ["-m", "--ignore", "-m", "-m"]
     assert "--ignore=tests/lint " in command

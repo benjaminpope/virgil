@@ -224,6 +224,6 @@ lock-stale: <reason>
 carbon-gate: skip <reason>
 ```
 
-- `evidence-gate` and `docs-examples`: exactly one of each. The virgil commit of the docs run, and the one the evidence names, is the tagged commit, or an ancestor that differs from it only in the carbon-stamp files (`docs/dev_carbon.md`, `docs/generated/dev_carbon*.json`, `docs/index.md`, `README.md`).
-- `known-issue`: one line for each entry of `tests/known_issues.toml` at the tagged commit, and no others.
+- `evidence-gate` and `docs-examples`: exactly one of each. The virgil commit of the docs run, and the one the evidence names, is the tagged commit, or an ancestor that differs from it only in the carbon-stamp files (`docs/dev_carbon.md`, `docs/generated/dev_carbon*.json`, `docs/index.md`, `README.md`). Each evidence file needs a passed test, and one run must not be virgil's own CI; failed tests are printed, for the notes to name and explain ([M11]).
+- `known-issue`: one line for each entry of `tests/known_issues.toml` at the tagged commit, and no others. An expired entry fails.
 - `lock-stale` and `carbon-gate: skip`: only to accept a lock or a carbon page that is out of date, with the reason.

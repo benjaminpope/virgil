@@ -153,6 +153,12 @@ def _changelog_script():
     )
 
 
+def test_the_changelog_job_runs_on_pull_requests_and_may_fail():
+    job = _read(".github/workflows/lint.yml").split("\n  changelog:\n")[1]
+    assert "\n    if: github.event_name == 'pull_request'\n" in "\n" + job
+    assert "continue-on-error" not in job
+
+
 def _run_changelog(tmp_path, files, body="", head="topic", fail=False):
     """Run the job's script with a fake ``gh``; ``files`` as the API's JSON."""
     gh = tmp_path / "gh"
