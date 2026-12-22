@@ -173,6 +173,17 @@ def _nudge_inside(prior, start):
     return np.where(inside, start, np.clip(start, lo + eps, hi - eps))
 
 
+def _off_the_ends(prior, z):
+    """``z`` no nearer than ``_NUDGE`` of the range to an interval's ends.
+
+    A start a rounding step inside a bound has an infinite coordinate.
+    """
+    if not _interval(prior):
+        return z
+    end = math.log((1.0 - _NUDGE) / _NUDGE)
+    return np.clip(z, -end, end)
+
+
 class _Objective(eqx.Module):
     """The negative log posterior of a fit, as a loss and as residuals.
 
@@ -332,7 +343,7 @@ class _Objective(eqx.Module):
                 mean = np.asarray(prior.mean, float)
                 if site in values or not bool(np.all(np.isfinite(mean))):
                     mean = _nudge_inside(prior, start)
-                z[site] = self.bijection(prior).inv(mean)
+                z[site] = _off_the_ends(prior, self.bijection(prior).inv(mean))
         for path, prior in self.priors.items():
             if is_angle_vector(prior) and vector_site(path) in values:
                 z[path] = np.asarray(values[vector_site(path)], float)
@@ -355,12 +366,11 @@ class _Objective(eqx.Module):
                 # On or outside a bound (e.g. a railed earlier stage):
                 # nudge just inside it, keeping the fitted value.
                 start = _nudge_inside(prior, start)
-                z[path] = self.bijection(prior).inv(start)
-                if self._in_flat_coordinate(prior) and _interval(prior):
-                    # Also in the fitted coordinate: 1e-5 of 180 degrees from
-                    # a pole is 1e-10 of cos i, where the slope vanishes.
-                    end = math.log((1.0 - _NUDGE) / _NUDGE)
-                    z[path] = np.clip(z[path], -end, end)
+                # Also in the fitted coordinate: 1e-5 of 180 degrees from
+                # a pole is 1e-10 of cos i, where the slope vanishes.
+                z[path] = _off_the_ends(
+                    prior, self.bijection(prior).inv(start)
+                )
         bad = [p for p, v in z.items() if not bool(np.all(np.isfinite(v)))]
         if bad:
             raise ValueError(

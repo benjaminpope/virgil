@@ -2215,3 +2215,20 @@ def test_info_records_whether_the_model_was_a_function():
     init = {"dra": 140.0, "ddec": -70.0, "flux": 0.01}
     result = fit(BinaryModelCartesian, PRIORS, DATA, init=init)
     assert result.info["function_model"] is True
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize("site", ["dra", "noise.vis_scale"])
+def test_a_start_one_rounding_step_inside_a_bound_is_fitted(site, dtype):
+    # Its prior's cdf rounds to 1, so the start's coordinate was infinite.
+    real = onp.float64 if dtype == "float64" else onp.float32
+    init, priors, noise = START, PRIORS, None
+    if site == "dra":
+        priors = dict(PRIORS, dra=dist.Uniform(-1.0, 0.1))
+        init = START.set("dra", onp.nextafter(real(0.1), real(0.0)))
+        start = None
+    else:
+        noise = {"vis_scale": dist.LogUniform(1.0, 300.0)}
+        start = {site: onp.nextafter(real(300.0), real(0.0))}
+    result = fit(init, priors, DATA, init=start, noise=noise, dtype=dtype)
+    assert onp.isfinite(result.info["loss"])
