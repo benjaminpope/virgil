@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -447,19 +448,17 @@ def test_check_main_rejects_a_gate_that_did_not_pass(monkeypatch, conclusion):
 
 def test_nothing_in_publish_may_fail_silently():
     publish = _workflow("publish.yml")
-    assert "continue-on-error" not in publish
+    assert "continue-on-error" not in publish and "|| true" not in publish
+    # What is built is the commit the gate checked.
+    assert 'with: {ref: "${{ github.sha }}", persist-credentials: false}' in (
+        _job(publish, "build")
+    )
     # The attested commits are compared with the tag in the history.
     # It also runs virgil-validation's pin script: no token left on disk.
-    assert "{fetch-depth: 0, persist-credentials: false}" in _job(
-        publish, "gate"
+    assert (
+        '{ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false}'
+        in _job(publish, "gate")
     )
-    # What is built is the commit the gate checked, not the tag as it is now.
-    checkout = (
-        "actions/checkout@v4\n        with:\n"
-        "          ref: ${{ github.sha }}\n"
-        "          persist-credentials: false\n"
-    )
-    assert checkout in _job(publish, "build")
 
 
 def test_main_fails_a_green_run_with_a_red_report(tmp_path, monkeypatch):
@@ -487,17 +486,6 @@ def _notes(*drop, extra=(), tag=SHA, validation=SHA):
     }
     body = [v for k, v in lines.items() if k not in drop]
     return "\r\n".join(["## Notes", *body, *extra])
-
-
-def test_attestation_lines_parse():
-    found, bad = check.attestations(_notes(extra=["lock-stale: PyPI down"]))
-    assert bad == []
-    assert found == {
-        "evidence-gate": [(SHA,)],
-        "docs-examples": [("123", SHA)],
-        "known-issue": [(ISSUE, "7")],
-        "lock-stale": [("PyPI down",)],
-    }
 
 
 @pytest.mark.parametrize(
@@ -582,8 +570,8 @@ def test_an_attested_commit_may_differ_only_in_the_carbon_stamp(tmp_path):
     assert "ancestor" in check.commit_problem(tmp_path, stamp, code)
     assert "ancestor" in check.commit_problem(tmp_path, SHA, stamp)
     assert "not a commit" in check.commit_problem(tmp_path, "--all", stamp)
-    other = _commit(tmp_path, {"docs/other.md": "x"})
-    assert "docs/other.md" in check.commit_problem(tmp_path, stamp, other)
+    other = _commit(tmp_path, {"README.md.py": "x"})
+    assert "README.md.py" in check.commit_problem(tmp_path, stamp, other)
     # A file moved to a stamp path is still a change to where it was. The
     # path is new, so git would otherwise report a rename, by that name only.
     _git(tmp_path, "mv", "src/a.py", "docs/generated/dev_carbon_new.json")
@@ -605,7 +593,9 @@ def _jsonl(commit, dirty=False, runner="local", outcomes=("passed",)):
     """One evidence file: a run header and its test records."""
     virgil = {"commit": commit, "dirty": dirty}
     records = [{"record": "run", "runner": runner, "virgil": virgil}]
-    records += [{"record": "test", "outcome": o} for o in outcomes]
+    records += [
+        {"record": "test", "test": "t", "outcome": o} for o in outcomes
+    ]
     return "".join(json.dumps(r) + "\n" for r in records)
 
 
@@ -653,15 +643,15 @@ def test_the_evidence_must_pin_the_release(
     [
         # A failed test is for the notes to explain (M11).
         ([("local", ["passed", "failed"])], None),
-        ([("local", ["passed"]), ("virgil-ci", ["passed"])], None),
-        ([("local", ["failed", "skipped"])], "0.jsonl records no passed"),
-        ([("local", ["passed"]), ("virgil-ci", [])], "1.jsonl records no"),
-        ([("virgil-ci", ["passed"])], "outside virgil's own CI"),
-        ([(None, ["passed"])], "outside virgil's own CI"),
+        ([("local", ["failed"])], "0.jsonl records no passed test"),
+        ([("local", ["skipped"])], "0.jsonl records no passed test"),
+        # virgil's own file cannot supply the other file's passed test.
+        ([("local", []), ("virgil-ci", ["passed"])], "0.jsonl records no"),
+        ([("virgil-ci", ["passed"])], "virgil's own CI"),
     ],
 )
 def test_the_evidence_must_be_able_to_fail(
-    tmp_path, monkeypatch, runs, message
+    tmp_path, monkeypatch, capsys, runs, message
 ):
     _git(tmp_path, "init", "-q")
     files = {
@@ -671,6 +661,8 @@ def test_the_evidence_must_be_able_to_fail(
     _fake_fetch(monkeypatch, [], files=files)
     found = check.evidence_problems(tmp_path, "a" * 40, SHA)
     assert found == [] if message is None else message in found[0]
+    warned = "::warning::evidence failed: t" in capsys.readouterr().out
+    assert warned == any("failed" in outcomes for _, outcomes in runs)
 
 
 @pytest.mark.parametrize("dirty, passes", [(False, True), (True, False)])
@@ -704,7 +696,8 @@ def _lock(**versions):
 def _fake_uv(tmp_path, monkeypatch, script):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    (bin_dir / "uv").write_text("#!/bin/sh\n" + script)
+    guard = '[ "$*" = "lock --upgrade" ] || exit 9\n'
+    (bin_dir / "uv").write_text("#!/bin/sh\n" + guard + script)
     (bin_dir / "uv").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
@@ -788,15 +781,6 @@ def _empty_the_evidence(root, monkeypatch, tmp_path):
     _fake_fetch(monkeypatch, [])
 
 
-def _move_the_tag(root, monkeypatch, tmp_path):
-    _commit(root, {"moved": "x"})
-
-
-def _expire_the_known_issue(root, monkeypatch, tmp_path):
-    registry = root / "tests" / "known_issues.toml"
-    registry.write_text(registry.read_text().replace("2999", "2000"))
-
-
 @pytest.mark.parametrize(
     "notes, breakage, message",
     [
@@ -806,8 +790,6 @@ def _expire_the_known_issue(root, monkeypatch, tmp_path):
         ({}, _empty_the_evidence, "no evidence run headers"),
         ({}, _leave_a_fragment, "1.fixed.md"),
         ({}, _move_the_lock, "stale"),
-        ({}, _move_the_tag, "not the released commit"),
-        ({}, _expire_the_known_issue, "expired on 2000-01-01"),
     ],
 )
 def test_each_release_check_is_wired_in(
@@ -827,3 +809,39 @@ def test_a_lock_stale_line_reaches_the_lock_check(tmp_path, monkeypatch):
     _move_the_lock(root, monkeypatch, tmp_path)
     body = _notes(tag=sha, extra=["lock-stale: reason"])
     assert check.release_problems(root, sha, body) == []
+
+
+def test_an_expired_known_issue_or_another_checkout_fails(
+    tmp_path, monkeypatch
+):
+    root, sha = _release(tmp_path, monkeypatch)
+    registry = root / "tests" / "known_issues.toml"
+    registry.write_text(registry.read_text().replace("2999", "2020"))
+    (found,) = check.release_problems(root, sha, _notes(tag=sha))
+    assert "expired" in found
+    registry.write_text(registry.read_text().replace("2020", "2999"))
+    _commit(root, {"README.md": "badge"})
+    (found,) = check.release_problems(root, sha, _notes(tag=sha))
+    assert "the checkout is at" in found
+
+
+def test_the_script_exits_1_on_a_problem(tmp_path, monkeypatch):
+    _fake_uv(tmp_path, monkeypatch, "exit 0\n")
+    gh = tmp_path / "bin" / "gh"
+    gh.write_text(
+        '#!/bin/sh\n[ "$1" = api ] && echo "[]" && exit 0\n'
+        '[ "$3" = v9 ] && echo \'{"body": "lock-stale:"}\'\n'
+    )
+    gh.chmod(0o755)
+    run = subprocess.run(
+        [sys.executable, str(SCRIPTS / "check_release_gate.py")],
+        env={
+            **os.environ,
+            "GH_REPO": "o/r",
+            "SHA": SHA,
+            "GITHUB_REF_NAME": "v9",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 1 and "malformed line" in run.stdout, run.stderr

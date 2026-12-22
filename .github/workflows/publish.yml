@@ -26,7 +26,7 @@ jobs:
     steps:
       # The whole history: the attested commits are compared with the tag.
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, persist-credentials: false}
+        with: {ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false}
       - uses: astral-sh/setup-uv@v6  # the lock check re-locks a copy
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -54,11 +54,8 @@ jobs:
     permissions:
       contents: read  # building needs no write access
     steps:
-      # The commit the gate checked, whatever the tag names by now.
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
 
       - uses: astral-sh/setup-uv@v6
 

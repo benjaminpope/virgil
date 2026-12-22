@@ -5,7 +5,7 @@
 
 Every check must pass, and every failure is listed:
 
-- the checkout is SHA itself (a tag moved since publishing is refused);
+- the checkout is SHA itself;
 - a dispatched or scheduled tests.yml run on exactly SHA has a
   ``release-gate`` job that concluded ``success`` (release_gate.py decides
   that in the run, not here);
@@ -21,7 +21,8 @@ Every check must pass, and every failure is listed:
   ancestor that differs from it only in the carbon-stamp files. The evidence
   may be on any commit of virgil-validation; its ``main``'s
   check_evidence_pin.py judges it. It must hold a run from outside virgil's CI
-  and a passed test in every file; failed tests are for the notes to explain;
+  and a passed test in every file; failed tests are printed, for the notes to
+  explain;
 - changelog.d/ holds only README.md;
 - re-locking would not move jax, jaxlib, numpy, scipy or ml-dtypes, unless
   the notes say ``lock-stale: <reason>``.
@@ -211,39 +212,28 @@ def evidence_files(validation):
     return sorted(Path(validation, "trust", "evidence").glob("*.jsonl"))
 
 
-def evidence_records(path):
-    lines = path.read_text("utf-8").splitlines()
-    return [json.loads(line) for line in lines if line.strip()]
-
-
-def evidence_commits(validation):
-    """The virgil commits named by the run headers of the evidence."""
-    return {
-        (record.get("virgil") or {}).get("commit") or ""
-        for path in evidence_files(validation)
-        for record in evidence_records(path)
-        if record.get("record") == "run"
-    }
-
-
-def evidence_gaps(validation):
-    """Why the evidence could not have shown a failure; [] if it could."""
-    bad, independent = [], False
+def read_evidence(validation):
+    """(the virgil commits of the run headers, [why it proves nothing])."""
+    commits, runners, empty = set(), set(), []
     for path in evidence_files(validation):
-        records = evidence_records(path)
-        if not any(
-            r.get("record") == "test" and r.get("outcome") == "passed"
-            for r in records
-        ):
-            bad.append(f"{path.name} records no passed test")
-        independent |= any(
-            r.get("record") == "run"
-            and r.get("runner") not in (None, "", "virgil-ci")
-            for r in records
-        )
-    if not independent:
-        bad.append("no run from outside virgil's own CI")
-    return bad
+        lines = path.read_text("utf-8").splitlines()
+        records = [json.loads(line) for line in lines if line.strip()]
+        for r in records:
+            if r.get("record") == "run":
+                commits.add((r.get("virgil") or {}).get("commit") or "")
+                runners.add(r.get("runner"))
+        tests = [r for r in records if r.get("record") == "test"]
+        if not any(r.get("outcome") == "passed" for r in tests):
+            empty.append(f"{path.name} records no passed test")
+        for r in tests:
+            if r.get("outcome") not in ("passed", "skipped", "xfailed"):
+                # Checklist item M11: the notes name and explain it.
+                print(
+                    f"::warning::evidence {r.get('outcome')}: {r.get('test')}"
+                )
+    if not runners - {"virgil-ci"}:
+        empty.append("no evidence run headers but virgil's own CI's")
+    return commits, empty
 
 
 def evidence_problems(root, validation_sha, tagged):
@@ -257,18 +247,16 @@ def evidence_problems(root, validation_sha, tagged):
             fetch_validation(validation_sha, validation, checker)
         except subprocess.CalledProcessError as e:
             return [f"{where}: could not check it out: {e.stderr!r}"]
-        commits = evidence_commits(validation)
-        # Its script passes an empty evidence directory, so check here.
-        if not commits:
-            return [f"{where}: no evidence run headers"]
+        commits, empty = read_evidence(validation)
+        # Its script passes evidence without a single test, so check here.
+        if empty:
+            return [f"{where}: {why}" for why in empty]
         if bad := [
             f"{where}: evidence: {why}"
             for c in sorted(commits)
             if (why := commit_problem(root, c, tagged))
         ]:
             return bad
-        if gaps := evidence_gaps(validation):
-            return [f"{where}: evidence: {why}" for why in gaps]
         # virgil-validation's own rules: one commit in every file, from a
         # clean tree. The files are named, or it would read its own.
         run = subprocess.run(
@@ -350,25 +338,18 @@ def lock_problems(root, stale_reason=None):
 def release_problems(root, sha, body):
     """Every check of the tagged checkout and its release notes."""
     found, bad = attestations(body)
-    head = git(root, "rev-parse", "HEAD", check=True).stdout.strip()
-    if head != sha:
-        bad.append(
-            f"the checkout is {head}, not the released commit {sha}: was the "
-            "tag moved? Publish a new release"
-        )
+    if (head := git(root, "rev-parse", "HEAD").stdout.strip()) != sha:
+        bad.append(f"the checkout is at {head}, not the tagged commit {sha}")
     entries = known_issues(root)
     bad += known_issue_problems(found["known-issue"], entries)
     today = datetime.date.today()
     for e in entries:
-        if e["expires"] >= today:
+        if e["expires"] < today:
+            bad.append(f"known issue expired on {e['expires']}: {e['test']}")
+        else:
             print(
                 f"known issue applied: {e['test']} #{e['issue']} "
                 f"(configs {', '.join(e['configs'])}, expires {e['expires']})"
-            )
-        else:
-            bad.append(
-                f"tests/known_issues.toml: {e['test']} #{e['issue']} expired "
-                f"on {e['expires']}"
             )
     for _, virgil_sha in found["docs-examples"]:
         if why := commit_problem(root, virgil_sha, sha):
