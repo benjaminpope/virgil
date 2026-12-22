@@ -488,6 +488,7 @@ def test_the_fitted_log_brightness_is_gauge_fixed_for_every_method(
         method=method,
         precondition=precondition,
         max_steps=300 if method != "lm" else None,
+        certify=False,  # the stop rule may end a fit anywhere below z_max 0.1
     )
     warm = None
     for weight in (1e3, 3e2, 1e2):
@@ -526,7 +527,6 @@ def test_the_fitted_log_brightness_is_gauge_fixed_for_every_method(
             data,
             [TSV(1e2, beam_mas=12.0)],
             init={"log_brightness": b},
-            certify=False,  # the stop rule may end each fit at a different point
             **options,
         )
         for b in (base, base + 1e5)
