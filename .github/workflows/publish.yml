@@ -54,7 +54,11 @@ jobs:
     permissions:
       contents: read  # building needs no write access
     steps:
+      # The commit the gate checked, whatever the tag names by now.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v6
 

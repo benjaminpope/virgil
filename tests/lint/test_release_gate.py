@@ -453,6 +453,13 @@ def test_nothing_in_publish_may_fail_silently():
     assert "{fetch-depth: 0, persist-credentials: false}" in _job(
         publish, "gate"
     )
+    # What is built is the commit the gate checked, not the tag as it is now.
+    checkout = (
+        "actions/checkout@v4\n        with:\n"
+        "          ref: ${{ github.sha }}\n"
+        "          persist-credentials: false\n"
+    )
+    assert checkout in _job(publish, "build")
 
 
 def test_main_fails_a_green_run_with_a_red_report(tmp_path, monkeypatch):
@@ -594,21 +601,27 @@ sys.exit(any('"dirty": true' in pathlib.Path(f).read_text() for f in files))
 """
 
 
+def _jsonl(commit, dirty=False, runner="local", outcomes=("passed",)):
+    """One evidence file: a run header and its test records."""
+    virgil = {"commit": commit, "dirty": dirty}
+    records = [{"record": "run", "runner": runner, "virgil": virgil}]
+    records += [{"record": "test", "outcome": o} for o in outcomes]
+    return "".join(json.dumps(r) + "\n" for r in records)
+
+
 def _evidence(commits, dirty=False):
-    files = {}
-    for i, commit in enumerate(commits):
-        virgil = {"commit": commit, "dirty": dirty}
-        header = {"record": "run", "virgil": virgil}
-        files[f"trust/evidence/{i}.jsonl"] = json.dumps(header) + "\n"
-    return files
+    return {
+        f"trust/evidence/{i}.jsonl": _jsonl(commit, dirty)
+        for i, commit in enumerate(commits)
+    }
 
 
-def _fake_fetch(monkeypatch, commits, dirty=False):
-    """virgil-validation with evidence naming ``commits``."""
+def _fake_fetch(monkeypatch, commits, dirty=False, files=None):
+    """virgil-validation with evidence naming ``commits``, or ``files``."""
 
     def fetch(sha, into, checker):
         checker.write_text(PIN_STUB)
-        for name, text in _evidence(commits, dirty).items():
+        for name, text in (files or _evidence(commits, dirty)).items():
             (into / name).parent.mkdir(parents=True, exist_ok=True)
             (into / name).write_text(text)
 
@@ -631,6 +644,31 @@ def test_the_evidence_must_pin_the_release(
     _git(tmp_path, "init", "-q")
     monkeypatch.setenv("GH_TOKEN", "secret")
     _fake_fetch(monkeypatch, commits, dirty)
+    found = check.evidence_problems(tmp_path, "a" * 40, SHA)
+    assert found == [] if message is None else message in found[0]
+
+
+@pytest.mark.parametrize(
+    "runs, message",
+    [
+        # A failed test is for the notes to explain (M11).
+        ([("local", ["passed", "failed"])], None),
+        ([("local", ["passed"]), ("virgil-ci", ["passed"])], None),
+        ([("local", ["failed", "skipped"])], "0.jsonl records no passed"),
+        ([("local", ["passed"]), ("virgil-ci", [])], "1.jsonl records no"),
+        ([("virgil-ci", ["passed"])], "outside virgil's own CI"),
+        ([(None, ["passed"])], "outside virgil's own CI"),
+    ],
+)
+def test_the_evidence_must_be_able_to_fail(
+    tmp_path, monkeypatch, runs, message
+):
+    _git(tmp_path, "init", "-q")
+    files = {
+        f"trust/evidence/{i}.jsonl": _jsonl(SHA, False, runner, outcomes)
+        for i, (runner, outcomes) in enumerate(runs)
+    }
+    _fake_fetch(monkeypatch, [], files=files)
     found = check.evidence_problems(tmp_path, "a" * 40, SHA)
     assert found == [] if message is None else message in found[0]
 
@@ -750,6 +788,15 @@ def _empty_the_evidence(root, monkeypatch, tmp_path):
     _fake_fetch(monkeypatch, [])
 
 
+def _move_the_tag(root, monkeypatch, tmp_path):
+    _commit(root, {"moved": "x"})
+
+
+def _expire_the_known_issue(root, monkeypatch, tmp_path):
+    registry = root / "tests" / "known_issues.toml"
+    registry.write_text(registry.read_text().replace("2999", "2000"))
+
+
 @pytest.mark.parametrize(
     "notes, breakage, message",
     [
@@ -759,6 +806,8 @@ def _empty_the_evidence(root, monkeypatch, tmp_path):
         ({}, _empty_the_evidence, "no evidence run headers"),
         ({}, _leave_a_fragment, "1.fixed.md"),
         ({}, _move_the_lock, "stale"),
+        ({}, _move_the_tag, "not the released commit"),
+        ({}, _expire_the_known_issue, "expired on 2000-01-01"),
     ],
 )
 def test_each_release_check_is_wired_in(
