@@ -400,7 +400,7 @@ warm up, so iterate with a single test id, then run the relevant test files. Lea
 ## Pull requests
 
 - Keep diffs small and focused on the request.
-- Never edit `CHANGELOG.md` (CI fails it outside a `release*` branch). A change users will notice adds a fragment to `changelog.d/` instead: one file per change, `<PR>.<type>.md`; see `changelog.d/README.md`.
+- Never edit `CHANGELOG.md` outside a release PR. A change users will notice adds a fragment to `changelog.d/` instead: one file per change, `<PR>.<type>.md`; see `changelog.d/README.md`.
 - What blocks a release is listed only in its tracking issue (`.github/ISSUE_TEMPLATE/release.md`).
 - Do not commit notebook output churn unrelated to your change.
 - Do not add runtime dependencies to `[project].dependencies` without asking.

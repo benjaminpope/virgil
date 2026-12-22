@@ -227,7 +227,7 @@ Releases go to PyPI as `virgil-astro` (the import name is `virgil`) through `.gi
 
 **Each release.** Open an issue from the [release template](.github/ISSUE_TEMPLATE/release.md): it is the only list of what blocks the tag. This is how to do its steps.
 
-1. **Versions** ([M3]). `version` in `pyproject.toml` and `CITATION.cff` agree, `date-released` in `CITATION.cff` is the date of the new CHANGELOG section, `uv lock` is run, and the release PR (head branch `release*`, the only kind CI lets edit `CHANGELOG.md`) collects the fragments with `towncrier build --yes --version X.Y.Z`, which writes the dated `## X.Y.Z (YYYY-MM-DD)` section and deletes the fragments. Review the stability-tier list (`docs/stability.md` and the CHANGELOG's Stability section): promotion to stable is a decision for the maintainer.
+1. **Versions** ([M3]). `version` in `pyproject.toml` and `CITATION.cff` agree, `date-released` in `CITATION.cff` is the date of the new CHANGELOG section, `uv lock` is run, and the release PR (head branch `release*`, the only kind that edits `CHANGELOG.md`) collects the fragments with `towncrier build --yes --version X.Y.Z`, which writes the dated `## X.Y.Z (YYYY-MM-DD)` section and deletes the fragments. Review the stability-tier list (`docs/stability.md` and the CHANGELOG's Stability section): promotion to stable is a decision for the maintainer.
 2. **Carbon page** ([M8]; maintainer, locally: it reads private transcripts and `ssh nt`, so CI cannot). In the release PR, before merging it, with `ssh nt` working and claude-code-carbon-dashboard installed, run:
    ```bash
    python3 scripts/dev_carbon.py --release

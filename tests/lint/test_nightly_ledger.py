@@ -8,6 +8,8 @@ import json
 import textwrap
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -71,6 +73,19 @@ def test_a_collection_error_is_a_failure_of_the_module(tmp_path):
         tmp_path, CONFIG, [("", "tests.test_x", "error", "collection failure")]
     )
     assert nr.failures(tmp_path) == {CONFIG: ["tests.test_x"]}
+
+
+@pytest.mark.parametrize("tier, sha", [("nightly", "b"), ("weekly", "a")])
+def test_the_last_green_run_is_of_the_same_scheduled_tier(
+    monkeypatch, tier, sha
+):
+    runs = [
+        {"headSha": "b", "createdAt": "2026-12-21T03:00:00Z"},  # a Monday
+        {"headSha": "a", "createdAt": "2026-12-20T03:00:00Z"},  # a Sunday
+    ]
+    monkeypatch.setattr(nr, "TIER", nr.TIERS[tier])
+    monkeypatch.setattr(nr, "gh", lambda *args: json.dumps(runs))
+    assert nr.last_green() == sha
 
 
 def test_a_nameless_testcase_does_not_crash_the_durations_script(tmp_path):

@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 
 TIERS = {
@@ -121,6 +122,7 @@ def unsuccessful_jobs():
 
 
 def last_green():
+    """The commit of this tier's last green run, or ``None``."""
     runs = json.loads(
         gh(
             "run",
@@ -132,11 +134,19 @@ def last_green():
             "--status",
             "success",
             "--limit",
-            "1",
+            "30",
             "--json",
-            "headSha",
+            "headSha,createdAt",
         )
     )
+    if TIER["event"] == "schedule":
+        # Both scheduled tiers share the event; the weekly one runs Sundays.
+        weekly = TIER is TIERS["weekly"]
+        runs = [
+            r
+            for r in runs
+            if (datetime.fromisoformat(r["createdAt"]).weekday() == 6) == weekly
+        ]
     return runs[0]["headSha"] if runs else None
 
 
