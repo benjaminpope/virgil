@@ -877,8 +877,8 @@ def fit(
         (Provisional.) With an image regularizer, ``converged`` means that the
         certificate of [`kkt_report`][virgil.imaging.kkt_report] holds, whatever
         stopped the solver: an uncertified fit is restarted while it still gains,
-        after first lifting any pixel stuck near zero by the certificate's
-        projected diagonal-Newton step ([Bertsekas (1982)](../references.md#bertsekas1982)).
+        from the certificate's projected diagonal-Newton step of the pixels
+        ([Bertsekas (1982)](../references.md#bertsekas1982)).
         ``False`` keeps the solver's own test. ``info["certificate"]`` has the
         last verdict; see [fit stopping](../common_arguments.md#fit-stopping).
     precondition : {None, "diag"}, optional
@@ -1341,8 +1341,8 @@ def _certified(problems, solve, first, limits):
     # ``first`` is the first round's start and outcome; each later round starts
     # a fresh solver from the last point, its tolerance relative to its own
     # gradient (design D-I 1.5). ``hook`` returns None where it cannot say. A
-    # softmax pixel driven to almost zero has a vanishing gradient that no
-    # restart escapes, so a verdict's ``lift`` (Bertsekas 1982) is used.
+    # softmax pixel driven low has a vanishing gradient that no restart escapes,
+    # so each starts from the verdict's ``lift`` (Bertsekas 1982) if that helps.
     problem, asked, hook = problems
     limit, scale = limits
     z0, z, steps, converged, stop, grad_norm = first
@@ -2693,7 +2693,7 @@ def _certificate_note(certificate):
     if dead > 0:
         note += (
             f" {dead:.0%} of the pixels sit near zero where the data want them "
-            f"lit, after {certificate.get('lifts', 0)} lift(s) of such pixels; try "
+            f"lit, after {certificate.get('lifts', 0)} lifted round(s); try "
             "starting_image(start='flat')."
         )
     return note + " certify=False keeps the solver's verdict."

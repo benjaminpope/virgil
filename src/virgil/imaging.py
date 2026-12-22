@@ -4728,8 +4728,8 @@ def _lift(fs, d, h, z, loss):
 
 
 def _certify(problem, z, box, regularizers):
-    """The Level 1 certificate at ``z``: per-image and nuisance ``z``, the guard and,
-    with a pixel stuck near zero, ``"lift"`` (see ``_lift``)."""
+    """The Level 1 certificate at ``z``: per-image and nuisance ``z``, the guard and
+    ``"lift"``, the step from here (see ``_lift``)."""
     fs = _flux_space(problem, z, box)
     here, there = (
         float(_forward_summary(problem, x)[0]) for x in (z, fs.z_of(fs.v))
@@ -4751,14 +4751,13 @@ def _certify(problem, z, box, regularizers):
         step = onp.where(h > 0, d / onp.where(h > 0, h, 1.0), inf(d))
         pi = x - onp.clip(x - step, fs.lo, fs.hi)
         zs = onp.where(h > 0, pi * onp.sqrt(h), inf(pi))
-    images, pixel, stuck = {}, onp.zeros(x.size, bool), False
+    images, pixel = {}, onp.zeros(x.size, bool)
     for name, b in fs.blocks.items():
         sl, ok = b["sl"], b["free"]
         pixel[sl] = True
         n, fx = max(int(ok.sum()), 1), x[sl]
         dark = ok & (fx <= _FROZEN * fx[ok].max(initial=0.0))
         dead = dark & (onp.abs(zs[sl]) > Z_TOL)
-        stuck = stuck or bool(dead.any())
         pull = -dd[sl][~ok] / onp.sqrt(onp.maximum(h[sl][~ok], 1e-300))
         images[name] = {
             "z_max": float(onp.max(onp.abs(zs[sl][ok]), initial=0.0)),
@@ -4772,7 +4771,7 @@ def _certify(problem, z, box, regularizers):
     live = zs[fs.free]
     held = ((x <= fs.lo) & (d >= 0)) | ((x >= fs.hi) & (d <= 0))
     return {
-        "lift": partial(_lift, fs, d, h) if stuck else None,
+        "lift": partial(_lift, fs, d, h),
         "images": images,
         "nuisances": {
             k: float(onp.max(onp.abs(zs[sl]), initial=0.0))
@@ -4809,7 +4808,7 @@ def _verdict(cert):
 
 def _certificate(problem, z):
     """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard``, ``z_tol``;
-    ``None`` without an image, ``certified=None`` if unsure; ``lift`` if stuck."""
+    ``None`` without an image, ``certified=None`` if unsure; ``lift`` if rejected."""
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
         if not _image_kinds(problem, problem.build(z)):
@@ -4829,7 +4828,7 @@ def _certificate(problem, z):
             (i["dead_fraction"] for i in cert["images"].values()), default=0.0
         ),
     }
-    if not verdict["certified"] and cert["lift"]:
+    if not verdict["certified"]:
         verdict["lift"] = cert["lift"]
     return verdict
 
