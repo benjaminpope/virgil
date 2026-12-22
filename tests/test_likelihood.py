@@ -11,7 +11,11 @@ from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData
 
 from ._test_data import oidata_sim, true_values
-from tests._shared import CALIBRATED_VISIBILITY  # noqa: E402
+from tests._shared import (  # noqa: E402
+    CALIBRATED_VISIBILITY,
+    dense_closure,
+    dense_loglike,
+)
 
 PRODUCT = CALIBRATED_VISIBILITY
 TRUTH = BinaryModelCartesian(*true_values)
@@ -47,6 +51,12 @@ def test_whitened_residuals_are_residuals_over_sigma_for_small_phases():
     phases, _ = oidata_sim.cp_noise.whiten(delta[n_vis:], errors[n_vis:])
     assert np.allclose(
         whitened[n_vis : n_vis + k], phases, rtol=1e-4, atol=1e-4
+    )
+    # ...and their χ² is the dense Δᵀ C⁺ Δ, which does not use cp_noise.
+    chi2, _, rank = dense_closure(oidata_sim, onp.sin(delta[n_vis:]))
+    assert k == rank
+    assert onp.sum(onp.asarray(whitened[n_vis : n_vis + k]) ** 2) == (
+        pytest.approx(chi2, rel=1e-4)
     )
     assert whitened.size == oidata_sim.n_residuals
 
@@ -91,26 +101,27 @@ def test_phase_term_is_von_mises_and_smooth_across_pi():
 )
 def test_model_loglike_is_gaussian_in_whitened_residuals():
     model = BinaryModelCartesian(240.0, 160.0, 6e-4)
-    # The errors that normalize the likelihood: the visibilities' own, and
-    # for the correlated closure phases the Cholesky diagonal of their
-    # covariance, whose log-sum is half its log-determinant.
+    # The normalization: the visibilities' own errors, and ½ ln pdet of the
+    # closure phases' covariance, built densely rather than by cp_noise.
     _, raw = oidata_sim.flatten_data()
     n_vis = oidata_sim.vis.size
-    _, phase_errors = oidata_sim.cp_noise.whiten(
-        np.zeros_like(raw[n_vis:]), raw[n_vis:]
-    )
-    errors = np.concatenate([raw[:n_vis], phase_errors])
+    _, half_logdet, rank = dense_closure(oidata_sim, onp.zeros(raw.size - n_vis))
     r = whitened_residuals(model, oidata_sim)
     # The periodic penalty rows (after the whitened ones) are normalized
     # to nothing: they take no part in the density's constant.
-    n_density = errors.size
+    n_density = n_vis + rank
     assert r.size == oidata_sim.n_residuals
     expected = (
         -0.5 * np.sum(r**2)
-        - np.sum(np.log(errors))
+        - np.sum(np.log(raw[:n_vis]))
+        - half_logdet
         - 0.5 * n_density * np.log(2.0 * np.pi)
     )
     assert np.allclose(model_loglike(model, oidata_sim), expected, rtol=1e-6)
+    # ...and the residuals themselves match the dense likelihood.
+    assert model_loglike(model, oidata_sim) == pytest.approx(
+        dense_loglike(oidata_sim, oidata_sim.model(model)), rel=1e-5
+    )
 
 
 @pytest.mark.validates(
