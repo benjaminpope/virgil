@@ -185,7 +185,7 @@ jobs:
             echo "::error file=CHANGELOG.md::Do not edit CHANGELOG.md; add a fragment to changelog.d/ (see its README)."
             exit 1
           fi
-          if echo "$files" | grep -q ' src/' && ! echo "$files" | grep -Eq '^(added|renamed) changelog\.d/[^/]+\.md$'; then
+          if echo "$files" | grep -q ' src/' && ! echo "$files" | grep -Eq '^added changelog\.d/[^/]+\.md$'; then
             # The release PR collects the fragments into CHANGELOG.md (any
             # other branch that edits it has already failed above).
             if echo "$files" | grep -q ' CHANGELOG.md$'; then

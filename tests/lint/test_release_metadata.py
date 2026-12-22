@@ -175,6 +175,12 @@ LOG = ("modified", "CHANGELOG.md")
         ([("modified", "docs/a.md")], {}, True),
         ([SRC], {}, False),
         ([SRC, ("modified", "changelog.d/1.fixed.md")], {}, False),
+        # Renaming another change's fragment adds no entry.
+        (
+            [SRC, ("renamed", "changelog.d/+a.fixed.md", "changelog.d/a.md")],
+            {},
+            False,
+        ),
         ([("removed", "src/virgil/a.py")], {}, False),
         ([("renamed", "scripts/a.py", "src/virgil/a.py")], {}, False),
         ([SRC], {"body": "Intro\r\nchangelog: none a refactor\r\n"}, True),
@@ -203,3 +209,4 @@ def test_the_release_documents_name_every_attestation():
     for key in ("evidence-gate", "docs-examples", "known-issue", "lock-stale"):
         assert f"`{key}:`" in template
         assert f"\n{key}: " in contributing
+    assert "\ncarbon-gate: skip " in contributing  # check_carbon_fresh.py's
