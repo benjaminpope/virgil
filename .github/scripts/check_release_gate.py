@@ -179,10 +179,8 @@ def commit_problem(root, sha, tagged):
         return None
     if git(root, "merge-base", "--is-ancestor", sha, tagged).returncode:
         return f"{sha} is not the tagged commit {tagged} or an ancestor of it"
-    diff = git(
-        root, "diff", "--name-only", "--no-renames", "-z", sha, tagged,
-        check=True,
-    ).stdout  # fmt: skip
+    names = ("diff", "--name-only", "--no-renames", "-z", sha, tagged)
+    diff = git(root, *names, check=True).stdout
     other = [f for f in diff.split("\0") if f and not STAMP_FILES.fullmatch(f)]
     if other:
         return (
@@ -259,9 +257,8 @@ def evidence_problems(root, validation_sha, tagged):
 
 
 def fragment_problems(root):
-    left = sorted(
-        p.name for p in (root / "changelog.d").iterdir() if p.name != "README.md"
-    )  # fmt: skip
+    fragments = (root / "changelog.d").iterdir()
+    left = sorted(p.name for p in fragments if p.name != "README.md")
     if not left:
         return []
     return [
