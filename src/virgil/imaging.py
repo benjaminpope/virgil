@@ -4717,9 +4717,9 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
     }
 
 
-def _lift(fs, d, h, z, loss):
+def _lift(fs, d, h, box, z, loss):
     """``z`` after the certificate's projected diagonal-Newton step of the pixels
-    in flux, halved until ``loss`` falls; ``None`` where it cannot."""
+    in flux, halved until ``loss`` falls within ``box``; ``None`` if not."""
     # Pixels only: a nuisance has no vanishing gradient to escape, and a diagonal
     # data-only step would ignore its prior and its coupling to the image. A
     # softmax renormalizes, so a fixed flux stays fixed and a free one moves.
@@ -4730,13 +4730,25 @@ def _lift(fs, d, h, z, loss):
     step = d / onp.where(moving, h, 1.0)
     x = onp.where(moving, onp.clip(v - step, fs.lo, fs.hi) - v, 0.0)
     start, slope, t = loss(z), d @ x, 1.0
+    lower, upper, offsets = box
     # until the predicted decrease is below the rounding of the loss
     floor = onp.finfo(next(iter(z.values())).dtype).eps * max(abs(start), 1.0)
     while -t * slope > floor:
         with run_in("float64"):
             new = fs.z_of(np.asarray(v + t * x))
         new = {k: np.asarray(onp.asarray(new[k]), z[k].dtype) for k in z}
-        if loss(new) < start:
+        # L-BFGS-B clips a start outside its box, which the loss does not see:
+        # only a point it would start from as it is may be compared
+        parts = ((offsets[k], onp.ravel(new[k])) for k in new)
+        inside = all(
+            onp.all(
+                onp.isfinite(a)
+                & (a >= lower[i : i + a.size])
+                & (a <= upper[i : i + a.size])
+            )
+            for i, a in parts
+        )
+        if inside and loss(new) < start:
             return new
         t *= 0.5
     return None
@@ -4787,7 +4799,7 @@ def _certify(problem, z, box, regularizers):
     live = zs[fs.free]
     held = ((x <= fs.lo) & (d >= 0)) | ((x >= fs.hi) & (d <= 0))
     return {
-        "lift": partial(_lift, fs, d, h),
+        "lift": partial(_lift, fs, d, h, box),
         "images": images,
         "nuisances": {
             k: float(onp.max(onp.abs(zs[sl]), initial=0.0))

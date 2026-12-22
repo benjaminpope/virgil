@@ -1414,6 +1414,26 @@ def test_a_pixel_stuck_near_zero_is_lifted_and_the_fit_certifies(
     assert stuck.info["certificate"]["dead_fraction"] > 0
 
 
+def test_a_lift_does_not_leave_a_flux_prior_that_lbfgsb_fits_directly():
+    priors, data, reg, init, start = _dead_pixel_fit("free flux")
+    # the data want more flux than the prior allows, so a full step oversteps it
+    priors = {**priors, "env.flux": dist.Uniform(0.01, 0.06)}
+    init = {**init, "env.flux": 0.057}
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        result = fit(
+            start,
+            priors,
+            data,
+            reg,
+            method="lbfgsb",
+            init=init,
+            max_steps=3000,
+        )
+    assert not [w for w in seen if "outside the bounds" in str(w.message)]
+    assert priors["env.flux"].support(result.model.env.flux)
+
+
 def _free_flux_tsv(max_steps, weight=10.0, restart=False):
     start, priors, data = _free_flux_problem()
     reg = [TSV(weight, beam_mas=60.0, path="env")]
