@@ -1150,12 +1150,20 @@ def test_rescale_errors_warns_of_closure_phases_flipped_by_180_degrees():
         rescale_errors(NULL, data)
 
 
-def test_rescale_errors_flip_warning_allows_for_errors_quoted_too_small():
-    # Quoted at 15°, true scatter 45°: the noise scale explains this, not a flip.
-    data = vlti_oidata(sigma_cp_deg=45.0).with_model(
+@pytest.mark.parametrize(
+    "quoted_deg, true_deg, offset", [(15.0, 45.0, None), (1.0, 6.0, 0.25)]
+)
+def test_rescale_errors_flip_warning_allows_for_errors_quoted_too_small(
+    quoted_deg, true_deg, offset
+):
+    # The noise scale explains errors quoted too small; it is not a flip. A
+    # closure-offset width is stated, so it must not be scaled with them.
+    data = vlti_oidata(sigma_cp_deg=true_deg).with_model(
         NULL, key=jax.random.PRNGKey(0)
     )
-    data = data.with_error_scale({"phi": 1.0 / 3.0})
+    data = data.with_error_scale({"phi": quoted_deg / true_deg})
+    if offset is not None:
+        data = data.with_closure_offsets(triangle=offset)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         rescale_errors(NULL, data)

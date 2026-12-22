@@ -1419,6 +1419,7 @@ def test_gp_compare_runs_on_disco_data(wavelengths, tmp_path, monkeypatch):
     render = pipeline._report("compare")["render"]
     check = next(c for c in res.checks if c.name == "render_consistency")
     if len(wavelengths) == 1:
+        assert "skipped" not in render
         assert onp.isfinite(render["chi2_model"])
         assert onp.isfinite(render["chi2_render"])
     else:  # skipped, and not reported as passing
