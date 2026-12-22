@@ -1140,6 +1140,22 @@ def test_penalty_curvature_at_a_dark_sqrt_pixel_is_not_lost_to_the_floor(dark):
     assert onp.abs(got - want).max() < 1e-3 * onp.abs(want).max()
 
 
+def _newton(result, priors, data, regularizers):
+    """``result`` taken to the optimum by Newton steps: L-BFGS-B stops on
+    rounding, where z_max varies a hundredfold between nearby starts."""
+    problem = _Objective(
+        result.model, priors, data, regularizers, None, boxed=True
+    )
+    x, unravel = problem.ravel(problem.init(result.values))
+
+    def loss(v):
+        return problem.loss(unravel(v))
+
+    for _ in range(3):  # least squares: no curvature outside the support
+        x -= np.linalg.lstsq(jax.hessian(loss)(x), jax.grad(loss)(x))[0]
+    return FitResult(result.model, problem.constrain(unravel(x)), result.info)
+
+
 def _supported_report(regularizers, parametrization):
     n, scale = 12, 24.0
     support = onp.zeros((n, n), bool)
@@ -1164,6 +1180,8 @@ def _supported_report(regularizers, parametrization):
     result = _polish(
         result, model, priors, data, regularizers, "lbfgsb", 3, 1e-9
     )
+    if parametrization == "sqrt":  # linear pixels have bounds
+        result = _newton(result, priors, data, regularizers)
     return kkt_report(result, priors, data, regularizers)
 
 
