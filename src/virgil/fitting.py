@@ -878,7 +878,8 @@ def fit(
         certificate of [`kkt_report`][virgil.imaging.kkt_report] holds, whatever
         stopped the solver: an uncertified fit is restarted while it still gains.
         ``False`` keeps the solver's own test. ``info["certificate"]`` has the
-        last verdict; see [fit stopping](../common_arguments.md#fit-stopping).
+        last verdict; see [fit stopping](../common_arguments.md#fit-stopping). Never change a
+        likelihood, regularizer or model function in place between calls: make a new one.
     precondition : {None, "diag"}, optional
         ``"diag"`` rescales each coordinate by the Gauss–Newton curvature
         diagonal for L-BFGS and Adam (provisional); see

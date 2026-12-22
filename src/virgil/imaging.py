@@ -4298,7 +4298,7 @@ class _FluxMap(eqx.Module):
 
     z: dict
     spec: list = eqx.field(static=True)
-    inverse: dict
+    problem: _Objective  # its flux priors' bijections: a new object per call is a recompile
     floor: jax.Array  # an array: a Python float is static, so recompiles
 
     def __call__(self, v):
@@ -4309,7 +4309,10 @@ class _FluxMap(eqx.Module):
                 f = np.sqrt(f + self.floor)  # d/df stays finite at f = 0
             elif kind == "softmax":
                 if flux is not None:
-                    out[flux] = self.inverse[flux].inv(np.sum(f))
+                    prob = self.problem
+                    out[flux] = prob.bijection(prob.priors[flux]).inv(
+                        np.sum(f)
+                    )
                 f = np.log(f + self.floor)
             out[key] = f.reshape(shape)
         return out
@@ -4461,7 +4464,7 @@ def _flux_space(problem, z, box):
             (key, kind, shape, sl.start, sl.stop, flux and flux[0])
             for key, kind, shape, sl, flux in spec
         ),
-        {flux[0]: flux[1] for *_, flux in spec if flux},
+        problem,
         np.asarray(floor),
     )
 
@@ -4502,6 +4505,8 @@ def _data_diagonal(fs):
     nuis = onp.flatnonzero(~pixel)
     probe = exact(onp.concatenate([onp.array(sample, int), nuis]))
     pix = probe[: len(sample)]
+    # a term that holds its own support sees nothing of a masked pixel
+    pix = pix[(pix > 0) | fs.free[onp.array(sample, int)]]
     if len(pix) and pix.min() > 0 and onp.ptp(pix) <= 1e-10 * pix.mean():
         h = onp.where(pixel, pix.mean(), 0.0)
         h[nuis] = probe[len(sample) :]
@@ -4746,7 +4751,7 @@ def _certify(problem, z, box, regularizers):
             for k, sl in fs.nuis.items()
         },
         "z_max": float("nan")
-        if onp.isnan(live).any()
+        if onp.isnan(live).any() or onp.isnan(here)
         else float(onp.max(onp.abs(live), initial=0.0)),
         "z_rms": float(onp.sqrt(onp.mean(live**2))) if live.size else 0.0,
         "path": path,
@@ -4845,12 +4850,12 @@ def kkt_report(
     (``grad_rel`` is relative to the result's own gradient; read ``grad_norm``)
     and ``"path"`` (``"linear"``, ``"exact"`` or ``"hutchinson"``, the last
     ``approximate``; exact when the coordinates or the data rows, wrap-penalty
-    rows of correlated closure phases included, number at most 1024). The old ``kkt_w``, ``kkt_rel``,
-    ``pg_rel``, ``want_grow``, ``zero_violation`` and ``band_limit`` are report only; ``band_limit``
-    gates ``converged`` if ``band_tol`` is given. A function model needs
-    ``dataclasses.replace(result, model=<function>)``; a fixed-flux softmax image then has no
-    ``kkt_rel``, ``want_grow``, ``kkt_w`` or ``band_limit`` (``band_tol`` raises). ``chi2_red_raw`` is χ² per independent
-    point of ``data`` on the quoted errors (``None`` without ``data``; ``likelihoods`` terms are not counted).
+    rows of correlated closure phases included, number at most 1024). Report only: ``kkt_w``, ``kkt_rel``, ``pg_rel``,
+    ``want_grow``, ``zero_violation`` and ``band_limit``; ``band_limit`` gates ``converged`` if ``band_tol`` is given. A
+    function model needs ``dataclasses.replace(result, model=<function>)``; a fixed-flux softmax image then has no
+    ``kkt_rel``, ``want_grow``, ``kkt_w`` or ``band_limit`` (``band_tol`` raises). ``chi2_red_raw`` is χ² per
+    independent point of ``data`` on the quoted errors (``None`` without ``data``; ``likelihoods`` terms are not
+    counted). Make a new likelihood, regularizer or model function; never change one in place.
 
     Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7;
     [Bertsekas (1982)](../references.md#bertsekas1982) (scaled projected step);

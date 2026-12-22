@@ -1766,3 +1766,81 @@ def test_a_template_models_report_is_unchanged_and_matches_the_fit_certificate()
     assert report["approximate"] is given["approximate"]
     for key in ("z_max", "decrement_lower"):
         assert report[key] == pytest.approx(given[key], rel=1e-6), key
+
+
+def test_a_second_certificate_with_a_loguniform_flux_compiles_nothing():
+    # the flux prior's bijection is a new object for every problem: held in the
+    # certificate's argument as an object, it made every certificate compile
+    start, priors, data = _free_flux_problem()
+    priors = {**priors, "env.flux": dist.LogUniform(0.01, 5.0)}
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(start, priors, data, reg, method="lbfgs", max_steps=30)
+    first = kkt_report(result, priors, data, reg)
+    with count_compiles() as compiles:
+        again = kkt_report(result, priors, data, reg)
+    assert not compiles
+    assert again["z_max"] == first["z_max"]
+
+
+def test_a_point_whose_loss_is_nan_is_not_certified():
+    # all-zero sqrt pixels: the flux floor moves the certificate to a finite point
+    start, priors, data = _problem(8, 24.0, "sqrt")
+    result = FitResult(start, {"env.pixels": onp.zeros((8, 8))}, {})
+    report = kkt_report(result, priors, data, TSV_)
+    assert onp.isnan(report["z_max"]) and not report["certified"]
+
+
+def test_a_large_masked_radio_image_gets_a_certificate():
+    # above _EXACT_DIAG pixels the constant-diagonal test samples pixels, and a
+    # term with its own support sees nothing of a masked one
+    import dataclasses
+
+    from virgil import radio
+
+    n, scale = 40, 2.0
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    support = (xx**2 + yy**2 < 10.0**2).astype(float)
+    assert n * n > _EXACT_DIAG and 0 < support.sum() < n * n
+    rng = onp.random.default_rng(0)
+    q = 0.4 / (2.0 * MAS * scale) * onp.sqrt(rng.uniform(0, 1, 200))
+    phi = rng.uniform(0, 2 * onp.pi, 200)
+    data = radio.ComplexVisData.from_arrays(
+        q * onp.cos(phi),
+        q * onp.sin(phi),
+        rng.normal(size=200) + 1j * rng.normal(size=200),
+        onp.full(200, 50.0),
+        onp.full(200, 230e9),
+    )
+    nuis = radio.CalibrationNuisance(
+        data,
+        gains=False,
+        offsets=False,
+        alpha=False,
+        sigmas=False,
+        fit_flux=False,
+    )
+    image = LinearImage(
+        onp.full((n, n), 0.01),
+        scale,
+        support=support,
+        ft="dft",
+        reference_flux=1.0,
+    )
+
+    def scene(values):
+        return image.set("pixels", values["pixels"])
+
+    def model(**values):
+        return scene(values)
+
+    term = data.toeplitz(image, nuis).term(scene, nuis)
+    pixels = 0.05 * support + 0.01
+    result = FitResult(model, {"pixels": pixels}, {})
+    report = kkt_report(
+        dataclasses.replace(result, model=model),
+        image_priors(image),
+        (),
+        [TSV(1.0, beam_mas=scale)],
+        likelihoods=[term],
+    )
+    assert report["certified"] is not None and onp.isfinite(report["z_max"])
