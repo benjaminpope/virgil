@@ -324,6 +324,14 @@ def test_fields_are_capped_at_one_on_a_uv_lattice():
         assert d.npix * d.pixel_scale_mas <= 100.0 + d.pixel_scale_mas
 
 
+def test_the_default_families_leave_out_starlet_but_accept_it():
+    # starlet fits often fail the certificate (corner() leaves them out)
+    assert "starlet" not in EnsembleSpec().families
+    spec = EnsembleSpec(families=("starlet",))
+    draws = draw_groups(DATA, 2, jax.random.PRNGKey(0), spec)
+    assert {d.family for d in draws} == {"starlet"}
+
+
 # The tsv fit is the one that compiles the LM solver (about 50 s on CI).
 @pytest.mark.parametrize(
     "family",
@@ -331,7 +339,6 @@ def test_fields_are_capped_at_one_on_a_uv_lattice():
         pytest.param("tsv", marks=pytest.mark.integration),
         "tv",
         "maxent",
-        "starlet",
     ],
 )
 def test_default_weight_ranges_hold_the_corner_with_room_below(family):

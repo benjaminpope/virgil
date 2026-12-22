@@ -87,8 +87,10 @@ class EnsembleSpec:
     Attributes
     ----------
     families : tuple of str
-        Families drawn uniformly: ``"tv"``, ``"tsv"``, ``"maxent"``,
-        ``"starlet"`` or ``"gp"`` ([`gp_members`][virgil.ensemble.gp_members]).
+        Families drawn uniformly: ``"tv"``, ``"tsv"``, ``"maxent"`` (the
+        default), ``"starlet"`` (on request: its fits often do not certify, so
+        ``corner`` leaves them out) or ``"gp"``
+        ([`gp_members`][virgil.ensemble.gp_members]).
     weight_ranges : dict
         Per family, the ``(low, high)`` weight per data point; ``n_weights``
         (at least 3) log-uniform weights are drawn, one per bin of ``log w``.
@@ -140,7 +142,7 @@ class EnsembleSpec:
         Add anisotropic fields if a Gaussian fits below this axis ratio.
     """
 
-    families: tuple = ("tv", "tsv", "maxent", "starlet")
+    families: tuple = ("tv", "tsv", "maxent")
     # Weight per data point. Set on the SPIE imaging-contest bench, the data
     # the ensemble is judged on, with no held-out check: each range holds
     # that bench's L-curve corners with a decade to spare below them. See

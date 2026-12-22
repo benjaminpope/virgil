@@ -980,7 +980,13 @@ def fit(
                     lbfgs_memory,
                     budget,
                 )
-                parts["extra"] = _more(parts["extra"], extra)
+                if parts["extra"]:  # the restarts of the earlier rounds add
+                    old = parts["extra"]
+                    extra = {**extra, "message": old["message"]} | {
+                        k: old[k] + extra[k]
+                        for k in ("nit", "restarts", "restart_reasons")
+                    }
+                parts["extra"] = extra
             elif method == "lm":
                 out = (
                     *_lm(
@@ -1071,7 +1077,14 @@ def fit(
         if converged is False:
             warnings.warn(
                 _not_converged(method, stop, steps, limit, dtype, time_limit)
-                + _uncertified(certificate),
+                + (
+                    f" The convergence certificate failed after {certificate['rounds']} "
+                    f"round(s): z_max = {certificate['z_max']:.3g} (limit "
+                    f"{certificate['z_tol']:g}), soft-mode guard {certificate['guard']}; "
+                    "see kkt_report."
+                    if certificate and certificate["certified"] is False
+                    else ""
+                ),
                 RuntimeWarning,
                 stacklevel=external_stacklevel(),
             )
@@ -1326,30 +1339,12 @@ def _at_bound(problem, values):
     return tuple(found)
 
 
-# deliberate: fit is over the 120-line cap and the size gate bars growing it, so its convergence verdict (Adam's gradient test, non-finite loss, bound stall) lives here
-def _more(old, new):
-    """The L-BFGS-B extras of a later round with the restarts of those before."""
-    if not old:
-        return new
-    return {
-        **new,
-        "message": old["message"],
-        "nit": old["nit"] + new["nit"],
-        "restarts": old["restarts"] + new["restarts"],
-        "restart_reasons": old["restart_reasons"] + new["restart_reasons"],
-    }
-
-
 def _certified(problems, solve, first, limits):
-    """Rounds of ``solve`` until the image certificate holds or they gain nothing.
-
-    ``first`` is the first round's start and outcome. The hook ``certify(problem,
-    z)`` of an image regularizer gives the verdict (a dict with ``"certified"``,
-    ``None`` if it cannot say, or ``None``); an uncertified point goes on with a fresh
-    solver and a tolerance relative to its own gradient, while a round gains more than
-    ``_RESTART_GAIN`` per data point and steps remain (design D-I 1.5). Returns
-    ``(z, steps, converged, stop, grad_norm, verdict)``.
-    """
+    """Rounds of ``solve`` until ``hook`` certifies, one gains under ``_RESTART_GAIN``
+    or the limit is reached: ``(z, steps, converged, stop, grad_norm, verdict)``."""
+    # ``first`` is the first round's start and outcome; each later round starts
+    # a fresh solver from the last point, its tolerance relative to its own
+    # gradient (design D-I 1.5). ``hook`` returns None where it cannot say.
     problem, asked, hook = problems
     limit, scale = limits
     z0, z, steps, converged, stop, grad_norm = first
@@ -1384,18 +1379,7 @@ def _certified(problems, solve, first, limits):
         steps, rounds = steps + more, rounds + 1
 
 
-def _uncertified(certificate):
-    """The warning's note on a certificate that failed."""
-    if not certificate or certificate["certified"] is not False:
-        return ""
-    return (
-        f" The convergence certificate failed after {certificate['rounds']} "
-        f"round(s): z_max = {certificate['z_max']:.3g} (limit "
-        f"{certificate['z_tol']:g}), soft-mode guard {certificate['guard']}; "
-        "see kkt_report."
-    )
-
-
+# deliberate: fit is over the 120-line cap and the size gate bars growing it, so its convergence verdict (Adam's gradient test, non-finite loss, bound stall) lives here
 def _convergence(problem, z, start, outcome):
     """``(converged, stop, stalled)`` of a finished fit.
 

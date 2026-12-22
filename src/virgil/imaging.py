@@ -1931,18 +1931,6 @@ class LCurve:
     others: tuple = ()
     ndata: object = None
 
-    def _converged(self):
-        """Per fit, whether it did not report ``converged=False``."""
-        if len(self.results) != len(self.weights):
-            return onp.ones(len(self.weights), bool)
-        return onp.array(
-            [
-                getattr(r, "info", {}).get("converged") is not False
-                for r in self.results
-            ],
-            bool,
-        )
-
     def corner(self):
         """The weight at the L-curve's corner, where it turns most sharply.
 
@@ -1978,12 +1966,22 @@ class LCurve:
             else 0.0
         )
         penalty = penalty.astype(float)
+        # a fit that reported ``converged=False`` is left out
+        kept = onp.ones(len(weights), bool)
+        if len(self.results) == len(weights):
+            kept = onp.array(
+                [
+                    getattr(r, "info", {}).get("converged") is not False
+                    for r in self.results
+                ],
+                bool,
+            )
         ok = (
             onp.isfinite(chi2)
             & onp.isfinite(penalty)
             & (chi2 > 0)
             & (penalty > 0)
-            & self._converged()
+            & kept
         )
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
         order = onp.argsort(-weights, kind="stable")  # strong to weak
@@ -4719,9 +4717,8 @@ def _verdict(cert):
 
 
 def _certificate(problem, z):
-    """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard`` and the
-    ``z_tol`` used; ``certified`` is ``None`` (with a ``reason``) where ``kkt_report``
-    cannot certify, and the whole is ``None`` for a problem without an image."""
+    """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard``, ``z_tol``;
+    ``None`` without an image, ``certified=None`` where ``kkt_report`` cannot say."""
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
         if not _image_kinds(problem, problem.build(z)):
