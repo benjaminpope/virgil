@@ -324,9 +324,9 @@ def test_a_stalled_stage_three_that_is_certified_has_not_failed():
     # The solver cannot meet gtol=1e-14 and stalls (before I5 that set
     # `failed`), but the certificate passes at its optimum.
     staged = _stage(*_gain_scene(), max_steps=1500, gtol=1e-14)
+    assert not staged.failed
     assert staged.kkt["certified"]
     assert staged.stages[2].info["certificate"]["certified"] is True
-    assert not staged.failed
 
 
 def test_a_stage_three_whose_certificate_fails_has_failed():
