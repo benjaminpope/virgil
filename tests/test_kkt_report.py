@@ -1299,6 +1299,8 @@ def test_a_step_capped_image_fit_fails_and_names_the_cap(steps):
 
 
 def test_converged_is_certified_for_image_fits():
+    # Wiring only: fit and kkt_report share `_certify`, so this does not check z.
+    # z itself is checked against a dense Jacobian by the `_dense_z` tests.
     start, priors, data = _problem(10, 24.0)
     for options in ({}, {"gtol": 1e-2}, {"max_steps": 20}):
         result = fit(start, priors, data, TSV_, method="lbfgsb", **options)

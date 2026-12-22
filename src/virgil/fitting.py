@@ -980,9 +980,9 @@ def fit(
                     lbfgs_memory,
                     budget,
                 )
-                if parts["extra"]:  # the restarts of the earlier rounds add
+                if parts["extra"]:  # the counts of the earlier rounds add
                     old = parts["extra"]
-                    extra = {**extra, "message": old["message"]} | {
+                    extra = extra | {
                         k: old[k] + extra[k]
                         for k in ("nit", "restarts", "restart_reasons")
                     }
