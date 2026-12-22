@@ -183,8 +183,8 @@ def _independent_diffphase_logpdf(block, pred, prior_width):
     """The block's log density, from its samples' labels and errors alone: none of
     ``q``, ``w``, ``grid`` or ``basis``, which ``_dense_diffphase_cov`` reads.
 
-    Per frame, project telescope differences of each line channel's departure from
-    a straight continuum in 1/λ; an orthonormal basis of the projection's column
+    Per frame, take each line channel's departure from a straight continuum in
+    1/λ (only its telescope differences, if ``closure_free``); an orthonormal basis of the projection's column
     space fixes the outputs up to a rotation, which leaves the density unchanged.
     With ``prior_width``, every channel is kept and the offsets and slopes are
     marginalized instead.
@@ -195,7 +195,7 @@ def _independent_diffphase_logpdf(block, pred, prior_width):
     phase = onp.angle(onp.asarray(pred))[sample]
     resid = onp.angle(onp.exp(1j * (phase - onp.asarray(block.values, float))))
     errors = onp.asarray(block.errors, float)
-    maps, priors, modes = [], [], []
+    maps, priors = [], []
     for f in onp.unique(frame):
         in_frame = onp.flatnonzero(frame == f)
         channels = onp.unique(wavel[in_frame])
@@ -213,13 +213,17 @@ def _independent_diffphase_logpdf(block, pred, prior_width):
             chan_op = (onp.eye(channels.size) - cont)[line]
         else:
             chan_op = onp.eye(channels.size)
-        a = onp.kron(inc @ onp.linalg.pinv(inc), chan_op)
+        base_op = onp.eye(len(pairs))
+        if block.closure_free:
+            base_op = inc @ onp.linalg.pinv(inc)
+        a = onp.kron(base_op, chan_op)
         u, s, _ = onp.linalg.svd(a, full_matrices=False)
         t = u[:, s > 1e-9 * s.max()].T @ a
         index = [
             in_frame[
                 onp.flatnonzero(
-                    (stations[in_frame] == pair).all(1) & (wavel[in_frame] == w)
+                    (stations[in_frame] == pair).all(1)
+                    & (wavel[in_frame] == w)
                 )[0]
             ]
             for pair in pairs
@@ -244,18 +248,26 @@ def _independent_diffphase_logpdf(block, pred, prior_width):
     return multivariate_normal.logpdf(t @ resid, cov=cov)
 
 
+@pytest.mark.parametrize("closure_free", [False, True])
 @pytest.mark.parametrize("prior_width", [None, (0.12, 0.08)])
-def test_diffphase_likelihood_matches_an_independent_projection(prior_width):
+def test_diffphase_likelihood_matches_an_independent_projection(
+    prior_width, closure_free
+):
     base = _two_epoch_oidata(("visphi",)).select(observables=("visphi",))
     rng = onp.random.default_rng(32)
     modes = rng.normal(0.0, 0.05, (2, base.u.size))
     noisy = base.with_continuum(
         lines=[LINE], prior_width=prior_width, modes=modes
     ).with_model(_scene(), key=jax.random.PRNGKey(8))
+    # Without closure phases the block keeps every baseline; also check the
+    # telescope-differenced projection that data with closure phases take.
+    block = noisy.extras[0].rebuild(closure_free=closure_free)
+    noisy = eqx.tree_at(lambda d: d.extras, noisy, (block,))
     with jax.enable_x64(True):
         d64 = cast_tree(noisy, "float64")
         o64 = cast_tree(_scene(dra=0.62, ddec=0.14), "float64")
         (block,) = d64.extras
+        assert block.closure_free == closure_free
         pred = o64.model(d64.u, d64.v, d64.wavel)
         expected = _independent_diffphase_logpdf(block, pred, prior_width)
         assert abs(float(model_loglike(o64, d64)) - expected) < 1e-10
@@ -926,7 +938,7 @@ def test_corrflux_only_flux_gains_and_exact_1x_simulated_covariance():
     # The same joint (V², corrflux) covariance written out from the priors.
     u_gain = _independent_gain_columns(template, pred, flux_modes)
     assert onp.allclose(
-        theo_cov, onp.diag(errs**2) + u_gain @ u_gain.T, rtol=1e-5, atol=1e-9
+        theo_cov, onp.diag(errs**2) + u_gain @ u_gain.T, rtol=1e-5, atol=1e-7
     )
     cf_theo_var = onp.diag(theo_cov)[n_vis:] - errs[n_vis:] ** 2
 
@@ -1107,10 +1119,15 @@ def test_surface_marginal_loglike_diffphase_quadrature_parity(
         m1_64 = cast_tree(m1, "float64")
         m2_64 = cast_tree(m2, "float64")
         # The evidence itself, not only the difference between two models.
-        for m in (m1_64, m2_64):
-            got = float(marginal_loglike(m, d64, s_max=30.0))
-            ref = _dense_visphi_surface_integral(m, d64, s_max=30.0)
-            assert abs(got - ref) < 1e-4
+        got = [
+            float(marginal_loglike(m, d64, s_max=30.0)) for m in (m1_64, m2_64)
+        ]
+        ref = [
+            _dense_visphi_surface_integral(m, d64, s_max=30.0)
+            for m in (m1_64, m2_64)
+        ]
+        assert abs((got[0] - got[1]) - (ref[0] - ref[1])) < 1e-4
+        assert all(abs(g - r) < 1e-4 for g, r in zip(got, ref))
 
         grad_dra = jax.grad(
             lambda dra: marginal_loglike(

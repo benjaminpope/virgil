@@ -216,6 +216,11 @@ def test_non_least_squares_objectives_default_to_lbfgs():
         ]
         == "lm"
     )
+
+
+# Its own test: every fit compiles its own loop, and together with the image fits
+# above they passed the 30 s budget on slow runners.
+def test_priors_decide_the_default_method():
     # A prior with no least-squares form (here a Beta flux) also falls back.
     beta = dict(PRIORS, flux=dist.Beta(1.0, 20.0))
     assert fit(START, beta, DATA).info["method"] == "lbfgs"

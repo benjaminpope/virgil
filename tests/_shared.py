@@ -275,12 +275,16 @@ def dense_loglike(data, prediction):
     """The log likelihood of ``prediction`` for split visibilities and correlated
     closure phases, from :func:`dense_closure`."""
     n_vis = data.vis.size
-    observed = onp.r_[onp.asarray(data.vis, float), onp.asarray(data.phi, float)]
+    observed = onp.r_[
+        onp.asarray(data.vis, float), onp.asarray(data.phi, float)
+    ]
     delta = onp.asarray(prediction, float) - observed
     d_vis = onp.asarray(data.d_vis, float)
     chi2_cp, half_logdet, rank = dense_closure(data, onp.sin(delta[n_vis:]))
     penalty = 2.0 * onp.sin(0.5 * delta[n_vis:]) ** 2 / onp.asarray(data.d_phi)
-    chi2 = onp.sum((delta[:n_vis] / d_vis) ** 2) + chi2_cp + onp.sum(penalty**2)
+    chi2 = (
+        onp.sum((delta[:n_vis] / d_vis) ** 2) + chi2_cp + onp.sum(penalty**2)
+    )
     return (
         -0.5 * chi2
         - onp.sum(onp.log(d_vis))

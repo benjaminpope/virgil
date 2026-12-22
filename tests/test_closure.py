@@ -151,9 +151,7 @@ def test_rescaled_errors_carry_through_the_whitening():
     inflated = model_loglike(MODEL, data, phi_error=0.05)
     prediction = data.model(MODEL)
     assert plain == pytest.approx(dense_loglike(data, prediction), rel=1e-5)
-    wider = eqx.tree_at(
-        lambda d: d.d_phi, data, np.hypot(data.d_phi, 0.05)
-    )
+    wider = eqx.tree_at(lambda d: d.d_phi, data, np.hypot(data.d_phi, 0.05))
     assert inflated == pytest.approx(
         dense_loglike(wider, prediction), rel=1e-5
     )

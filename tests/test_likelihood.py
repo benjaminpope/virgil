@@ -105,7 +105,9 @@ def test_model_loglike_is_gaussian_in_whitened_residuals():
     # closure phases' covariance, built densely rather than by cp_noise.
     _, raw = oidata_sim.flatten_data()
     n_vis = oidata_sim.vis.size
-    _, half_logdet, rank = dense_closure(oidata_sim, onp.zeros(raw.size - n_vis))
+    _, half_logdet, rank = dense_closure(
+        oidata_sim, onp.zeros(raw.size - n_vis)
+    )
     r = whitened_residuals(model, oidata_sim)
     # The periodic penalty rows (after the whitened ones) are normalized
     # to nothing: they take no part in the density's constant.
