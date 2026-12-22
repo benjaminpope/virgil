@@ -29,7 +29,7 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 |         |                           | floors on py3.12 (3), both fast tier           |
 | nightly | daily schedule            | full, all with integration tests except macOS  |
 |         |                           | (fast tier); py3.13 in 6 shards and the floors |
-|         |                           | in 10 shards of 1 worker (35 jobs in all)      |
+|         |                           | in 11 shards of 1 worker (36 jobs in all)      |
 
 The per-test time budget (``VIRGIL_TEST_BUDGET``, tests/conftest.py) is on in
 the gate tier only (including a gate PR's few changed-file integration tests); the
@@ -83,7 +83,7 @@ FULL_X64_SHARDS = 6
 NIGHTLY_PY313_SHARDS = 6
 # The nightly floors run one xdist worker: with two, their workers' peaks
 # (about 8 GB each) filled the 16 GB runner. One worker needs more shards.
-NIGHTLY_LOWEST_SHARDS = 10
+NIGHTLY_LOWEST_SHARDS = 11
 # The fast-tier floors (a pull request that changes pyproject.toml, `full-ci`,
 # a dispatch): 3 shards of about 40 estimated minutes each
 # (tests/test_durations.json, 2 workers) instead of 2 of 61, which outran the
