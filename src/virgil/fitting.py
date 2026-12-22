@@ -2639,7 +2639,7 @@ class _NoBox(TypeError):
 
 
 # deliberate: the bounds of an L-BFGS-B fit, kept apart from the host loop
-def _box(problem, z, strict=True):
+def _box(problem, z, strict=True, pixels=None):
     """``(lower, upper)`` flat bounds of the coordinates of a boxed problem.
 
     From ``Uniform`` priors, and from the non-negative pixels of a linear
@@ -2651,7 +2651,7 @@ def _box(problem, z, strict=True):
     unbounded instead, so the others keep theirs. An unboxed problem (any
     method but ``lbfgsb``) fits in unconstrained coordinates: no box at all;
     only ``lbfgsb`` builds a boxed problem, so its ``strict=True`` caller never
-    sees this branch.
+    sees this branch. ``pixels``, a list, receives the image-bounded values.
     """
     import numpyro.distributions as dist
 
@@ -2708,6 +2708,8 @@ def _box(problem, z, strict=True):
             box = _box_bounds(image, name)
         if box is not None:
             lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
+            if pixels is not None:
+                pixels.append(onp.ravel(z[path]))
         elif not isinstance(problem.model, SourceModel) and flat_real:
             warnings.warn(
                 f"method='lbfgsb' cannot see inside a function model: "
@@ -2747,7 +2749,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
 
     memory = 10 if memory is None else memory
     x0, unravel = problem.ravel(z0)
-    lower, upper = _box(problem, z0)
+    pixels = []
+    lower, upper = _box(problem, z0, pixels=pixels)
     x0 = onp.asarray(x0, float)
     if onp.any((x0 < lower) | (x0 > upper)):
         warnings.warn(
@@ -2764,11 +2767,22 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         value, grad = _value_and_gradient(problem, z0, scale, np.asarray(x))
         return float(value), onp.asarray(grad, float)
 
-    def evaluate_flagged(x):
-        value, grad = evaluate(x)
+    # scipy's first trial step has length about 1: enough to take every
+    # pixel of a linear image, far smaller than 1, to 0, where the loss is
+    # undefined. If every coordinate is such a pixel, it works in ``x /
+    # unit``, the largest; that changes only the first step, and ``gtol *
+    # unit`` there is ``gtol`` in ``x``. A fit that mixes pixels with other
+    # parameters keeps the old first step: rescaling it too changed fits
+    # that did not stall.
+    largest = max((p.max(initial=0.0) for p in pixels), default=0.0)
+    images_only = sum(p.size for p in pixels) == x0.size
+    unit = float(min(largest, 1.0)) if images_only and largest > 0 else 1.0
+
+    def evaluate_flagged(scaled):
+        value, grad = evaluate(unit * scaled)
         if not (onp.isfinite(value) and onp.isfinite(grad).all()):
             undefined.append(True)
-        return value, grad
+        return value, unit * grad
 
     def projected(x, grad):
         return _projected_norm(x, grad, lower, upper)
@@ -2778,7 +2792,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
     out_of_time, trace = [], []
 
     def callback(intermediate_result):
-        x = intermediate_result.x
+        x = unit * intermediate_result.x
         trace.append(1)
 
         def report():
@@ -2801,28 +2815,28 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         undefined.clear()
         res = minimize(
             evaluate_flagged,
-            x0,
+            x0 / unit,
             jac=True,
             method="L-BFGS-B",
-            bounds=Bounds(lower, upper),
+            bounds=Bounds(lower / unit, upper / unit),
             callback=callback,
             options={
                 "maxiter": max_steps - nit,
                 "maxfun": 3 * max_steps - nfev,
                 "maxcor": memory,
                 "ftol": 0.0,
-                "gtol": tolerance,
+                "gtol": tolerance * unit,
             },
         )
         nit, nfev = nit + int(res.nit), nfev + int(res.nfev)
         hit = hit or bool(undefined)
         if first_message is None:
             first_message = res.message
-        x = onp.clip(res.x, lower, upper)
+        x = onp.clip(unit * res.x, lower, upper)
         value, grad = evaluate(x)
-        # A line search ends "ABNORMAL" at a NaN, or stalls early (ftol=0, which scipy
-        # reports as success even above gtol)
-        # with stale curvature pairs. Either way restart from the last accepted
+        # A line search that meets a NaN, or stalls, ends the round early with
+        # stale curvature pairs: scipy says "ABNORMAL", or (ftol=0) reports
+        # success even above gtol. Either way restart from the last accepted
         # point with fresh memory, while the round gained loss, the projected
         # gradient is above the tolerance and the budgets and the cap remain.
         # ``_lbfgs`` restarts only a round that hit its step limit: no stall
