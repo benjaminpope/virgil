@@ -1400,6 +1400,7 @@ def _certified(problems, solve, first, limits):
             moved if lifted else z, limit - steps
         )
         steps, rounds = steps + more, rounds + 1
+        verdict["rounds"] = rounds  # a dropped round counts too
         if (
             not loss(z) <= after
         ):  # a worse or undefined round: keep the last point
