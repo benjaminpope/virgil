@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   build-zensical:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs: {ok: "${{ steps.ok.outputs.ok }}"}
     steps:
       - name: checkout
@@ -39,8 +39,9 @@ jobs:
 
       - name: create environment
         run: |
-          uv venv --python 3.11 .venv
+          uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e ".[docs]"
+          .venv/bin/python .github/scripts/check_versions.py --python 3.12
 
       # --strict fails the build on warnings: broken cross-references, missing
       # nav pages and dead relative links.
@@ -57,7 +58,7 @@ jobs:
 
   deploy-zensical-pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ZENSICAL_DEPLOY_ENABLED == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     needs: build-zensical
     permissions:
       pages: write

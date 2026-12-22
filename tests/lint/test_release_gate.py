@@ -153,7 +153,8 @@ def test_the_expected_tier_must_cover_the_support_policy():
         "macOS": lambda j: not j["os"].startswith("macos"),
         "float64": lambda j: j["x64"] != "1",
         "dependency-floor": lambda j: not j.get("lowest"),
-        "Python": lambda j: j["python-version"] == "3.12",
+        "Python 3.13": lambda j: j["python-version"] != "3.13",
+        "Python 3.12": lambda j: j["python-version"] != "3.12",
     }.items():
         shrunk = {"include": [j for j in legs if keep(j)]}
         found = gate.problems(
@@ -164,6 +165,24 @@ def test_the_expected_tier_must_cover_the_support_policy():
             "full",
         )
         assert any(label in line for line in found), label
+
+
+@pytest.mark.parametrize(
+    "matrix, tier", [(FULL, "full"), (NIGHTLY, "nightly")]
+)
+def test_every_leg_is_required(matrix, tier):
+    """Any one leg missing from the matrix, or skipped (no report, or no test
+    run), fails the gate."""
+    for i, leg in enumerate(matrix["include"]):
+        rest = {"include": matrix["include"][:i] + matrix["include"][i + 1 :]}
+        found = _problems(matrix=rest, expected=matrix, tier=tier)
+        assert any(leg["id"] in line for line in found), leg["id"]
+        for count in (None, 0):
+            counts = {**_counts(matrix), leg["id"]: count}
+            found = _problems(
+                matrix=matrix, expected=matrix, counts=counts, tier=tier
+            )
+            assert found == [f"leg {leg['id']}: {count} tests ran"]
 
 
 def test_a_leg_with_no_tests_fails(tmp_path):

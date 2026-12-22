@@ -1,0 +1,1 @@
+VIRGIL now needs Python 3.12 or newer: Python 3.11 is no longer supported (pip on 3.11 installs 0.4.2). The oldest allowed matplotlib is 3.8.4, and the `radio` extra needs `casatools>=6.7`. The version bounds still allow jax 0.10.x, whose linear algebra can deadlock: if a fit hangs, set `PJRT_NPROC=1` ([#786](https://github.com/benjaminpope/virgil/issues/786)).

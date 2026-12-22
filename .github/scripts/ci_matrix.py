@@ -10,8 +10,8 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 
 | tier    | trigger                   | jobs                                           |
 |---------|---------------------------|------------------------------------------------|
-| gate    | pull request              | py3.12 float32 and float64, 3 shards           |
-|         |                           | each, no integration tests; a PR touching      |
+| gate    | pull request              | py3.12 float32 (4 shards) and float64 (3),     |
+|         |                           | no integration tests; a PR touching            |
 |         |                           | tests/test_*.py adds that file's               |
 |         |                           | non-`acceptance` integration tests; touching a |
 |         |                           | src/virgil module adds those of its            |
@@ -24,12 +24,12 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 |         | dispatch with `tier=main` | the same (the daily lock-upgrade PR)           |
 | full    | `full-ci` label, dispatch | main + the `acceptance` tests in 9             |
 |         |                           | float32 and 6 float64 shards, macOS            |
-|         |                           | py3.11 (fast tier, 4 shards of 1               |
+|         |                           | py3.12 (fast tier, 4 shards of 1               |
 |         |                           | worker), py3.13 (2 shards) and the             |
-|         |                           | floors (3), both fast tier                     |
+|         |                           | floors on py3.12 (3), both fast tier           |
 | nightly | daily schedule            | full, all with integration tests except macOS  |
-|         |                           | (fast tier); py3.13 and the floors in 6        |
-|         |                           | shards each (31 jobs in all)                   |
+|         |                           | (fast tier); py3.13 in 6 shards and the floors |
+|         |                           | in 10 shards of 1 worker (35 jobs in all)      |
 
 The per-test time budget (``VIRGIL_TEST_BUDGET``, tests/conftest.py) is on in
 the gate tier only (including a gate PR's few changed-file integration tests); the
@@ -74,9 +74,16 @@ SRC_TEST_GLOBS = {
 # Shared helpers: a change reaches every test file that imports them.
 SHARED_TEST_HELPERS = ("tests/_orbit_pipeline.py", "tests/_orbit_toy.py")
 
+# Gate and main tiers (the same job ids, so a pull request restores the JAX
+# caches main saved). Three float32 shards took main to 40 of its 45 minutes.
+GATE_F32_SHARDS = 4
+GATE_X64_SHARDS = 3
 FULL_F32_SHARDS = 9
 FULL_X64_SHARDS = 6
-NIGHTLY_FLOOR_SHARDS = 6
+NIGHTLY_PY313_SHARDS = 6
+# The nightly floors run one xdist worker: with two, their workers' peaks
+# (about 8 GB each) filled the 16 GB runner. One worker needs more shards.
+NIGHTLY_LOWEST_SHARDS = 10
 # The fast-tier floors (a pull request that changes pyproject.toml, `full-ci`,
 # a dispatch): 3 shards of about 40 estimated minutes each
 # (tests/test_durations.json, 2 workers) instead of 2 of 61, which outran the
@@ -84,7 +91,15 @@ NIGHTLY_FLOOR_SHARDS = 6
 FLOOR_SHARDS = 3
 MACOS_SHARDS = 4
 
-LINUX = {"os": "ubuntu-latest", "python-version": "3.12", "x64": "0"}
+# Runner images are pinned: a moving `-latest` label changes the platform
+# under a release without a commit.
+UBUNTU = "ubuntu-26.04"
+MACOS = "macos-26"
+# requires-python's floor (pyproject.toml), and the newest Python tested.
+OLDEST_PYTHON = "3.12"
+NEWEST_PYTHON = "3.13"
+
+LINUX = {"os": UBUNTU, "python-version": OLDEST_PYTHON, "x64": "0"}
 
 
 def changed_flags(files):
@@ -174,7 +189,7 @@ def choose(
     n_shards = (
         {"0": FULL_F32_SHARDS, "1": FULL_X64_SHARDS}
         if full
-        else {"0": 3, "1": 3}
+        else {"0": GATE_F32_SHARDS, "1": GATE_X64_SHARDS}
     )
 
     # Whole files per shard, packed by tests/test_durations.json (the full
@@ -203,10 +218,10 @@ def choose(
         for k in range(1, n_shards[x64] + 1)
     ]
     # py3.13 and the floors run the integration and `acceptance` tests in the nightly.
-    py313_shards = NIGHTLY_FLOOR_SHARDS if nightly else 2
-    lowest_shards = NIGHTLY_FLOOR_SHARDS if nightly else FLOOR_SHARDS
+    py313_shards = NIGHTLY_PY313_SHARDS if nightly else 2
+    lowest_shards = NIGHTLY_LOWEST_SHARDS if nightly else FLOOR_SHARDS
     if full:
-        # A float32 platform check: macOS py3.11, fast tier. It does not
+        # A float32 platform check: macOS, oldest Python, fast tier. It does not
         # test x64 (the Linux gate jobs do).
         # Four shards of one worker each: unsharded, the 7 GB runner lost
         # workers when per-test memory spikes coincided, and two workers
@@ -214,8 +229,8 @@ def choose(
         # limit.
         include += [
             {
-                "os": "macos-latest",
-                "python-version": "3.11",
+                "os": MACOS,
+                "python-version": OLDEST_PYTHON,
                 "x64": "0",
                 "integration": nightly,
                 # Unsharded, its 3 cores took over 3 hours for the whole
@@ -234,7 +249,7 @@ def choose(
         include += [
             {
                 **LINUX,
-                "python-version": "3.13",
+                "python-version": NEWEST_PYTHON,
                 "integration": nightly,
                 "shard": f"{k}/{py313_shards}",
                 "full_durations": nightly,
@@ -247,11 +262,11 @@ def choose(
         include += [
             {
                 **LINUX,
-                "python-version": "3.11",
                 "lowest": True,
                 "integration": nightly,
                 "shard": f"{k}/{lowest_shards}",
                 "full_durations": nightly,
+                **({"workers": "1"} if nightly else {}),
             }
             for k in range(1, lowest_shards + 1)
         ]
