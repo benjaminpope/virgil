@@ -2154,17 +2154,39 @@ def test_rounds_that_gain_nothing_end_stalled():
     assert "certificate failed" in warned[0] and "z_max = 3" in warned[0]
 
 
-@pytest.mark.parametrize("lift", [lambda z, loss: z, lambda z, loss: None])
-def test_a_lift_that_gains_nothing_ends_the_rounds(lift):
-    # an identity lift is tried once after a round that gained; it cannot loop
-    rejected = _verdict(False, 3.0) | {"lift": lift}
-    result, warned = _rounds([rejected])
-    assert result.info["converged"] is False
-    assert result.info["stop"] == "stalled"
-    certificate = result.info["certificate"]
-    assert "lift" not in certificate
-    assert certificate["lifts"] <= certificate["rounds"] <= 4
-    assert "certificate failed" in warned[0]
+@pytest.mark.parametrize(
+    "ends, certified", [((4.0, 0.0), True), ((3.0, 3.0), False)]
+)
+def test_a_lifted_round_that_gains_nothing_yields_to_a_plain_restart(
+    monkeypatch, ends, certified
+):
+    import virgil.fitting
+
+    # the loss is x; a lifted round ending worse (4) or level (3) is followed
+    # by a restart from the last point, and two such rounds end the fit
+    monkeypatch.setattr(
+        virgil.fitting, "_forward_summary", lambda problem, z: (z["x"],)
+    )
+    starts, outcomes = [], iter(ends)
+
+    def solve(z, steps):
+        starts.append(z["x"])
+        return {"x": next(outcomes)}, 1, True, None, None
+
+    def hook(asked, z):
+        lift = lambda z, loss: {"x": z["x"] - 0.5}  # noqa: E731
+        return {"certified": z["x"] <= 0, "lift": lift}
+
+    first = ({"x": 5.0}, {"x": 3.0}, 1, True, None, None)
+    z, steps, converged, stop, _, verdict = virgil.fitting._certified(
+        (None, None, hook), solve, first, (100, 1)
+    )
+    assert starts == [2.5, 3.0]
+    assert converged is certified and stop == (
+        None if certified else "stalled"
+    )
+    assert z["x"] == (0.0 if certified else 3.0)
+    assert (verdict["rounds"], verdict["lifts"], steps) == (3, 1, 3)
 
 
 def test_a_cap_reached_uncertified_is_a_failure_that_names_the_cap():

@@ -1347,7 +1347,7 @@ def _certified(problems, solve, first, limits):
     limit, scale = limits
     z0, z, steps, converged, stop, grad_norm = first
     loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
-    before, rounds, lifts, lifted = None, 1, 0, False
+    before, rounds, lifts, lifted, idle = None, 1, 0, False, set()
     while True:
         # a diverged or failed solve has nothing to certify (and may hold NaN)
         verdict = None if stop in ("non-finite", "failed") else hook(asked, z)
@@ -1370,10 +1370,11 @@ def _certified(problems, solve, first, limits):
             if steps >= limit
             else None
         )
-        moved = None if stop or lift is None else lift(z, loss)
-        # a round gaining nothing (or NaN) ends them, unless a lift is untried
-        untried = moved is not None and not lifted
-        if not (stop or gain > _RESTART_GAIN or untried):
+        # A lifted and a plain start may each gain nothing (or NaN) once: the
+        # lifted one then yields to the plain one, and both end the rounds
+        idle = set() if gain > _RESTART_GAIN else idle | {lifted}
+        moved = None if stop or lift is None or True in idle else lift(z, loss)
+        if not (stop or moved is not None or False not in idle):
             stop = "stalled"
         if stop:
             return z, steps, False, stop, grad_norm, verdict
@@ -1386,6 +1387,11 @@ def _certified(problems, solve, first, limits):
         if (
             not loss(z) <= after
         ):  # a worse or undefined round: keep the last point
+            ended = stop in ("time", "non-finite", "failed") or steps >= limit
+            z, grad_norm = kept
+            if lifted and not ended:  # the plain start is still to try
+                converged, stop = False, None
+                continue
             stop = (
                 stop
                 if stop == "non-finite"
@@ -1393,7 +1399,7 @@ def _certified(problems, solve, first, limits):
                 if steps >= limit
                 else "stalled"
             )
-            return kept[0], steps, False, stop, kept[1], verdict
+            return z, steps, False, stop, grad_norm, verdict
 
 
 # deliberate: fit is over the 120-line cap and the size gate bars growing it, so its convergence verdict (Adam's gradient test, non-finite loss, bound stall) lives here
