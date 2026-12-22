@@ -120,7 +120,8 @@ DTYPE_INDEPENDENT = (
 
 # The orbit census's script tests: CI sets VIRGIL_SKIP_CENSUS except when the
 # census scripts or orbit code change, and in the weekly and full tiers
-# (.github/scripts/ci_matrix.py). The two rescaling tests check the package.
+# (.github/scripts/ci_matrix.py). The two CENSUS_KEPT tests check the package,
+# so this rule leaves them alone; the scale-equivariance one is `acceptance`.
 CENSUS_FILES = ("test_orbit_census_compare.py", "test_orbit_population.py")
 CENSUS_KEPT = (
     "test_rescaling_the_quoted_errors_is_a_reparameterization_of_the_scale",
@@ -217,15 +218,6 @@ def pytest_collection_modifyitems(config, items):
         drop = [i for i in items if i.path.name in DTYPE_INDEPENDENT]
         items[:] = [i for i in items if i not in drop]
         config.hook.pytest_deselected(items=drop)
-    if os.environ.get("VIRGIL_SKIP_CENSUS") == "1":
-        drop = [
-            i
-            for i in items
-            if i.path.name in CENSUS_FILES
-            and i.originalname not in CENSUS_KEPT
-        ]
-        items[:] = [i for i in items if i not in drop]
-        config.hook.pytest_deselected(items=drop)
     for item in items:
         for mark in item.iter_markers("validates"):
             roots = list(mark.kwargs.get("roots", ()))
@@ -256,6 +248,16 @@ def pytest_collection_modifyitems(config, items):
     _reject_loose_xfails()
     _apply_known_issues(items)
     _keep_shard(config, items)
+    # After sharding, so that the flag does not move files between shards.
+    if os.environ.get("VIRGIL_SKIP_CENSUS") == "1":
+        drop = [
+            i
+            for i in items
+            if i.path.name in CENSUS_FILES
+            and i.originalname not in CENSUS_KEPT
+        ]
+        items[:] = [i for i in items if i not in drop]
+        config.hook.pytest_deselected(items=drop)
 
 
 @pytest.fixture(autouse=True, scope="module")

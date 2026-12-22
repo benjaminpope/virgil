@@ -281,6 +281,14 @@ def _all_citations():
             yield rel, surname, years
 
 
+def test_provenance_entries_are_well_formed():
+    for key, e in REFS.items():
+        assert e.get("authors") and e.get("title"), key
+        assert any(e.get(k) for k in ("arxiv", "doi", "url", "note")), key
+        if e["verified"]:
+            assert any(e.get(k) for k in ("arxiv", "doi", "bibcode")), key
+
+
 def test_every_arxiv_id_is_in_the_toml():
     known = _known_arxiv()
     missing = sorted(

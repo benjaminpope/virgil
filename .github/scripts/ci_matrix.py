@@ -51,10 +51,14 @@ ORBIT_INTEGRATION_FILES = (
     "test_pipeline_disk.py test_pipeline_robust_disk.py test_pipeline_image.py test_pipeline_orbit*.py "
     "test_night_flags.py test_marginal*.py"
 )
-# The census scripts: with ORBIT_PATHS, what turns their tests on in a PR.
-CENSUS_SCRIPTS = (
+# What, with ORBIT_PATHS, turns the census tests on in a PR: the scripts and
+# the orbit code they and `orbit_cells` import from outside those paths.
+CENSUS_PATHS = (
     "scripts/orbit_population.py",
     "scripts/orbit_census_compare.py",
+    "src/virgil/_orbit_coordinates.py",
+    "src/virgil/mode_search.py",
+    "src/virgil/night_summaries.py",
 )
 TEST_FILE_RE = re.compile(r"^tests/(test_[a-z0-9_]+\.py)$")
 SRC_FILE_RE = re.compile(r"^src/virgil/(pipeline/)?([a-z0-9_]+)\.py$")
@@ -288,7 +292,7 @@ def main():
             text=True,
         ).stdout.split()
         pyproject, orbit_integration = changed_flags(files)
-        census = orbit_integration or any(f in CENSUS_SCRIPTS for f in files)
+        census = orbit_integration or any(f in CENSUS_PATHS for f in files)
         extra_integration = changed_test_files(files) + changed_source_globs(
             files
         )

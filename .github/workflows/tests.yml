@@ -235,7 +235,7 @@ jobs:
   # deletes JAX caches from earlier weeks.
   nightly-report:
     name: report the nightly run
-    needs: [build, package, lint, docs]
+    needs: [build, package, x64-evidence, lint, docs]
     if: always() && (github.event_name == 'schedule' || inputs.nightly)
     runs-on: ubuntu-26.04
     permissions: {actions: write, contents: read, issues: write}

@@ -430,6 +430,11 @@ def test_census_tests_follow_the_census_flag_on_a_pull_request():
     assert not any(j["census"] for j in _jobs("push", census=True))
 
 
+def test_the_census_paths_exist():
+    # a renamed file would silently stop turning the census tests on
+    assert all((ROOT / p).is_file() for p in ci.CENSUS_PATHS)
+
+
 def test_python_range_matches_the_package_metadata():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert project["requires-python"] == f">={ci.OLDEST_PYTHON}"
