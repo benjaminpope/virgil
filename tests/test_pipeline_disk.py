@@ -1828,10 +1828,13 @@ def test_one_fold_reproduces_the_posterior_fold_and_leaves_pa_vec_alone():
     parity = {"h1_re1": -1.0, "z": onp.array([-1.0, 1.0])[None, :, None]}
     # the fold is by 180° turns, so a centre exactly on a boundary is its own check
     for centre in (0.0, 2.0, 90.0, 180.0, 359.5, -45.0):
-        new = disk._fold_pa(samples, "pa", parity, centre)
-        old = _old_fold_pa(samples, "pa", parity, centre)
-        _same_values(new, old)
-        assert new["pa_vec"] is samples["pa_vec"]
+        for dtype in ("float64", "float32"):
+            # float32 draws too: the old fold cast the sampled sites to float64
+            sub = {k: v.astype(dtype) for k, v in samples.items()}
+            new = disk._fold_pa(sub, "pa", parity, centre, vec_site="pa_vec")
+            old = _old_fold_pa(sub, "pa", parity, centre)
+            _same_values(new, old)
+            assert new["pa_vec"] is sub["pa_vec"]
 
 
 def test_one_fold_keeps_the_dtype_of_a_fitted_point():
@@ -1845,9 +1848,11 @@ def test_one_fold_keeps_the_dtype_of_a_fitted_point():
     assert disk._fold_pa(outside, "pa", parity) is outside
 
 
-def test_new_ring_defaults_have_one_source():
+def test_new_ring_defaults_have_one_source(monkeypatch):
     plain = _context()
-    coloured = dataclasses.replace(plain, colour=True, degree=2)
+    coloured = dataclasses.replace(
+        plain, colour=True, degree=2, law="blackbody"
+    )
     held = {
         "inc": 50.0,
         "pa": 20.0,
@@ -1860,8 +1865,17 @@ def test_new_ring_defaults_have_one_source():
         placeholder = disk._fill_new(ctx, held, 2)
         start = disk._ring_start(ctx, held, 2, {"r": 6.0, "f": 0.1})
         shape = disk._Shape(2, ctx.colour, ctx.degree, False)
-        scan = disk._scan_model(ctx, shape, placeholder, rnew=6.0, fnew=0.1)
-        assert scan is not None
+        # ring 2 of the base carries stale values: the scan resets them
+        stale = {**placeholder, "a2": 9.0, "h2_re1": 0.5, "h2_im1": -0.5}
+        seen = {}
+        monkeypatch.setattr(
+            disk, "_ring_scene", lambda c, sh, v: seen.update(v) or v
+        )
+        disk._scan_model(ctx, shape, stale, rnew=6.0, fnew=0.1)
+        monkeypatch.undo()
+        assert (seen["r2"], seen["f2"]) == (6.0, 0.1)
+        defaults2 = disk._ring_defaults(ctx, 2, ctx.colour, ctx.degree)
+        assert defaults2.items() <= seen.items()
         for ring in (1, 2):
             expect = (
                 {f"a{ring}": disk._colour_start(ctx)} if ctx.colour else {}
@@ -1878,3 +1892,78 @@ def test_new_ring_defaults_have_one_source():
             assert expect.items() <= start.items()
         assert (placeholder["r2"], placeholder["f2"]) == (ctx.r_in, 0.01)
         assert (start["r2"], start["f2"]) == (6.0, 0.1)
+
+
+def test_gp_fit_folds_the_released_geometry(monkeypatch):
+    # The synthetic truth has pa = 30 deg, so only a stubbed fit reaches the fold.
+    import virgil.fitting
+
+    data = vlti_oidata(
+        wavelengths_m=onp.array([2.0e-6]),
+        hour_angles_h=(-1.0, 1.0),
+        sigma_v2=0.01,
+        sigma_cp_deg=3.0,
+    )
+
+    def fake_fit(model, priors, data, **kw):
+        values = {
+            k: onp.full(onp.shape(model.get(k)), 0.1)
+            for k in priors
+            if k not in ("disk.pa", "disk.inc")
+        }
+        if "disk.pa" in priors:
+            values["disk.pa"] = onp.asarray(210.0)
+            values["disk.pa_vec"] = onp.array([-0.866, -0.5])
+            values["disk.inc"] = onp.asarray(50.0)
+        return types.SimpleNamespace(values=values, info={}, model=model)
+
+    monkeypatch.setattr(virgil.fitting, "fit", fake_fit)
+    ctx = _context()
+    p = types.SimpleNamespace(
+        _ctx=lambda: ctx, processed=data, _progress_kw={}
+    )
+    geo = {"gp_sigma": 1.0, "inc": 50.0, "pa": 30.0, "f1": 0.4}
+    fit, _ = disk._gp_fit(p, 1.7, None, geo, degree=2, release=True)
+    assert float(fit.values["disk.pa"]) == pytest.approx(30.0)
+    onp.testing.assert_allclose(
+        fit.values["disk.pa_vec"], [onp.cos(onp.pi / 6), 0.5]
+    )
+    z = fit.values["disk.harmonics.z"]
+    assert onp.all(z[:, 0] == -0.1) and onp.all(z[:, 1] == 0.1)
+
+
+def test_new_ring_defaults_never_replace_held_values(monkeypatch):
+    ctx = dataclasses.replace(
+        _context(), colour=True, degree=2, law="blackbody"
+    )
+    held = {
+        "inc": 50.0,
+        "pa": 20.0,
+        "r1": 4.0,
+        "s1": 1.0,
+        "f1": 0.2,
+        "a1": -1.5,
+        "h1_re1": 0.3,
+    }
+    new = {"r": 6.0, "f": 0.1}
+    for v in (
+        disk._fill_new(ctx, held, 2),
+        disk._ring_start(ctx, held, 2, new),
+    ):
+        assert held.items() <= v.items()
+    monkeypatch.setattr(disk, "_ring_scene", lambda ctx, shape, v: v)
+    shape = disk._Shape(2, True, 2, False)
+    v = disk._scan_model(
+        ctx, shape, {**held, "a2": 9.0, "h2_im2": 9.0}, rnew=6.0, fnew=0.1
+    )
+    assert v == {
+        **held,
+        "r2": 6.0,
+        "s2": 1.0,
+        "f2": 0.1,
+        "a2": disk._colour_start(ctx),
+        "h2_re1": 0.0,
+        "h2_im1": 0.0,
+        "h2_re2": 0.0,
+        "h2_im2": 0.0,
+    }

@@ -867,7 +867,7 @@ def _fold_fit(ctx, shape, priors, model, values):
 
 
 def _ring_parity(n, degree):
-    """The ring harmonics' sign under ``pa`` + 180°: order ``j`` gets (-1)^j."""
+    """The harmonics' signs that keep the disk the same under ``pa`` + 180°: (-1)^j at order ``j``."""
     return {
         f"h{i}_{part}{j}": (-1.0) ** j
         for i in range(1, n + 1)
@@ -2281,7 +2281,6 @@ def _plot_summary_file(p, model):
 # === STAGE: POSTERIOR ===
 
 
-# deliberate: harmonics flipped by parity with each odd turn of pa; pinned by test_fold_pa_keeps_the_disk and test_fold_pa_fixed_window_matches_the_old_folds
 def _fold_pa(values, pa_site, parity, centre=None, vec_site=None):
     """``pa`` folded by 180° turns, each odd turn flipping the ``parity``-signed sites.
 
@@ -2299,17 +2298,19 @@ def _fold_pa(values, pa_site, parity, centre=None, vec_site=None):
     flip = (turns % 2.0) == 1.0
     out = dict(values)
     out[pa_site] = onp.asarray(pa - 180.0 * turns)
-    if vec_site in out:
+    if centre is None and vec_site in out:
         angle = math.radians(float(out[pa_site]))
         out[vec_site] = onp.asarray([math.cos(angle), math.sin(angle)])
     for site, sign in parity.items():
-        x = onp.asarray(values[site])
-        if flip.ndim == 0:
+        if centre is None:
             # a fitted point: the harmonics keep their dtype when not flipped
+            x = onp.asarray(values[site])
             out[site] = x * sign if flip else values[site]
         else:
+            # samples are cast to float64, as the posterior fold always did
+            x = onp.asarray(values[site], dtype=float)
             f = flip.reshape(flip.shape + (1,) * (x.ndim - flip.ndim))
-            out[site] = onp.where(f, x * sign, x)
+            out[site] = onp.where(f, x * onp.asarray(sign, dtype=float), x)
     return out
 
 
