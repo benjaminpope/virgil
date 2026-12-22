@@ -730,3 +730,16 @@ def test_retired_markers_are_gone():
         if pattern.search(path.read_text())
     ]
     assert not stale, f"retired markers in {stale}"
+
+
+def test_the_suite_selects_tests_by_the_matrix_flags_only():
+    tests = (ROOT / ".github" / "workflows" / "tests.yml").read_text()
+    suite = tests.split("- name: Test Suite")[1].split("- name:")[0]
+    command = suite[suite.index(".venv/bin/python -m pytest") :]
+    selectors = re.findall(r"^\s*(\$\{\{.*-m .*\}\}) \\$", command, re.M)
+    assert selectors == [
+        "${{ (matrix.fast_only || !matrix.integration && "
+        "!matrix.orbit_integration) && '-m \"not integration\"' || '' }}",
+        "${{ matrix.skip_acceptance && '-m \"not acceptance\"' || '' }}",
+    ]
+    assert command.count("-m ") == 3  # `python -m pytest` and those two

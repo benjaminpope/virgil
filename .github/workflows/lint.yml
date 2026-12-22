@@ -163,7 +163,8 @@ jobs:
 
   # Changelog fragments (changelog.d/README.md): only a release PR (head
   # branch `release*`) may edit CHANGELOG.md, so parallel PRs never conflict
-  # there. A src/ change with no new fragment only warns.
+  # there. A src/ change needs a new fragment, or a line
+  # `changelog: none <reason>` in the PR description.
   changelog:
     name: changelog fragments
     if: github.event_name == 'pull_request'
@@ -178,13 +179,23 @@ jobs:
     steps:
       - name: CHANGELOG.md untouched; fragment present
         run: |
-          files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --jq '.[] | "\(.status) \(.filename)"')
+          # A rename out of src/ is a src/ change too: list its old path.
+          files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --jq '.[] | "\(.status) \(.filename)", (select(.previous_filename) | "from \(.previous_filename)")')
           if echo "$files" | grep -q ' CHANGELOG.md$' && [[ "$HEAD" != release* ]]; then
             echo "::error file=CHANGELOG.md::Do not edit CHANGELOG.md; add a fragment to changelog.d/ (see its README)."
             exit 1
           fi
           if echo "$files" | grep -q ' src/' && ! echo "$files" | grep -Eq '^(added|renamed) changelog\.d/[^/]+\.md$'; then
-            echo "::warning::src/ changed but no changelog.d/ fragment was added (see changelog.d/README.md)."
+            # The release PR collects the fragments into CHANGELOG.md.
+            if [[ "$HEAD" == release* ]] && echo "$files" | grep -q ' CHANGELOG.md$'; then
+              exit 0
+            fi
+            # The description as it is now, so a re-run sees an added line.
+            PR_BODY=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body -q .body)
+            if ! grep -Eq '^changelog:[[:space:]]*none[[:space:]]+[^[:space:]]' <<< "$PR_BODY"; then
+              echo "::error::src/ changed but no changelog.d/ fragment was added (see changelog.d/README.md). If none is needed, put a line 'changelog: none <reason>' in the PR description and re-run this job."
+              exit 1
+            fi
           fi
 
   # Checks that need virgil importable but no JAX compiles: generated docs in
