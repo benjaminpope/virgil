@@ -803,20 +803,6 @@ def test_harmonix_like_star_parameters_are_reachable_through_paths():
     assert np.isfinite(grad_radius) and grad_radius < 0
 
 
-@pytest.fixture
-def harmonix_x64():
-    """Run a harmonix test in float64, then give the process its flag back.
-
-    ``import harmonix`` sets ``jax_enable_x64`` globally (and leaving a
-    ``jax.enable_x64`` block does not undo that), so without this every later
-    test in the same worker runs in float64.
-    """
-    before = jax.config.jax_enable_x64
-    jax.config.update("jax_enable_x64", True)
-    yield
-    jax.config.update("jax_enable_x64", before)
-
-
 def _spotted_harmonix_star(radius=2.0):
     harmonix_module = pytest.importorskip(
         "harmonix.harmonix",

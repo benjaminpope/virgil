@@ -96,6 +96,18 @@ def _chi2(data, scene, nuis, values):
     return float(data.chi2_by_ddid(scene, values, nuis)[0][0])
 
 
+def _chi2_rounding(values):
+    """Float32 bound on the relative difference of two χ² of one linear scene.
+
+    The sum over the points: N u each time, taken as 2 N eps for re and im. A
+    model error of at most F NPIX**2 eps at each point (F the flux) moves χ²
+    by at most 2 F NPIX**2 eps / rms|d - m|, and the unit complex noise of
+    ``_data`` puts that rms above 1.
+    """
+    flux = float(onp.sum(onp.asarray(values["x"], dtype=onp.float64)))
+    return (2 * N + 2 * flux * NPIX**2) * EPS32
+
+
 @pytest.mark.parametrize("parametrization", ["sqrt", "linear"])
 def test_halving_the_pixels_changes_chi2(parametrization):
     data, scene = _data(), _scene(parametrization)
@@ -171,7 +183,14 @@ def test_images_keep_cal_flux():
         image.model(onp.asarray(data.u) * lam, onp.asarray(data.v) * lam, lam)
     )
     model = onp.asarray(data.model(image, values, nuis))
-    assert onp.allclose(model, expected, rtol=1e-12, atol=0.0)
+    # Float32: two DFTs of a unit-sum image, each within NPIX**2 u to leading
+    # order (phases about a turn or less), times the flux 0.37.
+    assert onp.allclose(
+        model,
+        expected,
+        rtol=tol(1e-12, 0.0),
+        atol=tol(0.0, 0.37 * NPIX**2 * EPS32),
+    )
 
 
 def test_flux_ownership_is_enforced():
@@ -212,8 +231,9 @@ def test_wrapped_scenes_equal_the_bare_image():
     bare = _chi2(data, scene, nuis, values)
     wrapped = lambda v: System(env=scene(v))  # noqa: E731
     rotated = lambda v: Rotated(scene(v), 0.0)  # noqa: E731
-    assert _chi2(data, wrapped, nuis, values) == pytest.approx(bare, rel=1e-12)
-    assert _chi2(data, rotated, nuis, values) == pytest.approx(bare, rel=1e-12)
+    rel = tol(1e-12, _chi2_rounding(values))
+    assert _chi2(data, wrapped, nuis, values) == pytest.approx(bare, rel=rel)
+    assert _chi2(data, rotated, nuis, values) == pytest.approx(bare, rel=rel)
     free = _nuis(data)
     with pytest.raises(TypeError, match="fit_flux=False"):
         data.model(rotated(values), {**free.defaults(), **values}, free)
@@ -307,7 +327,8 @@ def test_blurred_linear_image_is_still_owned():
         blur_fwhm_mas=2.0,
     )
     assert _chi2(data, blurred, nuis, values) == pytest.approx(
-        _chi2(data, reference, nuis, values), rel=1e-12
+        _chi2(data, reference, nuis, values),
+        rel=tol(1e-12, _chi2_rounding(values)),
     )
     free = _nuis(data)
     with pytest.raises(TypeError, match="fit_flux=False"):

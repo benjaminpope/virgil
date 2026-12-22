@@ -169,8 +169,13 @@ def test_regularizers_act_on_pixels_over_reference_flux(reg):
     assert onp.allclose(reg.pixels(scaled), 2.0 * pix / 0.5)
     # Same as an Image's unit-sum pixels when the flux is the reference.
     img = Image.from_brightness(pix / pix.sum(), SCALE, floor=0.0)
+    # Float32, worst case, in units of NPIX**2 eps (u = eps / 2): the blob's
+    # normalising sum and the Image's flux sum, squared by TSV (2); each value
+    # summing its M positive terms, M u twice (M = 576 starlet coefficients,
+    # 4; fewer for TV and TSV); per-pixel log and softmax roundings amplified
+    # by differencing (under 0.32, from the float64 values). Under 6 together.
     assert float(reg.value(scene)) == pytest.approx(
-        float(reg.value(img)), rel=1e-6
+        float(reg.value(img)), rel=tol(1e-6, 6 * NPIX**2 * EPS32)
     )
     # The normaliser is the fixed reference flux, not the fitted one: doubling
     # the flux scales a quadratic penalty by 4 and a linear one by 2.
@@ -217,7 +222,11 @@ def test_sqrt_max_entropy_fit_reaches_the_default_image():
     result = fit(start, priors, (), [mem], method="lbfgs", max_steps=500)
     assert result.model.brightness.dtype == FLOAT
     assert result.model.pixels.dtype == FLOAT
-    assert float(mem.value(result.model)) < 1e-6 * float(mem.value(start))
+    # The fit's entropy in float64: at the minimum a float32 ``value`` is all
+    # rounding, of either sign, and can exceed the threshold.
+    b = onp.asarray(result.model.pixels, dtype=onp.float64) ** 2 / 0.5
+    entropy = onp.sum(b * onp.log(b * NPIX**2) - b + 1.0 / NPIX**2)
+    assert entropy < 1e-6 * float(mem.value(start))
     flat = 0.5 / NPIX**2
     assert onp.allclose(result.model.fluxes, flat, atol=1e-3 * flat)
     linear = LinearImage(truth, SCALE)
