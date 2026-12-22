@@ -227,6 +227,10 @@ A prior on an angle with support on an interval, such as `Uniform(0, 360)`, nump
 
 Report the image harmonics $I_m$ of a [`MultipoleDisk`][virgil.models.MultipoleDisk], not the positive form's internal reflection coefficients. The legacy `az_amps`/`az_pas` of `ModulatedGaussianRim` and `TruncatedCone` are amplitudes and in-plane angles, not sky position angles; the Fourier series, the four forms and the conversions between them are on the [`virgil.harmonics`](api/harmonics.md) page.
 
+### Disk inclination above 90° {#disk-inclination}
+
+The flat disks ([`MultipoleDisk`][virgil.models.MultipoleDisk], [`ModulatedGaussianRim`][virgil.models.ModulatedGaussianRim] and [`MultipoleField`][virgil.fields.MultipoleField]) draw an inclination $i > 90°$ as $180° - i$: the projection is $|\cos i|$. A disk with azimuthal structure is therefore *not* mirrored when seen from behind, and data cannot tell $i$ from $180° - i$. Sample with `IsotropicInclination(0, 90)`: over (0, 180) the posterior has two equal modes.
+
 ### Hierarchical scales {#hierarchical-scales}
 
 [`hierarchical_scales`][virgil.priors.hierarchical_scales] draws a set of scale factors, say one error scale per night, from a log-normal population, $\log s_k \sim N(\log \mu, \sigma^2)$, sampling the median $\mu$ and spread $\sigma$ under log-uniform priors. The population pulls poorly constrained members towards the typical value, and $\mu$ and $\sigma$ tell you how well the stated errors describe the instrument.

@@ -1,6 +1,7 @@
 import warnings
 
 import jax
+import equinox as eqx
 import jax.numpy as np
 import lineax as lx
 import numpy as onp
@@ -24,7 +25,9 @@ from virgil.imaging import TSV, TV, Centroid, MaxEntropy, image_priors
 from virgil.likelihood import numpyro_model, whitened_residuals
 from virgil.models import (
     BinaryModelCartesian,
+    GaussianRing,
     Image,
+    MultipoleDisk,
     PointSource,
     QuadraticLimbDarkenedDisk,
     System,
@@ -2145,3 +2148,70 @@ def test_eager_hessian_and_params_diagonals_are_analytic():
         eager=True,
     )
     onp.testing.assert_allclose(probed, hd * q**2, rtol=1e-5)
+
+
+def _flat_disk(inc):
+    return MultipoleDisk(GaussianRing(100.0, 30.0), inc=inc, pa=30.0, n_r=24)
+
+
+def _disk_data(inc, error_scale):
+    """A flat disk's simulated data, with the errors scaled."""
+    data = eqx.tree_at(
+        lambda o: (o.d_vis, o.d_phi),
+        oidata,
+        (oidata.d_vis * error_scale, oidata.d_phi * error_scale),
+    )
+    return data.with_model(_flat_disk(inc), key=jax.random.PRNGKey(0))
+
+
+def test_a_step_that_saturates_a_bound_is_not_converged():
+    # On precise data LM's first steps saturate the bounded map, where the
+    # slope is exactly 0, far from the optimum at inc = 55.
+    from virgil.priors import IsotropicInclination
+
+    priors = {"inc": IsotropicInclination(0.0, 85.0)}
+    result = fit(_flat_disk(0.0), priors, _disk_data(55.0, 0.01))
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+    assert result.info["bound_stall"] == ("inc",)
+
+
+@pytest.mark.parametrize("pole, high", [(0.0, 90.0), (180.0, 180.0)])
+def test_a_fit_that_starts_at_a_pole_of_an_inclination_leaves_it(pole, high):
+    from virgil.priors import IsotropicInclination
+
+    result = fit(
+        _flat_disk(0.0),
+        {"inc": IsotropicInclination(0.0, high)},
+        _disk_data(55.0, 10.0),
+        init={"inc": pole},
+    )
+    inc = float(result.values["inc"])
+    assert min(abs(inc - 55.0), abs(180.0 - inc - 55.0)) < 5.0, inc
+
+
+def test_adams_loss_plateau_is_not_convergence_at_a_bound():
+    # A start next to the bound at 0, where the loss barely changes, so
+    # ``ftol_abs`` stops Adam there; the optimum is 42.5.
+    target = np.linspace(40.0, 45.0, 20)
+    result = fit(
+        lambda **_: None,
+        {"x": dist.Uniform(0.0, 100.0)},
+        (),
+        init={"x": 0.02},
+        likelihoods=[lambda v: (v["x"] - target) / 2.0],
+        method="adam",
+        ftol_abs=1.0,
+        learning_rate=1e-3,
+        max_steps=3000,
+    )
+    assert float(result.values["x"]) < 1.0  # still stuck
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+
+
+def test_info_records_whether_the_model_was_a_function():
+    assert fit(START, PRIORS, DATA).info["function_model"] is False
+    init = {"dra": 140.0, "ddec": -70.0, "flux": 0.01}
+    result = fit(BinaryModelCartesian, PRIORS, DATA, init=init)
+    assert result.info["function_model"] is True

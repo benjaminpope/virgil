@@ -147,6 +147,12 @@ def _log_jacobian(bijection, z):
     return bijection.log_abs_det_jacobian(z, bijection(z))
 
 
+# deliberate: how far inside its bounds a start on one is moved, as a fraction
+# of the prior's range: far below any useful resolution of a parameter, with
+# enough slope left in the bounded-to-unbounded map to move away.
+_NUDGE = 1e-5
+
+
 def _nudge_inside(prior, start):
     """``start`` moved just inside the support of ``prior`` if it is on a bound.
 
@@ -158,7 +164,7 @@ def _nudge_inside(prior, start):
     lo = np.asarray(getattr(support, "lower_bound", -np.inf), float)
     hi = np.asarray(getattr(support, "upper_bound", np.inf), float)
     bound = np.where(np.isfinite(lo), lo, np.where(np.isfinite(hi), hi, 0.0))
-    eps = 1e-5 * np.where(
+    eps = _NUDGE * np.where(
         np.isfinite(hi - lo), hi - lo, np.maximum(1.0, np.abs(bound))
     )
     start = np.asarray(start, float)
@@ -350,6 +356,11 @@ class _Objective(eqx.Module):
                 # nudge just inside it, keeping the fitted value.
                 start = _nudge_inside(prior, start)
                 z[path] = self.bijection(prior).inv(start)
+                if self._in_flat_coordinate(prior) and _interval(prior):
+                    # Also in the fitted coordinate: 1e-5 of 180 degrees from
+                    # a pole is 1e-10 of cos i, where the slope vanishes.
+                    end = math.log((1.0 - _NUDGE) / _NUDGE)
+                    z[path] = np.clip(z[path], -end, end)
         bad = [p for p, v in z.items() if not bool(np.all(np.isfinite(v)))]
         if bad:
             raise ValueError(
@@ -706,8 +717,9 @@ class FitResult:
         method ending on a non-finite loss is unconverged), ``"failed"`` (another LM failure)
         or ``"bound"`` (a parameter ended at a prior bound with the loss still
         falling inward: its gradient is squashed to nothing there, so the test
-        in the unconstrained coordinate passed; ``bound_stall`` names them; not
-        checked after Adam's ``ftol_abs`` stop);
+        in the unconstrained coordinate passed; ``bound_stall`` names them);
+        ``function_model``, ``True`` if the fitted model was a function, not a
+        ``SourceModel`` (``model`` is then the model built at ``values``);
         ``at_bound``, a tuple of the parameters and error terms that ended within 1/1000
         of their prior's range of a finite end, in the coordinate they are
         fitted in (a fit at a bound, say an eccentricity at 0.9, is often not
@@ -1036,6 +1048,7 @@ def fit(
             "chi2_red": sum(chi2) / scale,
             "grad_norm": float(grad_norm),
             **({"loss_history": history} if method == "adam" else {}),
+            "function_model": not isinstance(problem.model, SourceModel),
             "post_step": post_step is not None,
             "precondition": "diag"
             if precondition and method not in ("lm", "lbfgsb")
@@ -1277,9 +1290,6 @@ def _convergence(problem, z, start, outcome):
     """
     z0, scale, gtol = start
     method, converged, stop, loss, grad_norm = outcome
-    # Adam's window stop is the caller's own criterion (``ftol_abs``) and says
-    # nothing about the gradient, so the bound check leaves it be.
-    plateau = method == "adam" and converged is True
     if method == "adam" and not converged:
         tolerance = _lm_tolerance(problem, z0, scale, gtol)
         converged = bool(float(grad_norm) <= float(tolerance))
@@ -1288,7 +1298,7 @@ def _convergence(problem, z, start, outcome):
         # E.g. LM or Adam ending on NaN parameters.
         converged, stop = False, "non-finite"
     stalled = ()
-    if converged and not plateau and _bounded_sites(problem):
+    if converged and _bounded_sites(problem):
         tolerance = _lm_tolerance(problem, z0, scale, gtol)
         stalled = _bound_stall(problem, z, scale, tolerance)
         if stalled:
@@ -1305,6 +1315,12 @@ def _convergence(problem, z, start, outcome):
 # ``_AT_BOUND`` of an end: further in, the gradient in t of a converged fit
 # can exceed it for the same reason, with the optimum short of the end.
 _SIGMOID_SLOPE = 4.0
+
+# deliberate: the closest to an end, as a fraction of the range, where the
+# bound check is evaluated. A long step can saturate the sigmoid, leaving
+# dt/dz = 0 exactly and hiding the gradient; at 1e-6 the slope is resolved
+# in float32, and the point is still well inside ``_AT_BOUND``.
+_SATURATED = 1e-6
 
 
 def _bounded_sites(problem):
@@ -1341,6 +1357,8 @@ def _bound_stall(problem, z, scale, tolerance):
     sites = _bounded_sites(problem)
     if not sites:
         return ()  # no full-model gradient for an unbounded fit
+    end = math.log((1.0 - _SATURATED) / _SATURATED)
+    z = {**z, **{site: np.clip(z[site], -end, end) for site in sites}}
     gradient = _gradient(problem, z, scale)
     values = problem.constrain(z)
     stalled = []
@@ -2618,7 +2636,7 @@ def _box(problem, z, strict=True):
     ``LinearImage`` (``LinearImage.bounds``); the two are intersected. Other
     priors (``LogUniform``, isotropic angles, positive ``ImproperUniform``)
     raise ``TypeError``, as do angle vectors and error terms; a function model
-    gets no image bounds, with a warning if a flat prior could hold pixels.
+    gets bounds only on pixels it passes through, else a warning if flat.
     With ``strict=False`` (``kkt_report``) a coordinate without a box is
     unbounded instead, so the others keep theirs. An unboxed problem (any
     method but ``lbfgsb``) fits in unconstrained coordinates: no box at all;
@@ -2664,7 +2682,23 @@ def _box(problem, z, strict=True):
             lo, hi = onp.full(shape, -onp.inf), onp.full(shape, onp.inf)
             flat_real = False
         parent, _, name = path.rpartition(".")
-        if not isinstance(problem.model, SourceModel) and flat_real:
+        image, box = problem.model, None
+        if not isinstance(image, SourceModel):
+            # Only where the built model holds the parameter itself at
+            # ``path``: a transform of it has bounds of its own.
+            image = problem.build(z)
+            try:
+                held = image.get(path)
+            except (AttributeError, KeyError):
+                held = None
+            if not onp.array_equal(held, problem.constrain(z)[path]):
+                image = None
+        if image is not None:
+            image = image.get(parent) if parent else image
+            box = _box_bounds(image, name)
+        if box is not None:
+            lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
+        elif not isinstance(problem.model, SourceModel) and flat_real:
             warnings.warn(
                 f"method='lbfgsb' cannot see inside a function model: "
                 f"{path!r} is unbounded, so LinearImage pixels may go "
@@ -2672,11 +2706,6 @@ def _box(problem, z, strict=True):
                 UserWarning,
                 stacklevel=external_stacklevel(),
             )
-        if isinstance(problem.model, SourceModel):
-            image = problem.model.get(parent) if parent else problem.model
-            box = _box_bounds(image, name)
-            if box is not None:
-                lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
         lower.append(onp.ravel(lo))
         upper.append(onp.ravel(hi))
     for site in problem.coordinate_keys[len(problem.priors) :]:  # error terms

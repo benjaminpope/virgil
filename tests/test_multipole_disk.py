@@ -587,3 +587,33 @@ def test_suggest_n_r_warns_when_it_steps_down():
 
     with pytest.warns(UserWarning, match="suggest_n_r wants"):
         MultipoleDisk(ExpTail(0.0, 10.0)).suggest_n_r(_Data)
+
+
+@pytest.mark.parametrize(
+    "disk",
+    [
+        lambda inc: MultipoleDisk(
+            GaussianRing(8.0, 1.0), inc=inc, pa=30.0, n_r=24
+        ),
+        lambda inc: ModulatedGaussianRim(
+            diam=16.0, fwhm=2.0, inc=inc, pa=30.0, az_amps=0.7, az_pas=120.0
+        ),
+    ],
+    ids=["MultipoleDisk", "ModulatedGaussianRim"],
+)
+def test_a_flat_disk_above_90_degrees_is_drawn_as_its_supplement(disk):
+    u, v = _uv()
+    onp.testing.assert_allclose(
+        _cvis(disk(120.0), u, v), _cvis(disk(60.0), u, v), atol=1e-6
+    )
+    onp.testing.assert_allclose(
+        disk(120.0).render(32, 40.0), disk(60.0).render(32, 40.0), atol=1e-6
+    )
+
+
+def test_a_rim_seen_from_behind_finds_the_same_ring_angle():
+    front = ModulatedGaussianRim(16.0, 2.0, 60.0, 30.0)
+    behind = front.set("inc", 120.0)
+    assert float(behind._ring_angle(75.0)) == pytest.approx(
+        float(front._ring_angle(75.0)), abs=1e-4
+    )
