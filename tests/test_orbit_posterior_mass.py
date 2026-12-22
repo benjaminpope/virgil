@@ -8,7 +8,7 @@ import numpyro.distributions as dist
 from jax.flatten_util import ravel_pytree
 
 import virgil.pipeline.orbit as orbit_module
-from virgil.pipeline._common import (
+from virgil._sampling import (
     _deadline_factor,
     _diagnostics,
     _draws,
@@ -161,7 +161,7 @@ def test_a_passed_deadline_drains_the_chains_at_once(monkeypatch):
             calls.append(0)
             return 0.0 if len(calls) < 50 else 10.0
 
-    monkeypatch.setattr("virgil.pipeline._common.time", Clock)
+    monkeypatch.setattr("virgil._sampling.time", Clock)
 
     def model():
         x = numpyro.sample("x", dist.Uniform(-1.0, 1.0))
@@ -181,7 +181,7 @@ def test_the_clock_is_read_inside_the_compiled_function(monkeypatch):
         def monotonic():
             return now[0]
 
-    monkeypatch.setattr("virgil.pipeline._common.time", Clock)
+    monkeypatch.setattr("virgil._sampling.time", Clock)
     alive = jax.jit(lambda x: _deadline_factor(5.0, x))
     assert float(alive(np.asarray(0.0))) == 0.0
     now[0] = 10.0  # the same compiled function, after the deadline
@@ -280,7 +280,7 @@ def test_a_budget_gone_during_start_up_gives_a_flagged_token_run(monkeypatch):
             return 0.0 if len(ticks) < 3 else 10.0
 
     monkeypatch.setattr("time.monotonic", Clock.monotonic)
-    monkeypatch.setattr("virgil.pipeline._common.time", Clock)
+    monkeypatch.setattr("virgil._sampling.time", Clock)
     x0 = onp.zeros(6)
     problem = types.SimpleNamespace(
         hessian=lambda x: -onp.eye(6),

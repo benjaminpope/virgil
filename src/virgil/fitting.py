@@ -1252,7 +1252,7 @@ class _Budget:
 
 # A parameter is at a bound of its prior when it is within this fraction of
 # the prior's range of one end, in the coordinate it is fitted in. This is a
-# MAP position test; pipeline._common._BOUND_FRACTION (1e-2) instead counts the
+# MAP position test; _sampling._BOUND_FRACTION (1e-2) instead counts the
 # share of posterior samples in a band at the edge, so it is wider by design.
 # deliberate: a reporting threshold, not a fit setting. 1e-3 of a uniform range
 # is 6.9 units from the edge in logit, where a MAP pushed against a bound sits

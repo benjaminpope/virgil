@@ -43,7 +43,7 @@ from .grid_fit import (
 )
 from ._noise_scale import group_scales, white_problem
 from ._precision import cast_tree, run_in
-from .likelihood import build_model, loglike
+from .likelihood import build_model, loglike, whitened_residuals
 from .limits import nsigma
 from ._deprecate import CheckWarning, external_stacklevel
 
@@ -515,7 +515,8 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     Warns
     -----
     UserWarning
-        If the scales did not converge (nothing is rescaled), or ``ŝ > 2``.
+        Scales not converged, ``ŝ > 2``, or closure phases far from the null
+        scene (as when 180° out) at the larger of quoted and rescaled errors.
     """
     paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
     with run_in("float64"):
@@ -523,6 +524,7 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
         problem = white_problem(null64, data64)
         flat = _flat_columns(null64, data64, paths) if paths else None
     report = group_scales(problem, flat=flat)
+
     kinds = ["vis", "phi", *(b.kind for b in data.extras)]
     factors = dict.fromkeys(kinds, 1.0)
     if report["converged"]:
@@ -534,6 +536,34 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
             "errors are left as they are.",
             stacklevel=external_stacklevel(),
         )
+    # Correlated closure phases add periodic-penalty rows after their
+    # independent combinations, and the noise groups leave these out.
+    # deliberate: at error σ a phase 180° out adds 4/σ² to these rows and a
+    # good one about 3σ²/4, so 2 per phase tells them apart for σ up to about
+    # 1 rad. σ is the larger of the quoted and rescaled errors: errors quoted
+    # too small are what ŝ measures, not a flip, while ŝ < 1 also comes from
+    # sin Δ saturating at large σ. Closure-offset widths are stated, so they are
+    # not scaled, and they count here even with ``scale_penalty=False``.
+    if data64._phases_wrap and data64.cp_noise is not None:
+        with run_in("float64"):
+            scaled = data64.with_error_scale({"phi": max(factors["phi"], 1.0)})
+            start = scaled.vis.size + scaled.cp_noise.size
+            n_phi = scaled.phi.size
+            rows = whitened_residuals(null64, scaled)[start : start + n_phi]
+            offsets = scaled.phase_offsets
+            if offsets is not None and not offsets.scale_penalty:
+                sigma = scaled.d_phi
+                rows = rows * sigma / np.hypot(sigma, offsets.marginal_std())
+        left_out = float(np.sum(rows**2))
+        if left_out > 2 * n_phi:
+            warnings.warn(
+                "rescale_errors(): closure phases are far from the null "
+                "scene, which the noise scales do not count (penalty χ² = "
+                f"{left_out:.3g} for {n_phi} phases at the larger of the "
+                "quoted and rescaled errors). Check for phases 180 degrees "
+                "out; a very strong signal can also do this.",
+                stacklevel=external_stacklevel(),
+            )
     return (data, factors, report) if full else (data, factors)
 
 
