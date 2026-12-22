@@ -526,6 +526,7 @@ def test_the_fitted_log_brightness_is_gauge_fixed_for_every_method(
             data,
             [TSV(1e2, beam_mas=12.0)],
             init={"log_brightness": b},
+            certify=False,  # the shift must not matter; where the rule stops each fit may
             **options,
         )
         for b in (base, base + 1e5)
