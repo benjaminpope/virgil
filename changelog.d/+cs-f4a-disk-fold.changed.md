@@ -1,0 +1,1 @@
+Internal: the disk pipeline folds the position angle with one function (a fitted ring or Gaussian-process point into [0°, 180°), posterior samples about the MAP) and takes the starting colour and harmonics of a new ring from one place; no behaviour change, users will not notice
