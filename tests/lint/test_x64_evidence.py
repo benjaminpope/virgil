@@ -34,12 +34,13 @@ def _junit_tree(tmp_path):
 
 def _join(tmp_path, matrix):
     out = tmp_path / "out.xml"
+    script = str(SCRIPTS / "join_junit.py")
     run = subprocess.run(
-        [sys.executable, str(SCRIPTS / "join_junit.py"), str(tmp_path), str(out)],
+        [sys.executable, script, str(tmp_path), str(out)],
         env={**os.environ, "MATRIX": matrix},
         capture_output=True,
         text=True,
-    )  # fmt: skip
+    )
     return run, out
 
 
@@ -51,9 +52,17 @@ def test_the_evidence_joins_every_float64_leg_and_no_other(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "report", [None, '<testsuite tests="3" skipped="3"/>', "<testsuites/>"]
+    "report",
+    [
+        None,
+        '<testsuite tests="3" skipped="3"/>',
+        "<testsuites/>",
+        # A collection error, or a shard cut short after a crash.
+        '<testsuite tests="1" errors="1"/>',
+        '<testsuite tests="4" failures="1"/>',
+    ],
 )
-def test_the_evidence_fails_on_a_float64_leg_without_tests(tmp_path, report):
+def test_the_evidence_fails_on_an_incomplete_float64_leg(tmp_path, report):
     _junit_tree(tmp_path)
     path = tmp_path / f"junit-{X64[-1]}" / "junit-evidence.xml"
     path.unlink() if report is None else path.write_text(report)

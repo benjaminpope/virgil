@@ -193,7 +193,7 @@ jobs:
             fi
             # The description as it is now, so a re-run sees an added line.
             PR_BODY=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body -q .body)
-            if ! grep -Eq '^changelog:[[:space:]]*none[[:space:]]+[^[:space:]]' <<< "$PR_BODY"; then
+            if ! grep -Eq '^changelog:[[:space:]]*none[[:space:]]+[^<[:space:]]' <<< "$PR_BODY"; then
               echo "::error::src/ changed but no changelog.d/ fragment was added (see changelog.d/README.md). If none is needed, put a line 'changelog: none <reason>' in the PR description and re-run this job."
               exit 1
             fi

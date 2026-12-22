@@ -5,8 +5,9 @@
 virgil-validation reads one x64 report from main,
 ``virgil-evidence-ubuntu-latest-py3.12-x641``, which this builds. ``MATRIX``
 is the matrix job's output: every float64 leg in it must have a report
-(``DIR/junit-<leg id>/junit-evidence.xml``) with tests run, so that a crashed
-shard cannot publish partial evidence under the usual name.
+(``DIR/junit-<leg id>/junit-evidence.xml``) with tests run and no failure or
+error, so that a crashed shard cannot publish partial evidence under the usual
+name.
 """
 
 import importlib.util
@@ -34,6 +35,10 @@ for leg in legs:
     ran = gate.executed_tests(path)
     if (ran or 0) <= 0:
         bad.append(f"leg {leg}: {ran} tests ran")
+        continue
+    # pytest-xdist still writes a report when it drops the rest of a shard.
+    if failed := gate.failed_tests(path):
+        bad.append(f"leg {leg}: its report records {failed} failures")
         continue
     root = ET.parse(path).getroot()
     joined.extend(root if root.tag == "testsuites" else [root])

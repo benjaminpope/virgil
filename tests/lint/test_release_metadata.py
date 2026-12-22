@@ -97,11 +97,34 @@ def test_a_metadata_mismatch_fails(file, old, new, message):
         assert any(message in line for line in found), found
 
 
+def bad_fragments(folder):
+    """Entries of changelog.d that towncrier would misread or print blank."""
+    return sorted(
+        p.name
+        for p in folder.iterdir()
+        if p.name != "README.md"
+        and not (
+            FRAGMENT.fullmatch(p.name)
+            and p.is_file()
+            and p.read_text("utf-8").strip()
+        )
+    )
+
+
 def test_every_fragment_is_named_for_towncrier():
-    names = [p.name for p in (ROOT / "changelog.d").iterdir()]
-    assert [
-        n for n in names if n != "README.md" and not FRAGMENT.fullmatch(n)
-    ] == []
+    assert bad_fragments(ROOT / "changelog.d") == []
+
+
+def test_a_blank_or_misnamed_fragment_fails(tmp_path):
+    for name, text in {
+        "README.md": "",
+        "1.fixed.md": "Something.\n",
+        "2.fixed.md": " \n",
+        "notes.md": "Something.\n",
+    }.items():
+        (tmp_path / name).write_text(text)
+    (tmp_path / "3.fixed.md").mkdir()
+    assert bad_fragments(tmp_path) == ["2.fixed.md", "3.fixed.md", "notes.md"]
 
 
 @pytest.mark.parametrize(
@@ -154,13 +177,14 @@ def _run_changelog(tmp_path, files, body="", head="topic", fail=False):
         "FAKE_BODY": body,
         "FAKE_FAIL": "1" if fail else "",
     }
+    # As Actions runs a step with no `shell:` (bash -e, no pipefail).
     return subprocess.run(
         ["bash", "-e", "-c", _changelog_script()],
         cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
-    ).returncode
+    )
 
 
 SRC = ("modified", "src/virgil/a.py")
@@ -186,6 +210,8 @@ LOG = ("modified", "CHANGELOG.md")
         ([SRC], {"body": "Intro\r\nchangelog: none a refactor\r\n"}, True),
         ([SRC], {"body": "changelog: none\r\nbecause"}, False),
         ([SRC], {"body": "I could write changelog: none here"}, False),
+        # The documents' placeholder is not a reason.
+        ([SRC], {"body": "changelog: none <reason>"}, False),
         (
             [SRC],
             {"body": "changelog: none $(touch pwned) `touch pwned`"},
@@ -198,7 +224,9 @@ LOG = ("modified", "CHANGELOG.md")
     ],
 )
 def test_the_changelog_job(tmp_path, files, kwargs, passes):
-    assert (_run_changelog(tmp_path, files, **kwargs) == 0) == passes
+    run = _run_changelog(tmp_path, files, **kwargs)
+    # 1 exactly: a missing tool (127) is not the job refusing.
+    assert run.returncode == (0 if passes else 1), run.stdout + run.stderr
     assert not (tmp_path / "pwned").exists()
 
 
