@@ -1689,3 +1689,80 @@ def test_the_certificate_is_given_only_where_the_flux_map_reproduces_the_loss():
         boxed=False,
     )
     assert refused["certified"] is None and "reproduce" in refused["reason"]
+
+
+def _function_model_fit():
+    """A radio softmax image fitted through a function model with a fitted ``cal.flux``."""
+    from virgil import radio
+
+    rng = onp.random.default_rng(0)
+    u, v = rng.uniform(-3e7, 3e7, (2, 60))
+    noise = rng.standard_normal(60) + 1j * rng.standard_normal(60)
+    data = radio.ComplexVisData.from_arrays(
+        u,
+        v,
+        0.5 + 0.005 * noise,
+        onp.full(60, 1 / 0.005**2),
+        onp.full(60, 22e9),
+    )
+    nuis = radio.CalibrationNuisance(
+        data, gains=False, offsets=False, sigmas=False, alpha=False
+    )
+    image = Image(onp.zeros((6, 6)), pixel_scale_mas=1.0)
+    priors = {**image_priors(image), **nuis.priors()}
+    init = {"log_brightness": onp.zeros((6, 6)), **nuis.defaults()}
+
+    def scene(values):
+        return image.set("log_brightness", values["log_brightness"])
+
+    def model(**values):
+        return scene(values)
+
+    kw = {"likelihoods": [data.term(scene, nuis)]}
+    reg = [MaxEntropy(10.0)]
+    with pytest.warns(RuntimeWarning, match="certificate failed"):
+        result = fit(model, priors, (), reg, init=init, max_steps=5, **kw)
+    return result, model, priors, reg, kw
+
+
+def test_kkt_report_reports_a_softmax_image_fitted_through_a_function():
+    import dataclasses
+
+    result, model, priors, reg, kw = _function_model_fit()
+    given = result.info["certificate"]
+    report = kkt_report(
+        dataclasses.replace(result, model=model), priors, (), reg, **kw
+    )
+    for key in ("certified", "guard", "path"):
+        assert report[key] == given[key], key
+    for key in ("z_max", "decrement_lower"):
+        assert report[key] == pytest.approx(given[key], rel=1e-6), key
+    assert report["approximate"] is given["approximate"]
+    image = report["images"]["."]
+    assert image["kind"] == "softmax" and image["z_max"] == report["z_max"]
+    assert not {"kkt_rel", "want_grow", "kkt_w", "band_limit"} & set(image)
+    with pytest.raises(ValueError, match="band_tol"):
+        kkt_report(
+            dataclasses.replace(result, model=model),
+            priors,
+            (),
+            reg,
+            band_tol=1.0,
+            **kw,
+        )
+    with pytest.raises(ValueError, match="dataclasses.replace"):
+        kkt_report(result, priors, (), reg, **kw)
+
+
+def test_a_template_models_report_is_unchanged_and_matches_the_fit_certificate():
+    _, start, data = _softmax_problem(8, 24.0)
+    priors, reg = image_priors(start), [MaxEntropy(30.0)]
+    result = fit(start, priors, data, reg, method="lbfgs")
+    report = kkt_report(result, priors, data, reg)
+    given = result.info["certificate"]
+    assert {"kkt_rel", "want_grow"} <= set(report["images"]["."])
+    assert report["certified"] is given["certified"]
+    assert report["path"] == given["path"]
+    assert report["approximate"] is given["approximate"]
+    for key in ("z_max", "decrement_lower"):
+        assert report[key] == pytest.approx(given[key], rel=1e-6), key
