@@ -88,9 +88,8 @@ class EnsembleSpec:
     ----------
     families : tuple of str
         Families drawn uniformly: ``"tv"``, ``"tsv"``, ``"maxent"`` (the
-        default), ``"starlet"`` (on request: its fits often do not certify, so
-        ``corner`` leaves them out) or ``"gp"``
-        ([`gp_members`][virgil.ensemble.gp_members]).
+        default), ``"starlet"`` (on request; its fits often do not certify) or
+        ``"gp"`` ([`gp_members`][virgil.ensemble.gp_members]).
     weight_ranges : dict
         Per family, the ``(low, high)`` weight per data point; ``n_weights``
         (at least 3) log-uniform weights are drawn, one per bin of ``log w``.

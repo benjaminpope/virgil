@@ -4428,14 +4428,15 @@ def _data_diagonal(fs):
         h = onp.where(pixel, pix.mean(), 0.0)
         h[nuis] = probe[len(sample) :]
         return h, "linear", False
-    if v.size <= _EXACT_DIAG:
+    m = jax.eval_shape(rows, v).size
+    # exact: min(coordinates, rows) passes; scalar χ² terms cost one per coordinate
+    if v.size <= _EXACT_DIAG or (not scalar and m <= _EXACT_DIAG):
         return exact(onp.arange(v.size)), "exact", False
     if scalar:
         raise NotImplementedError(
             "kkt_report cannot certify a scalar-χ² term that is not linear "
             f"in the image on more than {_EXACT_DIAG} coordinates."
         )
-    m = jax.eval_shape(rows, v).size
     _, pull = jax.vjp(rows, v)
     total = square = onp.zeros(v.size)
     seen = pixel & fs.free
@@ -4754,11 +4755,10 @@ def kkt_report(
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
 
-    Call with the [`FitResult`][virgil.fitting.FitResult] and the ``priors``,
-    ``data``, ``regularizers``, ``noise`` and ``likelihoods`` it was fitted
-    with. ``"certified"`` (and ``"converged"``) holds when ``z_max`` ≤ ``Z_TOL``
-    = 0.1 and the soft-mode guard has neither fired nor met a non-finite
-    Hessian-vector product (it then reports why it was skipped).
+    Call with the [`FitResult`][virgil.fitting.FitResult] and the arguments it
+    was fitted with. ``"certified"`` (and ``"converged"``) holds when ``z_max`` ≤
+    ``Z_TOL`` = 0.1 and the soft-mode guard has neither fired nor met a
+    non-finite Hessian-vector product (it then reports why it was skipped).
 
     **z.** Each free coordinate has ``z_j = π_j (H_jj)^½``: ``π_j`` is the
     projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
@@ -4767,9 +4767,8 @@ def kkt_report(
     depend on the start. For a softmax image of fixed flux ``H`` is the curvature
     along ``e_j - b/F`` (Gill et al. 1981; Nocedal & Wright 2006): within a factor
     2 of the per-pixel curvature for complex visibilities, unbounded for V², either
-    way. Pixels outside a support are fixed; their
-    ``support_pull`` is reported, never gated. A dark pixel the data want lit
-    gives ``dead_fraction``.
+    way. Pixels outside a support are fixed; their ``support_pull`` is reported,
+    never gated. A dark pixel the data want lit gives ``dead_fraction``.
 
     **Guard.** CG on the pixel Newton system (at most 61 products), clipped to
     pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
@@ -4781,12 +4780,14 @@ def kkt_report(
     than one image. ``decrement_upper`` is ``None`` (Level 2 is not computed).
 
     The report holds ``"images"`` by path (``z_max``, ``z_rms``,
-    ``dark_fraction``, ``dead_fraction``, ``support_pull``), ``"nuisances"``,
-    ``"path"`` (``"linear"``, ``"exact"`` or ``"hutchinson"``; ``approximate``
-    for the last) and the keys named above. The old ``kkt_w``, ``kkt_rel``,
-    ``pg_rel``, ``want_grow``, ``zero_violation`` and ``band_limit`` are report
-    only; ``band_limit`` gates ``converged`` if ``band_tol`` is given. ``start``
-    is ignored with a warning. ``chi2_red_raw`` is χ² per independent point of
+    ``dark_fraction``, ``dead_fraction``, ``support_pull``), ``"nuisances"``
+    (``grad_rel`` is relative to the result's own gradient; read ``grad_norm``)
+    and ``"path"`` (``"linear"``, ``"exact"`` or ``"hutchinson"``, the last
+    ``approximate``; exact when the coordinates or the data rows, wrap-penalty
+    rows of correlated closure phases included, number at most 1024). The old ``kkt_w``, ``kkt_rel``, ``pg_rel``,
+    ``want_grow``, ``zero_violation`` and ``band_limit`` are report only;
+    ``band_limit`` gates ``converged`` if ``band_tol`` is given. ``start`` is
+    ignored with a warning. ``chi2_red_raw`` is χ² per independent point of
     ``data`` on the quoted errors (``None`` without ``data``; ``likelihoods``
     terms are not counted).
 

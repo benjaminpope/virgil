@@ -10,7 +10,7 @@ import pytest
 from virgil import imaging as imaging_module
 from virgil.coverage import ami_grid_record
 from virgil.fields import LatentField
-from virgil.fitting import FitResult, _Objective, fit
+from virgil.fitting import _EXACT_DIAG, FitResult, _Objective, fit
 from virgil.imaging import (
     GUARD_NATS,
     KKT_TOL,
@@ -331,12 +331,13 @@ def test_band_limit_matches_the_diagnosis_reference():
 # The band_limit gate that rejected these optima at 10 mas pixels (#751) is out of
 # the verdict. The ring fit itself still stalls on optax L-BFGS (method="lbfgs"; I3
 # restarts only L-BFGS-B), so its over-converged case is not reached. With I5's
-# certificate-driven rounds the fit is now reported failed (limit, z_max 14.3, guard
-# fired, after 20000 steps) instead of converged, but the optimizer still does not
-# reach the certificate: the strict xfail stays until it does.
+# certificate-driven rounds the fit is now reported failed (limit, one round, guard
+# fired, after 20000 steps; z_max 14 on one machine and 910 on another) instead of
+# converged, but the optimizer still does not reach the certificate (#751): the
+# strict xfail stays until it does.
 _RING_STALLS = pytest.mark.xfail(
     strict=True,
-    reason="the optax L-BFGS ring fit hits the step limit uncertified (z_max 14.3)",
+    reason="the optax L-BFGS ring fit hits the step limit uncertified (z_max >> 0.1)",
 )
 
 
@@ -499,6 +500,26 @@ def test_z_matches_a_dense_jacobian_on_the_exact_path():
     assert report["path"] == "exact"
     # the model's constants are float32, which the dense reference keeps
     assert report["z_max"] == pytest.approx(onp.abs(z).max(), rel=1e-5)
+
+
+def test_few_data_rows_take_the_exact_path_on_a_large_image():
+    # 64 x 64 = 4096 pixels but fewer than _EXACT_DIAG data rows: exact in
+    # min(pixels, rows) passes, with no Hutchinson probes.
+    result, priors, data, disc = _optimum(64)
+    pixels = disc.copy()
+    pixels[32, 32] *= 1.5
+    shifted = FitResult(result.model, {"env.pixels": pixels}, {})
+    z, _ = _dense_z(shifted, priors, data)
+    assert pixels.size > _EXACT_DIAG
+    problem = _Objective(shifted.model, priors, data, boxed=True)
+    rows = problem.curvature_rows(
+        problem.init(shifted.values), skip_scalar=True
+    )
+    assert rows.size < _EXACT_DIAG
+    report = kkt_report(shifted, priors, data)
+    assert report["path"] == "exact" and not report["approximate"]
+    # float32 sums over 4096 pixels against the float64 dense reference
+    assert report["z_max"] == pytest.approx(onp.abs(z).max(), rel=1e-3)
 
 
 @pytest.mark.parametrize("parametrization", ["softmax", "linear", "sqrt"])
@@ -686,7 +707,7 @@ def test_a_pixel_dependent_term_falls_back_to_the_exact_path():
 
 def test_many_pixels_use_hutchinson_and_say_so():
     window = lambda x, y: 1.0 + 0.5 * onp.exp(-(x**2 + y**2) / 40.0)  # noqa: E731
-    report = _linear_report(n=33, rows=60, beam=window)
+    report = _linear_report(n=33, rows=1100, beam=window)
     assert report["path"] == "hutchinson" and report["approximate"]
 
 
