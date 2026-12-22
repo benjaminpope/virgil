@@ -114,7 +114,20 @@ def test_uniform_limit_is_uniform_disk():
             )
 
 
+@pytest.fixture
+def restore_x64():
+    """``import harmonix`` sets ``jax_enable_x64`` globally: put it back.
+
+    Saved before the test imports harmonix, so later tests in the same worker
+    keep their precision.
+    """
+    before = jax.config.jax_enable_x64
+    yield
+    jax.config.update("jax_enable_x64", before)
+
+
 @pytest.mark.integration
+@pytest.mark.usefixtures("restore_x64")
 def test_matches_harmonix_for_unspotted_stars():
     pytest.importorskip("harmonix")
     from harmonix.harmonix import Harmonix

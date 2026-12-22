@@ -24,10 +24,22 @@ from scipy.constants import c as C_LIGHT
 
 from virgil._utils import mas2rad
 
+from tests._shared import COMPLEX, EPS32, FLOAT, tol
+
 PIXEL = 2.0  # mas
 NPIX = 8
 N = 200
-EPS32 = float(onp.finfo(onp.float32).eps)
+
+
+@pytest.fixture(autouse=True)
+def _precision():
+    """Fail, rather than pass in float64, if the x64 flag has leaked.
+
+    Autouse fixtures are set up first, so this sees the ambient precision even
+    in the tests that then take ``float64``.
+    """
+    image = LinearImage(np.ones((2, 2)), PIXEL)
+    assert image.brightness.dtype == FLOAT
 
 
 @pytest.fixture
@@ -140,7 +152,9 @@ def test_zero_spacing_visibility_is_the_pixel_sum(parametrization):
     # Float32: two sums of the NPIX**2 positive fluxes (the DFT at u = 0 and
     # the one here), plus a division and a product by the total: 2 NPIX**2 u,
     # that is NPIX**2 eps, relative.
-    rel = 1e-12 if jax.config.jax_enable_x64 else NPIX**2 * EPS32
+    assert image.brightness.dtype == FLOAT
+    assert model.dtype == COMPLEX
+    rel = tol(1e-12, NPIX**2 * EPS32)
     assert model[-3:] == pytest.approx(float(np.sum(image.fluxes)), rel=rel)
     assert onp.allclose(model[-3:].imag, 0.0)
 
@@ -185,6 +199,7 @@ def test_maxentropy_gradient_through_the_radio_term_is_finite():
         return 0.5 * np.sum(r**2) + entropy.value(scene({"x": x}))
 
     g = jax.grad(loss)(_x("sqrt"))
+    assert g.dtype == FLOAT
     assert bool(np.all(np.isfinite(g)))
     assert float(np.max(np.abs(g))) > 0.0
 

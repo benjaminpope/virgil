@@ -803,6 +803,20 @@ def test_harmonix_like_star_parameters_are_reachable_through_paths():
     assert np.isfinite(grad_radius) and grad_radius < 0
 
 
+@pytest.fixture
+def harmonix_x64():
+    """Run a harmonix test in float64, then give the process its flag back.
+
+    ``import harmonix`` sets ``jax_enable_x64`` globally (and leaving a
+    ``jax.enable_x64`` block does not undo that), so without this every later
+    test in the same worker runs in float64.
+    """
+    before = jax.config.jax_enable_x64
+    jax.config.update("jax_enable_x64", True)
+    yield
+    jax.config.update("jax_enable_x64", before)
+
+
 def _spotted_harmonix_star(radius=2.0):
     harmonix_module = pytest.importorskip(
         "harmonix.harmonix",
@@ -838,6 +852,7 @@ def _render_visibilities(model, u, v, npix, fov_mas):
 @pytest.mark.validates(
     "virgil.models.HarmonixModel", roots=["self-consistency"]
 )
+@pytest.mark.usefixtures("harmonix_x64")
 def test_harmonix_render_fourier_transform_matches_model_visibilities():
     # The rendered star must be on the sky (East left, North up) at its
     # radius: its Fourier transform reproduces harmonix's visibilities, and
@@ -864,6 +879,7 @@ def test_harmonix_render_fourier_transform_matches_model_visibilities():
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("harmonix_x64")
 def test_harmonix_parameters_are_reachable_through_paths():
     model = HarmonixModel(_spotted_harmonix_star(), observation_time=0.2)
     u = np.linspace(1e7, 7e7, 8)
@@ -881,6 +897,7 @@ def test_harmonix_parameters_are_reachable_through_paths():
     assert np.all(np.isfinite(grad_map)) and np.any(grad_map != 0)
 
 
+@pytest.mark.usefixtures("harmonix_x64")
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_harmonix_model_random_spherical_harmonics_are_finite(seed):
     harmonix_module = pytest.importorskip(
