@@ -515,9 +515,8 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     Warns
     -----
     UserWarning
-        If the scales did not converge (nothing is rescaled), ``ŝ > 2``, or
-        closure phases are far from the null scene (180° out, or a strong
-        signal) in a way the scales do not count.
+        If the scales did not converge, ``ŝ > 2``, or closure phases are far
+        from the null scene (as when 180° out) after rescaling.
     """
     paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
     with run_in("float64"):
@@ -534,16 +533,6 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
             left_out = float(np.sum(white[start : start + n_phi] ** 2))
     report = group_scales(problem, flat=flat)
 
-    # deliberate: a phase 180° out adds 4/σ² to these rows and a good one
-    # about 3σ²/4, so 2 per phase tells them apart for σ up to about 1 rad.
-    if left_out > 2 * n_phi:
-        warnings.warn(
-            "rescale_errors(): closure phases are far from the null scene, "
-            "which the noise scales do not count (penalty χ² = "
-            f"{left_out:.3g} for {n_phi} phases). Phases 180 degrees out do "
-            "this, and so does a strong signal that the null scene lacks.",
-            stacklevel=external_stacklevel(),
-        )
     kinds = ["vis", "phi", *(b.kind for b in data.extras)]
     factors = dict.fromkeys(kinds, 1.0)
     if report["converged"]:
@@ -553,6 +542,19 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
         warnings.warn(
             "rescale_errors(): the noise scales did not converge, so the "
             "errors are left as they are.",
+            stacklevel=external_stacklevel(),
+        )
+    # deliberate: at errors σ a phase 180° out adds 4/σ² to the penalty rows
+    # and a good one about 3σ²/4, so 2 per phase tells them apart for σ up to
+    # about 1 rad. σ is the returned error, never below the quoted one: errors
+    # quoted too small are what the scales fix, not a flip.
+    left_out /= max(factors["phi"], 1.0) ** 2
+    if left_out > 2 * n_phi:
+        warnings.warn(
+            "rescale_errors(): closure phases are far from the null scene, "
+            "which the noise scales do not count (penalty χ² = "
+            f"{left_out:.3g} for {n_phi} phases at the rescaled errors). Check "
+            "for phases 180 degrees out; a very strong signal can also do this.",
             stacklevel=external_stacklevel(),
         )
     return (data, factors, report) if full else (data, factors)

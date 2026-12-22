@@ -1150,6 +1150,21 @@ def test_rescale_errors_warns_of_closure_phases_flipped_by_180_degrees():
         rescale_errors(NULL, data)
 
 
+def test_rescale_errors_flip_warning_allows_for_errors_quoted_too_small():
+    # Quoted at 15°, true scatter 45°: the noise scale explains this, not a flip.
+    data = vlti_oidata(sigma_cp_deg=45.0).with_model(
+        NULL, key=jax.random.PRNGKey(0)
+    )
+    data = data.with_error_scale({"phi": 1.0 / 3.0})
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        rescale_errors(NULL, data)
+    assert not any("180 degrees" in str(w.message) for w in caught)
+    flipped = eqx.tree_at(lambda d: d.phi, data, data.phi + np.pi)
+    with pytest.warns(UserWarning, match="180 degrees"):
+        rescale_errors(NULL, flipped)
+
+
 @pytest.mark.parametrize("name", ["gains", "offsets"])
 def test_rescale_errors_handles_nuisance_data(name):
     from tests.test_noise_scale import _vlti
