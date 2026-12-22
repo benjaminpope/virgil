@@ -186,8 +186,9 @@ jobs:
             exit 1
           fi
           if echo "$files" | grep -q ' src/' && ! echo "$files" | grep -Eq '^(added|renamed) changelog\.d/[^/]+\.md$'; then
-            # The release PR collects the fragments into CHANGELOG.md.
-            if [[ "$HEAD" == release* ]] && echo "$files" | grep -q ' CHANGELOG.md$'; then
+            # The release PR collects the fragments into CHANGELOG.md (any
+            # other branch that edits it has already failed above).
+            if echo "$files" | grep -q ' CHANGELOG.md$'; then
               exit 0
             fi
             # The description as it is now, so a re-run sees an added line.
