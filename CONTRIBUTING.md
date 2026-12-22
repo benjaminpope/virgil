@@ -126,6 +126,35 @@ in `tests/test_durations.json`; refresh them occasionally with
 The lint workflow only checks: fix what it reports with
 `bash scripts/lint_local.sh --fix` and push again.
 
+**Test limits**
+
+A limit is any number that decides whether a test passes: `rtol`, `atol`, `rel`, `abs`, or a bound in an `assert`. Every new or changed limit needs one of these reasons. Use the first that applies.
+
+1. `rounding`: a bound worked out from the arithmetic, such as `n eps` for a sum of `n` positive terms, times the condition number where that matters.
+2. `statistical`: a known standard error, with the chance `p` that correct code fails. Count every comparison in the test. Aim for `p` below 1e-4.
+3. `science`: the accuracy a user needs, if rounding and random error are well below it.
+4. `measured`: the spread over at least 100 runs of correct code, changing only what should not matter (row order, a 1e-12 shift of the start). The limit is at most twice the largest difference seen, and the test must still fail on the error it guards against.
+
+Put the reason in a comment directly above the assertion:
+
+```python
+# Good: the kind, the sample and the result
+# limit: measured: n=300 reorderings of the unknowns, largest difference 5; approved 2026-12-22
+assert abs(k - k_ref) <= 6
+
+# Bad: no sample, and the reason is the failure itself
+# limit: measured: 3x the worst seen, so that Linux passes
+assert err <= 3e-5
+```
+
+**When a test fails at its limit,** find the cause before changing anything. Never widen a limit to make a failure go away. First ask whether the code is wrong, then whether the test measures the wrong thing (for example, where an optimizer stalled instead of the optimum). A limit may be loosened only if its derivation was wrong or a measured spread shows it was too tight. The pull request gives the old and new limits, the cause, the new derivation or sample, and an error the test still catches. Ben Pope decides every loosening, and the comment records the date. A tighter limit needs only a reason and the usual review.
+
+**Platforms and JAX versions.** Results must not depend on the JAX version or the platform beyond rounding and random error. One limit serves them all. If a new version breaks a test, find out why: never pin JAX back, and never skip the test or give it a looser limit there.
+
+**Random tests** use a fixed seed, chosen before seeing the result. Never change a seed or retry to turn a failure into a pass. Add draws only if a diagnosis shows the sample was too small, and the larger sample passes with a clear margin for at least 8 seeds; the limits stay the same, and the pull request gives the numbers. A limit that uses the test's own error estimate must also cap that estimate, or a worse result passes more easily.
+
+**Saved virgil output** shows that a refactor changed nothing, not that the answer is right. Start the docstring with `Refactor pin, not evidence of correctness:`, then give the full commit hash that made the numbers and the independent test of the same quantity, or `none`. Do not give it a `validates` marker.
+
 **Keep it small**
 
 Prefer deleting to adding, build only what a test system or user needs now, and keep docstrings short (a summary, parameters, returns and at most one example), putting derivations and design history in the docs or `design/` notes instead. A new or grown docstring with more than 30 non-blank lines of prose (2 for a private name; Parameters, Other Parameters, Returns, Raises, Attributes and Examples do not count), or a numpydoc entry naming several parameters (except a declared group such as `x, y`), fails `scripts/code_shape.py --since origin/main`; any docstring over 60 lines of prose or 100 in all fails `tests/lint/test_docstring_length.py`; and a source cited in the code or docs needs an entry in `references/provenance.toml` (`scripts/sync_references_page.py` regenerates `docs/references.md`). The full rules, including the docstring style, are in [AGENTS.md](AGENTS.md); each pull request also gets a comment showing its net change in `src/` and `tests/` lines and code-shape metrics. CI fails a PR that adds a private function (module-level, nested or method) called exactly once in the package whose body has five or fewer statements, and a new function over 120 logical lines (a function already over it may grow by at most 10 per PR): inline it or share it. No comment and no test reference exempts a helper; defs decorated with `jit`, `custom_jvp`/`custom_vjp` (and their rules), `.defjvp`/`.defvjp` or `.register`, defs passed as values (to `lax.scan`, `vmap`, a registry) and polymorphic methods (a method that overrides or is overridden by one in a related class, or calls `super().<same name>`; classes that only share a name are not exempt) are exempt by structure (AGENTS.md rule 8). A new `# deliberate:` stamp with a vacuous reason ("named step", "speed", an empty reason) also fails, wherever it sits. Check locally with `python scripts/code_shape.py --since origin/main` (`--all` lists everything the gate would fail on).
