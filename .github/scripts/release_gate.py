@@ -46,12 +46,23 @@ def executed_tests(path):
     )
 
 
-def problems(needs, matrix, expected, counts, tier):
+def failed_tests(path):
+    """Failures plus errors in a JUnit file (0 if it does not exist)."""
+    if not Path(path).is_file():
+        return 0
+    return sum(
+        int(s.get("failures", 0)) + int(s.get("errors", 0))
+        for s in ET.parse(path).getroot().iter("testsuite")
+    )
+
+
+def problems(needs, matrix, expected, counts, tier, failed=None):
     """Why the run is not a release; [] if it is.
 
     ``needs``: the ``needs`` context; ``matrix``: what the matrix job
     produced; ``expected``: ``ci_matrix.choose`` for the same inputs;
-    ``counts``: leg id to executed tests (None if no report); ``tier``:
+    ``counts``: leg id to executed tests (None if no report); ``failed``:
+    leg id to failures plus errors in its report; ``tier``:
     ``ci_matrix.tier_of`` of the event.
     """
     out = []
@@ -111,6 +122,8 @@ def problems(needs, matrix, expected, counts, tier):
     for leg in want:
         if (counts.get(leg) or 0) <= 0:
             out.append(f"leg {leg}: {counts.get(leg)} tests ran")
+        if (failed or {}).get(leg):
+            out.append(f"leg {leg}: its report records {failed[leg]} failures")
     return out
 
 
@@ -120,16 +133,17 @@ def main(junit_dir):
         event = "schedule"
     tier = os.environ["TIER"]
     expected = ci.choose(event, tier=tier)
-    counts = {
-        leg: executed_tests(f"{junit_dir}/junit-{leg}/junit-evidence.xml")
-        for leg in leg_ids(expected)
-    }
+    report = "{}/junit-{}/junit-evidence.xml".format
+    legs = leg_ids(expected)
+    counts = {leg: executed_tests(report(junit_dir, leg)) for leg in legs}
+    failed = {leg: failed_tests(report(junit_dir, leg)) for leg in legs}
     found = problems(
         json.loads(os.environ["NEEDS"]),
         json.loads(os.environ["MATRIX"] or '{"include": []}'),
         expected,
         counts,
         ci.tier_of(event, tier=tier),
+        failed,
     )
     print("\n".join(found) or "release gate: every check passed")
     return 1 if found else 0

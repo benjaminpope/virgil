@@ -179,6 +179,29 @@ def test_a_leg_with_no_tests_fails(tmp_path):
     assert gate.executed_tests(path) == 0
     path.write_text('<testsuite tests="3" skipped="1"/>')
     assert gate.executed_tests(path) == 2
+    assert gate.failed_tests(path) == 0
+    path.write_text('<testsuite tests="9" failures="4" errors="2"/>')
+    assert gate.failed_tests(path) == 6
+    assert gate.failed_tests(tmp_path / "none.xml") == 0
+
+
+def test_a_leg_whose_report_records_failures_fails(tmp_path):
+    """A green job with a red report (a swallowed pytest exit code) fails."""
+    _junit_tree(tmp_path, FULL)
+    leg = FULL["include"][0]["id"]
+    (tmp_path / f"junit-{leg}" / "junit-evidence.xml").write_text(
+        '<testsuite tests="9" failures="4" errors="2"/>'
+    )
+    green = _needs(("success",) * len(gate.REQUIRED))
+    found = gate.problems(
+        green,
+        FULL,
+        FULL,
+        _counts(FULL),
+        "full",
+        {leg: gate.failed_tests(tmp_path / f"junit-{leg}/junit-evidence.xml")},
+    )
+    assert found == [f"leg {leg}: its report records 6 failures"]
 
 
 def _workflow(name):
@@ -343,3 +366,51 @@ def test_check_release_gate_main_reads_runs_and_jobs(monkeypatch, capsys):
     assert "u2" in capsys.readouterr().out
     jobs[2] = [{"name": "release-gate", "conclusion": "success"}]
     assert check.main() == 0
+
+
+def test_the_steps_the_gate_trusts_run_unconditionally():
+    assert gate.REQUIRED == (
+        "matrix", "build", "package", "lint", "docs", "x64-evidence",
+    )  # fmt: skip
+    for file, job, run in (
+        ("tests.yml", "release-gate", "python3 .github/scripts/release_gate.py junit"),
+        ("tests.yml", "x64-evidence", "python3 .github/scripts/join_junit.py shards junit-evidence.xml"),
+        ("lint.yml", "lint", "uvx ruff@${RUFF_VERSION} check --output-format=github --force-exclude ."),
+        ("lint.yml", "checks", ".venv/bin/python -m pytest tests/lint -rs"),
+        ("zensical-pages.yml", "build-zensical", ".venv/bin/zensical build --clean --strict"),
+        ("publish.yml", "gate", "python3 .github/scripts/check_release_gate.py"),
+    ):  # fmt: skip
+        steps = _job(_workflow(file), job).split("\n      - ")
+        found = [
+            s
+            for s in steps
+            if re.search(rf"^\s*run: {re.escape(run)}$", s, re.M)
+        ]
+        assert len(found) == 1, (job, run)
+        assert not re.search(r"^\s*(if|continue-on-error):", found[0], re.M)
+    suite = _job(_workflow("tests.yml"), "build").split("- name: Test Suite")[
+        1
+    ]
+    assert re.search(
+        r"-o junit_family=xunit1$", suite.split("- name:")[0], re.M
+    )
+    publish = _workflow("publish.yml")
+    assert "SHA: ${{ github.sha }}" in publish
+    for name, need in (("build", "gate"), ("publish", "build")):
+        job = _job(publish, name)
+        assert f"\n    needs: {need}\n" in job and "\n    if:" not in job
+
+
+@pytest.mark.parametrize("conclusion", ["skipped", "cancelled", None])
+def test_check_main_rejects_a_gate_that_did_not_pass(monkeypatch, conclusion):
+    def fake(path):
+        if "/runs?" in path:
+            assert "head_sha=abc&" in path
+            run = {"id": 1, "event": "workflow_dispatch", "html_url": "u"}
+            return [{"workflow_runs": [{**run, "head_sha": "abc"}]}]
+        return [{"jobs": [{"name": "release-gate", "conclusion": conclusion}]}]
+
+    monkeypatch.setattr(check, "gh_api", fake)
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setenv("SHA", "abc")
+    assert check.main() == 1
