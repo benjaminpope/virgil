@@ -32,7 +32,7 @@ Install virgil from PyPI, where it is called `virgil-astro`:
 pip install virgil-astro
 ```
 
-`pip install virgil` installs an unrelated package. Use Python 3.12 or newer: JAX 0.11 needs it, and Python 3.11 gets the last JAX release that supports it.
+`pip install virgil` installs an unrelated package. VIRGIL needs Python 3.12 or newer.
 
 Optional extras: `pip install "virgil-astro[plots]"` adds pandas and
 ChainConsumer for the corner plots in `virgil.plotting`, and `[legacy]` adds

@@ -174,7 +174,7 @@ def test_an_unexpected_failure_of_a_registered_test_is_new():
 
 
 def test_a_dropped_macos_shard_after_one_crash_keeps_its_baseline():
-    ledger, mac = {}, "macos-latest-py3.11-x640"
+    ledger, mac = {}, "macos-26-py3.12-x640"
     ids = [f"tests/test_a.py::test_{i}" for i in range(6)]
     nr.update_ledger(
         ledger, "2026-12-01", "a" * 40, {mac: dict.fromkeys(ids, "p")}

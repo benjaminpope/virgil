@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   copilot-setup-steps:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -27,12 +27,13 @@ jobs:
       - name: python
         uses: actions/setup-python@v5
         with:
-          python-version: 3.11
+          python-version: "3.12"
           architecture: x64
 
       - name: create environment
         run: |
-          uv venv --python 3.11 .venv
+          uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e ".[dev]"
           # Match tests.yml, which tests against the newest JAX.
           uv pip install --python .venv/bin/python --upgrade jax jaxlib
+          .venv/bin/python .github/scripts/check_versions.py --python 3.12

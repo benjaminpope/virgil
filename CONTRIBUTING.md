@@ -97,7 +97,7 @@ Do not run the full suite locally: the JAX tests are heavy, and GitHub Actions r
 Note that passing locally does not guarantee cross-platform compatibility. GitHub Actions
 (`.github/workflows/tests.yml`, with the tiers tabulated in `.github/scripts/ci_matrix.py`)
 runs the suite in tiers. Every pull request runs the tests not marked `integration` on Linux with
-Python 3.12, in float32 (split across three jobs) and in float64 (three jobs, about 0.57 times the float32 suite because they skip the
+Python 3.12, in float32 (split across four jobs) and in float64 (three jobs, about 0.57 times the float32 suite because they skip the
 files listed in `DTYPE_INDEPENDENT` in `tests/conftest.py`, whose results cannot depend on
 the float width), with the versions in `uv.lock`; a pull request that edits `pyproject.toml`
 also runs once with every dependency at the oldest version it allows. A pull request that edits a top-level `tests/test_*.py` file also runs that file's
@@ -107,11 +107,13 @@ modules runs their `integration` test files (`ORBIT_INTEGRATION_FILES` in `.gith
 the same jobs with the integration tests except those marked `acceptance`, which only the `full-ci`
 label, dispatch and the nightly run (a regression in one shows as a nightly failure, not a red
 main). Pull requests labelled `full-ci`
-and manual dispatches add macOS with Python 3.11 (four shards of one worker each; every py3.11 job sets `PJRT_NPROC=1`, see #786), Python 3.13 and the
-dependency floors (in two and three shards, to stay under the 30-minute pull-request limit). A pull request that changes `pyproject.toml` adds the floors alone, in three shards. The lock-upgrade pull request runs the main tier, so a break only on py3.13 or macOS shows in the next nightly, and a red lock PR opens no issue: watch it. A daily run does all of that, and opens an issue labelled `nightly-failure` when it fails. A failing push to main opens one
+and manual dispatches add macOS with Python 3.12 (four shards of one worker each), Python 3.13 and the
+dependency floors on Python 3.12 (in two and three shards, to stay under the 30-minute pull-request limit). A pull request that changes `pyproject.toml` adds the floors alone, in three shards. The lock-upgrade pull request runs the main tier, so a break only on py3.13 or macOS shows in the next nightly, and a red lock PR opens no issue: watch it. A daily run does all of that, and opens an issue labelled `nightly-failure` when it fails. A failing push to main opens one
 issue labelled `red-main`, which the next green push closes. Each pull request also
 builds the wheel and sdist, checks them with `twine check --strict`, and imports the wheel in
-a clean environment.
+a clean environment. Runner images are pinned, and each job that installs the package prints the
+Python and JAX versions it got and fails if they are not the ones it asked for
+(`.github/scripts/check_versions.py`).
 
 Each test not marked `integration` has a budget of 30 s for its call, and its setup has the same
 budget (with a warm JAX cache); the pull-request gate fails a test that exceeds either (the main and nightly tiers, which run integration tests alongside, have no budget). Setup is charged to the

@@ -3,7 +3,8 @@
     MATRIX=<matrix json> python3 .github/scripts/join_junit.py DIR OUT.xml
 
 virgil-validation reads one x64 report from main,
-``virgil-evidence-ubuntu-latest-py3.12-x641``, which this builds. ``MATRIX``
+``virgil-evidence-ubuntu-latest-py3.12-x641``, which this builds (a fixed
+name that does not follow the runner image). ``MATRIX``
 is the matrix job's output: every float64 leg in it must have a report
 (``DIR/junit-<leg id>/junit-evidence.xml``) with tests run and no failure or
 error, so that a crashed shard cannot publish partial evidence under the usual

@@ -56,13 +56,12 @@ Reading a CASA measurement set needs `casatools`: `pip install "virgil-astro[rad
 
 ??? note "casatools versions"
 
-    `casatools` publishes wheels for Python 3.12 and 3.13 in its newest releases
-    (older releases for 3.11) and none for 3.14, so the extra is skipped on
-    Python 3.14.
+    `casatools` publishes wheels for Python 3.12 and 3.13 and none for 3.14,
+    so the extra is skipped on Python 3.14.
     `casatools` also needs CASA's measures data (see CASA's `casaconfig`) on
     first use.
 
-    The extra brings `casatools>=6.6`. On some systems casatools 6.7.6 fails to
+    The extra brings `casatools>=6.7`. On some systems casatools 6.7.6 fails to
     import with a missing `OPENSSL_3.0.1` symbol; casatools 6.7.0.31 works
     (`pip install "casatools==6.7.0.31"`). virgil does not pin the version.
 

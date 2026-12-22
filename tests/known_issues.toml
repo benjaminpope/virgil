@@ -6,7 +6,7 @@
 #
 #   test      pytest node id (a parametrized case names its id)
 #   configs   fnmatch globs of the CI matrix id (VIRGIL_CI_CONFIG, e.g.
-#             "ubuntu-latest-py3.12-*"); "*" means every configuration
+#             "ubuntu-26.04-py3.12-*"); "*" means every configuration
 #   issue     GitHub issue number
 #   signed_off, expires   TOML dates
 #   raises    optional builtin exception name the xfail is limited to
