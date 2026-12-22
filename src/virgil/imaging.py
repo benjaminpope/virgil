@@ -4882,12 +4882,15 @@ def kkt_report(
                 "float64",
             )
         except (
-            KeyError
-        ) as error:  # a built model has no site for a prior's path
+            KeyError,
+            ValueError,
+        ) as error:  # zodiax < 0.5 raises ValueError
+            if "not found in object" not in str(error.args[0]):
+                raise
             raise ValueError(
                 "kkt_report needs the fitted function as the model: pass "
                 "dataclasses.replace(result, model=<the fitted function>); "
-                f"the model has no site for {error.args[0]!r}."
+                f"a prior has no site in the model ({error.args[0]})."
             ) from error
         z = problem.init(result.values)
         grad = jax.grad(problem.loss)(z)
