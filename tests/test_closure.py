@@ -10,6 +10,7 @@ from virgil.coverage import VLTI_UTS, vlti_oidata
 from virgil.likelihood import model_loglike, whitened_residuals
 from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData
+from tests._shared import dense_loglike  # noqa: E402
 
 TRUTH = BinaryModelCartesian(dra=5.0, ddec=3.0, flux=0.1)
 MODEL = BinaryModelCartesian(dra=4.0, ddec=3.5, flux=0.08)
@@ -145,9 +146,15 @@ def test_rescaled_errors_carry_through_the_whitening():
         n_vis:
     ]
     assert onp.allclose(twice, 0.5 * once, rtol=1e-5)
+    # Against the dense covariance, at the quoted and the inflated errors.
     plain = model_loglike(MODEL, data)
     inflated = model_loglike(MODEL, data, phi_error=0.05)
-    assert onp.isfinite(plain) and onp.isfinite(inflated)
+    prediction = data.model(MODEL)
+    assert plain == pytest.approx(dense_loglike(data, prediction), rel=1e-5)
+    wider = eqx.tree_at(lambda d: d.d_phi, data, np.hypot(data.d_phi, 0.05))
+    assert inflated == pytest.approx(
+        dense_loglike(wider, prediction), rel=1e-5
+    )
 
 
 @pytest.mark.validates(
@@ -176,6 +183,9 @@ def test_a_flagged_closure_phase_leaves_the_rest_independent():
     assert flagged.phi.size == 11
     assert flagged.n_independent == flagged.vis.size + 9
     assert onp.all(onp.isfinite(whitened_residuals(MODEL, flagged)))
+    assert model_loglike(MODEL, flagged) == pytest.approx(
+        dense_loglike(flagged, flagged.model(MODEL)), rel=1e-5
+    )
 
 
 def test_gradients_are_finite():

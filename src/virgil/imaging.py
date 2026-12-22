@@ -4316,7 +4316,7 @@ class _FluxMap(eqx.Module):
 
     z: dict
     spec: list = eqx.field(static=True)
-    inverse: dict
+    problem: _Objective  # its flux priors' bijections: a new object per call is a recompile
     floor: jax.Array  # an array: a Python float is static, so recompiles
 
     def __call__(self, v):
@@ -4327,7 +4327,10 @@ class _FluxMap(eqx.Module):
                 f = np.sqrt(f + self.floor)  # d/df stays finite at f = 0
             elif kind == "softmax":
                 if flux is not None:
-                    out[flux] = self.inverse[flux].inv(np.sum(f))
+                    prob = self.problem
+                    out[flux] = prob.bijection(prob.priors[flux]).inv(
+                        np.sum(f)
+                    )
                 f = np.log(f + self.floor)
             out[key] = f.reshape(shape)
         return out
@@ -4479,7 +4482,7 @@ def _flux_space(problem, z, box):
             (key, kind, shape, sl.start, sl.stop, flux and flux[0])
             for key, kind, shape, sl, flux in spec
         ),
-        {flux[0]: flux[1] for *_, flux in spec if flux},
+        problem,
         np.asarray(floor),
     )
 
@@ -4791,7 +4794,7 @@ def _certify(problem, z, box, regularizers):
             for k, sl in fs.nuis.items()
         },
         "z_max": float("nan")
-        if onp.isnan(live).any()
+        if onp.isnan(live).any() or onp.isnan(here)
         else float(onp.max(onp.abs(live), initial=0.0)),
         "z_rms": float(onp.sqrt(onp.mean(live**2))) if live.size else 0.0,
         "path": path,
@@ -4840,6 +4843,7 @@ def _certificate(problem, z):
         "dead_fraction": max(
             (i["dead_fraction"] for i in cert["images"].values()), default=0.0
         ),
+        **{k: cert[k] for k in ("decrement_lower", "path", "approximate")},
     }
     if not verdict["certified"]:
         verdict["lift"] = cert["lift"]
@@ -4892,12 +4896,12 @@ def kkt_report(
     (``grad_rel`` is relative to the result's own gradient; read ``grad_norm``)
     and ``"path"`` (``"linear"``, ``"exact"`` or ``"hutchinson"``, the last
     ``approximate``; exact when the coordinates or the data rows, wrap-penalty
-    rows of correlated closure phases included, number at most 1024). The old ``kkt_w``, ``kkt_rel``, ``pg_rel``,
-    ``want_grow``, ``zero_violation`` and ``band_limit`` are report only;
-    ``band_limit`` gates ``converged`` if ``band_tol`` is given. ``start`` is
-    ignored with a warning. ``chi2_red_raw`` is χ² per independent point of
-    ``data`` on the quoted errors (``None`` without ``data``; ``likelihoods``
-    terms are not counted).
+    rows of correlated closure phases included, number at most 1024). Report only: ``kkt_w``, ``kkt_rel``, ``pg_rel``,
+    ``want_grow``, ``zero_violation`` and ``band_limit``; ``band_limit`` gates ``converged`` if ``band_tol`` is given. A
+    function model needs ``dataclasses.replace(result, model=<function>)``; a fixed-flux softmax image then has no
+    ``kkt_rel``, ``want_grow``, ``kkt_w`` or ``band_limit`` (``band_tol`` raises). ``chi2_red_raw`` is χ² per
+    independent point of ``data`` on the quoted errors (``None`` without ``data``; ``likelihoods`` terms are not
+    counted). Make a new likelihood, regularizer or model function; never change one in place.
 
     Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7;
     [Bertsekas (1982)](../references.md#bertsekas1982) (scaled projected step);
@@ -4912,18 +4916,27 @@ def kkt_report(
             stacklevel=external_stacklevel(),
         )
     with run_in("float64"):
-        problem = cast_tree(
-            _Objective(
-                result.model,
-                priors,
-                data,
-                regularizers,
-                noise,
-                likelihoods,
-                boxed=result.info.get("method", "lbfgsb") == "lbfgsb",
-            ),
-            "float64",
-        )
+        try:
+            problem = cast_tree(
+                _Objective(
+                    result.model,
+                    priors,
+                    data,
+                    regularizers,
+                    noise,
+                    likelihoods,
+                    boxed=result.info.get("method", "lbfgsb") == "lbfgsb",
+                ),
+                "float64",
+            )
+        except (
+            KeyError
+        ) as error:  # a built model has no site for a prior's path
+            raise ValueError(
+                "kkt_report needs the fitted function as the model: pass "
+                "dataclasses.replace(result, model=<the fitted function>); "
+                f"the model has no site for {error.args[0]!r}."
+            ) from error
         z = problem.init(result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
@@ -4954,6 +4967,15 @@ def kkt_report(
                 continue
             out = {}
             top = _peak(grad, None, key, pen)
+            if softmax and not isinstance(problem.model, SourceModel):
+                if f"{parent}.flux".lstrip(".") not in problem.priors:
+                    # a function model with a fixed flux: no template to differentiate
+                    if band_tol is not None:
+                        raise ValueError(
+                            "band_tol needs a model template; a function model has none."
+                        )
+                    images[parent or "."] = {"kind": "softmax"}
+                    continue
             if linear and image.parametrization == "linear":
                 out = _linear_certificate(x, g, image, top, w)[0]
             else:

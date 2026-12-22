@@ -13,23 +13,21 @@ on:
     types: [published]
 
 jobs:
-  # Refuses to build or upload a commit on which the `release-gate` job of
-  # tests.yml has not passed (full tier: every job ran and succeeded); see
-  # CONTRIBUTING.md, "Releasing".
+  # Refuses to build or upload unless the `release-gate` job of tests.yml
+  # passed on the tagged commit (full tier: every job ran and succeeded), the
+  # release notes attest the manual gates, the changelog is collected and the
+  # lock is current; see CONTRIBUTING.md, "Releasing".
   gate:
-    name: the tagged commit passed the full tests
-    runs-on: ubuntu-latest
+    name: the tagged commit passed the release checks
+    runs-on: ubuntu-26.04
     permissions:
       actions: read  # list the workflow runs of the tagged commit
       contents: read
     steps:
+      # The whole history: the attested commits are compared with the tag.
       - uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            .github/scripts
-            pyproject.toml
-            docs/generated/dev_carbon.json
-          sparse-checkout-cone-mode: false
+        with: {ref: "${{ github.sha }}", fetch-depth: 0, persist-credentials: false}
+      - uses: astral-sh/setup-uv@v6  # the lock check re-locks a copy
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -52,11 +50,12 @@ jobs:
 
   build:
     needs: gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read  # building needs no write access
     steps:
       - uses: actions/checkout@v4
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
 
       - uses: astral-sh/setup-uv@v6
 
@@ -83,7 +82,7 @@ jobs:
 
   publish:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: pypi
       url: https://pypi.org/p/virgil-astro

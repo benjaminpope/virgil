@@ -1,6 +1,7 @@
 """Constants and helpers several test modules used to copy."""
 
 import json
+import os
 from pathlib import Path
 
 import jax
@@ -245,3 +246,67 @@ def brute_dirty_image(u, v, values, weights, npix, scale_mas):
     z = onp.asarray(values)[:, None, None]
     ph = 2 * onp.pi * (u * X + v * Y)
     return (w * (z.real * onp.cos(ph) - z.imag * onp.sin(ph))).sum(0) / w.sum()
+
+
+def dense_closure(data, delta):
+    """χ², ½ ln pdet C and rank of the closure phases' covariance, built densely in
+    float64 from the triangle indices and errors alone (not from ``cp_noise``).
+
+    C = diag(σ) (T Tᵀ / 3) diag(σ), Kammerer et al. (2020), with T the
+    triangle-by-baseline matrix; ``delta`` is each closure phase's chord ``sin Δ``.
+    χ² is Δᵀ C⁻ Δ with C⁻ = diag(1/σ) R⁺ diag(1/σ), R = T Tᵀ / 3: a
+    generalized inverse of C, not pinv(C) unless σ is uniform.
+    """
+    legs = [onp.asarray(i) for i in (data.i_cps1, data.i_cps2, data.i_cps3)]
+    t = onp.zeros((legs[0].size, onp.asarray(data.u).size))
+    for row, (a, b, c) in enumerate(zip(*legs)):
+        t[row, a] += 1.0
+        t[row, b] += 1.0
+        t[row, c] -= 1.0
+    sigma = onp.asarray(data.d_phi, float)
+    eig, vec = onp.linalg.eigh(t @ t.T / 3.0)
+    keep = eig > 1e-9 * eig.max()
+    eig, q = eig[keep], vec[:, keep]
+    y = q.T @ (onp.asarray(delta, float) / sigma)
+    half_logdet = 0.5 * (
+        onp.sum(onp.log(eig)) + onp.linalg.slogdet(q.T * sigma**2 @ q)[1]
+    )
+    return onp.sum(y**2 / eig), half_logdet, int(keep.sum())
+
+
+def dense_loglike(data, prediction):
+    """The log likelihood of ``prediction`` for split visibilities and correlated
+    closure phases, from :func:`dense_closure`."""
+    n_vis = data.vis.size
+    observed = onp.r_[
+        onp.asarray(data.vis, float), onp.asarray(data.phi, float)
+    ]
+    delta = onp.asarray(prediction, float) - observed
+    d_vis = onp.asarray(data.d_vis, float)
+    chi2_cp, half_logdet, rank = dense_closure(data, onp.sin(delta[n_vis:]))
+    penalty = 2.0 * onp.sin(0.5 * delta[n_vis:]) ** 2 / onp.asarray(data.d_phi)
+    chi2 = (
+        onp.sum((delta[:n_vis] / d_vis) ** 2) + chi2_cp + onp.sum(penalty**2)
+    )
+    return (
+        -0.5 * chi2
+        - onp.sum(onp.log(d_vis))
+        - half_logdet
+        - 0.5 * (n_vis + rank) * onp.log(2.0 * onp.pi)
+    )
+
+
+EPS32 = float(onp.finfo(onp.float32).eps)
+
+# The precision this CI job asks for. Read from the environment, not from
+# jax.config, so that a test leaking the global x64 flag cannot move it.
+X64 = os.environ.get("JAX_ENABLE_X64", "").lower() in (
+    ("y", "yes", "t", "true", "on", "1")
+)
+FLOAT = onp.float64 if X64 else onp.float32
+COMPLEX = onp.complex128 if X64 else onp.complex64
+
+
+def tol(float64, float32):
+    """The tolerance for the precision the tests run in."""
+    return float64 if X64 else float32

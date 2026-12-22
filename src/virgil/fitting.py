@@ -882,7 +882,8 @@ def fit(
         from the certificate's projected diagonal-Newton step of the pixels
         ([Bertsekas (1982)](../references.md#bertsekas1982)).
         ``False`` keeps the solver's own test. ``info["certificate"]`` has the
-        last verdict; see [fit stopping](../common_arguments.md#fit-stopping).
+        last verdict; see [fit stopping](../common_arguments.md#fit-stopping). Never change a
+        likelihood, regularizer or model function in place between calls: make a new one.
     precondition : {None, "diag"}, optional
         ``"diag"`` rescales each coordinate by the Gauss–Newton curvature
         diagonal for L-BFGS and Adam (provisional); see
@@ -1256,7 +1257,7 @@ class _Budget:
 
 # A parameter is at a bound of its prior when it is within this fraction of
 # the prior's range of one end, in the coordinate it is fitted in. This is a
-# MAP position test; pipeline._common._BOUND_FRACTION (1e-2) instead counts the
+# MAP position test; _sampling._BOUND_FRACTION (1e-2) instead counts the
 # share of posterior samples in a band at the edge, so it is wider by design.
 # deliberate: a reporting threshold, not a fit setting. 1e-3 of a uniform range
 # is 6.9 units from the edge in logit, where a MAP pushed against a bound sits
@@ -1397,7 +1398,7 @@ def _certified(problems, solve, first, limits):
                 continue
             stop = (
                 stop
-                if stop == "non-finite"
+                if stop in ("time", "non-finite", "failed")
                 else "limit"
                 if steps >= limit
                 else "stalled"

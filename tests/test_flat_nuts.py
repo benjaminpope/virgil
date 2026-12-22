@@ -116,6 +116,8 @@ def _starts(n):
     ]
 
 
+@pytest.mark.integration
+@pytest.mark.acceptance
 @_in_x64
 def test_same_posterior_as_numpyro_nuts():
     priors, term = _problem()

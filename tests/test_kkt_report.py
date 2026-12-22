@@ -1310,10 +1310,10 @@ def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed
 
 @pytest.mark.parametrize("steps", [5, 30])
 def test_a_step_capped_image_fit_fails_and_names_the_cap(steps):
-    start, priors, data = _problem(10, 24.0)
+    start, priors, data = _problem(10, 24.0, "sqrt")
     with pytest.warns(RuntimeWarning, match="max_steps") as warned:
         capped = fit(
-            start, priors, data, TSV_, method="lbfgsb", max_steps=steps
+            start, priors, data, TSV_, method="lbfgs", max_steps=steps
         )
     assert capped.info["converged"] is False and capped.info["stop"] == "limit"
     assert capped.info["steps"] <= steps
@@ -1334,10 +1334,10 @@ def test_converged_is_certified_for_image_fits():
 
 
 def test_a_fit_that_was_already_certified_is_unchanged_by_the_rule():
-    start, priors, data = _problem(10, 24.0)
-    before = fit(start, priors, data, TSV_, method="lbfgsb", certify=False)
+    start, priors, data = _problem(10, 24.0, "sqrt")
+    before = fit(start, priors, data, TSV_, method="lbfgs", certify=False)
     assert kkt_report(before, priors, data, TSV_)["certified"]
-    after = fit(start, priors, data, TSV_, method="lbfgsb")
+    after = fit(start, priors, data, TSV_, method="lbfgs")
     assert after.info["converged"] is True
     assert after.info["certificate"]["rounds"] == 1
     assert after.info["steps"] == before.info["steps"]
@@ -1360,8 +1360,8 @@ def test_an_uncertifiable_fit_keeps_the_solvers_verdict(monkeypatch):
         raise NotImplementedError("not certifiable here")
 
     monkeypatch.setattr(imaging_module, "_certify", refuse)
-    start, priors, data = _problem(10, 24.0)
-    result = fit(start, priors, data, TSV_, method="lbfgsb")
+    start, priors, data = _problem(10, 24.0, "sqrt")
+    result = fit(start, priors, data, TSV_, method="lbfgs")
     assert result.info["converged"] is True
     assert result.info["certificate"] == {
         "certified": None,
@@ -1417,27 +1417,35 @@ def test_a_pixel_stuck_near_zero_is_lifted_and_the_fit_certifies(
     assert stuck.info["certificate"]["dead_fraction"] > 0
 
 
-def _free_flux_tsv(max_steps, weight=10.0):
+def _free_flux_tsv(max_steps, weight=10.0, restart=False):
     start, priors, data = _free_flux_problem()
     reg = [TSV(weight, beam_mas=60.0, path="env")]
-    result = fit(
-        start,
-        priors,
-        data,
-        reg,
-        method="lbfgs",
-        max_steps=max_steps,
-        gtol=1e-9,
-    )
+
+    def fit_from(model):
+        return fit(
+            model,
+            priors,
+            data,
+            reg,
+            method="lbfgs",
+            max_steps=max_steps,
+            gtol=1e-9,
+        )
+
+    result = fit_from(start)
+    if restart:
+        # From the zero image the floor sqrt(eps)*g0 sets the tolerance to
+        # 1.2e-5, not gtol, so the first fit can stop at z_max 0.11.
+        result = fit_from(result.model)
     return kkt_report(result, priors, data, reg)
 
 
 def test_the_guard_bounds_the_box_constrained_decrement_of_a_free_flux_image():
     # The unclipped CG step drives faint softmax pixels negative and its bound
-    # is 0.98 nat here (a firing guard) for a fit with z_max 0.013; the clipped
-    # bound is 2.5e-4 (diagnosis of 2026-12-21).
+    # was 0.98 nat (a firing guard) for a fit with z_max 0.013; the clipped
+    # bound was 2.5e-4 (diagnosis of 2026-12-21).
     with pytest.warns(UserWarning, match="kappa_est"):
-        report = _free_flux_tsv(3000)
+        report = _free_flux_tsv(3000, restart=True)
     assert report["z_max"] < Z_TOL
     assert report["guard"] == "passed" and report["certified"], report
     assert 0.0 <= report["decrement_lower"] < GUARD_NATS
@@ -1674,8 +1682,17 @@ def test_a_prior_on_log_brightness_keeps_the_solvers_verdict():
     assert result.info["certificate"]["certified"] is None
 
 
-@pytest.mark.parametrize("bad", [2.0, float("nan")])
-def test_a_later_round_that_ends_worse_keeps_the_last_point(monkeypatch, bad):
+@pytest.mark.parametrize(
+    "bad, solver_stop, expected",
+    [
+        (2.0, None, "stalled"),
+        (float("nan"), None, "stalled"),
+        (2.0, "time", "time"),
+    ],
+)
+def test_a_later_round_that_ends_worse_keeps_the_last_point(
+    monkeypatch, bad, solver_stop, expected
+):
     losses = {0.0: 5.0, 1.0: 3.0}
     monkeypatch.setattr(
         fitting_module,
@@ -1687,11 +1704,11 @@ def test_a_later_round_that_ends_worse_keeps_the_last_point(monkeypatch, bad):
     )
     z, _, converged, stop, grad_norm, _ = fitting_module._certified(
         (None, None, lambda asked, z: {"certified": False}),
-        lambda z, left: (2.0, 7, False, None, 0.2),
+        lambda z, left: (2.0, 7, False, solver_stop, 0.2),
         (0.0, 1.0, 10, False, None, 0.5),
         (100, 1.0),
     )
-    assert (z, converged, stop, grad_norm) == (1.0, False, "stalled", 0.5)
+    assert (z, converged, stop, grad_norm) == (1.0, False, expected, 0.5)
 
 
 def test_the_failure_warning_counts_the_pixels_stuck_near_zero():
@@ -1782,3 +1799,106 @@ def test_a_converged_float32_softmax_fit_says_to_use_float64(
     for warning in caveats():
         assert 'dtype="float64"' in str(warning.message)
         assert warning.filename == __file__
+
+
+def _function_model_fit():
+    """A radio softmax image fitted through a function model with a fitted ``cal.flux``."""
+    from virgil import radio
+
+    rng = onp.random.default_rng(0)
+    u, v = rng.uniform(-3e7, 3e7, (2, 60))
+    noise = rng.standard_normal(60) + 1j * rng.standard_normal(60)
+    data = radio.ComplexVisData.from_arrays(
+        u,
+        v,
+        0.5 + 0.005 * noise,
+        onp.full(60, 1 / 0.005**2),
+        onp.full(60, 22e9),
+    )
+    nuis = radio.CalibrationNuisance(
+        data, gains=False, offsets=False, sigmas=False, alpha=False
+    )
+    image = Image(onp.zeros((6, 6)), pixel_scale_mas=1.0)
+    priors = {**image_priors(image), **nuis.priors()}
+    init = {"log_brightness": onp.zeros((6, 6)), **nuis.defaults()}
+
+    def scene(values):
+        return image.set("log_brightness", values["log_brightness"])
+
+    def model(**values):
+        return scene(values)
+
+    kw = {"likelihoods": [data.term(scene, nuis)]}
+    reg = [MaxEntropy(10.0)]
+    with pytest.warns(RuntimeWarning, match="certificate failed"):
+        result = fit(model, priors, (), reg, init=init, max_steps=5, **kw)
+    return result, model, priors, reg, kw
+
+
+def test_kkt_report_reports_a_softmax_image_fitted_through_a_function():
+    import dataclasses
+
+    result, model, priors, reg, kw = _function_model_fit()
+    given = result.info["certificate"]
+    report = kkt_report(
+        dataclasses.replace(result, model=model), priors, (), reg, **kw
+    )
+    for key in ("certified", "guard", "path"):
+        assert report[key] == given[key], key
+    for key in ("z_max", "decrement_lower"):
+        assert report[key] == pytest.approx(given[key], rel=1e-6), key
+    assert report["approximate"] is given["approximate"]
+    image = report["images"]["."]
+    assert image["kind"] == "softmax" and image["z_max"] == report["z_max"]
+    assert not {"kkt_rel", "want_grow", "kkt_w", "band_limit"} & set(image)
+    with pytest.raises(ValueError, match="band_tol"):
+        kkt_report(
+            dataclasses.replace(result, model=model),
+            priors,
+            (),
+            reg,
+            band_tol=1.0,
+            **kw,
+        )
+    with pytest.raises(ValueError, match="dataclasses.replace"):
+        kkt_report(result, priors, (), reg, **kw)
+
+
+def test_a_template_models_report_is_unchanged_and_matches_the_fit_certificate():
+    _, start, data = _softmax_problem(8, 24.0)
+    priors, reg = image_priors(start), [MaxEntropy(30.0)]
+    result = fit(start, priors, data, reg, method="lbfgs")
+    report = kkt_report(result, priors, data, reg)
+    given = result.info["certificate"]
+    assert {"kkt_rel", "want_grow"} <= set(report["images"]["."])
+    assert report["certified"] is given["certified"]
+    assert report["path"] == given["path"]
+    assert report["approximate"] is given["approximate"]
+    assert report["z_max"] == pytest.approx(given["z_max"], rel=1e-6)
+    # a lower bound from a CG capped at _GUARD_ITERS: its digits follow the
+    # rounding, but where the guard passed it is at most GUARD_NATS
+    assert report["guard"] == given["guard"] == "passed"
+    for bound in (report["decrement_lower"], given["decrement_lower"]):
+        assert 0.0 <= bound <= GUARD_NATS
+
+
+def test_a_second_certificate_with_a_loguniform_flux_compiles_nothing():
+    # the flux prior's bijection is a new object for every problem: held in the
+    # certificate's argument as an object, it made every certificate compile
+    start, priors, data = _free_flux_problem()
+    priors = {**priors, "env.flux": dist.LogUniform(0.01, 5.0)}
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(start, priors, data, reg, method="lbfgs", max_steps=30)
+    first = kkt_report(result, priors, data, reg)
+    with count_compiles() as compiles:
+        again = kkt_report(result, priors, data, reg)
+    assert not compiles
+    assert again["z_max"] == first["z_max"]
+
+
+def test_a_point_whose_loss_is_nan_is_not_certified():
+    # all-zero sqrt pixels: the flux floor moves the certificate to a finite point
+    start, priors, data = _problem(8, 24.0, "sqrt")
+    result = FitResult(start, {"env.pixels": onp.zeros((8, 8))}, {})
+    report = kkt_report(result, priors, data, TSV_)
+    assert onp.isnan(report["z_max"]) and not report["certified"]

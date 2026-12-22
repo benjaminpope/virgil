@@ -332,13 +332,15 @@ def test_the_default_families_leave_out_starlet_but_accept_it():
     assert {d.family for d in draws} == {"starlet"}
 
 
-# The tsv fit is the one that compiles the LM solver (about 50 s on CI).
+# The tsv fit is the one that compiles the LM solver (about 50 s on CI). Since I5
+# the certified fits at high weights take up to 20,000 steps, so tv and maxent are
+# integration too; take the marks off if the pixel repair (K3) brings them under 30 s.
 @pytest.mark.parametrize(
     "family",
     [
         pytest.param("tsv", marks=pytest.mark.integration),
-        "tv",
-        "maxent",
+        pytest.param("tv", marks=pytest.mark.integration),
+        pytest.param("maxent", marks=pytest.mark.integration),
     ],
 )
 def test_default_weight_ranges_hold_the_corner_with_room_below(family):
