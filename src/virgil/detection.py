@@ -516,8 +516,8 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     -----
     UserWarning
         If the scales did not converge (nothing is rescaled), ``ŝ > 2``, or
-        closure phases are far from the null scene (as when 180° out) in a
-        way the scales do not count.
+        closure phases are far from the null scene (180° out, or a strong
+        signal) in a way the scales do not count.
     """
     paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
     with run_in("float64"):
@@ -540,8 +540,8 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
         warnings.warn(
             "rescale_errors(): closure phases are far from the null scene, "
             "which the noise scales do not count (penalty χ² = "
-            f"{left_out:.3g} for {n_phi} phases). Check for phases that are "
-            "180 degrees out.",
+            f"{left_out:.3g} for {n_phi} phases). Phases 180 degrees out do "
+            "this, and so does a strong signal that the null scene lacks.",
             stacklevel=external_stacklevel(),
         )
     kinds = ["vis", "phi", *(b.kind for b in data.extras)]

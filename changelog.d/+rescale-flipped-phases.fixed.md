@@ -1,1 +1,1 @@
-`detection.rescale_errors` warns when closure phases from four or more telescopes are far from the null scene in a way the noise scales do not count, as when they are 180° out. The returned errors are unchanged.
+`detection.rescale_errors` warns when closure phases from four or more telescopes are far from the null scene in a way the noise scales do not count: phases 180° out, or a strong signal that the null scene lacks. The returned errors are unchanged.
