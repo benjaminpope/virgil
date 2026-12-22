@@ -115,6 +115,7 @@ def test_uniform_limit_is_uniform_disk():
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("harmonix_x64")
 def test_matches_harmonix_for_unspotted_stars():
     pytest.importorskip("harmonix")
     from harmonix.harmonix import Harmonix
@@ -145,7 +146,7 @@ def test_cvis_limb_darkened_disk_offsets_and_unit_flux():
 
 
 def test_float32_matches_float64():
-    # explicit, since importing jaxoplanet (harmonix test) turns on x64
+    # explicit, so the ambient precision cannot matter (harmonix turns on x64)
     with jax.enable_x64(False):
         vis32 = _visibility(SquareRootLimbDarkenedDisk(DIAM, q1=0.5, q2=0.4))
     with jax.enable_x64(True):

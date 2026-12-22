@@ -1,6 +1,7 @@
 """Constants and helpers several test modules used to copy."""
 
 import json
+import os
 from pathlib import Path
 
 import jax
@@ -245,3 +246,19 @@ def brute_dirty_image(u, v, values, weights, npix, scale_mas):
     z = onp.asarray(values)[:, None, None]
     ph = 2 * onp.pi * (u * X + v * Y)
     return (w * (z.real * onp.cos(ph) - z.imag * onp.sin(ph))).sum(0) / w.sum()
+
+
+EPS32 = float(onp.finfo(onp.float32).eps)
+
+# The precision this CI job asks for. Read from the environment, not from
+# jax.config, so that a test leaking the global x64 flag cannot move it.
+X64 = os.environ.get("JAX_ENABLE_X64", "").lower() in (
+    ("y", "yes", "t", "true", "on", "1")
+)
+FLOAT = onp.float64 if X64 else onp.float32
+COMPLEX = onp.complex128 if X64 else onp.complex64
+
+
+def tol(float64, float32):
+    """The tolerance for the precision the tests run in."""
+    return float64 if X64 else float32
