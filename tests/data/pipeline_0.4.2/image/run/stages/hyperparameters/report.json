@@ -1,0 +1,25 @@
+{
+  "sigma": 2.0,
+  "length_mas": 1.9793803106646561,
+  "length_beam": 1.0,
+  "variant": "aniso",
+  "log_z": -27.74152324187576,
+  "edge": [
+    "length min",
+    "length max",
+    "sigma min",
+    "sigma max"
+  ],
+  "scale_by_observable": {
+    "vis": 1.2879273143393055,
+    "phi": 0.6946721600568495
+  },
+  "gamma": 7.386274378135759,
+  "warnings": [
+    {
+      "stage": "hyperparameters",
+      "category": "RuntimeWarning",
+      "message": "fit(method='lm') did not converge in 20 steps, the step limit; raise max_steps."
+    }
+  ]
+}

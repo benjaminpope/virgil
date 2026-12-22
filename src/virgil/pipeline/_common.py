@@ -24,6 +24,51 @@ from . import _checks, _io
 # one MAP point: a sample band must be wide enough to hold several draws.
 _BOUND_FRACTION = 0.01
 
+# Summary keys, in report order: the data section of an OIFITS pipeline and
+# the sampler tail of a posterior section.
+_BASE_DATA_KEYS = (
+    "n_vis",
+    "n_phi",
+    "n_independent",
+    "closure_phases",
+    "wavel_min_m",
+    "wavel_max_m",
+    "baseline_min_m",
+    "baseline_max_m",
+    "resolution_mas",
+    "fov_mas",
+)
+_SAMPLER_KEYS = (
+    "num_chains",
+    "num_samples",
+    "num_warmup",
+    "r_hat_max",
+    "ess_bulk_min",
+    "divergence_fraction",
+)
+_SAMPLER_DEFAULTS = {
+    "num_warmup": 1000,
+    "num_samples": 1000,
+    "num_chains": 4,
+    "chain_method": "vectorized",
+}
+
+# Files the stages write, as ``Stage`` outputs.
+_OVERVIEW_OUTPUTS = ("plots/overview_data.png", "plots/overview_uv.png")
+_POSTERIOR_OUTPUTS = (
+    "samples.h5",
+    "plots/posterior_corner.png",
+    "plots/posterior_trace.png",
+)
+
+
+def _model_files(name):
+    """The files ``_save_fit`` writes for the model ``models/<name>``."""
+    return tuple(
+        f"models/{name}/{f}"
+        for f in ("manifest.json", "values.npz", "info.json")
+    )
+
 
 def _bound_samples(prior, samples):
     """Fraction of ``samples`` in the outer ``_BOUND_FRACTION`` of the
@@ -511,6 +556,25 @@ def _diagnostics(arrays):
             onp.min([onp.min(effective_sample_size(x)) for x in arrays])
         ),
     }
+
+
+def _nuts(p, model, data, priors, start, *, dense_mass, **model_kw):
+    """NUTS of pipeline ``p`` on ``model`` and ``data`` from ``start``:
+    ``(samples, stats)``. The caller casts ``data`` (star: ``in_float64``)."""
+    from ..likelihood import numpyro_model
+
+    posterior = numpyro_model(
+        model, priors, data, noise=p._noise(), **model_kw
+    )
+    mcmc = _run_chains(
+        posterior, p.settings, start, dense_mass=dense_mass, priors=priors
+    )
+    return _draws(mcmc)
+
+
+def _site_diagnostics(samples):
+    """``_diagnostics`` for each site array of ``samples`` (chain, draw, ...)."""
+    return {k: _diagnostics([x]) for k, x in samples.items()}
 
 
 def _noise_quantiles(samples):

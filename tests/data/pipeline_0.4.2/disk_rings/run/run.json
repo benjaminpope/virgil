@@ -1,0 +1,285 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "disk",
+  "class": "DiskPipeline",
+  "stability": "provisional",
+  "status": "complete",
+  "error": null,
+  "config": {
+    "r_in_mas": null,
+    "r_out_mas": 12.0,
+    "n_r": null,
+    "n_inc": 5,
+    "n_pa": 6,
+    "inc_max_deg": 85.0,
+    "max_rings": 2,
+    "ell_halffringes": [
+      1.0,
+      3.0
+    ],
+    "ell_floor_halffringes": 0.5,
+    "harmonic_degree": 1,
+    "spectral_index": null,
+    "spectral_index_min_channels": 3,
+    "ring_colour": "power_law",
+    "wavel0_m": null,
+    "star_temperature_k": null,
+    "star_diameter_mas": null,
+    "star_index": null,
+    "companion": true,
+    "companion_min_delta_chi2": 25.0,
+    "companion_max_sep_mas": null,
+    "companion_step_mas": null,
+    "length_scale_nats": 3.0,
+    "ring_count_nats": 3.0,
+    "inner_edge_fraction": 0.1,
+    "inner_edge_correlation": 0.9,
+    "outer_edge_fraction": 0.01,
+    "inclination_min_deg": 15.0,
+    "render_tolerance": 0.1,
+    "unconstrained_correlation": 0.8,
+    "wavel_range": null,
+    "error_floor": null,
+    "error_scale": "auto",
+    "batch_size": null,
+    "posterior": true,
+    "num_warmup": 20,
+    "num_samples": 20,
+    "num_chains": 2,
+    "chain_method": "vectorized",
+    "seed": 0,
+    "quicklook_execute": false
+  },
+  "model": {
+    "class": "MultipoleDisk",
+    "digest": null,
+    "models": [
+      "rings"
+    ]
+  },
+  "inputs": {
+    "data_sha256": "51cdc3b487277b6d",
+    "files": [
+      {
+        "path": "input/disk_rings.oifits",
+        "sha256": "7acec2b9c1213c949fa1cd4ededae8dd9b072c2c1cdbb83f5026681f2df96d0a"
+      }
+    ]
+  },
+  "provenance": {
+    "virgil": "0.4.2",
+    "jax": "0.12.1",
+    "jaxlib": "0.12.1",
+    "numpyro": "0.22.0",
+    "numpy": "2.5.5",
+    "equinox": "0.13.8",
+    "zodiax": "0.5.0",
+    "h5py": "3.16.0",
+    "python": "3.12.12",
+    "platform": "macOS-26.7.3-arm64-arm-64bit",
+    "backend": "cpu",
+    "x64": false
+  },
+  "stages": {
+    "load": {
+      "status": "complete",
+      "started": "2026-12-21T05:07:05+00:00",
+      "finished": "2026-12-21T05:07:05+00:00",
+      "seconds": 0.014,
+      "outputs": [
+        "stages/load/report.json"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "overview": {
+      "status": "complete",
+      "started": "2026-12-21T05:07:05+00:00",
+      "finished": "2026-12-21T05:07:05+00:00",
+      "seconds": 0.146,
+      "outputs": [
+        "plots/overview_data.png",
+        "plots/overview_uv.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "geometry": {
+      "status": "complete",
+      "started": "2026-12-21T05:07:05+00:00",
+      "finished": "2026-12-21T05:07:06+00:00",
+      "seconds": 0.271,
+      "outputs": [
+        "grids.h5",
+        "plots/geometry_grid.png",
+        "models/geometry/manifest.json",
+        "models/geometry/values.npz",
+        "models/geometry/info.json"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "profile": {
+      "status": "complete",
+      "started": "2026-12-21T05:07:06+00:00",
+      "finished": "2026-12-21T05:07:27+00:00",
+      "seconds": 21.034,
+      "outputs": [
+        "stages/profile/report.json",
+        "plots/profile_fits.png"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "compare": {
+      "status": "complete",
+      "started": "2026-12-21T05:07:27+00:00",
+      "finished": "2026-12-21T05:07:31+00:00",
+      "seconds": 3.956,
+      "outputs": [
+        "plots/disk_summary.png",
+        "models/best/manifest.json",
+        "models/best/values.npz",
+        "models/best/info.json"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "posterior": {
+      "status": "complete",
+      "started": "2026-12-21T05:07:31+00:00",
+      "finished": "2026-12-21T05:08:04+00:00",
+      "seconds": 33.159,
+      "outputs": [
+        "stages/posterior/report.json"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    },
+    "quicklook": {
+      "status": "complete",
+      "started": "2026-12-21T05:08:04+00:00",
+      "finished": "2026-12-21T05:08:04+00:00",
+      "seconds": 0.004,
+      "outputs": [
+        "quicklook.ipynb"
+      ],
+      "provenance": {
+        "virgil": "0.4.2",
+        "jax": "0.12.1",
+        "jaxlib": "0.12.1",
+        "numpyro": "0.22.0",
+        "numpy": "2.5.5",
+        "equinox": "0.13.8",
+        "zodiax": "0.5.0",
+        "h5py": "3.16.0",
+        "python": "3.12.12",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "backend": "cpu",
+        "x64": false
+      }
+    }
+  },
+  "created": "2026-12-21T05:07:05+00:00",
+  "updated": "2026-12-21T05:08:04+00:00",
+  "files": {
+    "data/processed.oifits": "32fee77a5aa821fcac89e6b628a3a67d3c34ff39089d6463bfd9219b3cf837b3",
+    "grids.h5": "85fd6b56ebf936627f18b12a5bb2c8e352b4c401e0892695905cf0e32b8f21ef",
+    "models/best/info.json": "639b3b9cc3054d1f1aae1c66f28906620fa468513ae1d5e82981c44b961136e9",
+    "models/best/manifest.json": "cdfd5b7fb788db394df5afe397d66dfbc55cd7d7ff7d1544b449ae404f314e68",
+    "models/best/values.npz": "2755896d6e4cc88e9814edd5aaa76127641a5bb522c2b209fe1773e2710b1f53",
+    "models/geometry/info.json": "e480c3bd6ca528acb8ee32b3a8ef01b243c6461614b854b1cfe2da7563ab789c",
+    "models/geometry/manifest.json": "28e305250ed463976b189701b637863950ed00feacbbdd0ddb45ff9a22a4d5de",
+    "models/geometry/values.npz": "ad5b3220b9bafc5fee188f962f07f6e3fd1f4d5477f5abd343d36afb9266d97b",
+    "models/rings_1/info.json": "639b3b9cc3054d1f1aae1c66f28906620fa468513ae1d5e82981c44b961136e9",
+    "models/rings_1/manifest.json": "cdfd5b7fb788db394df5afe397d66dfbc55cd7d7ff7d1544b449ae404f314e68",
+    "models/rings_1/values.npz": "2755896d6e4cc88e9814edd5aaa76127641a5bb522c2b209fe1773e2710b1f53",
+    "plots/disk_summary.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/geometry_grid.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/overview_data.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/overview_uv.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plots/profile_fits.png": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "quicklook.ipynb": "ac585e6dcb2fa326dcf370fabe32734741ac6c5d290d1ff61d673a35fe958a9b",
+    "samples.h5": "8e8bb81759a277b59558236e841f9e0b7ea569d49ca3e9a8c2f1dd041efa3a68",
+    "stages/compare/report.json": "56c40d3dc7c866fea9c6c7a9c992b894cacd3197aa5d80dd89b0ac6a7d33beab",
+    "stages/geometry/report.json": "ba32a54375da9441e191548c84e4d1e8cdb1f990c3ed7e2a20a42809e10f8094",
+    "stages/load/report.json": "128189d3030499a6d2b2c808d244f18dc5d9ff6f38b3bb41ddb31bb6379daa22",
+    "stages/overview/report.json": "dcecc92aca6da9013e6f550146a7cccba69033a1f2a66ca953300c205a3b25ec",
+    "stages/posterior/report.json": "85c3acc8654c2a2f0089b0fd825299072ea933a15778f6d550291596e8479b58",
+    "stages/profile/report.json": "1f055fc3dc76ce1f10e1032f5a912f589333f2911be01d3bf798e50c4e9fb298",
+    "stages/quicklook/report.json": "b796a8b1266d44e277ca1470675c12ad2b92b22a6cd541d1238fd3cf665b192e",
+    "summary.json": "29fd660e01e120183850740d4c9b1d12659757408a127fc018e73dca14829e78"
+  }
+}

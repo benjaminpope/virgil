@@ -1,0 +1,39 @@
+{
+  "models": {
+    "uniform": {
+      "params": {
+        "diam": {
+          "median": 5.741445824624145,
+          "q16": 5.720627612542985,
+          "q84": 5.7549815434632485,
+          "std": 0.014779820860813763,
+          "r_hat": 1.183179225651142,
+          "ess_bulk": 12.06715384804074
+        }
+      },
+      "noise": null,
+      "r_hat_max": 1.183179225651142,
+      "ess_bulk_min": 12.06715384804074,
+      "divergence_fraction": 0.0,
+      "wall_probe": {
+        "radius_sd": 2.0,
+        "n": 40,
+        "exposed": 0.0
+      },
+      "prior_bound_fraction": {
+        "diam": 0.0
+      }
+    }
+  },
+  "best": "uniform",
+  "sampled": [
+    "diam"
+  ],
+  "num_chains": 2,
+  "num_samples": 30,
+  "num_warmup": 30,
+  "r_hat_max": 1.183179225651142,
+  "ess_bulk_min": 12.06715384804074,
+  "divergence_fraction": 0.0,
+  "warnings": []
+}

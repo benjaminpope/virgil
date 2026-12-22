@@ -1,0 +1,295 @@
+{
+  "schema": "virgil-pipeline-run-v1",
+  "pipeline": "star",
+  "stability": "provisional",
+  "status": "complete",
+  "worst_check": "fail",
+  "data": {
+    "n_vis": 27,
+    "n_phi": 9,
+    "n_independent": 36,
+    "closure_phases": true,
+    "wavel_min_m": 1.6000000186977559e-06,
+    "wavel_max_m": 2.4000000848900527e-06,
+    "baseline_min_m": 36.50996008025065,
+    "baseline_max_m": 100.3818404517011,
+    "resolution_mas": 1.643841617004595,
+    "fov_mas": 13.558917934030864,
+    "freq_max_per_rad": 62738649.54914321
+  },
+  "chi2": {
+    "n_independent": 36,
+    "error_scale": "quoted",
+    "reduced": {
+      "uniform": 1.3615476486022862,
+      "limb_darkened": 1.3616652490625623
+    },
+    "error_scales": {
+      "uniform": null,
+      "limb_darkened": null
+    }
+  },
+  "fit": {
+    "best": "uniform",
+    "scan_diam_mas": 5.7357052905195385,
+    "diam_bounds_mas": [
+      0.32876832340091905,
+      8.959056070781664
+    ],
+    "rivals": [],
+    "models": {
+      "uniform": {
+        "params": {
+          "diam": 5.7357052905195385
+        },
+        "converged": true,
+        "chi2": 49.0157153496823,
+        "chi2_fitted": 49.0157153496823,
+        "m2loglike": -157.46316076544002,
+        "chi2_reduced": 1.3615476486022862,
+        "diam_bounds_mas": [
+          0.32876832340091905,
+          8.959056070781664
+        ],
+        "lobes": [
+          {
+            "diam_bounds_mas": [
+              0.32876832340091905,
+              8.959056070781664
+            ],
+            "diam_mas": 5.7357052905195385,
+            "chi2": 49.0157153496823,
+            "chi2_reduced": 1.3615476486022862,
+            "m2loglike": -157.46316076544002,
+            "delta_m2loglike": 0.0,
+            "delta_chi2": 0.0
+          },
+          {
+            "diam_bounds_mas": [
+              8.959056070781664,
+              54.23567173612346
+            ],
+            "diam_mas": 13.989933917416952,
+            "chi2": 22178.45462561811,
+            "chi2_reduced": 616.0681840449474,
+            "m2loglike": 21971.97574950298,
+            "delta_m2loglike": 22129.43891026842,
+            "delta_chi2": 22129.43891026842
+          }
+        ],
+        "at_bound": []
+      },
+      "limb_darkened": {
+        "params": {
+          "diam": 5.736706733703613,
+          "q1": 1.0591877980914433e-05,
+          "q2": 0.03917142003774643,
+          "u1": 0.0002549680648371577,
+          "u2": 0.0029995483346283436
+        },
+        "converged": true,
+        "chi2": 49.019948966252244,
+        "chi2_fitted": 49.019948966252244,
+        "m2loglike": -157.4589271488701,
+        "chi2_reduced": 1.3616652490625623,
+        "diam_bounds_mas": [
+          0.32876832340091905,
+          8.959056070781664
+        ],
+        "lobes": [
+          {
+            "diam_bounds_mas": [
+              0.32876832340091905,
+              8.959056070781664
+            ],
+            "diam_mas": 5.736706733703613,
+            "chi2": 49.019948966252244,
+            "chi2_reduced": 1.3616652490625623,
+            "m2loglike": -157.4589271488701,
+            "delta_m2loglike": 0.0,
+            "delta_chi2": 0.0
+          },
+          {
+            "diam_bounds_mas": [
+              8.959056070781664,
+              54.23567173612346
+            ],
+            "diam_mas": 8.959057807922363,
+            "chi2": 4729.832979867118,
+            "chi2_reduced": 131.38424944075328,
+            "m2loglike": 4523.354103751995,
+            "delta_m2loglike": 4680.813030900866,
+            "delta_chi2": 4680.813030900866
+          }
+        ],
+        "at_bound": [
+          "q1"
+        ]
+      }
+    }
+  },
+  "comparison": {
+    "simple": "uniform",
+    "complex": "limb_darkened",
+    "delta_m2loglike": -0.004233616569933929,
+    "delta_chi2": -0.004233616569933929,
+    "n_extra_params": 2,
+    "bic_penalty": 7.16703787691222,
+    "unidentified": false,
+    "shape_ratio": {
+      "q1": 0.9401142523315503,
+      "q2": 0.9098012794319834
+    },
+    "constrained": false,
+    "preferred": "uniform"
+  },
+  "comparisons": [
+    {
+      "simple": "uniform",
+      "complex": "limb_darkened",
+      "delta_m2loglike": -0.004233616569933929,
+      "delta_chi2": -0.004233616569933929,
+      "n_extra_params": 2,
+      "bic_penalty": 7.16703787691222,
+      "unidentified": false,
+      "shape_ratio": {
+        "q1": 0.9401142523315503,
+        "q2": 0.9098012794319834
+      },
+      "constrained": false,
+      "preferred": "uniform"
+    }
+  ],
+  "star": {
+    "model": "uniform",
+    "source": "posterior",
+    "diam_mas": 5.741445824624145,
+    "diam_err_mas": 0.01717696546013192
+  },
+  "resolution": {
+    "diam_mas": 5.741445824624145,
+    "freq_max_per_rad": 62738649.54914321,
+    "first_null": 1.2196700668931006,
+    "first_null_fraction": 1.4318216958397776
+  },
+  "posterior": {
+    "models": {
+      "uniform": {
+        "params": {
+          "diam": {
+            "median": 5.741445824624145,
+            "q16": 5.720627612542985,
+            "q84": 5.7549815434632485,
+            "std": 0.014779820860813763,
+            "r_hat": 1.183179225651142,
+            "ess_bulk": 12.06715384804074
+          }
+        },
+        "noise": null,
+        "r_hat_max": 1.183179225651142,
+        "ess_bulk_min": 12.06715384804074,
+        "divergence_fraction": 0.0,
+        "wall_probe": {
+          "radius_sd": 2.0,
+          "n": 40,
+          "exposed": 0.0
+        },
+        "prior_bound_fraction": {
+          "diam": 0.0
+        }
+      }
+    },
+    "best": "uniform",
+    "sampled": [
+      "diam"
+    ],
+    "num_chains": 2,
+    "num_samples": 30,
+    "num_warmup": 30,
+    "r_hat_max": 1.183179225651142,
+    "ess_bulk_min": 12.06715384804074,
+    "divergence_fraction": 0.0
+  },
+  "warnings": [],
+  "checks": [
+    {
+      "name": "chi2_uniform",
+      "status": "pass",
+      "value": 1.3615476486022862,
+      "threshold": 2.0,
+      "message": "χ²/N = 1.36 for the uniform disk on quoted errors: consistent with the quoted errors."
+    },
+    {
+      "name": "chi2_limb_darkened",
+      "status": "pass",
+      "value": 1.3616652490625623,
+      "threshold": 2.0,
+      "message": "limb_darkened (not selected): χ²/N = 1.36 for the limb-darkened disk on quoted errors: consistent with the quoted errors."
+    },
+    {
+      "name": "limb_darkening_gain",
+      "status": "pass",
+      "value": -0.004233616569933929,
+      "threshold": 7.16703787691222,
+      "message": "Δ(−2 log L) = -0.00423 for 2 extra parameters does not exceed the BIC penalty 7.17: the uniform disk model is adequate."
+    },
+    {
+      "name": "limb_darkening_not_sampled",
+      "status": "warn",
+      "value": 0.9401142523315503,
+      "threshold": 0.8,
+      "message": "The limb-darkened disk is not sampled: the data cannot constrain its shape (expected σ_posterior/σ_prior: q1 0.94, q2 0.91), so it lies on a thin ridge with the diameter; the uniform disk is used."
+    },
+    {
+      "name": "start_at_bound",
+      "status": "warn",
+      "value": [
+        "limb_darkened.q1"
+      ],
+      "threshold": null,
+      "message": "The best fit sits at a prior bound for limb_darkened.q1, so the data do not constrain it there (a non-detection?): NUTS starts just inside the bound and that posterior is prior-dominated."
+    },
+    {
+      "name": "resolution",
+      "status": "pass",
+      "value": 1.4318216958397776,
+      "threshold": 1.0,
+      "message": "The longest baseline reaches 1.43 of the first null: the baselines reach the first null, so the diameter is well measured and limb darkening can be constrained."
+    },
+    {
+      "name": "multimodal",
+      "status": "pass",
+      "value": 22129.43891026842,
+      "threshold": 25.0,
+      "message": "The best lobe (5.736 mas) beats the next (13.99 mas) by Δχ² = 2.21e+04."
+    },
+    {
+      "name": "prior_bound",
+      "status": "pass",
+      "value": 0.0,
+      "threshold": 0.05,
+      "message": "No posterior mass piles up at a prior bound."
+    },
+    {
+      "name": "r_hat",
+      "status": "fail",
+      "value": 1.183179225651142,
+      "threshold": 1.01,
+      "message": "Largest R-hat 1.1832: the chains have not converged."
+    },
+    {
+      "name": "ess",
+      "status": "fail",
+      "value": 12.06715384804074,
+      "threshold": 400.0,
+      "message": "Smallest bulk ESS 12: too few independent samples."
+    },
+    {
+      "name": "divergences",
+      "status": "pass",
+      "value": 0.0,
+      "threshold": 0.01,
+      "message": "Divergent transitions: 0 per cent: none."
+    }
+  ]
+}
