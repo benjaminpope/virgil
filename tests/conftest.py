@@ -421,6 +421,20 @@ def junk_files(tmp_path):
     return tmp_path
 
 
+@pytest.fixture
+def harmonix_x64():
+    """Run a harmonix test in float64, then give the process its flag back.
+
+    ``import harmonix`` sets ``jax_enable_x64`` globally (and leaving a
+    ``jax.enable_x64`` block does not undo that), so without this every later
+    test in the same worker runs in float64.
+    """
+    before = jax.config.jax_enable_x64
+    jax.config.update("jax_enable_x64", True)
+    yield
+    jax.config.update("jax_enable_x64", before)
+
+
 # A module-level ``pytest.importorskip`` (h5py, nbclient, jaxoplanet) skips a
 # whole file when the job's environment lacks the package. In CI that would
 # pass the orbit and pipeline stacks vacuously, so fail the session instead.
