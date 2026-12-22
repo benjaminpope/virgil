@@ -4886,7 +4886,8 @@ def kkt_report(
         ) as error:  # a built model has no site for a prior's path
             raise ValueError(
                 "kkt_report needs the fitted function as the model: pass "
-                "dataclasses.replace(result, model=<the fitted function>)."
+                "dataclasses.replace(result, model=<the fitted function>); "
+                f"the model has no site for {error.args[0]!r}."
             ) from error
         z = problem.init(result.values)
         grad = jax.grad(problem.loss)(z)
