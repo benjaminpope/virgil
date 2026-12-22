@@ -253,6 +253,8 @@ def dense_closure(data, delta):
 
     C = diag(σ) (T Tᵀ / 3) diag(σ), Kammerer et al. (2020), with T the
     triangle-by-baseline matrix; ``delta`` is each closure phase's chord ``sin Δ``.
+    χ² is Δᵀ C⁻ Δ with C⁻ = diag(1/σ) R⁺ diag(1/σ), R = T Tᵀ / 3: a
+    generalized inverse of C, not pinv(C) unless σ is uniform.
     """
     legs = [onp.asarray(i) for i in (data.i_cps1, data.i_cps2, data.i_cps3)]
     t = onp.zeros((legs[0].size, onp.asarray(data.u).size))

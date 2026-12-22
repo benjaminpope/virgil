@@ -1037,15 +1037,29 @@ def test_six_way_commutativity_flux_scale_gains_and_select():
 # === GATE 1e: epochs._Surface (marginal_loglike) 1D Quadrature Parity ===
 
 
+def _log_scale_integral(resid, c0, u_ut, grid):
+    """ln ∫ f dt over t = ln s for the covariance s² c0 + u_ut, by trapezoid."""
+    # _Surface omits the constants at s = 1: -(n/2) ln 2π and -½ ln det c0.
+    half_logdet0 = onp.sum(onp.log(onp.diag(onp.linalg.cholesky(c0))))
+    log_f = []
+    for t in grid:
+        chol = onp.linalg.cholesky(onp.exp(2.0 * t) * c0 + u_ut)
+        z = onp.linalg.solve(chol, resid)
+        half_logdet = onp.sum(onp.log(onp.diag(chol)))
+        log_f.append(-0.5 * (z @ z) - half_logdet + half_logdet0)
+    log_f = onp.array(log_f)
+    peak = log_f.max()
+    return peak + onp.log(onp.trapezoid(onp.exp(log_f - peak), grid))
+
+
 def _dense_visphi_surface_integral(model, data, s_max=30.0, n_grid=3001):
-    """Reference 1D integral over t = ln s for vis + visphi surface."""
+    """Reference for the vis + visphi surface: one 1D integral per block."""
     bound = onp.log(s_max)
     grid = onp.linspace(-bound, bound, n_grid)
     (block,) = data.extras
     cvis = model.model(data.u, data.v, data.wavel)
     pred_phi = onp.asarray(block.predict(model, cvis), float)
-    y_phi = onp.asarray(block.data(), float)
-    resid_phi = pred_phi - y_phi
+    resid_phi = pred_phi - onp.asarray(block.data(), float)
 
     # White-noise covariance C_0 vs fixed prior + mode covariance U U^T.
     block_white = eqx.tree_at(
@@ -1055,27 +1069,29 @@ def _dense_visphi_surface_integral(model, data, s_max=30.0, n_grid=3001):
         is_leaf=lambda x: x is None,
     )
     c0 = _dense_diffphase_cov(block_white)
-    c_full = _dense_diffphase_cov(block)
-    u_ut = c_full - c0
-    eff_s1 = onp.diag(onp.linalg.cholesky(c0))
+    u_ut = _dense_diffphase_cov(block) - c0
 
-    # Integrate the visphi block term over t = ln s. _Surface omits the
-    # constants at s = 1: -(n/2) ln 2π and -½ ln det C0.
-    log_f = []
-    for t in grid:
-        s2 = onp.exp(2.0 * t)
-        cov_t = s2 * c0 + u_ut
-        chol = onp.linalg.cholesky(cov_t)
-        z = onp.linalg.solve(chol, resid_phi)
-        logdet = 2.0 * onp.sum(onp.log(onp.diag(chol)))
-        log_f.append(-0.5 * (z @ z) - 0.5 * logdet + onp.sum(onp.log(eff_s1)))
-    log_f = onp.array(log_f)
-    peak = log_f.max()
-    phi_int = peak + onp.log(onp.trapezoid(onp.exp(log_f - peak), grid))
+    # V², with any telescope gains written out from the frame and station labels.
+    n_vis = data.vis.size
+    pred_v2 = onp.asarray(data.model(model), float)[:n_vis]
+    frame = onp.asarray(data.frame)[:n_vis]
+    stations = onp.asarray(data.stations)[:n_vis]
+    columns = [onp.zeros(n_vis)]
+    if data.gains is not None:
+        (width,) = onp.asarray(data.gains.widths, float)
+        for f in onp.unique(frame):
+            for tel in onp.unique(stations[frame == f]):
+                here = (frame == f) & (stations == tel).any(1)
+                columns.append(width * 2.0 * pred_v2 * here)
+    u_vis = onp.stack(columns, axis=1)
 
-    vis_only = data.select(observables=("vis",))
-    vis_int = float(marginal_loglike(model, vis_only, s_max=s_max))
-    return vis_int + phi_int
+    vis_int = _log_scale_integral(
+        pred_v2 - onp.asarray(data.vis, float),
+        onp.diag(onp.asarray(data.d_vis, float) ** 2),
+        u_vis @ u_vis.T,
+        grid,
+    )
+    return vis_int + _log_scale_integral(resid_phi, c0, u_ut, grid)
 
 
 @pytest.mark.parametrize(

@@ -52,7 +52,8 @@ def test_whitened_residuals_are_residuals_over_sigma_for_small_phases():
     assert np.allclose(
         whitened[n_vis : n_vis + k], phases, rtol=1e-4, atol=1e-4
     )
-    # ...and their χ² is the dense Δᵀ C⁺ Δ, which does not use cp_noise.
+    # ...and their χ² is the dense Δᵀ C⁻ Δ, C⁻ = diag(1/σ) R⁺ diag(1/σ) with
+    # R = T Tᵀ / 3 (not pinv(C) unless σ is uniform), without cp_noise.
     chi2, _, rank = dense_closure(oidata_sim, onp.sin(delta[n_vis:]))
     assert k == rank
     assert onp.sum(onp.asarray(whitened[n_vis : n_vis + k]) ** 2) == (
