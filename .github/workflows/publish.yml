@@ -13,9 +13,9 @@ on:
     types: [published]
 
 jobs:
-  # Refuses to build or upload a commit that tests.yml has not passed in
-  # the full tier (macOS, py3.13, dependency floors); see CONTRIBUTING.md,
-  # "Releasing".
+  # Refuses to build or upload a commit on which the `release-gate` job of
+  # tests.yml has not passed (full tier: every job ran and succeeded); see
+  # CONTRIBUTING.md, "Releasing".
   gate:
     name: the tagged commit passed the full tests
     runs-on: ubuntu-latest
