@@ -1,11 +1,12 @@
-"""Refuse a release whose commit has no green full test run (publish.yml).
+"""Refuse a release whose commit has no green ``release-gate`` (publish.yml).
 
     GH_REPO=owner/repo SHA=<tagged commit> python3 .github/scripts/check_release_gate.py
 
-Passes when tests.yml completed successfully on exactly SHA in the full
-tier: a dispatched or scheduled run, which adds macOS py3.11, py3.13 and
-the dependency floors to the gate (see ci_matrix.py). A push run lacks
-those jobs, so it does not count. Uses the ``gh`` CLI and the standard library only.
+Passes when a dispatched or scheduled tests.yml run on exactly SHA has a
+``release-gate`` job that concluded ``success``. The decision (every job ran
+and passed, the matrix is the full tier, every leg ran tests) is made by
+that job in the run (release_gate.py), not here. Uses the ``gh`` CLI and the
+standard library only.
 """
 
 import json
@@ -13,10 +14,9 @@ import os
 import subprocess
 import sys
 
-# Events whose run is in the full tier (ci_matrix.py).
+GATE_JOB = "release-gate"
+# The gate job does not run on other events; this only keeps the message short.
 FULL_EVENTS = ("workflow_dispatch", "schedule")
-# Substrings of the job names the full tier adds to the gate.
-FULL_JOBS = ("macos-latest py3.11", "py3.13", "py3.11 lowest")
 
 
 def gh_api(path):
@@ -29,18 +29,12 @@ def gh_api(path):
     return json.loads(out)
 
 
-def problems(run, jobs):
-    """Why ``run`` (with its ``jobs``) does not clear the gate; [] if it does."""
-    if run["conclusion"] != "success":
-        return [f"concluded {run['conclusion']}"]
-    names = [j["name"] for j in jobs]
-    missing = [m for m in FULL_JOBS if not any(m in n for n in names)]
-    bad = [
-        j["name"]
-        for j in jobs
-        if j["conclusion"] not in ("success", "skipped")
-    ]
-    return [f"missing job {m}" for m in missing] + [f"{n} failed" for n in bad]
+def gate_conclusion(jobs):
+    """The conclusion of the one ``release-gate`` job, or why there is none."""
+    gates = [j for j in jobs if j["name"] == GATE_JOB]
+    if len(gates) != 1:
+        return f"{len(gates)} {GATE_JOB} jobs"
+    return gates[0]["conclusion"]
 
 
 def main():
@@ -49,12 +43,14 @@ def main():
         f"repos/{repo}/actions/workflows/tests.yml/runs"
         f"?head_sha={sha}&status=completed&per_page=100"
     )
-    runs = [r for page in pages for r in page["workflow_runs"]]
-    full = [
-        r for r in runs if r["event"] in FULL_EVENTS and r["head_sha"] == sha
+    runs = [
+        r
+        for page in pages
+        for r in page["workflow_runs"]
+        if r["event"] in FULL_EVENTS and r["head_sha"] == sha
     ]
     notes = []
-    for run in full:
+    for run in runs:
         jobs = [
             j
             for page in gh_api(
@@ -62,23 +58,21 @@ def main():
             )
             for j in page["jobs"]
         ]
-        why = problems(run, jobs)
-        if not why:
-            print(f"{sha}: green full run {run['html_url']}")
+        conclusion = gate_conclusion(jobs)
+        if conclusion == "success":
+            print(f"{sha}: {GATE_JOB} passed in {run['html_url']}")
             return 0
-        notes.append(f"  {run['html_url']} ({run['event']}): {'; '.join(why)}")
+        notes.append(f"  {run['html_url']} ({run['event']}): {conclusion}")
     print(
-        f"::error::No green full test run on {sha}. Tag only a commit on "
-        "which tests.yml succeeded in the full tier (macOS, py3.13 and the "
-        "dependency floors). Run it with\n"
+        f"::error::No passed {GATE_JOB} on {sha}. Tag only a commit on which "
+        "the full tier of tests.yml passed. Run it with\n"
         f"  gh workflow run tests.yml --ref <branch or tag at {sha[:12]}>\n"
         "wait for it to pass, then publish the release again (re-run this "
         "workflow)."
     )
     print(
         "\n".join(notes)
-        or f"  {len(runs)} completed tests.yml runs on this commit, none "
-        "dispatched or scheduled."
+        or "  no dispatched or scheduled tests.yml run on this commit."
     )
     return 1
 

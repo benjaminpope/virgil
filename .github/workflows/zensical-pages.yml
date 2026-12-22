@@ -8,6 +8,10 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+  # Called by tests.yml (release-gate), which only needs the build.
+  workflow_call:
+    outputs:
+      docs_ok: {value: "${{ jobs.build-zensical.outputs.ok }}"}
 
 permissions:
   contents: read
@@ -19,12 +23,13 @@ permissions:
 # Each pull request gets its own group, so PR builds never displace a pending
 # deploy, and a new push to a PR cancels that PR's older build.
 concurrency:
-  group: pages-${{ github.ref }}
+  group: pages-${{ github.ref }}${{ github.event_name != 'push' && github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-zensical:
     runs-on: ubuntu-latest
+    outputs: {ok: "${{ steps.ok.outputs.ok }}"}
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -46,6 +51,9 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+      - id: ok
+        run: echo ok=true >> "$GITHUB_OUTPUT"
 
   deploy-zensical-pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ZENSICAL_DEPLOY_ENABLED == 'true'
