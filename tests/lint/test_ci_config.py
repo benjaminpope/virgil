@@ -742,4 +742,9 @@ def test_the_suite_selects_tests_by_the_matrix_flags_only():
         "!matrix.orbit_integration) && '-m \"not integration\"' || '' }}",
         "${{ matrix.skip_acceptance && '-m \"not acceptance\"' || '' }}",
     ]
-    assert command.count("-m ") == 3  # `python -m pytest` and those two
+    # Nothing else picks or drops tests; the first -m is `python -m pytest`.
+    options = re.findall(
+        r"(?:^|\s)(-[mk]|--ignore(?:-glob)?|--deselect)", command
+    )
+    assert options == ["-m", "--ignore", "-m", "-m"]
+    assert "--ignore=tests/lint " in command

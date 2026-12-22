@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,8 @@ def _junit_tree(tmp_path):
     for leg in FULL["include"]:
         d = tmp_path / f"junit-{leg['id']}"
         d.mkdir()
-        (d / "junit-evidence.xml").write_text('<testsuite tests="4"/>')
+        suite = f'<testsuite name="{leg["id"]}" tests="4"/>'
+        (d / "junit-evidence.xml").write_text(suite)
 
 
 def _join(tmp_path, matrix):
@@ -48,7 +50,7 @@ def test_the_evidence_joins_every_float64_leg_and_no_other(tmp_path):
     _junit_tree(tmp_path)
     run, out = _join(tmp_path, json.dumps(FULL))
     assert run.returncode == 0, run.stderr
-    assert out.read_text().count("<testsuite ") == len(X64)
+    assert [s.get("name") for s in ET.parse(out).getroot()] == X64
 
 
 @pytest.mark.parametrize(
