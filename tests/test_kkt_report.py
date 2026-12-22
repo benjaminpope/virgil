@@ -1,5 +1,7 @@
 """kkt_report: convergence certificates of image fits (not a loss plateau)."""
 
+import warnings
+
 import equinox as eqx
 import jax
 import jax.numpy as np
@@ -28,6 +30,7 @@ from virgil.imaging import (
     _smooth,
     image_priors,
     kkt_report,
+    l_curve,
 )
 from virgil.models import (
     Image,
@@ -1734,3 +1737,48 @@ def test_the_certificate_is_given_only_where_the_flux_map_reproduces_the_loss():
         boxed=False,
     )
     assert refused["certified"] is None and "reproduce" in refused["reason"]
+
+
+@pytest.mark.parametrize(
+    "dtype, parametrization, told",
+    [
+        ("float32", "softmax", 1),
+        ("float64", "softmax", 0),
+        ("float32", "sqrt", 0),
+    ],
+)
+def test_a_converged_float32_softmax_fit_says_to_use_float64(
+    dtype, parametrization, told
+):
+    if parametrization == "softmax":
+        _, start, data = _softmax_problem(8, 30.0)
+        priors, reg = image_priors(start), MaxEntropy(10.0)
+    else:
+        start, priors, data = _problem(8, 30.0, "sqrt")
+        reg = TSV(10.0, beam_mas=60.0, path="env")
+    options = {"dtype": dtype, "method": "lbfgs"}
+
+    def curve():
+        return l_curve(start, priors, data, reg, [30.0, 10.0], **options)
+
+    def caveats():
+        return [w for w in caught if "nats short" in str(w.message)]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        said = []
+        result = fit(start, priors, data, [reg], **options)
+        said.append(len(caveats()))
+        first = curve()
+        first.refit(20.0, first.results[0].values)
+        said.append(len(caveats()))
+        with fitting_module._float32_warned_once():  # as an ensemble does
+            curve()
+            curve()
+        said.append(len(caveats()))
+    assert result.info["converged"] is True
+    assert all(r.info["converged"] for r in first.results)
+    assert said == [told, 2 * told, 3 * told]
+    for warning in caveats():
+        assert 'dtype="float64"' in str(warning.message)
+        assert warning.filename == __file__

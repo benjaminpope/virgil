@@ -37,7 +37,7 @@ import numpy as onp
 import numpyro.distributions as dist
 
 from .fields import GaussianField
-from .fitting import FitResult, fit
+from .fitting import FitResult, _float32_warned_once, fit
 from .imaging import (
     TSV,
     TV,
@@ -1545,8 +1545,11 @@ def ensemble(data, n_groups, key, *, spec=None, star=True, **fit_options):
     starts = reference_starts(
         data, star, sorted({d.start for d in draws}), spec.aperture_mas
     )
-    groups = [
-        run_group(data, d, star=star, starts=starts, spec=spec, **fit_options)
-        for d in draws
-    ]
-    return combine(data, groups, spec=spec, star=star)
+    with _float32_warned_once():
+        groups = [
+            run_group(
+                data, d, star=star, starts=starts, spec=spec, **fit_options
+            )
+            for d in draws
+        ]
+        return combine(data, groups, spec=spec, star=star)

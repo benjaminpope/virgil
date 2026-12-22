@@ -15,6 +15,8 @@ posterior, pass the same arguments to ``numpyro_model``; it samples in numpyro's
 coordinates unless told ``flat_coordinates=True``.
 """
 
+import contextlib
+import contextvars
 import dataclasses
 import math
 import time
@@ -1077,13 +1079,14 @@ def fit(
                 grad_norm,
             ),
         )
-        if converged is False:
-            warnings.warn(
-                _not_converged(method, stop, steps, limit, dtype, time_limit)
-                + _certificate_note(certificate),
-                RuntimeWarning,
-                stacklevel=external_stacklevel(),
+        _warn_verdict(
+            converged,
+            lambda: _not_converged(
+                method, stop, steps, limit, dtype, time_limit
             )
+            + _certificate_note(certificate),
+            dtype == "float32" and _softmax_fitted(problem, model),
+        )
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
             if new is not old:  # report the direct χ², which cancels no terms
@@ -2681,6 +2684,52 @@ def _lbfgs_run(
         metric,
     )
     return carry, tolerance
+
+
+# The mark of a batch of fits (``_float32_warned_once``): non-empty once said
+_FLOAT32_SAID = contextvars.ContextVar("virgil_float32_said", default=None)
+
+
+@contextlib.contextmanager
+def _float32_warned_once(said=None):
+    """Within the block ``fit`` gives its ``float32`` caveat only once. Yields
+    the batch's mark, to pass back for later fits of the same batch."""
+    said = _FLOAT32_SAID.get() if said is None else said
+    said = [] if said is None else said
+    token = _FLOAT32_SAID.set(said)
+    try:
+        yield said
+    finally:
+        _FLOAT32_SAID.reset(token)
+
+
+def _softmax_fitted(problem, model):
+    """Whether the pixels of a softmax ``Image`` in ``model`` are being fitted."""
+    return isinstance(model, SourceModel) and any(
+        prefix + "log_brightness" in problem.coordinate_keys
+        for prefix, _ in _scene_images(model)
+    )
+
+
+def _warn_verdict(converged, failure, softmax32):
+    """``fit``'s warning on its verdict: ``failure()`` if it did not converge,
+    else that a ``float32`` fit of softmax pixels can fall short."""
+    if converged is False:
+        warnings.warn(
+            failure(), RuntimeWarning, stacklevel=external_stacklevel()
+        )
+        return
+    said = _FLOAT32_SAID.get()
+    if converged and softmax32 and not said:
+        warnings.warn(
+            'fit(dtype="float32"): a softmax image fit can report convergence '
+            "while still several nats short of the best answer; use "
+            'dtype="float64" for final results.',
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
+        if said is not None:
+            said.append(True)
 
 
 # deliberate: message for an unconverged fit saying why; test_unconverged_lm_message_says_why calls it with raw stop codes

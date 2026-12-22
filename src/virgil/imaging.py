@@ -64,6 +64,7 @@ from .fitting import (
     _forward_summary,
     FitResult,
     _box,
+    _float32_warned_once,
     _gn_diagonal,
     _gn_params_diagonal,
     _hessian_diagonal,
@@ -3548,30 +3549,47 @@ def l_curve(
         )
     results, chi2, chi2_red, penalty = [], [], [], []
     start = init = fit_options.pop("init", None)
-    for weight in weights:
-        weighted = eqx.tree_at(
-            lambda r: r.weight, regularizer, np.asarray(weight, dtype=float)
-        )
-        result = fit(
-            model, priors, data, [weighted, *others], init=init, **fit_options
-        )
-        init = result.values if warm_start else start
-        results.append(result)
-        chi2.append(sum(result.info["chi2"]))
-        chi2_red.append(
-            [c / n for c, n in zip(result.info["chi2"], result.info["ndata"])]
-        )
-        penalty.append(
-            float(weighted.value(_reference(result.model))) / weight
-        )
+    with _float32_warned_once() as said:
+        for weight in weights:
+            weighted = eqx.tree_at(
+                lambda r: r.weight,
+                regularizer,
+                np.asarray(weight, dtype=float),
+            )
+            result = fit(
+                model,
+                priors,
+                data,
+                [weighted, *others],
+                init=init,
+                **fit_options,
+            )
+            init = result.values if warm_start else start
+            results.append(result)
+            chi2.append(sum(result.info["chi2"]))
+            chi2_red.append(
+                [
+                    c / n
+                    for c, n in zip(result.info["chi2"], result.info["ndata"])
+                ]
+            )
+            penalty.append(
+                float(weighted.value(_reference(result.model))) / weight
+            )
 
     def refit(weight, init):
         weighted = eqx.tree_at(
             lambda r: r.weight, regularizer, np.asarray(weight, dtype=float)
         )
-        return fit(
-            model, priors, data, [weighted, *others], init=init, **fit_options
-        )
+        with _float32_warned_once(said):
+            return fit(
+                model,
+                priors,
+                data,
+                [weighted, *others],
+                init=init,
+                **fit_options,
+            )
 
     return LCurve(
         np.asarray(weights),
