@@ -1025,14 +1025,23 @@ def test_an_eccentric_orbit_with_a_decoy_night_finds_the_true_mode_first():
     s = tuple(s)
     _, _, cell = _true_cell(11.3, times, s, (9.0, 14.0))
     fit = oc_cells.position_leg(
-        s, onp.full(len(times), LOG_B), cell, jax.random.key(0),
-        t_anchor=times[0], t_nights=times, n_is=4000, posterior_draws=False,
-    )  # fmt: skip
-    assert not fit.at_floor and not fit.nonfinite
+        s,
+        onp.full(len(times), LOG_B),
+        cell,
+        jax.random.key(0),
+        t_anchor=times[0],
+        t_nights=times,
+        n_is=4000,
+        posterior_draws=False,
+    )
+    assert fit.modes and not fit.at_floor and not fit.nonfinite
     best = types.SimpleNamespace(space=fit.space, modes=fit.modes[:1])
     d2 = _truth_distance2(best, orbit, times[0])
-    assert d2 < stats.chi2.isf(oc_cells.DELTA, fit.space.d - 1)
-    # all eight nights: the true peak was chosen over the false one
+    # limit: statistical: d2 of one right mode is chi-squared with d - 1
+    # degrees of freedom (the radial direction is projected out), p = 1e-4.
+    assert d2 < stats.chi2.isf(1e-4, fit.space.d - 1)
+    # limit: science: a count of nights, 8 when the true peak is chosen on the
+    # decoy night and 7 when it is not.
     assert fit.modes[0].n_inliers > 7.5
 
 

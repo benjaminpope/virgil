@@ -236,7 +236,8 @@ jobs:
   nightly-report:
     name: report the nightly run
     needs: [build, package, x64-evidence, lint, docs]
-    if: always() && (github.event_name == 'schedule' || inputs.nightly)
+    # A dispatch from a branch must not post to or close main's issue.
+    if: always() && (github.event_name == 'schedule' || (inputs.nightly && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-26.04
     permissions: {actions: write, contents: read, issues: write}
     steps:
