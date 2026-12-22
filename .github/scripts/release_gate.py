@@ -28,8 +28,12 @@ ci = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ci)
 
 
+def _id(leg):
+    return leg["id"]
+
+
 def leg_ids(matrix):
-    return sorted(j["id"] for j in matrix["include"])
+    return sorted(map(_id, matrix["include"]))
 
 
 def executed_tests(path):
@@ -77,6 +81,11 @@ def problems(needs, matrix, expected, counts, tier):
             f"extra {sorted(set(ids) - set(want))}, "
             f"{len(ids)} legs against {len(want)}"
         )
+    elif sorted(matrix["include"], key=_id) != sorted(
+        expected["include"], key=_id
+    ):
+        # The id omits the test-selection flags (integration, acceptance).
+        out.append("a matrix leg differs from the expected one in its flags")
     legs = expected["include"]
     # What the support policy promises: a platform, float64, the floors, and
     # more than one Python.
@@ -84,12 +93,23 @@ def problems(needs, matrix, expected, counts, tier):
         out.append("the full tier has no macOS leg")
     if not any(j["x64"] == "1" for j in legs):
         out.append("the full tier has no float64 leg")
+    for x64, label in (("0", "float32"), ("1", "float64")):
+        if not any(
+            j["x64"] == x64
+            and j.get("integration")
+            and not j.get("skip_acceptance")
+            and not j.get("fast_only")
+            for j in legs
+        ):
+            out.append(
+                f"no {label} leg runs the integration and acceptance tests"
+            )
     if not any(j.get("lowest") for j in legs):
         out.append("the full tier has no dependency-floor leg")
     if len({j["python-version"] for j in legs}) < 2:
         out.append("the full tier covers one Python version only")
     for leg in want:
-        if not counts.get(leg):
+        if (counts.get(leg) or 0) <= 0:
             out.append(f"leg {leg}: {counts.get(leg)} tests ran")
     return out
 
@@ -106,7 +126,7 @@ def main(junit_dir):
     }
     found = problems(
         json.loads(os.environ["NEEDS"]),
-        json.loads(os.environ["MATRIX"]),
+        json.loads(os.environ["MATRIX"] or '{"include": []}'),
         expected,
         counts,
         ci.tier_of(event, tier=tier),
