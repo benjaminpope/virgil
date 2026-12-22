@@ -4809,8 +4809,7 @@ def _verdict(cert):
 
 def _certificate(problem, z):
     """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard``, ``z_tol``;
-    ``None`` without an image, ``certified=None`` where ``kkt_report`` cannot say.
-    A rejected point with a stuck pixel also has ``lift(z, loss)``."""
+    ``None`` without an image, ``certified=None`` if unsure; ``lift`` if stuck."""
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
         if not _image_kinds(problem, problem.build(z)):

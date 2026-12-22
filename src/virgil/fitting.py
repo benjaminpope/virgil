@@ -876,7 +876,9 @@ def fit(
     certify : bool, optional
         (Provisional.) With an image regularizer, ``converged`` means that the
         certificate of [`kkt_report`][virgil.imaging.kkt_report] holds, whatever
-        stopped the solver: an uncertified fit is restarted while it still gains.
+        stopped the solver: an uncertified fit is restarted while it still gains,
+        after first lifting any pixel stuck near zero by the certificate's
+        projected diagonal-Newton step ([Bertsekas (1982)](../references.md#bertsekas1982)).
         ``False`` keeps the solver's own test. ``info["certificate"]`` has the
         last verdict; see [fit stopping](../common_arguments.md#fit-stopping).
     precondition : {None, "diag"}, optional

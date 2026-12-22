@@ -32,7 +32,7 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Diagnostic plots ([`virgil.plotting`](api/plotting.md)) | `plot_field_draws` |
 | Preconditioned fits ([`virgil.fitting`](api/fitting.md)) | `gauss_newton_diag` and the `precondition` argument of `fit` |
 | Convergence certificates ([`virgil.imaging`](api/imaging.md)) | `kkt_report` (moved from `virgil.fitting` in 0.4.3; the old import works until 0.5) |
-| Certified stop rule ([`virgil.fitting`](api/fitting.md)) | `fit(certify=)`, the `info["certificate"]` keys (`certified`, `z_max`, `guard`, `z_tol`, `rounds`), the `"stalled"` and `"limit"` values of `info["stop"]` for image fits, and `starting_image(start="flat")` |
+| Certified stop rule ([`virgil.fitting`](api/fitting.md)) | `fit(certify=)`, the `info["certificate"]` keys (`certified`, `z_max`, `guard`, `z_tol`, `rounds`, `lifts`), the `"stalled"` and `"limit"` values of `info["stop"]` for image fits, and `starting_image(start="flat")` |
 | Optimizer options ([`virgil.fitting`](api/fitting.md)) | `fit(method="lbfgsb")` (scipy L-BFGS-B, float64, box bounds; the extra `info` keys `nit`, `message`, `pg_norm`, `restarts`, `restart_reasons`, `undefined`) and `fit(post_step=)` (Adam only) |
 | Observable nuisance modes | the `modes` argument of `DifferentialPhase` and `FluxSpectrum`, the row-scoped correlated-flux marginalization of `GainModes`, and closure-phase modes that span several frames (the `modes` argument of `OIData.with_continuum`, `with_flux_scale` and `with_closure_offsets`); see [spectroscopic observables](spectro_observables.md) |
 | Noise groups | `OIData.noise_groups` |

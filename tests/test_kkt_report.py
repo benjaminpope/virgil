@@ -79,7 +79,15 @@ def _problem(n, scale, parametrization="linear"):
 
 
 def _polish(
-    result, start, priors, data, regularizers, method, rounds=3, gtol=1e-4
+    result,
+    start,
+    priors,
+    data,
+    regularizers,
+    method,
+    rounds=3,
+    gtol=1e-4,
+    **kw,
 ):
     """Restart a fit: the stop tolerance is relative to the start gradient, so a
     restart from a converged point goes on to a tighter one. Since I5 ``fit`` stops
@@ -94,6 +102,7 @@ def _polish(
             method=method,
             gtol=gtol,
             init=result.values,
+            **kw,
         )
     return result
 
@@ -250,8 +259,9 @@ def test_frozen_softmax_pixels_want_to_grow():
     eta[15:17, 15:17] = onp.log(1e-12)
     start = Image(eta, 7.5)
     priors, reg = image_priors(start), [MaxEntropy(30.0)]
-    result = fit(start, priors, data, reg, method="lbfgs", gtol=1e-6)
-    result = _polish(result, start, priors, data, reg, "lbfgs", 3)
+    kw = {"certify": False}  # fit would lift the frozen pixels out
+    result = fit(start, priors, data, reg, method="lbfgs", gtol=1e-6, **kw)
+    result = _polish(result, start, priors, data, reg, "lbfgs", 3, **kw)
     report = kkt_report(result, priors, data, reg)
     image = report["images"]["."]
     assert image["want_grow"] == 4 / 32**2, report
