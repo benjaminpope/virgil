@@ -1377,7 +1377,7 @@ def _certified(problems, solve, first, limits):
         ):  # a worse or undefined round: keep the last point
             stop = (
                 stop
-                if stop == "non-finite"
+                if stop in ("time", "non-finite", "failed")
                 else "limit"
                 if steps >= limit
                 else "stalled"

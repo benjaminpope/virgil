@@ -1617,8 +1617,17 @@ def test_a_prior_on_log_brightness_keeps_the_solvers_verdict():
     assert result.info["certificate"]["certified"] is None
 
 
-@pytest.mark.parametrize("bad", [2.0, float("nan")])
-def test_a_later_round_that_ends_worse_keeps_the_last_point(monkeypatch, bad):
+@pytest.mark.parametrize(
+    "bad, solver_stop, expected",
+    [
+        (2.0, None, "stalled"),
+        (float("nan"), None, "stalled"),
+        (2.0, "time", "time"),
+    ],
+)
+def test_a_later_round_that_ends_worse_keeps_the_last_point(
+    monkeypatch, bad, solver_stop, expected
+):
     losses = {0.0: 5.0, 1.0: 3.0}
     monkeypatch.setattr(
         fitting_module,
@@ -1630,11 +1639,11 @@ def test_a_later_round_that_ends_worse_keeps_the_last_point(monkeypatch, bad):
     )
     z, _, converged, stop, grad_norm, _ = fitting_module._certified(
         (None, None, lambda asked, z: {"certified": False}),
-        lambda z, left: (2.0, 7, False, None, 0.2),
+        lambda z, left: (2.0, 7, False, solver_stop, 0.2),
         (0.0, 1.0, 10, False, None, 0.5),
         (100, 1.0),
     )
-    assert (z, converged, stop, grad_norm) == (1.0, False, "stalled", 0.5)
+    assert (z, converged, stop, grad_norm) == (1.0, False, expected, 0.5)
 
 
 def test_the_failure_warning_counts_the_pixels_stuck_near_zero():
