@@ -687,12 +687,31 @@ def test_python_range_matches_the_package_metadata():
     assert versions == [ci.OLDEST_PYTHON, ci.NEWEST_PYTHON]
 
 
+# Any use of a moving runner label, however the YAML writes it. The lookahead
+# leaves out the artifact name virgil-evidence-ubuntu-latest-py3.12-x641.
+MOVING_RUNNER = re.compile(r"\b(?:ubuntu|macos|windows)-latest(?![-\w])")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "runs-on: ubuntu-latest  # lint",
+        "runs-on: [ubuntu-latest]",
+        "os: [ubuntu-latest, macos-latest]",
+        "  - windows-latest",
+        "- {os: macos-latest, python-version: '3.12'}\r\n",
+    ],
+)
+def test_moving_runner_labels_are_found(line):
+    assert MOVING_RUNNER.search(line)
+
+
 def test_runner_images_are_pinned():
     """claude-review.yml is left out: a pull request that edits it fails its
     own review check."""
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         if path.name != "claude-review.yml":
-            assert "-latest\n" not in path.read_text(), path.name
+            assert not MOVING_RUNNER.search(path.read_text()), path.name
     for event in ("pull_request", "push", "schedule", "workflow_dispatch"):
         assert not any(j["os"].endswith("-latest") for j in _jobs(event))
 
