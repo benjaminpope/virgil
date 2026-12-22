@@ -2,17 +2,18 @@
 
 Pre-registration for the held-out test of the image-fit certificate of virgil 0.4.3: an image fit reports `converged`
 only when an optimality certificate passes. About 2,500 synthetic fits are checked against the rules H1–H4 below by
-independent code in virgil-validation. A change after a run is a recorded decision in git, never a loosening after a
-failure.
+independent code in virgil-validation. A change after a run is a recorded decision in git; nothing is loosened after a
+failure without Ben's ruling.
 
 Sources: the convergence design (D-I, approved by Ben 2026-12-17), sections 1.2–1.5, 6 and 8, with the guard amendment
 of 2026-12-21; the finishing plan approved by Ben 2026-12-22.
 
 ## Commit rule
 
-- This file is committed and pushed to origin before any held-out run. The runner refuses to start unless
-  `git branch -r --contains <criteria commit>` is non-empty.
-- Re-rolling means a new pushed commit, with a change-log row below.
+- The criteria commit is `git log -1 --first-parent --format=%H origin/main -- design/imaging_convergence_criteria.md`,
+  after a fetch. The runner accepts no other, and records it. Both runs use the same one.
+- Before run 1, a change is a new commit on main with a change-log row, and gives new seeds. After run 1 has started
+  there is no re-roll, except as Ben rules.
 - There is no hash registry and no override flag.
 - Nothing is loosened after a failure without Ben's ruling.
 
@@ -44,10 +45,9 @@ coordinate, with the prior's box.
   dropped. It is skipped for a non-convex penalty.
 - **H^d, by path.** (1) The diagonal is one constant over the free pixels (data linear in the image, on a free flux or
   a `LinearImage`: Σ_i w_i |a(u_i)|²), checked by exact Hessian–vector products at up to 13 pixels to 1e-10 relative.
-  (2) Otherwise, exact batched autodiff when there are at most 1024 coordinates in total, nuisances included.
-  (3) Above that, Hutchinson probes until each pixel's relative standard error is below 10 %, or 256 probes;
-  `approximate=True`. So at 64² a fit whose diagonal is not constant (nonlinear data, or a fixed-flux softmax image) is
-  on path 3, and H1a's z reproduction does not cover it.
+  (2) Otherwise, exact autodiff over min(coordinates, data rows) passes when that number is at most 1024. (3) Above
+  that, Hutchinson probes until each pixel's relative standard error is below 10 %, or 256 probes; `approximate=True`.
+  The number of fits on path 3 is reported.
 - Level 1 makes no distance claim.
 
 **Level 2** (opt-in gate): an upper bound on the Newton decrement ½gᵀH⁻¹g of the pixel block ≤ **ε = ½τ² =
@@ -74,6 +74,21 @@ Synthetic only; no named target.
 - **Seeds:** 3 per cell.
 - **Size:** 32² for the convex H1/H2 cells and 64² for H3/H4.
 
+`StarletL1` and `Laplacian` are not tested; no claim is made that such fits certify.
+
+**Frozen inputs.** Geometries, noise levels, morphology parameters, the w_D bracket and the exact `fit` calls are in one
+table in virgil-validation, `imaging_convergence/cases.toml`. Its commit is written here, with a change-log row, after
+the pilot and before run 1; the runner refuses any other.
+
+- Each dataset is simulated once in float64 by virgil-validation from
+  `SeedSequence(entropy, spawn_key=(data, morphology, sampling, seed))`, saved, and read by every fit of it: all
+  regularizers, weights, starts and both virgil versions.
+- Fits use `dtype="float64"`, the `moments` start (except the flat arm), virgil's default method and step limit
+  (L-BFGS-B followed by `newton_polish` in the polish arm), no `time_limit`, and no free parameter but the pixels and,
+  where free, the total flux.
+- w_D is found per dataset and regularizer, with N the number of independent real data. If χ²/N = 1 has no root in the
+  bracket, the end nearest 1 is used and flagged, and the fits stay in the denominators.
+
 ## Runs
 
 | Arm | Design | Fits | Run |
@@ -86,14 +101,19 @@ Synthetic only; no named target.
 | **total** | | **2,496** | |
 
 Run 1 is 2,376 fits. Run 2 is the 120 polish fits, after package I6 (`newton_polish` and the Level 2 bound) merges. Both
-are OzSTAR stages that Ben submits. The SPIE contest data are report-only.
+are OzSTAR stages that Ben submits. The SPIE contest data are report-only: SPIE contest fits are outside the 2,496 and
+every rule.
 
 ## Independent check (virgil-validation `imaging_convergence/`)
 
 It shares no virgil internals.
 
-- A NumPy certificate and guard with a dense Jacobian and Hessian; z agrees to 1e-6 on paths 1–2.
-- A dense exact decrement.
+- A NumPy certificate and guard with a dense Jacobian and Hessian; z_max agrees to 1e-6 × max(1, z_max) on paths 1–2;
+  an infinite or NaN value agrees only with the same.
+- The exact decrement: the largest decrease of the quadratic model (data Gauss–Newton + penalty Hessian) inside the
+  pixel box, at fixed group flux where the flux is fixed, from a dense solve. A guard firing is correct if the checker
+  finds a feasible point whose decrease is at least the reported lower bound, to 1e-6 relative; for an indefinite H any
+  such point is enough.
 - A float64 reference optimum b* on convex cells (dense projected Newton, 32²), with marginal σ from the face-reduced
   dense inverse of H, the same data Gauss–Newton plus penalty Hessian as in the decrement.
 
@@ -103,10 +123,18 @@ These supply H1 and H2.
 
 Every cell reports raw χ²/N.
 
+**Counting.** Denominators are fixed at the planned numbers. A fit counts as uncertified unless it returns
+`certified=True`: exceptions, non-finite results, `certified=None`, step caps and out-of-memory all count against H3. A
+task lost to the cluster (node failure, or the job's time limit) is rerun at the same commits and seeds, and the rerun
+counts. No rule is scored until its run is complete. Flat-start fits count for H1a only. Main and oversampling fits at
+0.01 w_D are reported, not gated by H3.
+
 - **H1 soundness.** Zero tolerance: one failing fit fails H1. It is then a bug with a reproducing case, fixed in code,
   never by changing τ or ε.
-  - **H1a**, all cells: virgil-validation reproduces every reported z_max (paths 1–2, to 1e-6), and every guard firing is
-    correct (dense decrement ≥ the reported lower bound).
+  - **H1a**, all cells: virgil-validation reproduces every reported z_max (paths 1–2, to the tolerance above), and every
+    guard firing is correct (as defined above). The checker recomputes the verdict of every fit from the reported
+    numbers: certified ⇔ z_max ≤ 0.1, `decrement_lower` ≤ ½ nat and no non-finite bound. A reported `certified` or
+    `converged` that differs from it fails H1a.
   - **H1b**, convex cells: every Level-2-certified fit has max_j |b_j − b*_j|/σ_j ≤ 0.2. This is an empirical criterion:
     0.1 by Cauchy–Schwarz for quadratic J, with a 2× margin because the entropy is not quadratic.
   - **H1c**, convex cells: Level 1's distance to b* and κ_s are reported per cell, not gated, because Level 1 makes no
@@ -121,7 +149,7 @@ Every cell reports raw χ²/N.
   and weights ≥ 0.1 w_D:
   - n = 81 fits per stratum, so a stratum passes with at most 4 uncertified fits (⌊0.05n⌋);
   - polish arm at 0.01 w_D: n = 60 pooled, at most 3 failures;
-  - Clopper–Pearson 95% intervals reported;
+  - nominal Clopper–Pearson 95% intervals reported (they assume independent fits);
   - no re-rolls;
   - 100% of uncertified fits must report `converged=False`.
 - **H4 no harm.** Where 0.4.2 also ends certified (judged by the new certificate):
@@ -131,7 +159,9 @@ Every cell reports raw χ²/N.
 
 ## Records
 
-Each run records the criteria, virgil and virgil-validation commits, the JAX version, and raw χ²/N for every cell.
+Each run records the criteria, virgil, virgil-validation and case-table commits, the JAX version, the node type,
+container and x64 flag, and for every fit the H^d path, rounds, stop code, steps and wall time, with raw χ²/N for every
+cell.
 Results stay in virgil-validation, never in public docs.
 
 ## Consequence
