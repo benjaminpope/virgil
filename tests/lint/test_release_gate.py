@@ -1,4 +1,4 @@
-"""The release gate: tests.yml's ``release-gate`` job and publish.yml's check.
+"""The release gate: tests.yml's ``release-gate`` job and publish.yml's checks.
 
 Pure stdlib: nothing here compiles JAX. The gate must not pass vacuously.
 """
@@ -6,7 +6,9 @@ Pure stdlib: nothing here compiles JAX. The gate must not pass vacuously.
 import importlib.util
 import itertools
 import json
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -335,6 +337,31 @@ def test_main_passes_a_green_run_and_fails_a_dead_matrix_job(
     assert gate.main(str(tmp_path / "none")) == 1
 
 
+def _stub_main(monkeypatch, gh_api, content=()):
+    """check.main() on a fake GitHub, with the release checks stubbed."""
+    monkeypatch.setattr(check, "gh_api", gh_api)
+    monkeypatch.setattr(check, "release_body", lambda repo, tag: "notes")
+    monkeypatch.setattr(check, "release_problems", lambda *a: list(content))
+    for key, value in {
+        "GH_REPO": "o/r",
+        "SHA": "abc",
+        "GITHUB_REF_NAME": "v1",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+
+def test_main_fails_when_only_a_release_check_fails(monkeypatch, capsys):
+    def fake(path):
+        if "/runs?" in path:
+            run = {"id": 1, "event": "schedule", "html_url": "u"}
+            return [{"workflow_runs": [{**run, "head_sha": "abc"}]}]
+        return [{"jobs": [{"name": "release-gate", "conclusion": "success"}]}]
+
+    _stub_main(monkeypatch, fake, ["stale lock"])
+    assert check.main() == 1
+    assert "::error::stale lock" in capsys.readouterr().out
+
+
 def test_check_release_gate_main_reads_runs_and_jobs(monkeypatch, capsys):
     runs = {
         "workflow_runs": [
@@ -359,13 +386,17 @@ def test_check_release_gate_main_reads_runs_and_jobs(monkeypatch, capsys):
             {"jobs": jobs[int(re.search(r"runs/(\d+)/jobs", path).group(1))]}
         ]
 
-    monkeypatch.setattr(check, "gh_api", fake)
-    monkeypatch.setenv("GH_REPO", "o/r")
-    monkeypatch.setenv("SHA", "abc")
+    _stub_main(monkeypatch, fake)
     assert check.main() == 1  # the push run's green gate does not count
     assert "u2" in capsys.readouterr().out
     jobs[2] = [{"name": "release-gate", "conclusion": "success"}]
     assert check.main() == 0
+    # A pass still shows every run on the commit, green or not.
+    runs["workflow_runs"][0]["conclusion"] = "failure"
+    assert check.main() == 0
+    out = capsys.readouterr().out
+    assert "u1 (push): failure" in out
+    assert "u2 (schedule): None, release-gate success" in out
 
 
 def test_the_steps_the_gate_trusts_run_unconditionally():
@@ -410,7 +441,326 @@ def test_check_main_rejects_a_gate_that_did_not_pass(monkeypatch, conclusion):
             return [{"workflow_runs": [{**run, "head_sha": "abc"}]}]
         return [{"jobs": [{"name": "release-gate", "conclusion": conclusion}]}]
 
-    monkeypatch.setattr(check, "gh_api", fake)
-    monkeypatch.setenv("GH_REPO", "o/r")
-    monkeypatch.setenv("SHA", "abc")
+    _stub_main(monkeypatch, fake)
     assert check.main() == 1
+
+
+def test_nothing_in_publish_may_fail_silently():
+    publish = _workflow("publish.yml")
+    assert "continue-on-error" not in publish
+    # The attested commits are compared with the tag in the history.
+    # It also runs virgil-validation's pin script: no token left on disk.
+    assert "{fetch-depth: 0, persist-credentials: false}" in _job(
+        publish, "gate"
+    )
+
+
+def test_main_fails_a_green_run_with_a_red_report(tmp_path, monkeypatch):
+    _junit_tree(tmp_path, FULL)
+    leg = FULL["include"][0]["id"]
+    report = tmp_path / f"junit-{leg}" / "junit-evidence.xml"
+    report.write_text('<testsuite tests="9" failures="1"/>')
+    green = _needs(("success",) * len(gate.REQUIRED))
+    _env(monkeypatch, green, json.dumps(FULL))
+    assert gate.main(str(tmp_path)) == 1
+
+
+# The release notes and the tagged checkout (check_release_gate.py).
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+ISSUE = "tests/test_a.py::test_b[x y]"
+ENTRY = {"test": ISSUE, "issue": 7}
+
+
+def _notes(*drop, extra=(), tag=SHA, validation=SHA):
+    lines = {
+        "evidence-gate": f"evidence-gate: {validation}",
+        "docs-examples": f"docs-examples: 123 {tag}",
+        "known-issue": f"known-issue: {ISSUE} #7",
+    }
+    body = [v for k, v in lines.items() if k not in drop]
+    return "\r\n".join(["## Notes", *body, *extra])
+
+
+def test_attestation_lines_parse():
+    found, bad = check.attestations(_notes(extra=["lock-stale: PyPI down"]))
+    assert bad == []
+    assert found == {
+        "evidence-gate": [(SHA,)],
+        "docs-examples": [("123", SHA)],
+        "known-issue": [(ISSUE, "7")],
+        "lock-stale": [("PyPI down",)],
+    }
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        (_notes("evidence-gate"), "0 `evidence-gate:`"),
+        (_notes("docs-examples"), "0 `docs-examples:`"),
+        (_notes(extra=[f"evidence-gate: {SHA}"]), "2 `evidence-gate:`"),
+        (_notes(extra=[f"docs-examples: 4 {SHA}"]), "2 `docs-examples:`"),
+        (_notes(validation=SHA[:7]), "malformed"),
+        (_notes(tag="main"), "malformed"),
+        (_notes(extra=["known-issue: tests/x.py::t"]), "malformed"),
+        (_notes(extra=["lock-stale:"]), "malformed"),
+        # Not at the start of a line: not an attestation.
+        (
+            _notes("evidence-gate", extra=[f"- evidence-gate: {SHA}"]),
+            "0 `evidence",
+        ),
+    ],
+)
+def test_a_missing_or_malformed_attestation_fails(body, message):
+    _, bad = check.attestations(body)
+    assert any(message in line for line in bad), bad
+
+
+def test_the_known_issue_lines_must_match_the_registry():
+    assert check.known_issue_problems([(ISSUE, "7")], [ENTRY]) == []
+    assert check.known_issue_problems([], []) == []
+    (missing,) = check.known_issue_problems([], [ENTRY])
+    assert "lack" in missing
+    (extra,) = check.known_issue_problems([(ISSUE, "7")], [])
+    assert "not in" in extra
+    assert len(check.known_issue_problems([(ISSUE, "8")], [ENTRY])) == 2
+
+
+def _git(repo, *args):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        + ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        + list(args),
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit(repo, files):
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "c")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def test_an_attested_commit_may_differ_only_in_the_carbon_stamp(tmp_path):
+    _git(tmp_path, "init", "-q")
+    code = _commit(tmp_path, {"src/a.py": "a = 1\n"})
+    stamp = _commit(
+        tmp_path,
+        {
+            "README.md": "badge",
+            "docs/index.md": "badge",
+            "docs/dev_carbon.md": "page",
+            "docs/generated/dev_carbon.json": "{}",
+            "docs/generated/dev_carbon_gha.json": "{}",
+        },
+    )
+    assert check.commit_problem(tmp_path, stamp, stamp) is None
+    assert check.commit_problem(tmp_path, code, stamp) is None
+    assert check.commit_problem(tmp_path, code[:9], stamp) is None
+    # Not an ancestor, unknown, or not a sha at all.
+    assert "ancestor" in check.commit_problem(tmp_path, stamp, code)
+    assert "ancestor" in check.commit_problem(tmp_path, SHA, stamp)
+    assert "not a commit" in check.commit_problem(tmp_path, "--all", stamp)
+    other = _commit(tmp_path, {"docs/other.md": "x"})
+    assert "docs/other.md" in check.commit_problem(tmp_path, stamp, other)
+    # A file moved onto a stamp path is still a change to where it was.
+    _git(tmp_path, "mv", "-f", "src/a.py", "README.md")
+    moved = _commit(tmp_path, {})
+    assert "src/a.py" in check.commit_problem(tmp_path, other, moved)
+
+
+# A stand-in for virgil-validation's scripts/check_evidence_pin.py.
+PIN_SCRIPT = """import os, pathlib, sys
+assert "GH_TOKEN" not in os.environ
+assert sys.argv[1:3] == ["--release", "--expect"]
+sys.exit(int(pathlib.Path("verdict").read_text()))
+"""
+
+
+def _validation(into, commits, verdict=0):
+    files = {"scripts/check_evidence_pin.py": PIN_SCRIPT}
+    files["verdict"] = str(verdict)
+    for i, commit in enumerate(commits):
+        header = {"record": "run", "virgil": {"commit": commit}}
+        files[f"trust/evidence/{i}.jsonl"] = json.dumps(header) + "\n"
+    for name, text in files.items():
+        (into / name).parent.mkdir(parents=True, exist_ok=True)
+        (into / name).write_text(text)
+
+
+@pytest.mark.parametrize(
+    "commits, verdict, message",
+    [
+        ([SHA], 0, None),
+        ([SHA], 1, "failed"),
+        ([], 0, "no evidence run headers"),
+        ([None], 0, "not a commit"),
+        (["f" * 40], 0, "ancestor"),
+    ],
+)
+def test_the_evidence_must_pin_the_release(
+    tmp_path, monkeypatch, commits, verdict, message
+):
+    _git(tmp_path, "init", "-q")
+    monkeypatch.setenv("GH_TOKEN", "secret")
+    monkeypatch.setattr(
+        check,
+        "fetch_validation",
+        lambda sha, into: _validation(Path(into), commits, verdict),
+    )
+    found = check.evidence_problems(tmp_path, "a" * 40, SHA)
+    assert found == [] if message is None else message in found[0]
+
+
+def test_the_evidence_may_be_on_any_pushed_commit(tmp_path, monkeypatch):
+    remote, into = tmp_path / "remote", tmp_path / "into"
+    remote.mkdir()
+    into.mkdir()
+    _git(remote, "init", "-q", "-b", "main")
+    _commit(remote, {"a": "1"})
+    _git(remote, "switch", "-qc", "side")
+    on_branch = _commit(remote, {"a": "2"})
+    _git(remote, "switch", "-q", "main")
+    monkeypatch.setattr(check, "VALIDATION_URL", remote.as_uri())
+    check.fetch_validation(on_branch, into)
+    assert (into / "a").read_text() == "2"
+    (found,) = check.evidence_problems(tmp_path, SHA, SHA)
+    assert "could not check it out" in found
+
+
+def _lock(**versions):
+    pins = {name: "1.0" for name in check.LOCKED} | {"other": "1"} | versions
+    return "".join(
+        f'[[package]]\nname = "{n}"\nversion = "{v}"\n'
+        for n, v in pins.items()
+        if v
+    )
+
+
+def _fake_uv(tmp_path, monkeypatch, script):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "uv").write_text("#!/bin/sh\n" + script)
+    (bin_dir / "uv").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.parametrize(
+    "relocked, stale, message",
+    [
+        ({}, None, None),
+        ({"other": "2"}, None, None),
+        ({"jax": "1.1"}, None, "jax 1.0 -> 1.1"),
+        ({"ml-dtypes": "2"}, None, "ml-dtypes 1.0 -> 2"),
+        ({"scipy": None}, None, "scipy 1.0 -> removed"),
+        ({"numpy": "2"}, "upstream broke", None),
+    ],
+)
+def test_the_lock_must_be_current(
+    tmp_path, monkeypatch, relocked, stale, message
+):
+    (tmp_path / "pyproject.toml").write_text("")
+    (tmp_path / "uv.lock").write_text(_lock())
+    (tmp_path / "new.lock").write_text(_lock(**relocked))
+    _fake_uv(tmp_path, monkeypatch, f"cp '{tmp_path}/new.lock' uv.lock\n")
+    found = check.lock_problems(tmp_path, stale)
+    assert found == [] if message is None else message in found[0]
+    assert (tmp_path / "uv.lock").read_text() == _lock()  # a copy
+
+
+@pytest.mark.parametrize("stale", [None, "upstream broke"])
+def test_a_failed_relock_fails(tmp_path, monkeypatch, stale):
+    (tmp_path / "pyproject.toml").write_text("")
+    (tmp_path / "uv.lock").write_text(_lock())
+    _fake_uv(tmp_path, monkeypatch, "echo no solution >&2\nexit 1\n")
+    (found,) = check.lock_problems(tmp_path, stale)
+    assert "could not re-lock" in found and "no solution" in found
+
+
+def test_a_lock_without_the_watched_packages_fails(tmp_path):
+    (tmp_path / "uv.lock").write_text(_lock(jaxlib=None))
+    assert check.lock_problems(tmp_path) == ["uv.lock pins no jaxlib"]
+
+
+def _release(tmp_path, monkeypatch):
+    """A tagged checkout that passes every check; (root, sha)."""
+    root = tmp_path / "virgil"
+    root.mkdir()
+    _git(root, "init", "-q")
+    registry = (
+        f'[[issue]]\ntest = "{ISSUE}"\nissue = 7\nconfigs = ["*"]\n'
+        "expires = 2999-01-01\n"
+    )
+    sha = _commit(
+        root,
+        {
+            "changelog.d/README.md": "",
+            "tests/known_issues.toml": registry,
+            "pyproject.toml": "",
+            "uv.lock": _lock(),
+        },
+    )
+    _fake_uv(tmp_path, monkeypatch, "exit 0\n")
+    monkeypatch.setattr(
+        check,
+        "fetch_validation",
+        lambda _, into: _validation(Path(into), [sha]),
+    )
+    return root, sha
+
+
+def test_a_complete_release_passes(tmp_path, monkeypatch, capsys):
+    root, sha = _release(tmp_path, monkeypatch)
+    assert check.release_problems(root, sha, _notes(tag=sha)) == []
+    assert f"known issue applied: {ISSUE} #7" in capsys.readouterr().out
+
+
+def _leave_a_fragment(root, monkeypatch, tmp_path):
+    (root / "changelog.d" / "1.fixed.md").write_text("x")
+
+
+def _move_the_lock(root, monkeypatch, tmp_path):
+    (tmp_path / "new.lock").write_text(_lock(jax="2"))
+    _fake_uv(tmp_path, monkeypatch, f"cp '{tmp_path}/new.lock' uv.lock\n")
+
+
+def _empty_the_evidence(root, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        check, "fetch_validation", lambda _, i: _validation(Path(i), [])
+    )
+
+
+@pytest.mark.parametrize(
+    "notes, breakage, message",
+    [
+        ({"drop": "evidence-gate"}, None, "`evidence-gate:`"),
+        ({"drop": "known-issue"}, None, "known-issue:"),
+        ({"tag": "f" * 40}, None, "docs-examples: "),
+        ({}, _empty_the_evidence, "no evidence run headers"),
+        ({}, _leave_a_fragment, "1.fixed.md"),
+        ({}, _move_the_lock, "stale"),
+    ],
+)
+def test_each_release_check_is_wired_in(
+    tmp_path, monkeypatch, notes, breakage, message
+):
+    root, sha = _release(tmp_path, monkeypatch)
+    drop = [notes["drop"]] if "drop" in notes else []
+    body = _notes(*drop, tag=notes.get("tag", sha))
+    if breakage:
+        breakage(root, monkeypatch, tmp_path)
+    found = check.release_problems(root, sha, body)
+    assert len(found) == 1 and message in found[0], found
+
+
+def test_a_lock_stale_line_reaches_the_lock_check(tmp_path, monkeypatch):
+    root, sha = _release(tmp_path, monkeypatch)
+    _move_the_lock(root, monkeypatch, tmp_path)
+    body = _notes(tag=sha, extra=["lock-stale: reason"])
+    assert check.release_problems(root, sha, body) == []
