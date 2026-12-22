@@ -52,7 +52,7 @@ ATTESTATIONS = {
     "evidence-gate": re.compile(r"([0-9a-f]{40})"),
     "docs-examples": re.compile(r"(\d+)[ \t]+([0-9a-f]{40})"),
     "known-issue": re.compile(r"(\S.*?)[ \t]+#(\d+)"),
-    "lock-stale": re.compile(r"(\S.*)"),
+    "lock-stale": re.compile(r"([^<\s].*)"),  # not the docs' `<reason>`
 }
 LOCKED = ("jax", "jaxlib", "numpy", "scipy", "ml-dtypes")
 

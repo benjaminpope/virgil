@@ -504,6 +504,7 @@ def test_attestation_lines_parse():
         (_notes(tag="main"), "malformed"),
         (_notes(extra=["known-issue: tests/x.py::t"]), "malformed"),
         (_notes(extra=["lock-stale:"]), "malformed"),
+        (_notes(extra=["lock-stale: <reason>"]), "malformed"),
         # Not at the start of a line: not an attestation.
         (
             _notes("evidence-gate", extra=[f"- evidence-gate: {SHA}"]),
@@ -569,8 +570,9 @@ def test_an_attested_commit_may_differ_only_in_the_carbon_stamp(tmp_path):
     assert "not a commit" in check.commit_problem(tmp_path, "--all", stamp)
     other = _commit(tmp_path, {"docs/other.md": "x"})
     assert "docs/other.md" in check.commit_problem(tmp_path, stamp, other)
-    # A file moved onto a stamp path is still a change to where it was.
-    _git(tmp_path, "mv", "-f", "src/a.py", "README.md")
+    # A file moved to a stamp path is still a change to where it was. The
+    # path is new, so git would otherwise report a rename, by that name only.
+    _git(tmp_path, "mv", "src/a.py", "docs/generated/dev_carbon_new.json")
     moved = _commit(tmp_path, {})
     assert "src/a.py" in check.commit_problem(tmp_path, other, moved)
 
