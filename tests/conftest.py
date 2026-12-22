@@ -285,8 +285,8 @@ def _shard_files(files, n):
     recorded timing counts as the mean. Every shard collects the same files,
     so each computes the same packing.
     """
-    # The full and nightly tiers run the `acceptance` tests too, which the
-    # gate and main tiers do not: they pack by their own timings.
+    # The full and weekly tiers run the `acceptance` tests too, which the
+    # other tiers do not: they pack by their own timings.
     full = os.environ.get("VIRGIL_FULL_DURATIONS") == "1"
     name = "test_durations_full.json" if full else "test_durations.json"
     known = json.loads((HERE / name).read_text())

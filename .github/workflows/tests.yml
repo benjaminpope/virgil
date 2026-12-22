@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       nightly: {description: Run the nightly tier, type: boolean, default: false}
-      tier: {description: "Tier of a dispatch: empty is full, main is the gate with integration tests", type: choice, options: ["", main], default: ""}
+      tier: {description: "Tier of a dispatch: empty is full, main is the fast tests only", type: choice, options: ["", main], default: ""}
 
 concurrency:
   # A label other than full-ci gets its own group: it must not cancel the PR's run.
@@ -235,7 +235,7 @@ jobs:
   # deletes JAX caches from earlier weeks.
   nightly-report:
     name: report the nightly run
-    needs: [build, package]
+    needs: [build, package, lint, docs]
     if: always() && (github.event_name == 'schedule' || inputs.nightly)
     runs-on: ubuntu-26.04
     permissions: {actions: write, contents: read, issues: write}
@@ -248,7 +248,8 @@ jobs:
           REPORT: ${{ github.event.schedule == '0 3 * * 0' && 'weekly' || 'nightly' }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ needs.build.result == 'success' && needs.package.result == 'success' && 'success' || 'failure' }}
+          # lint and docs run on Sundays only: skipped there is not red.
+          RESULT: ${{ needs.build.result == 'success' && needs.package.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && 'success' || 'failure' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .github/scripts/nightly_report.py junit
 

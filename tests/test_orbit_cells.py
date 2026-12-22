@@ -1032,6 +1032,8 @@ def test_an_eccentric_orbit_with_a_decoy_night_finds_the_true_mode_first():
     best = types.SimpleNamespace(space=fit.space, modes=fit.modes[:1])
     d2 = _truth_distance2(best, orbit, times[0])
     assert d2 < stats.chi2.isf(oc_cells.DELTA, fit.space.d - 1)
+    # all eight nights: the true peak was chosen over the false one
+    assert fit.modes[0].n_inliers > 7.5
 
 
 @x64
