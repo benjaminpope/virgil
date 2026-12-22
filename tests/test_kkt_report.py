@@ -1352,6 +1352,83 @@ def test_an_uncertifiable_fit_keeps_the_solvers_verdict(monkeypatch):
     }
 
 
+def _dead_pixel_fit(scene):
+    """``(priors, data, regularizers, init, start)`` of a softmax fit that begins
+    at the truth with one lit pixel at e^-60, where its gradient has vanished."""
+    eta = onp.log(_disc(8) + 1e-3)
+    eta[3, 3] = eta.max() - 60.0
+    if scene == "free flux":
+        start, priors, data = _free_flux_problem()
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        init = {"env.log_brightness": eta, "env.flux": 0.6}
+    else:
+        _, start, data = _softmax_problem(8, 30.0)
+        priors, reg = image_priors(start), [MaxEntropy(10.0)]
+        init = {"log_brightness": eta}
+    return priors, data, reg, init, start
+
+
+@pytest.mark.parametrize(
+    "scene, dtype",
+    [
+        ("free flux", "float64"),
+        ("free flux", "float32"),
+        ("fixed flux", "float64"),
+    ],
+)
+def test_a_pixel_stuck_near_zero_is_lifted_and_the_fit_certifies(
+    monkeypatch, scene, dtype
+):
+    priors, data, reg, init, start = _dead_pixel_fit(scene)
+    options = {"method": "lbfgs", "init": init, "dtype": dtype}
+    plain = fit(start, priors, data, reg, certify=False, **options)
+    assert plain.info["converged"] is True  # the solver sees no slope
+    lifted = fit(start, priors, data, reg, **options)
+    assert lifted.info["converged"] is True
+    assert lifted.info["certificate"]["lifts"] >= 1
+    assert lifted.info["loss"] < plain.info["loss"]
+    if scene == "fixed flux":
+        assert lifted.model.flux == start.flux
+        assert "env.flux" not in lifted.values
+    monkeypatch.setattr(imaging_module, "_lift", lambda *args: None)
+    stuck = fit(start, priors, data, reg, **options)
+    assert stuck.info["converged"] is False
+    assert stuck.info["certificate"]["lifts"] == 0
+    assert stuck.info["certificate"]["dead_fraction"] > 0
+
+
+def test_a_softmax_fit_certified_in_its_first_round_is_unchanged_by_the_lift():
+    _, start, data = _softmax_problem(8, 30.0)
+    priors, reg = image_priors(start), [TSV(1.0, beam_mas=60.0)]
+    before = fit(start, priors, data, reg, method="lbfgs", certify=False)
+    after = fit(start, priors, data, reg, method="lbfgs")
+    assert after.info["converged"] is True
+    assert after.info["certificate"]["rounds"] == 1
+    assert after.info["certificate"]["lifts"] == 0
+    assert after.info["steps"] == before.info["steps"]
+    assert onp.array_equal(
+        after.values["log_brightness"], before.values["log_brightness"]
+    )
+
+
+def test_the_box_projection_keeps_a_group_sum_and_is_stationary():
+    # KKT of min sum m (y - c)^2 / 2 on the box with sum(y[group]) = 0: inside
+    # the box m (y - c) is minus one multiplier per group; outside a group, y = c
+    # clipped.
+    rng = onp.random.default_rng(3)
+    c, m = rng.normal(size=12), 10.0 ** rng.uniform(-2, 2, 12)
+    down, up = -rng.uniform(0, 1, 12), rng.uniform(0, 1, 12)
+    group = onp.arange(8)
+    y = imaging_module._project_box(c, m, down, up, [group])
+    assert onp.sum(y[group]) == pytest.approx(0.0, abs=1e-9)
+    assert onp.all((y >= down) & (y <= up))
+    assert y[8:] == pytest.approx(onp.clip(c, down, up)[8:])
+    inside = group[(y[group] > down[group]) & (y[group] < up[group])]
+    assert inside.size > 1
+    multiplier = (m * (y - c))[inside]
+    assert multiplier == pytest.approx(multiplier[0], rel=1e-9)
+
+
 def _free_flux_tsv(max_steps, weight=10.0):
     start, priors, data = _free_flux_problem()
     reg = [TSV(weight, beam_mas=60.0, path="env")]

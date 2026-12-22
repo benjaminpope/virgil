@@ -1334,22 +1334,25 @@ def _at_bound(problem, values):
 
 
 def _certified(problems, solve, first, limits):
-    """Rounds of ``solve`` until ``hook`` certifies, one gains under ``_RESTART_GAIN``
-    or the limit is reached: ``(z, steps, converged, stop, grad_norm, verdict)``."""
+    """Rounds of ``solve`` (from the certificate's lift, if any) until certified,
+    stalled or capped: ``(z, steps, converged, stop, grad_norm, verdict)``."""
     # ``first`` is the first round's start and outcome; each later round starts
     # a fresh solver from the last point, its tolerance relative to its own
-    # gradient (design D-I 1.5). ``hook`` returns None where it cannot say.
+    # gradient (design D-I 1.5). ``hook`` returns None where it cannot say. A
+    # softmax pixel driven to almost zero has a vanishing gradient that no
+    # restart escapes, so a verdict's ``lift`` (Bertsekas 1982) is used.
     problem, asked, hook = problems
     limit, scale = limits
     z0, z, steps, converged, stop, grad_norm = first
     loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
-    before, rounds = None, 1
+    before, rounds, lifts, lifted = None, 1, 0, False
     while True:
         # a diverged or failed solve has nothing to certify (and may hold NaN)
         verdict = None if stop in ("non-finite", "failed") else hook(asked, z)
         if verdict is None or verdict["certified"] is None:  # cannot say
             return z, steps, converged, stop, grad_norm, verdict
-        verdict["rounds"] = rounds
+        verdict["rounds"], verdict["lifts"] = rounds, lifts
+        lift = verdict.pop("lift", None)
         if verdict[
             "certified"
         ]:  # even where a cap or a stall ended the solver
@@ -1363,14 +1366,20 @@ def _certified(problems, solve, first, limits):
             if stop in ("time", "non-finite", "failed")
             else "limit"
             if steps >= limit
-            else "stalled"
-            if not gain > _RESTART_GAIN  # also true of a NaN
             else None
         )
+        moved = None if stop or lift is None else lift(z, loss)
+        # a round gaining nothing (or NaN) ends them, unless a lift is untried
+        untried = moved is not None and not lifted
+        if not (stop or gain > _RESTART_GAIN or untried):
+            stop = "stalled"
         if stop:
             return z, steps, False, stop, grad_norm, verdict
-        before, z0, kept = after, z, (z, grad_norm)
-        z, more, converged, stop, grad_norm = solve(z, limit - steps)
+        before, kept, lifted = after, (z, grad_norm), moved is not None
+        lifts = verdict["lifts"] = lifts + lifted
+        z, more, converged, stop, grad_norm = solve(
+            moved if lifted else z, limit - steps
+        )
         steps, rounds = steps + more, rounds + 1
         if (
             not loss(z) <= after
@@ -2682,7 +2691,8 @@ def _certificate_note(certificate):
     if dead > 0:
         note += (
             f" {dead:.0%} of the pixels sit near zero where the data want them "
-            "lit and cannot recover from there; try starting_image(start='flat')."
+            f"lit, after {certificate.get('lifts', 0)} lift(s) of such pixels; try "
+            "starting_image(start='flat')."
         )
     return note + " certify=False keeps the solver's verdict."
 

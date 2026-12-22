@@ -2154,6 +2154,19 @@ def test_rounds_that_gain_nothing_end_stalled():
     assert "certificate failed" in warned[0] and "z_max = 3" in warned[0]
 
 
+@pytest.mark.parametrize("lift", [lambda z, loss: z, lambda z, loss: None])
+def test_a_lift_that_gains_nothing_ends_the_rounds(lift):
+    # an identity lift is tried once after a round that gained; it cannot loop
+    rejected = _verdict(False, 3.0) | {"lift": lift}
+    result, warned = _rounds([rejected])
+    assert result.info["converged"] is False
+    assert result.info["stop"] == "stalled"
+    certificate = result.info["certificate"]
+    assert "lift" not in certificate
+    assert certificate["lifts"] <= certificate["rounds"] <= 4
+    assert "certificate failed" in warned[0]
+
+
 def test_a_cap_reached_uncertified_is_a_failure_that_names_the_cap():
     result, warned = _rounds([_verdict(False)], max_steps=4)
     assert result.info["converged"] is False and result.info["stop"] == "limit"

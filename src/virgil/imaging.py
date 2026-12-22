@@ -34,7 +34,7 @@ checks a fit for this and other common pitfalls.
 """
 
 import dataclasses
-from functools import reduce
+from functools import partial, reduce
 import types
 import warnings
 
@@ -4537,6 +4537,26 @@ def _data_diagonal(fs):
     return mean, "hutchinson", True
 
 
+def _project_box(c, m, down, up, groups):
+    """``y = clip(c - λ/m, down, up)``: the projection of ``c`` onto the box in the
+    ``M = diag(m)`` metric, λ per group (by bisection) so that its sum is zero."""
+    y = onp.clip(c, down, up)
+    for idx in groups:
+        f = lambda lam: onp.clip(  # noqa: E731
+            c[idx] - lam / m[idx], down[idx], up[idx]
+        ).sum()
+        lo, hi = -1.0, 1.0
+        while f(lo) < 0 and lo > -1e300:
+            lo *= 2
+        while f(hi) > 0 and hi < 1e300:
+            hi *= 2
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+        y[idx] = onp.clip(c[idx] - lo / m[idx], down[idx], up[idx])
+    return y
+
+
 def _guard(hv, g, m, groups, room):
     """``(lower, kappa, fired)``: CG lower bound on the Newton decrement ½ gᵀH⁻¹g
     (Hestenes & Stiefel 1952), bounded to the box ``room`` (infinite: none)."""
@@ -4555,28 +4575,8 @@ def _guard(hv, g, m, groups, room):
     def apply(x):
         return project(onp.array(hv(x), float))
 
-    def clipped(c):
-        # the M-metric projection y = clip(c - λ/m, down, up), with λ per group
-        # (found by bisection) so that its sum is zero
-        down, up = room
-        y = onp.clip(c, down, up)
-        for idx in groups:
-            f = lambda lam: onp.clip(  # noqa: E731
-                c[idx] - lam / m[idx], down[idx], up[idx]
-            ).sum()
-            lo, hi = -1.0, 1.0
-            while f(lo) < 0 and lo > -1e300:
-                lo *= 2
-            while f(hi) > 0 and hi < 1e300:
-                hi *= 2
-            for _ in range(200):
-                mid = 0.5 * (lo + hi)
-                lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
-            y[idx] = onp.clip(c[idx] - lo / m[idx], down[idx], up[idx])
-        return y
-
     def bound(c):
-        y = clipped(c)
+        y = _project_box(c, m, *room, groups)
         hy = apply(y)
         if not onp.isfinite(hy).all():
             return float("nan")
@@ -4696,8 +4696,40 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
     }
 
 
+def _lift(fs, d, h, z, loss):
+    """``z`` after the certificate's projected diagonal-Newton step of the pixels
+    in flux, halved until ``loss`` falls; ``None`` where it cannot."""
+    # Pixels only: a nuisance has no vanishing gradient to escape, and a diagonal
+    # data-only step would ignore its prior and its coupling to the image. A
+    # fitted softmax flux is the pixels' sum, so it moves with them.
+    v = onp.asarray(fs.v, float)
+    moving = fs.free & (h > 0)
+    for sl in fs.nuis.values():
+        moving[sl] = False
+    m = onp.where(moving, h, 1.0)
+    groups = [  # a fixed flux keeps its sum
+        b["sl"].start + onp.flatnonzero(moving[b["sl"]])
+        for b in fs.blocks.values()
+        if b["fixed"]
+    ]
+    down, up = (onp.where(moving, end - v, 0.0) for end in (fs.lo, fs.hi))
+    x = _project_box(onp.where(moving, -d / m, 0.0), m, down, up, groups)
+    start, slope, t = loss(z), d @ x, 1.0
+    # until the predicted decrease is below the rounding of the loss
+    floor = onp.finfo(next(iter(z.values())).dtype).eps * max(abs(start), 1.0)
+    while -t * slope > floor:
+        with run_in("float64"):
+            new = fs.z_of(np.asarray(v + t * x))
+        new = {k: np.asarray(onp.asarray(new[k]), z[k].dtype) for k in z}
+        if loss(new) < start:
+            return new
+        t *= 0.5
+    return None
+
+
 def _certify(problem, z, box, regularizers):
-    """The Level 1 certificate at ``z``: per-image and nuisance ``z`` and the guard."""
+    """The Level 1 certificate at ``z``: per-image and nuisance ``z``, the guard and,
+    with a pixel stuck near zero, ``"lift"`` (see ``_lift``)."""
     fs = _flux_space(problem, z, box)
     here, there = (
         float(_forward_summary(problem, x)[0]) for x in (z, fs.z_of(fs.v))
@@ -4719,20 +4751,20 @@ def _certify(problem, z, box, regularizers):
         step = onp.where(h > 0, d / onp.where(h > 0, h, 1.0), inf(d))
         pi = x - onp.clip(x - step, fs.lo, fs.hi)
         zs = onp.where(h > 0, pi * onp.sqrt(h), inf(pi))
-    images, pixel = {}, onp.zeros(x.size, bool)
+    images, pixel, stuck = {}, onp.zeros(x.size, bool), False
     for name, b in fs.blocks.items():
         sl, ok = b["sl"], b["free"]
         pixel[sl] = True
         n, fx = max(int(ok.sum()), 1), x[sl]
         dark = ok & (fx <= _FROZEN * fx[ok].max(initial=0.0))
+        dead = dark & (onp.abs(zs[sl]) > Z_TOL)
+        stuck = stuck or bool(dead.any())
         pull = -dd[sl][~ok] / onp.sqrt(onp.maximum(h[sl][~ok], 1e-300))
         images[name] = {
             "z_max": float(onp.max(onp.abs(zs[sl][ok]), initial=0.0)),
             "z_rms": float(onp.sqrt(onp.sum(zs[sl][ok] ** 2) / n)),
             "dark_fraction": float(dark.sum() / n),
-            "dead_fraction": float(
-                (dark & (onp.abs(zs[sl]) > Z_TOL)).sum() / n
-            ),
+            "dead_fraction": float(dead.sum() / n),
             "support_pull": float(max(pull.max(initial=0.0), 0.0))
             if (~ok).any() and fs.lifted is not fs.prob
             else None,
@@ -4740,6 +4772,7 @@ def _certify(problem, z, box, regularizers):
     live = zs[fs.free]
     held = ((x <= fs.lo) & (d >= 0)) | ((x >= fs.hi) & (d <= 0))
     return {
+        "lift": partial(_lift, fs, d, h) if stuck else None,
         "images": images,
         "nuisances": {
             k: float(onp.max(onp.abs(zs[sl]), initial=0.0))
@@ -4776,7 +4809,8 @@ def _verdict(cert):
 
 def _certificate(problem, z):
     """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard``, ``z_tol``;
-    ``None`` without an image, ``certified=None`` where ``kkt_report`` cannot say."""
+    ``None`` without an image, ``certified=None`` where ``kkt_report`` cannot say.
+    A rejected point with a stuck pixel also has ``lift(z, loss)``."""
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
         if not _image_kinds(problem, problem.build(z)):
@@ -4787,7 +4821,7 @@ def _certificate(problem, z):
             )
         except NotImplementedError as error:
             return {"certified": None, "reason": str(error)}
-    return {
+    verdict = {
         "certified": _verdict(cert),
         "z_max": cert["z_max"],
         "guard": cert["guard"],
@@ -4796,6 +4830,9 @@ def _certificate(problem, z):
             (i["dead_fraction"] for i in cert["images"].values()), default=0.0
         ),
     }
+    if not verdict["certified"] and cert["lift"]:
+        verdict["lift"] = cert["lift"]
+    return verdict
 
 
 def kkt_report(
@@ -4946,6 +4983,7 @@ def kkt_report(
                     )
             images[parent or "."] = out
         cert = _certify(problem, z, (lower, upper, offsets), regularizers)
+        cert.pop("lift")  # fit's, not the report's
         built = problem.build(z)
         resid = [  # quoted σ, one model per dataset if the function gives them
             whitened_residuals(m, d)
