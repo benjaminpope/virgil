@@ -285,24 +285,16 @@ def test_describe_reports_the_unconverged_chains(unconverged):
     assert "[warn] r_hat" in text or "[fail] r_hat" in text
 
 
-def test_chains_that_never_move_still_end_in_failing_checks(
-    data, tmp_path, monkeypatch
-):
-    """Every draw is the start, in place of NUTS (whose compilation is most
-    of a run's time): the fit, diagnostics, report and checks are real."""
-
-    def stuck(p, model, data, priors, start, **kwargs):
-        shape = (p.settings["num_chains"], p.settings["num_samples"])
-        samples = {k: onp.full(shape, onp.asarray(start[k])) for k in priors}
-        return samples, {"diverging": onp.zeros(shape, bool)}
-
-    monkeypatch.setattr(star, "_common_nuts", stuck)
+@pytest.mark.integration
+@pytest.mark.acceptance
+def test_chains_that_never_move_still_end_in_failing_checks(data, tmp_path):
     res = StarPipeline(
         data,
         "uniform",
         output=tmp_path / "run",
         quicklook_execute=False,
         max_lobes=2,
+        num_warmup=2,
         num_samples=8,
         num_chains=2,
     ).run(through="posterior")
