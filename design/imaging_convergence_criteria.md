@@ -40,7 +40,9 @@ not scored as a nuisance; `cal.flux`, which run 1 fits for radio, is a nuisance 
 otherwise. The scaled step is π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use
 the same form in the prior's coordinate, with the prior's box. For a nuisance j only, H_jj is that data curvature plus
 max(0, ∂²[−ln p_j(x_j(v_j))]/∂v_j²), the curvature of its own elementwise prior in that coordinate v_j (no Jacobian
-term), and π_j and z_j both use it. Nothing is added where the prior is flat in v_j (`Uniform`, `ImproperUniform`, a
+term), and π_j and z_j both use it. Of that second derivative, the part that is the bend of the map x_j(v_j),
+max(0, [−ln p_j]′(x_j)·x_j″(v_j)), is subtracted before the max with 0: it is no width of the prior.
+Nothing is added where the prior is flat in v_j (`Uniform`, `ImproperUniform`, a
 log-uniform fitted in its flat coordinate, an angle vector) or not elementwise, or where the second derivative is
 negative or not finite. The held-out runs use none of: a softmax flux held on its prior bound (fixed like a
 bounded pixel), z = ∞ for a negative linear pixel, or the fitted coordinate of a model function's beam.
@@ -242,3 +244,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-22 | First version | No: no held-out run or pilot exists |
 | 2026-12-22 | Independent review fixes. Ben's rulings: n = 8 not tested (information-only pilot fits); the ten-fit bit-identity check covers run 2 as well as run 1; H1b at 64², replacing the design's 32²; fewer than 100 H2 trials where no more are eligible, with the count reported | No: no held-out run or pilot exists |
 | 2026-12-23 | Ben's ruling: a nuisance's curvature includes its own elementwise prior's (pixels, τ, the guard and Level 2 unchanged) | No: no held-out seed has been run (solves on pilot seed 101 and a 12-fit pilot ran on 2026-12-23) |
+| 2026-12-23 | Independent review of the code: the prior curvature leaves out the bend of the log or logit map | No: no held-out seed has been run |

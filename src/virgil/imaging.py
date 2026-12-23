@@ -4839,7 +4839,8 @@ def _lift(fs, d, h, box, z, loss):
 
 def _prior_curvature(problem, key, zk):
     """``max(0, ∂²[-ln p])`` of the own elementwise prior of the nuisance
-    ``key`` in its fitted coordinate ``zk``; 0 where flat or not finite."""
+    ``key`` in its fitted coordinate ``zk``, less what the bend of the log or
+    logit map adds to it; 0 where flat or not finite."""
     prior = dict(problem._coordinate_priors())[key]
     try:
         if problem._no_prior_curvature(prior, False):
@@ -4849,7 +4850,15 @@ def _prior_curvature(problem, key, zk):
     bijection = problem.bijection(prior)
     grad = jax.grad(lambda v: -np.sum(prior.log_prob(bijection(v))))
     zk = np.asarray(zk)
-    c = onp.ravel(jax.jvp(grad, (zk,), (np.ones_like(zk),))[1]).astype(float)
+    one = np.ones_like(zk)
+    c = onp.ravel(jax.jvp(grad, (zk,), (one,))[1]).astype(float)
+    # The bend: (-ln p)'(x) x''(v). At a sloping prior's edge it would give
+    # any pull a small z.
+    bend = jax.jvp(
+        lambda v: jax.jvp(bijection, (v,), (one,))[1], (zk,), (one,)
+    )
+    pull = jax.grad(lambda x: -np.sum(prior.log_prob(x)))(bijection(zk))
+    c = c - onp.maximum(onp.ravel(pull * bend[1]), 0.0)
     return onp.where(onp.isfinite(c) & (c > 0), c, 0.0)
 
 

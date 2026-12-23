@@ -2139,3 +2139,33 @@ def test_the_pixel_floor_may_move_the_loss_by_less_than_the_guards_limit(
     monkeypatch.setattr(imaging_module, "_FLOOR", 1e-1)  # beyond ½ nat
     with pytest.raises(NotImplementedError, match="do not reproduce"):
         kkt_report(result, priors, data, reg)
+
+
+def test_a_sloping_priors_edge_does_not_certify_a_wrong_flux():
+    # there the log map bends: that curvature is no width of the prior
+    n, scale = 6, 24.0
+    root = np.asarray(onp.sqrt(_disc(n, 0.5)))
+
+    def scene(flux):
+        env = LinearImage(
+            root, scale, parametrization="sqrt", reference_flux=0.5
+        )
+        comp = PointSource(flux=flux, dra=150.0, ddec=90.0)
+        return System(star=PointSource(), comp=comp, env=env)
+
+    data = DATA.with_model(
+        scene(0.05), noise_scale=1.0, key=jax.random.PRNGKey(1)
+    )
+    priors = {
+        **image_priors(scene(1e-12)),
+        "comp.flux": dist.Exponential(20.0),
+    }
+    values = {"env.pixels": root, "comp.flux": np.asarray(1e-12)}
+    report = kkt_report(
+        FitResult(scene(1e-12), values, {"method": "lbfgs"}),
+        priors,
+        data,
+        [TSV(3.0, beam_mas=60.0, path="env")],
+    )
+    assert report["nuisances"]["comp.flux"]["z"] > 1
+    assert not report["certified"]
