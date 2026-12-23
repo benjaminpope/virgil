@@ -4,6 +4,7 @@ import jax
 import jax.numpy as np
 import numpy as onp
 import pytest
+from scipy.optimize import minimize
 
 from virgil.coverage import ami_grid_record
 from virgil.fitting import FitResult, _Objective, fit
@@ -15,6 +16,7 @@ from virgil.imaging import (
     image_priors,
     kkt_report,
 )
+from virgil.likelihood import whitened_residuals
 from virgil.models import GaussianDisk, Image, LinearImage, System
 from virgil.oidata import OIData
 
@@ -60,39 +62,97 @@ def test_no_nan_at_a_total_that_is_not_positive(total):
     assert onp.isfinite(value) and onp.all(onp.isfinite(grad))
 
 
+def _data():
+    return vlti_night(60000.0, frames=4).with_model(
+        _image(1.0), key=jax.random.PRNGKey(101), noise_scale=1.0
+    )
+
+
+def _v2_first_fit(data, total, reg):
+    start = LinearImage(
+        np.full((N, N), total / N**2), SCALE, regularize_unit_sum=True
+    )
+    priors = image_priors(start)
+    first = fit(
+        start,
+        priors,
+        data.select(observables="vis"),
+        [reg],
+        method="lbfgsb",
+        certify=False,
+    )
+    result = fit(first.model, priors, data, [reg], method="lbfgsb")
+    assert result.info["certificate"]["certified"], result.info["certificate"]
+    return result
+
+
+def _fall(data, reg, result):
+    """The loss at ``result``, and how far SciPy's L-BFGS-B, run apart from
+    ``fit``, still lowers it."""
+
+    def loss(x):
+        image = LinearImage(
+            x.reshape(N, N),
+            SCALE,
+            reference_flux=1.0,
+            regularize_unit_sum=True,
+        )
+        residuals = whitened_residuals(image, data)
+        return 0.5 * np.sum(residuals**2) + reg.value(image)
+
+    with jax.enable_x64(True):
+        step = jax.jit(jax.value_and_grad(loss))
+
+        def objective(x):
+            value, grad = step(np.asarray(x))
+            return float(value), onp.asarray(grad, float)
+
+        x = onp.array(result.model.fluxes, float).ravel()
+        x /= x.sum()
+        low = minimize(
+            objective,
+            x,
+            jac=True,
+            method="L-BFGS-B",
+            bounds=[(0.0, None)] * x.size,
+            options={"ftol": 0.0, "gtol": 1e-12, "maxiter": 2000},
+        )
+        value = objective(x)[0]
+    return value, value - float(low.fun)
+
+
 @pytest.mark.parametrize(
     "reg", [TSV(1.0, beam_mas=BEAM), TV(10.0, beam_mas=BEAM)]
 )
-def test_fits_certify_from_a_v2_first_start_whatever_the_total_flux(reg):
-    data = vlti_night(60000.0, frames=4)
-    data = data.with_model(
-        _image(1.0), key=jax.random.PRNGKey(101), noise_scale=1.0
-    )
-    losses = []
+def test_each_start_certifies_keeps_its_total_and_is_at_its_floor(reg):
+    # There are several minima here, so the starts need not agree.
+    data = _data()
     for total in (0.01, 100.0):
-        start = LinearImage(
-            np.full((N, N), total / N**2), SCALE, regularize_unit_sum=True
-        )
-        priors = image_priors(start)
-        first = fit(
-            start,
-            priors,
-            data.select(observables="vis"),
-            [reg],
-            method="lbfgsb",
-            certify=False,
-        )
-        result = fit(first.model, priors, data, [reg], method="lbfgsb")
-        assert result.info["certificate"]["certified"], result.info[
-            "certificate"
-        ]
+        result = _v2_first_fit(data, total, reg)
+        # limit: numerical: the held total is rescaled in floating point.
+        assert float(result.model.total_flux) == pytest.approx(total, rel=0.01)
         softmax = Image.from_brightness(
             result.model.brightness, SCALE, floor=1e-12
         )
         assert reg.value(result.model) == pytest.approx(
             float(reg.value(softmax)), rel=tol(1e-6, 1e-3)
         )
-        losses.append(float(result.info["loss"]))
+        value, fall = _fall(data, reg, result)
+        # limit: numerical: the continuation lowers the objective fit reports.
+        assert value == pytest.approx(float(result.info["loss"]), abs=0.01)
+        # limit: science: 0.01 nat changes no inference from the image.
+        assert fall < 0.01
+
+
+def test_the_start_total_does_not_change_the_fit():
+    # A penalty heavy enough for one minimum: eight starts of different shapes
+    # and totals reached the same loss at this weight, and not at 1000.
+    reg = TSV(1e4, beam_mas=BEAM)
+    data = _data()
+    losses = [
+        float(_v2_first_fit(data, total, reg).info["loss"])
+        for total in (0.01, 100.0)
+    ]
     assert losses[0] == pytest.approx(losses[1], abs=0.1)
 
 

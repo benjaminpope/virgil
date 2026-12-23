@@ -3004,8 +3004,10 @@ def _hold_total(x, value, grad, total, slices, evaluate, box):
         held[s] *= total / now
     held = onp.clip(held, *box)
     there, slope = evaluate(held)
-    # a few thousand rounding errors of the loss, in the fit's precision
-    noise = 4096 * onp.finfo(np.asarray(value).dtype).eps
+    # An invariant loss still moves by the round-off of its sum, at most n eps
+    # for n terms (Higham 2002, ch. 4); 4096 covers the terms here. lbfgsb is
+    # float64 whatever the global precision, so this is 9e-13 of the loss.
+    noise = 4096 * onp.finfo(float).eps
     if not abs(there - value) <= noise * max(1.0, abs(value)):
         return x, value, grad, False
     return held, there, slope, True
