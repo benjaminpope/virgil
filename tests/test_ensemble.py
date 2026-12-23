@@ -589,7 +589,7 @@ def test_rotated_member_is_rendered_onto_the_common_grid_without_cropping():
     blob = gaussian_blob(n, 1.0, 2.0, dra=5.0, ddec=5.0)
     image = Image.from_brightness(blob, 1.0, rotation_deg=45.0)
     pixels = _on_common_grid(image, n, 1.0)
-    sky = onp.asarray(image.render(n, float(n)))
+    sky = onp.asarray(image.render(n, float(n)), dtype=float)
     # The member keeps its unit flux, and is the rendering up to that.
     assert abs(pixels.sum() - 1.0) < 1e-9
     onp.testing.assert_allclose(pixels / pixels.sum(), sky / sky.sum())

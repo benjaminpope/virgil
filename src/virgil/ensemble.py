@@ -1232,7 +1232,8 @@ def _on_common_grid(image, npix, scale):
             resample(image, image.pixel_scale_mas, npix, scale), dtype=float
         )
     sky = onp.asarray(image.render(npix, npix * scale), dtype=float)
-    return sky / sky.sum() * float(onp.sum(image.brightness))
+    # ``brightness`` has unit sum by construction, so the grid's is 1.
+    return sky / sky.sum()
 
 
 def _parts(model, star):
