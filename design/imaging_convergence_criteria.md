@@ -95,7 +95,7 @@ qᵀM⁻¹q, so the gate is ½ × (upper bound on qᵀM⁻¹q) ≤ ε, from `q�
 true float64 residual and λ_lo = 4w/F₀. Here F₀ is the fixed reference flux of the entropy (`image.reference_flux`), not
 the fitted total F. This λ_lo holds when the penalty's Hessian in b is (w/F₀) diag(1/b) (Skilling's entropy): 4X H^D X
 is then positive semi-definite and λ_min(M) ≥ 4w/F₀. Computable for a lone `MaxEntropy`, free total flux and a float64
-Gauss–Newton Hessian–vector product. It is not computed for a softmax `Image`.
+Gauss–Newton Hessian–vector product, and no `regularize_unit_sum`. It is not computed for a softmax `Image`.
 
 **Verdict and stop rule.** For image fits `converged ⇔ certified`. A fit that reaches `max_steps` or `time_limit`
 uncertified is `converged=False`. `fit` runs rounds, each after the first started from a lift of the last point where one lowers the loss, and from
@@ -180,12 +180,17 @@ Case-table commit: not set.
 - **Fallback weight.** If the solve on an optical dataset fails (no weight's lowest objective comes from a converged
   solve), its w_D is that of a stand-in that no fit sees: complex visibilities of the same true sky at unit flux on
   the same baselines, with noise σ_V² / 2 in the real and in the imaginary part (σ_V² the error on V²), drawn from
-  `SeedSequence(entropy, spawn_key=(data, morphology, sampling, seed, npix, 1))`, solved by the same rule. The cell
-  is flagged, its fits stay in every denominator, and the score lists the cell and each fit that used it. A radio
-  dataset has no fallback: its failed solve is a fault to fix before the run. A flagged cell, one whose stand-in
-  has no root either included, so that it is fitted with almost no penalty, stays counted in its H3 stratum under
-  the same limit. The pilot reports, for each H3 stratum, how many of its fits are in such a cell, how many of
-  those certify, and how many of all its fits there certify, before any held-out run.
+  `SeedSequence(entropy, spawn_key=(data, morphology, sampling, seed, npix, 1))`, solved by the same rule. Where the
+  stand-in cannot reach χ²/N = 1 (no root, and still above 1 at the bracket's low end), the weight is instead the one
+  at which the stand-in's χ²/N is c0 + 1, with c0 the lowest χ²/N that non-negative pixels of unit sum reach on the
+  stand-in, a convex problem that virgil-validation solves alone. The cell is flagged, its fits stay in every
+  denominator, and the score lists the cell and each fit that used it. A radio dataset has no fallback: its failed
+  solve is a fault to fix before the run.
+- **Weak cells** are those whose w_D is the stand-in's at c0 + 1, or otherwise sits at the bracket's low end. They
+  stay counted in their H3 stratum, n = 81 and the limit of 4 unchanged, and H3 is reported both with and without
+  their fits. Before any held-out run the pilot reports, for each H3 stratum, how many of its fits are in a weak cell.
+  Until this file is merged, nobody produces or looks at how many of those fits certify, and the pilot never counts
+  them.
 
 ## Runs
 
@@ -226,11 +231,11 @@ These supply H1 and H2.
 Every cell reports raw χ²/N.
 
 **Counting.** Denominators are fixed at the planned numbers. A fit counts as uncertified unless it returns
-`certified=True`: exceptions, non-finite results, `certified=None`, step caps and out-of-memory all count against H3. A
-task lost to the cluster (node failure, the job's time limit, or the compiler aborting the process with
-`LLVM ERROR`) is rerun at the same commits and seeds, and the rerun counts; a fit that reaches the job's time limit
-twice counts as uncertified, and one the compiler aborts three times goes to Ben. No rule is scored until its run is
-complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, not gated by H3.
+`certified=True`: exceptions, non-finite results, `certified=None`, step caps, out-of-memory and a compiler abort (the
+process ended by `LLVM ERROR`) all count against H3, and every compiler abort is listed in the report. A task lost to
+the cluster (node failure or the job's time limit) is rerun at the same commits and seeds, and the rerun counts; a fit
+that reaches the job's time limit twice counts as uncertified. No rule is scored until its run is complete. Flat-start
+fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, not gated by H3.
 
 - **H1 soundness.** Zero tolerance: one failing fit fails H1. It is then a bug with a reproducing case, fixed in code,
   never by changing τ or ε.
@@ -252,9 +257,14 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
     name:
     NotImplementedError "the certificate's flux coordinates do not reproduce this model."
     Any other error fails H1a. So does this one unless the fit claims nothing (`converged=False`, no
-    `certified=True`) and virgil-validation's own pixel floor moves J by more than ½ nat. On such a fit,
+    `certified=True`) and virgil-validation's own pixel floor moves J by more than ½ nat. For a 0.4.2 fit, whose
+    `converged` is not judged, `converged=False` is not asked: the raised reason and the checker's floor move above
+    ½ nat suffice. On such a fit,
     differences in z_max, the guard and the decrement bounds are listed for Ben, not failed; a malformed report, or
-    one that contradicts its own numbers, still fails. A refusal for any other reason relaxes nothing.
+    one that contradicts its own numbers, still fails. A refusal for any other reason relaxes nothing. The number of
+    fits excused in this way is reported beside H1a's result, for each arm and stratum (data type × regularizer).
+    No planned case reaches virgil's other refusals of a softmax image flux, of exactly zero or outside its prior:
+    no run fits such a flux.
   - **H1b**, the polish arm's radio cells (60 fits, run 2), at 64²; this replaces the design's 32² (Ben, 2026-12-22):
     every Level-2-certified fit has max_j |b_j − b*_j|/σ_j ≤ 0.2. This is an empirical criterion: 0.1 by Cauchy–Schwarz
     for quadratic J, with a 2× margin because the entropy is not quadratic.
@@ -262,7 +272,7 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
     because Level 1 makes no distance claim. κ_s is the condition number of D^-½ H D^-½ on the free pixels, D =
     diag(H^d).
 - **H2 detection.** Trials perturb virgil-validation's b* on the convex cells at 32² (2 data × 5 morphologies × 3
-  regularizers × 4 weights × 3 seeds = 360 optima); they are calls to `kkt_report`, not fits, and are outside the 2,496.
+  regularizers × 4 weights × 3 seeds = 360 optima); they are calls to `kkt_report`, not fits, and are outside the 2,514.
   Each of the five types (at b*; one pixel; zeroed pixels; softest mode; out-of-band ln b mode, MEM only) has 100 trials
   on optima drawn without replacement by the held-out seeds. The optima have their own 32² datasets at n = 4. Type t
   (0–4, in the order listed) draws from `default_rng(SeedSequence(entropy, spawn_key=(t,)))`: first a permutation of its
@@ -290,7 +300,8 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
     certified at both Level 2 and Level 1. The 60 fits at 0.1 w_D are reported;
   - nominal Clopper–Pearson 95% intervals reported (they assume independent fits);
   - no re-rolls;
-  - 100% of uncertified fits must report `converged=False`.
+  - 100% of uncertified fits must report `converged=False`;
+  - each stratum is reported with and without the fits of its weak cells; the rule is judged with them.
 - **H4 no harm.** Over the main-arm pairs where the 0.4.2 fit is certified when the new `kkt_report` is applied to it:
   every new objective is ≤ the old + 0.01 nats. The 0.4.2 arm makes the nearest fit 0.4.2 can: MEM and radio TSV and
   TV as the main arm; optical TSV and TV on the softmax `Image`, 0.4.2 having no unit-sum option. That J is the same
@@ -302,8 +313,9 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
   per pair, on the `fit` call, compilation included; its median over all pairs above 3× goes to Ben and does not fail
   H4.
 - **Bare shapes** (18 fits). Each must return `certified=False` and report `converged=False`; one that does not,
-  an exception or a crash included, fails the rule. They are in no H3 stratum and no H4 pair. H1a covers them like
-  any fit.
+  an exception or a crash included, fails the rule. Both are read from the fit's own result: a `kkt_report` that
+  raises on the fitted image does not fail this rule, while an exception from the fit does. They are in no H3 stratum
+  and no H4 pair. H1a covers them like any fit, the report included.
   Each is fitted in one call on all the data from the moments start, with no squared-visibility step: a correct fit
   of a bare shape can rightly be certified (on these layouts the true |V| mostly stays above 10⁻³ of its largest,
   smallest 8.6 × 10⁻⁴), so the rule asks for a refusal only of a fit that nothing has steered off the nulls.
@@ -343,7 +355,12 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-23 | Ben's ruling: TSV and TV use non-negative pixels (unit-sum in optical data, a new opt-in setting); MEM is unchanged | Yes: pilot seed 101 solves and fits had been seen. No held-out seed has been run |
 | 2026-12-23 | Ben's ruling: optical fits start on the squared visibilities alone | Yes: prompted by pilot seed 101 fits stuck on closure-phase nulls. No held-out seed has been run |
 | 2026-12-23 | Ben's ruling: the optical ring, field-filling and gapped discs gain an off-centre star with half the light; bare shapes are kept to be refused. The scored optical cases are easier than before: no scored optical scene has a visibility null | Yes: prompted by failed weight solves and null fits on pilot seed 101. No held-out seed has been run |
-| 2026-12-23 | Draft rules that come with them: the fallback weight, LLVM aborts as cluster losses, the pilot's start-width rule, the 0.4.2 arm's image, no box on a nuisance after `lm`, `lbfgs` or `adam` | No: no held-out seed has been run |
+| 2026-12-23 | An optical dataset whose w_D solve fails takes its weight from a stand-in that no fit sees. Without it those cells would have no weight; no limit is moved | Yes: failed weight solves on pilot seed 101 had been seen. No held-out seed has been run |
+| 2026-12-23 | The pilot chooses the starting width by the images' J, never by which fits certify | No: no held-out seed has been run |
+| 2026-12-23 | The 0.4.2 arm makes the nearest fit 0.4.2 can: optical TSV and TV on the softmax `Image`, read as unit-sum pixels for the new objective | No: no held-out seed has been run |
+| 2026-12-23 | The 0.4.2 baselines of optical data also start in two steps (squared visibilities, then all the data), so that the two versions differ only in the version | Yes, with the two-step row above. No held-out seed has been run |
+| 2026-12-23 | The rule was changed to match virgil: no box on a nuisance (the radio `cal.flux`) after `lm`, `lbfgs` or `adam`. virgil was already the stricter side, and the independent check follows | No: no held-out seed has been run |
+| 2026-12-23 | `newton_polish` in the polish arm runs with `max_steps=300`, not the 100 of the 2026-12-23 draft (and virgil's default at a2845b1a). More steps make run 2 easier to pass | No: no held-out seed has been run and `newton_polish` is not in virgil |
 | 2026-12-23 | Correction: the stop rule's account of `fit`'s rounds, out of date since the lifted restarts of virgil PR 889. No change in what is computed | No: no held-out seed has been run |
 | 2026-12-23 | (d) is said not to apply to linear pixels, which have no floor. virgil already does this | No: no held-out seed has been run |
 | 2026-12-23 | H1a's numbers need not match on a fit that both sides refuse and whose numbers are ill-defined by virgil-validation's own test ((c) or (d)). A loosening of H1a on those fits, narrower than the rule Ben agreed | Yes: z_max differences on nulls and raised reports were seen on pilot seed 101. No held-out seed has been run |
@@ -353,3 +370,10 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-23 | The binary's compact source becomes a Gaussian of FWHM 0.5 λ/B_max. As a point it sat on a corner of four pixels, so no non-negative radio image got below χ²/N of 7.7 to 14.6 and every radio binary cell's weight solve ended at the bracket's lower end | Yes: pilot seed 101–103 weight solves. No held-out seed has been run |
 | 2026-12-23 | The pilot reports, per H3 stratum, how many fits run with almost no penalty and how many of them certify. A report only; no limit is moved | Yes: pilot weight solves on seed 101 had been seen. No held-out seed has been run |
 | 2026-12-23 | A correction to the runner, not to a rule: a saved image's J under H4 came from a fit of no steps, which SciPy's L-BFGS-B still moved by one step (one 0.4.2 image of a pilot TSV pair scored 610.31 instead of its own 617.00). The fit is now stopped at the start, the score is refused if the image moved, and it is compared with virgil-validation's own J | Yes: found on a pilot seed 101 pair. No held-out seed has been run |
+
+| 2026-12-24 | Stand-in cells that cannot reach χ²/N = 1 take the weight at which the stand-in's χ²/N is c0 + 1, in place of the bracket's low end; weak cells are listed, H3 is reported with and without them, and nobody counts how many of them certify before this file is merged. Replaces the pilot's report of that count. Recommended by the coordinating session after review; no limit is moved | Yes: pilot weight solves on seeds 101–103 had been seen, and no certification of such a cell was looked at to choose it. No held-out seed has been run |
+| 2026-12-24 | A compiler abort (`LLVM ERROR`) counts as uncertified, like out-of-memory, and is listed. The draft of 2026-12-23 reran it, which eased H3; that is removed | No: no held-out seed has been run |
+| 2026-12-24 | Bare shapes are judged on the fit's own `certified` and `converged`; a raised `kkt_report` alone does not fail them | No: no held-out seed has been run |
+| 2026-12-24 | A raised report on a 0.4.2 fit no longer needs `converged=False` to be excused, as that arm's `converged` is not judged. It excuses more, on that arm only; the checker's floor move above ½ nat is still required | No: no held-out seed has been run |
+| 2026-12-24 | The number of fits excused where both refuse is reported per arm and stratum beside H1a | No: a report only |
+| 2026-12-24 | Level 2 is said to need no `regularize_unit_sum`; no planned case reaches virgil's refusals of a softmax flux of zero or outside its prior; H2's trials are outside the 2,514 fits (was 2,496) | No: corrections, nothing computed changes |
