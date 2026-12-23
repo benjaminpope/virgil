@@ -2045,13 +2045,14 @@ def test_a_flux_next_to_a_bound_the_data_pull_it_off_is_refused(excess, x64):
 
 @pytest.mark.parametrize("x64", [True, False])
 @pytest.mark.parametrize("flux", [0.8999, 2.0002])  # just past each bound
-def test_a_flux_just_outside_either_bound_is_an_error(flux, x64):
+@pytest.mark.parametrize("method", ["lbfgs", "lbfgsb"])
+def test_a_flux_just_outside_either_bound_is_an_error(method, flux, x64):
     with jax.enable_x64(x64):
         start, priors, data = _free_flux_problem()
         priors = {**priors, "env.flux": dist.Uniform(0.9, 2.0)}
         values = {path: start.get(path) for path in priors}
         values["env.flux"] = np.asarray(flux)
-        point = FitResult(start, values, {"method": "lbfgs"})
+        point = FitResult(start, values, {"method": method})
         reg = [TSV(10.0, beam_mas=60.0, path="env")]
         with pytest.raises(ValueError, match="outside its prior"):
             kkt_report(point, priors, data, reg)
@@ -2423,13 +2424,22 @@ def test_a_fit_whose_flux_ends_at_zero_is_not_converged(x64):
 
 
 def test_a_flux_outside_its_prior_is_an_error():
-    # else it is judged at the bound it passed, which may be the optimum
+    # else it is judged as it stands, or at the bound it passed
     start, priors, data = _free_flux_problem()
     reg = [TSV(10.0, beam_mas=60.0, path="env")]
     best = fit(start, priors, data, reg, method="lbfgs", gtol=1e-9)
-    flux = float(best.values["env.flux"])
-    bounded = {**priors, "env.flux": dist.Uniform(0.001, flux)}
-    values = {**best.values, "env.flux": np.asarray(1.5 * flux)}
-    point = FitResult(best.model, values, best.info)
-    with pytest.raises(ValueError, match="outside its prior"):
-        kkt_report(point, bounded, data, reg)
+    flux = float(best.values["env.flux"])  # 0.1105
+    outside = (
+        (dist.Uniform(0.001, flux), 1.5 * flux),
+        # the data's own best flux, under priors that leave it out
+        (dist.Uniform(0.001, flux / 1.5), flux),
+        (dist.Uniform(1.5 * flux, 5.0), flux),
+    )
+    for method in ("lbfgs", "lbfgsb"):
+        for prior, value in outside:
+            bounded = {**priors, "env.flux": prior}
+            values = {**best.values, "env.flux": np.asarray(value)}
+            info = {**best.info, "method": method}
+            point = FitResult(best.model, values, info)
+            with pytest.raises(ValueError, match="outside its prior"):
+                kkt_report(point, bounded, data, reg)

@@ -4606,9 +4606,9 @@ def _on_bounds(problem, z, values):
 
     The flux's coordinate is infinite on the bound, and ``init`` would move it by
     1e-5 of the prior's range. ``_held_fluxes`` still holds a flux this close.
+    A boxed coordinate is the flux itself, so it stays. Either raises
+    ``ValueError`` on a flux outside its prior.
     """
-    if problem.boxed:
-        return z
     moved = {}
     for kind, parent, _ in _image_kinds(problem, problem.build(z)).values():
         key = f"{parent}.flux".lstrip(".")
@@ -4620,7 +4620,7 @@ def _on_bounds(problem, z, values):
             near = bound * (1 + inward * 5e-7)  # fluxes are never negative
             if onp.any(inward * (flux - bound) < -1e-6 * abs(bound)):
                 raise ValueError(f"{key} = {flux:g} is outside its prior.")
-            if onp.all(inward * (flux - near) < 0):
+            if not problem.boxed and onp.all(inward * (flux - near) < 0):
                 moved[key] = onp.full(flux.shape, near)
     inside = problem.init({**values, **moved}) if moved else z
     return {**z, **{key: inside[key] for key in moved}}
@@ -5159,8 +5159,9 @@ def kkt_report(
     2 of the per-pixel curvature for complex visibilities, unbounded for V², either
     way. Pixels outside a support are fixed; their ``support_pull`` is reported,
     never gated. A dark pixel the data want lit gives ``dead_fraction``. A
-    softmax flux on its prior bound is held there, and the total flux is not
-    tested separately. A negative linear pixel has ``z = inf``.
+    softmax flux on its prior bound is held there (one outside its prior raises
+    ``ValueError``), and the total flux is not tested separately. A negative
+    linear pixel has ``z = inf``.
 
     **Guard.** CG on the pixel Newton system (at most 61 products), clipped to
     pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
