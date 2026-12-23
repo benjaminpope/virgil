@@ -129,7 +129,8 @@ to `src/virgil/<module>.py` or to a test file, run that file's slow tests:
 
 A module's tests can be spread over several files (`tests/test_<module>*.py`; a change under
 `pipeline/`, or to the orbit code, reaches the `test_pipeline_*.py` or `test_orbit*.py` files).
-The `full-ci` label runs every slow test on a pull request.
+The `full-ci` label runs every slow test on a pull request. Most `tests/test_pipeline_*.py` files
+need the `pipeline` extra (`dev` includes it): without h5py they are skipped whole.
 
 `pytest-timeout` ends any test that runs past the limit of its tier. Mark a test that compiles or
 runs for a long time `integration`, and one over about a minute `acceptance` as well. The jobs pack

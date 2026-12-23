@@ -182,6 +182,7 @@ def test_pipeline_specific_contract():
     assert star.DEFAULT_MODELS == ("uniform", "limb_darkened")
 
 
+@pytest.mark.integration
 def test_summary_keys_snapshot(full_run):
     _, res = full_run
     keys = {
@@ -229,6 +230,7 @@ def test_model_argument_selects_the_models(data, monkeypatch):
 # --- outputs and the round trip ---------------------------------------------
 
 
+@pytest.mark.integration
 def test_run_folder_layout(full_run):
     pipeline, _ = full_run
     out = pipeline.output
@@ -255,6 +257,7 @@ def test_run_folder_layout(full_run):
     assert not list(out.rglob("*.pkl")) and not list(out.rglob("*.pickle"))
 
 
+@pytest.mark.integration
 def test_diameter_recovered_and_quoted_errors_lead(full_run):
     _, res = full_run
     s = res.summary
@@ -290,6 +293,7 @@ def test_diameter_recovered_and_quoted_errors_lead(full_run):
     assert by_name["resolution"].status == "pass"
 
 
+@pytest.mark.integration
 def test_round_trip(full_run, data):
     pipeline, _ = full_run
     res = load(pipeline.output)  # as in a fresh session
@@ -357,6 +361,7 @@ def test_round_trip(full_run, data):
     assert delta[i] == pytest.approx(excess, rel=1e-3, abs=1e-3)
 
 
+@pytest.mark.integration
 def test_quicklook_notebook(full_run):
     pipeline, _ = full_run
     # overview, V² with models, correlation, corner
@@ -471,6 +476,7 @@ def test_resume_skips_completed_stages(data, tmp_path, monkeypatch):
 # --- CLI ----------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_cli_star_run_from_oifits(full_run, tmp_path, capsys):
     pipeline, _ = full_run
     path = pipeline.output / "data" / "processed.oifits"
@@ -575,6 +581,7 @@ def test_prior_dominated_names_the_parameters():
 # --- review follow-ups ------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_the_posterior_has_few_divergences(full_run):
     """The prior covers the best lobe, so NUTS has no hard walls to hit.
 
