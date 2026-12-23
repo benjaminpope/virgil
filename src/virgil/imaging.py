@@ -4950,12 +4950,17 @@ def _decrement_upper(problem, z, box, regularizers):
     norm = onp.linalg.norm(2 * onp.sqrt(f) * g)
     slack = onp.sqrt(0.2 * LEVEL2_NATS * 4 * blk.weight / blk.flux)
     rtol = min(0.5, slack / norm) if norm > 0 else 0.5
-    x = cg_solve_scaled(
+    x, _, _, solved = cg_solve_scaled(
         hv, f, g, rtol=rtol, maxit=_L2_CG_ITERS, hessian_diag=h, **kw
-    )[0]
+    )
     upper = decrement_bounds(hv, f, g, x, **kw)[1]
     if not onp.isfinite(upper):
         return float("inf"), "Level 2 met a non-finite gradient or product."
+    if not solved and upper > LEVEL2_NATS:
+        return (
+            upper,
+            "Level 2: CG stopped at its iteration limit; loose bound.",
+        )
     return upper, None
 
 
@@ -5092,7 +5097,7 @@ def newton_polish(
     noise=None,
     likelihoods=(),
     level=2,
-    max_steps=100,
+    max_steps=300,
     time_limit=None,
 ):
     """Polish a maximum-entropy image fit by truncated Newton-CG.
@@ -5118,9 +5123,11 @@ def newton_polish(
     level : {2, 1}, optional
         The certificate that ``converged`` needs (see `kkt_report`).
     max_steps : int, optional
-        Newton steps allowed.
+        Newton steps allowed. After ``"limit"``, pass the returned result back,
+        or raise it.
     time_limit : float, optional
-        Stop between steps after this many seconds of solving.
+        Stop between steps once this many seconds have passed since the call,
+        setup and compilation included.
 
     Returns
     -------
@@ -5129,6 +5136,8 @@ def newton_polish(
         ``"limit"``, ``"time"`` or ``"stalled"``), ``steps``, ``rounds``
         (each restarts from a fresh reference point), ``loss`` and
         ``certificate``, the ``kkt_report(level=level)`` of the result.
+        If another fitted parameter fails its check, refit with
+        ``init=polished.values``. Very weak weights may stall.
 
     Raises
     ------
@@ -5224,9 +5233,14 @@ def newton_polish(
             break
         loss = float(_forward_summary(problem, new)[0])
     if reason is not None:
+        more = (
+            "pass the returned result back, or raise max_steps, to go on; "
+            if reason == "limit"
+            else ""
+        )
         warnings.warn(
             f"newton_polish did not converge ({reason}) after {steps} steps; "
-            "see info['certificate'].",
+            f"{more}see info['certificate'].",
             UserWarning,
             stacklevel=external_stacklevel(),
         )
@@ -5285,7 +5299,8 @@ def kkt_report(
     ``LEVEL2_NATS`` = ½ ``Z_TOL``² = 0.005 nats (Gauss–Newton for nonlinear
     data). It is computed for a lone ``MaxEntropy`` on a
     ``LinearImage(parametrization="sqrt")``; otherwise it is ``inf``, the fit
-    is not certified and ``level2_reason`` says why. `newton_polish` reaches it.
+    is not certified and ``level2_reason`` says why; a bound left loose by CG at
+    its iteration limit keeps its value and says so. `newton_polish` aims for it.
     Where the loss itself has no value (a fitted value not finite, a total flux
     of zero) the report is uncertified, with empty ``"images"``.
 
