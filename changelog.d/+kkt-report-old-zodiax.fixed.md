@@ -1,0 +1,1 @@
+`kkt_report` now gives its message naming `dataclasses.replace` for a function model with the oldest supported zodiax (0.4.1), which raises `ValueError` where newer versions raise `KeyError`. Users of current zodiax will notice nothing.

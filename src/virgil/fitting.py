@@ -15,6 +15,8 @@ posterior, pass the same arguments to ``numpyro_model``; it samples in numpyro's
 coordinates unless told ``flat_coordinates=True``.
 """
 
+import contextlib
+import contextvars
 import dataclasses
 import math
 import time
@@ -876,7 +878,9 @@ def fit(
     certify : bool, optional
         (Provisional.) With an image regularizer, ``converged`` means that the
         certificate of [`kkt_report`][virgil.imaging.kkt_report] holds, whatever
-        stopped the solver: an uncertified fit is restarted while it still gains.
+        stopped the solver: an uncertified fit is restarted while it still gains,
+        from the certificate's projected diagonal-Newton step of the pixels
+        ([Bertsekas (1982)](../references.md#bertsekas1982)).
         ``False`` keeps the solver's own test. ``info["certificate"]`` has the
         last verdict; see [fit stopping](../common_arguments.md#fit-stopping). Never change a
         likelihood, regularizer or model function in place between calls: make a new one.
@@ -1076,13 +1080,23 @@ def fit(
                 grad_norm,
             ),
         )
-        if converged is False:
-            warnings.warn(
-                _not_converged(method, stop, steps, limit, dtype, time_limit)
-                + _certificate_note(certificate),
-                RuntimeWarning,
-                stacklevel=external_stacklevel(),
+        # a softmax Image's pixels are being fitted, in single precision
+        softmax32 = (
+            dtype == "float32"
+            and isinstance(model, SourceModel)
+            and any(
+                prefix + "log_brightness" in problem.coordinate_keys
+                for prefix, _ in _scene_images(model)
             )
+        )
+        _warn_verdict(
+            converged,
+            lambda: _not_converged(
+                method, stop, steps, limit, dtype, time_limit
+            )
+            + _certificate_note(certificate),
+            softmax32,
+        )
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
             if new is not old:  # report the direct χ², which cancels no terms
@@ -1335,22 +1349,28 @@ def _at_bound(problem, values):
 
 
 def _certified(problems, solve, first, limits):
-    """Rounds of ``solve`` until ``hook`` certifies, one gains under ``_RESTART_GAIN``
-    or the limit is reached: ``(z, steps, converged, stop, grad_norm, verdict)``."""
+    """Rounds of ``solve`` (from the certificate's lift, if any) until certified,
+    stalled or capped: ``(z, steps, converged, stop, grad_norm, verdict)``."""
     # ``first`` is the first round's start and outcome; each later round starts
     # a fresh solver from the last point, its tolerance relative to its own
-    # gradient (design D-I 1.5). ``hook`` returns None where it cannot say.
+    # gradient (design D-I 1.5). ``hook`` returns None where it cannot say. A
+    # softmax pixel driven low has a vanishing gradient that no restart escapes,
+    # so each starts from the verdict's ``lift`` (Bertsekas 1982) if that helps.
     problem, asked, hook = problems
     limit, scale = limits
     z0, z, steps, converged, stop, grad_norm = first
     loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
-    before, rounds = None, 1
+    before, rounds, lifts, lifted, idle = None, 1, 0, False, set()
+    known = None  # the verdict of a point already certified
     while True:
         # a diverged or failed solve has nothing to certify (and may hold NaN)
-        verdict = None if stop in ("non-finite", "failed") else hook(asked, z)
+        verdict, known = known, None
+        if verdict is None and stop not in ("non-finite", "failed"):
+            verdict = hook(asked, z)
         if verdict is None or verdict["certified"] is None:  # cannot say
             return z, steps, converged, stop, grad_norm, verdict
-        verdict["rounds"] = rounds
+        verdict["rounds"], verdict["lifts"] = rounds, lifts
+        lift = verdict.pop("lift", None)
         if verdict[
             "certified"
         ]:  # even where a cap or a stall ended the solver
@@ -1364,18 +1384,31 @@ def _certified(problems, solve, first, limits):
             if stop in ("time", "non-finite", "failed")
             else "limit"
             if steps >= limit
-            else "stalled"
-            if not gain > _RESTART_GAIN  # also true of a NaN
             else None
         )
+        # A lifted and a plain start may each gain nothing (or NaN) once: the
+        # lifted one then yields to the plain one, and both end the rounds
+        idle = set() if gain > _RESTART_GAIN else idle | {lifted}
+        moved = None if stop or lift is None or True in idle else lift(z, loss)
+        if not (stop or moved is not None or False not in idle):
+            stop = "stalled"
         if stop:
             return z, steps, False, stop, grad_norm, verdict
-        before, z0, kept = after, z, (z, grad_norm)
-        z, more, converged, stop, grad_norm = solve(z, limit - steps)
+        before, kept, lifted = after, (z, grad_norm), moved is not None
+        lifts = verdict["lifts"] = lifts + lifted
+        z, more, converged, stop, grad_norm = solve(
+            moved if lifted else z, limit - steps
+        )
         steps, rounds = steps + more, rounds + 1
+        verdict["rounds"] = rounds  # a dropped round counts too
         if (
             not loss(z) <= after
         ):  # a worse or undefined round: keep the last point
+            ended = stop in ("time", "non-finite", "failed") or steps >= limit
+            z, grad_norm = kept
+            if lifted and not ended:  # the plain start is still to try
+                converged, stop, known = False, None, verdict
+                continue
             stop = (
                 stop
                 if stop in ("time", "non-finite", "failed")
@@ -1383,7 +1416,7 @@ def _certified(problems, solve, first, limits):
                 if steps >= limit
                 else "stalled"
             )
-            return kept[0], steps, False, stop, kept[1], verdict
+            return z, steps, False, stop, grad_norm, verdict
 
 
 # deliberate: fit is over the 120-line cap and the size gate bars growing it, so its convergence verdict (Adam's gradient test, non-finite loss, bound stall) lives here
@@ -2667,6 +2700,44 @@ def _lbfgs_run(
     return carry, tolerance
 
 
+# The mark of a batch of fits (``_float32_warned_once``): non-empty once said
+_FLOAT32_SAID = contextvars.ContextVar("virgil_float32_said", default=None)
+
+
+@contextlib.contextmanager
+def _float32_warned_once(said=None):
+    """Within the block ``fit`` gives its ``float32`` caveat only once. Yields
+    the batch's mark, to pass back for later fits of the same batch."""
+    said = _FLOAT32_SAID.get() if said is None else said
+    said = [] if said is None else said
+    token = _FLOAT32_SAID.set(said)
+    try:
+        yield said
+    finally:
+        _FLOAT32_SAID.reset(token)
+
+
+def _warn_verdict(converged, failure, softmax32):
+    """``fit``'s warning on its verdict: ``failure()`` if it did not converge,
+    else that a ``float32`` fit of softmax pixels can fall short."""
+    if converged is False:
+        warnings.warn(
+            failure(), RuntimeWarning, stacklevel=external_stacklevel()
+        )
+        return
+    said = _FLOAT32_SAID.get()
+    if converged and softmax32 and not said:
+        warnings.warn(
+            'fit(dtype="float32"): a softmax image fit can report convergence '
+            "while still several nats short of the best answer; use "
+            'dtype="float64" for final results.',
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
+        if said is not None:
+            said.append(True)
+
+
 # deliberate: message for an unconverged fit saying why; test_unconverged_lm_message_says_why calls it with raw stop codes
 def _certificate_note(certificate):
     """What a failed certificate adds to the unconverged warning: its numbers,
@@ -2683,7 +2754,8 @@ def _certificate_note(certificate):
     if dead > 0:
         note += (
             f" {dead:.0%} of the pixels sit near zero where the data want them "
-            "lit and cannot recover from there; try starting_image(start='flat')."
+            f"lit, after {certificate.get('lifts', 0)} lifted round(s); try "
+            "starting_image(start='flat')."
         )
     return note + " certify=False keeps the solver's verdict."
 
