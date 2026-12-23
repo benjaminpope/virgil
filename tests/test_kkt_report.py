@@ -2044,7 +2044,7 @@ def test_a_flux_next_to_a_bound_the_data_pull_it_off_is_refused(excess, x64):
 
 
 @pytest.mark.parametrize("x64", [True, False])
-@pytest.mark.parametrize("flux", [0.8999, 2.0002])  # just past each bound
+@pytest.mark.parametrize("flux", [0.8999, 2.0002, [1.0, 2.5]])  # past a bound
 @pytest.mark.parametrize("method", ["lbfgs", "lbfgsb"])
 def test_a_flux_just_outside_either_bound_is_an_error(method, flux, x64):
     with jax.enable_x64(x64):
