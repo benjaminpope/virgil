@@ -72,12 +72,12 @@ among its dataset's samples. A closure phase is undefined at V = 0, where a fit 
 only, not V², complex visibilities or radio data. It alone starts no lift or restart, holds even where (a) and (b)
 cannot be computed, and binds Level 2 and any polish as well. A correct fit of data that really sample a null (a
 disc, a near-equal binary) is refused too: (c) sees the model alone and cannot tell the two apart. (d) Evaluating J
-at b + 10⁻¹² max_k b_k moves it by no more than 10⁻⁶ max(1, |J|). Where it moves it further, by up to ½ nat and
-with the unfloored coordinates still reproducing J, z is reported at the floored point and the image is not
-certified. Where virgil cannot form its certificate there and refuses, the fit returns `certified=False` and
-`converged=False`, and `kkt_report` returns the same with its reason and no numbers. (d) binds Level 2 and any polish
-as well. (d) concerns softmax and square-root images, the only ones with a floor: linear pixels (unit-sum ones
-included) have none, nothing is evaluated at a floored point, and (d) never fires on them.
+at b + 10⁻¹² max_k b_k moves it by no more than 10⁻⁶ max(1, |J|). Where it moves it further, by up to ½ nat and with
+the unfloored coordinates still reproducing J, z is reported at the floored point and the image is not certified.
+Beyond ½ nat the image is refused without z. Where virgil cannot form its certificate there and refuses, the fit
+returns `certified=False` and `converged=False`, and `kkt_report` returns the same with its reason and no numbers. (d)
+binds Level 2 and any polish as well. (d) concerns softmax and square-root images, the only ones with a floor: linear
+pixels (unit-sum ones included) have none, nothing is evaluated at a floored point, and (d) never fires on them.
 
 - **Guard.** Jacobi-preconditioned CG (at most 50 iterations) on the pixel block of the flux-space Newton system, H =
   data Gauss–Newton + the penalty's Hessian, nuisances held fixed. It fires when a lower bound on the decrease of the
@@ -384,5 +384,6 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | Correction: for unit-sum images the guard leaves Σb free. The draft of 2026-12-23 held it, on the coordinating session's line, and review of virgil's code showed that holding it lets wrong points certify where another component makes the total measurable. Stricter for virgil; the check confirms a firing with Σb free | Prompted by false certificates on virgil's test data at weak weights. No held-out seed has been run |
 | 2026-12-24 | virgil's own refusal on the pixel floor returns `certified=False` and `converged=False`, not `certified=None` (a change to virgil). H1a already asks this of a refusal | No: no held-out seed has been run |
 | 2026-12-24 | No raised `kkt_report` is a refusal any more, superseding the two rows above that excused one: virgil's pixel-floor refusal now returns `certified=False` with no numbers, accepted only where virgil-validation's own floor moves J by more than ½ nat. Any raised report fails H1a, in every arm, the coordinate-reproduction error included. Stricter | No: no held-out seed has been run |
+| 2026-12-24 | Level 1 (d) says that beyond ½ nat the image is refused without z, as virgil's fix does. Such an image was not certified before either | No: no held-out seed has been run |
 | 2026-12-24 | H1a also checks `guard_convex`. One more reported field must be right: stricter | No: no held-out seed has been run |
 | 2026-12-24 | Said plainly: the check confirms any firing of the guard on a unit-sum image, so a false one shows only under H3 | No: nothing computed changes |
