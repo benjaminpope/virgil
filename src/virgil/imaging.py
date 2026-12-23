@@ -3352,11 +3352,12 @@ def _pooled_white_problem(model, datasets, by_observable):
     return WhiteProblem(x, nuisance, rows, groups)
 
 
-def _scale_columns(jac, n_data):
-    """``dense`` for ``group_scales``, from the Jacobian of the white residual
-    (``n_data`` rows, then the regularizers') in the latents."""
-    n_z = jac.shape[1]
-    dense, reg = jac[:n_data], jac[n_data:]
+def _scale_columns(jac, n_data, n_z):
+    """``(dense, flat)``: the columns of the Jacobian of the white residual
+    (``n_data`` rows, then the regularizers') in the ``n_z`` latents, ready for
+    ``group_scales``, and in the other free parameters, as they are."""
+    dense, extra = jac[:n_data, :n_z], jac[:n_data, n_z:]
+    reg = jac[n_data:, :n_z]
     if reg.shape[0]:
         # A probabilistic regularizer (e.g. Centroid) adds prior precision
         # J_regᵀJ_reg to the latents, which does not scale with the errors;
@@ -3367,7 +3368,7 @@ def _scale_columns(jac, n_data):
     if n_z > n_data:
         # Only the column space of ``dense`` enters the normal equations.
         dense = np.linalg.qr(dense.T, mode="r").T
-    return dense
+    return dense, extra
 
 
 def unscalable_nuisances(d):
@@ -3491,18 +3492,25 @@ def error_scale(
             (model, tuple(_as_list(data)), probs), "float64"
         )
         problem = _pooled_white_problem(model, datasets, by_observable)
-        jac = _jitted_white_jacobian(model, datasets, latent_paths, probs)
+        jac = _jitted_white_jacobian(
+            model, datasets, latent_paths + extra_paths, probs
+        )
+        n_z = sum(int(onp.size(model.get(p))) for p in latent_paths)
         n_data = problem.x.shape[0]
-        dense, flat = _scale_columns(jac, n_data), None
+        dense, flat = _scale_columns(jac, n_data, n_z)
         if extra_paths:
             closed = tuple(closed_triangles(d) for d in datasets)
             columns = _jitted_white_jacobian(model, closed, extra_paths, ())
+            flat = columns[:n_data, -flat.shape[1] :]
+        if flat.shape[1]:
             # A column at round-off of ``dense`` (the total flux of a
             # normalized image) is noise of float32 inputs, not a parameter.
             floor = onp.finfo(onp.float32).eps * np.linalg.norm(dense, 2)
             flat = flat_basis(
-                columns, floor, datasets, extra_paths, "error_scale"
+                flat, floor, datasets, extra_paths, "error_scale"
             )
+        else:
+            flat = None
         report = group_scales(problem, dense=dense, flat=flat)
     if report["converged"]:
         scales = {k: g["s"] for k, g in report["groups"].items()}
