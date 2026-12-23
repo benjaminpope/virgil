@@ -28,9 +28,10 @@ def _image(total, **kwargs):
 def test_penalty_is_the_softmax_one_at_any_total_flux(reg):
     softmax = reg.value(Image.from_brightness(BLOB, SCALE, floor=1e-12))
     for total in (0.01, 100.0):
-        assert reg.value(
-            _image(total, regularize_unit_sum=True)
-        ) == pytest.approx(float(softmax), rel=tol(1e-9, 1e-4))
+        image = _image(total, reference_flux=1.0, regularize_unit_sum=True)
+        assert reg.value(image) == pytest.approx(
+            float(softmax), rel=tol(1e-9, 1e-4)
+        )
     # The default is unchanged: the penalty follows the total flux.
     default = _image(2.0, reference_flux=1.0)
     assert onp.array_equal(default.regularized_pixels, default.fluxes)
@@ -38,10 +39,15 @@ def test_penalty_is_the_softmax_one_at_any_total_flux(reg):
 
 @pytest.mark.parametrize("total", [0.0, -1.0])
 def test_no_nan_at_a_total_that_is_not_positive(total):
-    image = _image(1.0, regularize_unit_sum=True)
+    image = _image(1.0, reference_flux=0.5, regularize_unit_sum=True)
+    pixels = total * BLOB / BLOB.sum()
+    # Left as they are, not divided by the total or by reference_flux.
+    assert onp.array_equal(
+        image.set("pixels", pixels).regularized_pixels, pixels
+    )
     value, grad = jax.value_and_grad(
         lambda x: REGS[1].value(image.set("pixels", x))
-    )(total * BLOB / BLOB.sum())
+    )(pixels)
     assert onp.isfinite(value) and onp.all(onp.isfinite(grad))
 
 
@@ -71,5 +77,11 @@ def test_fits_certify_from_a_v2_first_start_whatever_the_total_flux(reg):
         assert result.info["certificate"]["certified"], result.info[
             "certificate"
         ]
+        softmax = Image.from_brightness(
+            result.model.brightness, SCALE, floor=1e-12
+        )
+        assert reg.value(result.model) == pytest.approx(
+            float(reg.value(softmax)), rel=tol(1e-6, 1e-3)
+        )
         losses.append(float(result.info["loss"]))
     assert losses[0] == pytest.approx(losses[1], abs=0.1)
