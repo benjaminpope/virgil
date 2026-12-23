@@ -6,7 +6,7 @@ import numpy as onp
 import numpyro.distributions as dist
 import pytest
 
-from virgil import ComplexVisData, LinearImage
+from virgil import CalibrationNuisance, ComplexVisData, Image, LinearImage
 from virgil._utils import mas2rad
 from virgil.fitting import FitResult
 from virgil.imaging import TSV, Z_TOL, MaxEntropy, image_priors, kkt_report
@@ -403,3 +403,44 @@ def test_the_certificate_takes_a_toeplitz_term_with_maxentropy():
         likelihoods=[term],
     )
     assert onp.isfinite(report["images"]["."]["z_max"])
+
+
+def test_a_flux_scales_z_is_the_datas_alone():
+    # the default LogUniform is flat in ln s, so it adds no curvature: for
+    # V = s·V(image), z of ln s is |Σ w Re[V*(d - sV)]| / (Σ w |sV|²)^½
+    data = _data([1.0, 1.0, 1.0])
+    nuis = CalibrationNuisance(
+        data, gains=False, offsets=False, alpha=False, sigmas=False
+    )
+
+    def scene(values):
+        return Image(values["log_brightness"], PIXEL, ft="dft")
+
+    def model(**values):
+        return scene(values)
+
+    term = data.term(scene, nuis)
+    scale = 1.001
+    priors = {
+        "log_brightness": dist.ImproperUniform(
+            dist.constraints.real, (), event_shape=(NPIX, NPIX)
+        ),
+        **nuis.priors(),
+    }
+    values = {
+        "log_brightness": 2 * np.log(_truth()),
+        "cal.flux": np.asarray(scale),
+    }
+    report = kkt_report(
+        FitResult(model, values, {"method": "lbfgs"}),
+        priors,
+        (),
+        [TSV(1e-6, beam_mas=1.0)],
+        likelihoods=[term],
+    )
+    v = scale * onp.asarray(data.model(_scene(values), values, _nuis(data)))
+    d, w = onp.asarray(data.vis), onp.asarray(data.weight)
+    z = abs(onp.sum(w * onp.real(onp.conj(v) * (d - v)))) / onp.sqrt(
+        onp.sum(w * onp.abs(v) ** 2)
+    )
+    assert report["nuisances"]["cal.flux"]["z"] == pytest.approx(z, rel=1e-6)

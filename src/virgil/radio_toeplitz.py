@@ -519,7 +519,9 @@ class _ToeplitzTerm(_TermBase):
         self.max_shift_pix = tdata.max_shift_pix
         self.kp = tdata.kp
         u, v = (onp.asarray(t) for t in (tdata.data.u, tdata.data.v))
-        self.uv_max = np.asarray(onp.hypot(u, v)[onp.asarray(tdata.mask)].max())
+        self.uv_max = np.asarray(
+            onp.hypot(u, v)[onp.asarray(tdata.mask)].max()
+        )
         # As ComplexVisData.term: two numbers per unmasked point.
         self.n_data = 2 * int(tdata.mask.sum())
 

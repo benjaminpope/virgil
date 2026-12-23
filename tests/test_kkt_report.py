@@ -2086,3 +2086,30 @@ def test_the_report_says_the_total_flux_is_not_tested_separately():
     report = kkt_report(result, priors, data, reg)
     note = report["nuisances"]["env.flux"]["note"]
     assert "total flux is not tested separately" in note
+
+
+def test_a_nuisance_only_its_prior_fixes_is_judged_on_the_priors_scale():
+    # V² and closure phases cannot see a lone image's shift: the data give
+    # dra no curvature, so under Normal(0, σ) its z is |dra|/σ
+    data = DATA.with_model(
+        LinearImage(_disc(10, 0.5), 24.0, reference_flux=0.5),
+        noise_scale=1.0,
+        key=jax.random.PRNGKey(1),
+    )
+    start = LinearImage(
+        np.full((10, 10), onp.sqrt(0.005)),
+        24.0,
+        parametrization="sqrt",
+        reference_flux=0.5,
+    )
+    priors = {**image_priors(start), "dra": dist.Normal(0.0, 5.0)}
+    reg = [TSV(1.0, beam_mas=60.0)]
+    result = fit(start, priors, data, reg, method="lbfgs", gtol=1e-9)
+    report = kkt_report(result, priors, data, reg)
+    assert report["certified"], report["z_max"]
+    moved = FitResult(
+        start, {**result.values, "dra": np.asarray(5.0)}, result.info
+    )
+    report = kkt_report(moved, priors, data, reg)
+    assert report["nuisances"]["dra"]["z"] == pytest.approx(1.0, rel=1e-5)
+    assert not report["certified"]

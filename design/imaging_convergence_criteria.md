@@ -38,7 +38,11 @@ not scored as a nuisance; `cal.flux`, which run 1 fits for radio, is a nuisance 
 = Σ b_j ∂J/∂b_j / F when the total flux F is fixed and μ = 0 when it is free. H^d_jj is the data-only Gauss–Newton
 (Fisher) curvature along coordinate j's free direction: e_j − b/F where the flux of a softmax image is fixed, e_j
 otherwise. The scaled step is π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use
-the same form in the prior's coordinate, with the prior's box.
+the same form in the prior's coordinate, with the prior's box. For a nuisance j only, H_jj is that data curvature plus
+max(0, ∂²[−ln p_j(x_j(v_j))]/∂v_j²), the curvature of its own elementwise prior in that coordinate v_j (no Jacobian
+term), and π_j and z_j both use it. Nothing is added where the prior is flat in v_j (`Uniform`, `ImproperUniform`, a
+log-uniform fitted in its flat coordinate, an angle vector) or not elementwise, or where the second derivative is
+negative or not finite.
 
 **Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates, and
 (b) the soft-mode guard neither fires nor reports a non-finite bound.
@@ -236,3 +240,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 |---|---|---|
 | 2026-12-22 | First version | No: no held-out run or pilot exists |
 | 2026-12-22 | Independent review fixes. Ben's rulings: n = 8 not tested (information-only pilot fits); the ten-fit bit-identity check covers run 2 as well as run 1; H1b at 64², replacing the design's 32²; fewer than 100 H2 trials where no more are eligible, with the count reported | No: no held-out run or pilot exists |
+| 2026-12-23 | Ben's ruling: a nuisance's curvature includes its own elementwise prior's (pixels, τ, the guard and Level 2 unchanged) | No: no held-out run or pilot exists |

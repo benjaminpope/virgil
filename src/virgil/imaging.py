@@ -69,6 +69,7 @@ from .fitting import (
     _gn_params_diagonal,
     _hessian_diagonal,
     _interval,
+    NoLeastSquaresForm,
     _Objective,
     _projected_norm,
     _scalar,
@@ -4818,6 +4819,22 @@ def _lift(fs, d, h, box, z, loss):
     return None
 
 
+def _prior_curvature(problem, key, zk):
+    """``max(0, ∂²[-ln p])`` of the own elementwise prior of the nuisance
+    ``key`` in its fitted coordinate ``zk``; 0 where flat or not finite."""
+    prior = dict(problem._coordinate_priors())[key]
+    try:
+        if problem._no_prior_curvature(prior, False):
+            return 0.0
+    except NoLeastSquaresForm:  # not elementwise: the data's curvature alone
+        return 0.0
+    bijection = problem.bijection(prior)
+    grad = jax.grad(lambda v: -np.sum(prior.log_prob(bijection(v))))
+    zk = np.asarray(zk)
+    c = onp.ravel(jax.jvp(grad, (zk,), (np.ones_like(zk),))[1]).astype(float)
+    return onp.where(onp.isfinite(c) & (c > 0), c, 0.0)
+
+
 def _certify(problem, z, box, regularizers):
     """The Level 1 certificate at ``z``: per-image and nuisance ``z``, the guard and
     ``"lift"``, the step from here (see ``_lift``)."""
@@ -4831,7 +4848,9 @@ def _certify(problem, z, box, regularizers):
         # the pixel floor alone may move the loss; the coordinates must not
         unfloored = eqx.tree_at(lambda m: m.floor, fs.z_of, np.zeros(()))
         exact = loss(unfloored(fs.v))
-        if not (abs(exact - here) <= close and abs(there - here) <= GUARD_NATS):
+        if not (
+            abs(exact - here) <= close and abs(there - here) <= GUARD_NATS
+        ):
             raise NotImplementedError(
                 "the certificate's flux coordinates do not reproduce this model."
             )
@@ -4839,6 +4858,9 @@ def _certify(problem, z, box, regularizers):
     data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
     dd = onp.asarray(_loss_gradient(data_only, fs.z_of, fs.v), float)
     h, path, approximate = _data_diagonal(fs)
+    h = onp.array(h, float)
+    for key, sl in fs.nuis.items():  # a nuisance's σ includes its own prior
+        h[sl] += _prior_curvature(problem, key, z[key])
     x = onp.asarray(fs.v, float)
     with onp.errstate(all="ignore"):
         # no curvature: an unmoved coordinate has z = 0, a pulled one is infinite
@@ -4981,11 +5003,14 @@ def kkt_report(
     projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
     diagonal, with images in absolute flux per pixel whatever their
     parametrization, so ``z`` is in σ of one pixel given the others and does not
-    depend on the start. For a softmax image of fixed flux ``H`` is the curvature
+    depend on the start. A nuisance's ``H`` adds its own prior's curvature,
+    where positive. For a softmax image of fixed flux ``H`` is the curvature
     along ``e_j - b/F`` (Gill et al. 1981; Nocedal & Wright 2006): within a factor
     2 of the per-pixel curvature for complex visibilities, unbounded for V², either
     way. Pixels outside a support are fixed; their ``support_pull`` is reported,
-    never gated. A dark pixel the data want lit gives ``dead_fraction``.
+    never gated. A dark pixel the data want lit gives ``dead_fraction``. A
+    softmax flux on its prior bound is held there, and the total flux is not
+    tested separately. A negative linear pixel has ``z = inf``.
 
     **Guard.** CG on the pixel Newton system (at most 61 products), clipped to
     pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
