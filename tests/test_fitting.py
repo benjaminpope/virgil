@@ -25,7 +25,9 @@ from virgil.imaging import TSV, TV, Centroid, MaxEntropy, image_priors
 from virgil.likelihood import numpyro_model, whitened_residuals
 from virgil.models import (
     BinaryModelCartesian,
+    GaussianRing,
     Image,
+    MultipoleDisk,
     PointSource,
     QuadraticLimbDarkenedDisk,
     System,
@@ -88,7 +90,10 @@ def test_a_function_model_needs_starting_values():
     with pytest.raises(ValueError, match="init"):
         fit(binary, PRIORS, DATA)
     init = {"dra": 140.0, "ddec": -70.0, "flux": 0.01}
-    assert abs(fit(binary, PRIORS, DATA, init=init).values["dra"] - 150) < 3
+    result = fit(binary, PRIORS, DATA, init=init)
+    assert abs(result.values["dra"] - 150) < 3
+    assert result.info["function_model"] is True
+    assert fit(START, PRIORS, DATA).info["function_model"] is False
 
 
 @pytest.mark.validates("virgil.fitting.fit", roots=["self-consistency"])
@@ -1987,25 +1992,53 @@ def test_bound_stall_signs_and_band(x, truth, flagged):
     assert got == (("x",) if flagged else ())
 
 
-def test_bound_stall_skips_an_isotropic_prior_with_both_ends_poles():
-    from virgil.fitting import _bound_stall
+def test_a_step_that_saturates_at_a_pole_is_not_converged():
+    # From near edge-on LM steps to inc = 0, a pole of the isotropic prior,
+    # where the slope is 0 and the data (inc = 35) still pull inward.
     from virgil.priors import IsotropicInclination
 
-    def term(v):  # loss rising towards a pole of the coordinate
-        return (v["inc"] - 2.0) * np.ones(100)
+    priors = {"inc": IsotropicInclination(0.0, 90.0)}
+    data = _disk_data(35.0, 1.0)
+    result = fit(_flat_disk(0.0), priors, data, init={"inc": 88.0})
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+    assert result.info["bound_stall"] == ("inc",)
 
-    with run_in("float64"):
-        problem = cast_tree(
-            _Objective(
-                lambda **_: None,
-                {"inc": IsotropicInclination()},
-                (),
-                likelihoods=[term],
-            ),
-            "float64",
-        )
-        z = problem.init({"inc": 1e-4})
-        assert _bound_stall(problem, z, 100.0, 1e-6) == ()
+
+def test_a_face_on_optimum_at_the_pole_is_converged():
+    # The data's inc is the pole itself: the gradient there points outward.
+    from virgil.priors import IsotropicInclination
+
+    priors = {"inc": IsotropicInclination(0.0, 90.0)}
+    data = _disk_data(0.0, 1.0)
+    result = fit(_flat_disk(30.0), priors, data, init={"inc": 30.0})
+    assert result.info["converged"], result.info
+    assert result.info["bound_stall"] == result.info["at_bound"] == ()
+
+
+def test_a_boxed_start_is_not_moved_in_logit_units():
+    prior = dist.Uniform(100.0, 200.0).expand([2]).to_event(1)
+    objective = _Objective(lambda **_: None, {"x": prior}, (), boxed=True)
+    z = objective.init({"x": np.array([150.0, np.inf])})
+    assert z["x"][0] == 150.0 and 199.0 < z["x"][1] <= 200.0
+
+
+@pytest.mark.parametrize("y_opt", [1e-4, 5e-4])
+def test_a_saturated_neighbour_does_not_hide_an_optimum(y_opt):
+    # x ends saturated at its bound; y's optimum, just inside its own, must be
+    # judged at x's fitted value, not at where the bound check moves x.
+    def term(v):
+        x, y = v["x"], v["y"]
+        return np.stack([x + 0.01, y - y_opt, x - y + y_opt]) / 1e-3
+
+    result = fit(
+        lambda **_: None,
+        {"x": dist.Uniform(0.0, 1.0), "y": dist.Uniform(0.0, 1.0)},
+        (),
+        init={"x": 0.3, "y": 0.3},
+        likelihoods=[term],
+    )
+    assert result.info["converged"], result.info
 
 
 @pytest.mark.parametrize("method", ["lm", "lbfgs"])
@@ -2318,3 +2351,81 @@ def test_eager_hessian_and_params_diagonals_are_analytic():
         eager=True,
     )
     onp.testing.assert_allclose(probed, hd * q**2, rtol=1e-5)
+
+
+def _flat_disk(inc):
+    return MultipoleDisk(GaussianRing(100.0, 30.0), inc=inc, pa=30.0, n_r=24)
+
+
+def _disk_data(inc, error_scale):
+    """A flat disk's simulated data, with the errors scaled."""
+    data = eqx.tree_at(
+        lambda o: (o.d_vis, o.d_phi),
+        oidata,
+        (oidata.d_vis * error_scale, oidata.d_phi * error_scale),
+    )
+    return data.with_model(_flat_disk(inc), key=jax.random.PRNGKey(0))
+
+
+def test_a_step_that_saturates_a_bound_is_not_converged():
+    # On precise data LM's first steps saturate the bounded map, where the
+    # slope is exactly 0, far from the optimum at inc = 55.
+    from virgil.priors import IsotropicInclination
+
+    priors = {"inc": IsotropicInclination(0.0, 85.0)}
+    result = fit(_flat_disk(0.0), priors, _disk_data(55.0, 0.01))
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+    assert result.info["bound_stall"] == ("inc",)
+
+
+@pytest.mark.parametrize("pole, high", [(0.0, 90.0), (180.0, 180.0)])
+def test_a_fit_that_starts_at_a_pole_of_an_inclination_leaves_it(pole, high):
+    from virgil.priors import IsotropicInclination
+
+    result = fit(
+        _flat_disk(0.0),
+        {"inc": IsotropicInclination(0.0, high)},
+        _disk_data(55.0, 10.0),
+        init={"inc": pole},
+    )
+    inc = float(result.values["inc"])
+    assert min(abs(inc - 55.0), abs(180.0 - inc - 55.0)) < 5.0, inc
+
+
+def test_adams_loss_plateau_is_not_convergence_at_a_bound():
+    # A start next to the bound at 0, where the loss barely changes, so
+    # ``ftol_abs`` stops Adam there; the optimum is 42.5.
+    target = np.linspace(40.0, 45.0, 20)
+    result = fit(
+        lambda **_: None,
+        {"x": dist.Uniform(0.0, 100.0)},
+        (),
+        init={"x": 0.02},
+        likelihoods=[lambda v: (v["x"] - target) / 2.0],
+        method="adam",
+        ftol_abs=1.0,
+        learning_rate=1e-3,
+        max_steps=3000,
+    )
+    assert float(result.values["x"]) < 1.0  # still stuck
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+
+
+@pytest.mark.parametrize(
+    "site, dtype", [("dra", "float64"), ("noise.vis_scale", "float32")]
+)
+def test_a_start_one_rounding_step_inside_a_bound_can_start(site, dtype):
+    # Its prior's cdf rounds to 1, so the start's coordinate was infinite.
+    real = onp.float64 if dtype == "float64" else onp.float32
+    init, priors, noise = START, PRIORS, None
+    if site == "dra":
+        priors = dict(PRIORS, dra=dist.Uniform(-1.0, 0.1))
+        init = START.set("dra", onp.nextafter(real(0.1), real(0.0)))
+        start = None
+    else:
+        noise = {"vis_scale": dist.LogUniform(1.0, 300.0)}
+        start = {site: onp.nextafter(real(300.0), real(0.0))}
+    result = fit(init, priors, DATA, init=start, noise=noise, dtype=dtype)
+    assert onp.isfinite(result.info["loss"])

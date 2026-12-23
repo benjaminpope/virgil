@@ -8,7 +8,7 @@ import pytest
 
 from virgil import ComplexVisData, LinearImage
 from virgil._utils import mas2rad
-from virgil.imaging import Z_TOL, MaxEntropy
+from virgil.imaging import TSV, Z_TOL, MaxEntropy, image_priors
 from virgil.radio import fit_staged_nuisances
 
 PIXEL = 2.0  # mas
@@ -345,3 +345,35 @@ def test_stage_three_nuisance_certificate_holds_for_a_well_calibrated_dataset(
     )
     z = float(result.kkt["nuisances"]["cal.gain"]["z"])
     assert z < Z_TOL, z
+
+
+def test_linear_pixels_keep_their_bound_at_zero():
+    def scene(values):
+        return LinearImage(
+            values["pixels"],
+            PIXEL,
+            ft="dft",
+            parametrization="linear",
+            reference_flux=1.0,
+        )
+
+    start = np.full((NPIX, NPIX), 1.0 / NPIX**2)
+    result = fit_staged_nuisances(
+        _data([1.1, 1.0, 0.9]),
+        scene,
+        image_priors(scene({"pixels": start})),
+        [TSV(1.0, beam_mas=0.01)],
+        init={"pixels": start},
+        nuisance=dict(
+            offsets=False, sigmas=False, alpha=False, fit_flux=False
+        ),
+        max_steps=2000,
+    )
+    # A fit that never left its start would pass the last line alone. The
+    # pixels are random and unresolved, so the gains are what to recover
+    # (relative to observation 0).
+    assert not result.failed
+    assert result.kkt["certified"]
+    gains = onp.array([1.0, 0.9]) / 1.1
+    assert onp.allclose(result.values["cal.gain"], gains, atol=0.02)
+    assert float(np.min(result.values["pixels"])) >= 0.0

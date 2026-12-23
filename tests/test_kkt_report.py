@@ -1186,6 +1186,22 @@ def test_penalty_curvature_at_a_dark_sqrt_pixel_is_not_lost_to_the_floor(dark):
     assert onp.abs(got - want).max() < 1e-3 * onp.abs(want).max()
 
 
+def _newton(result, priors, data, regularizers):
+    """``result`` taken to the optimum by Newton steps: L-BFGS-B stops on
+    rounding, where z_max varies a hundredfold between nearby starts."""
+    problem = _Objective(
+        result.model, priors, data, regularizers, None, boxed=True
+    )
+    x, unravel = problem.ravel(problem.init(result.values))
+
+    def loss(v):
+        return problem.loss(unravel(v))
+
+    for _ in range(3):  # least squares: no curvature outside the support
+        x -= np.linalg.lstsq(jax.hessian(loss)(x), jax.grad(loss)(x))[0]
+    return FitResult(result.model, problem.constrain(unravel(x)), result.info)
+
+
 def _supported_report(regularizers, parametrization):
     n, scale = 12, 24.0
     support = onp.zeros((n, n), bool)
@@ -1210,6 +1226,8 @@ def _supported_report(regularizers, parametrization):
     result = _polish(
         result, model, priors, data, regularizers, "lbfgsb", 3, 1e-9
     )
+    if parametrization == "sqrt":  # linear pixels have bounds
+        result = _newton(result, priors, data, regularizers)
     return kkt_report(result, priors, data, regularizers)
 
 
@@ -1299,6 +1317,10 @@ def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed
     # even this fit to its optimum, so it is switched off.
     monkeypatch.setattr(imaging_module, "_lift", lambda *args: None)
     start, priors, data = _problem(10, 24.0)
+    # The image's position is fitted too: the test needs a solver that says
+    # converged at a poor point, and a fit that mixes pixels with other
+    # parameters still takes scipy's first step at full length, so gives one.
+    priors = {**priors, "env.dra": dist.Uniform(-5.0, 5.0)}
     with pytest.warns(RuntimeWarning, match="certificate failed"):
         loose = fit(start, priors, data, TSV_, method="lbfgsb", gtol=0.5)
     assert loose.info["converged"] is False
@@ -1309,6 +1331,22 @@ def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed
         start, priors, data, TSV_, method="lbfgsb", gtol=0.5, certify=False
     )
     assert solver.info["converged"] is True  # the pre-I5 verdict
+
+
+@pytest.mark.parametrize("x64", [True, False])
+def test_an_image_only_fit_takes_no_overlong_first_step(x64):
+    # The same fit without the position. At full length scipy's first step
+    # left the solver at a loss of 1728 in float64 and 295.5 in float32,
+    # calling itself converged; it now reaches 243 and 216. The solver is
+    # judged alone: the certificate's lift would rescue the old fit.
+    with jax.enable_x64(x64):
+        start, priors, data = _problem(10, 24.0)
+        result = fit(
+            start, priors, data, TSV_, method="lbfgsb", gtol=0.5, certify=False
+        )
+        report = kkt_report(result, priors, data, TSV_)
+    assert result.info["converged"], result.info
+    assert report["certified"], report
 
 
 @pytest.mark.parametrize("steps", [5, 30])

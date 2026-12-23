@@ -12,6 +12,7 @@ from virgil.fitting import (
     _Objective,
     _value_and_gradient,
     fit,
+    kkt_report,
 )
 from virgil.imaging import TSV, MaxEntropy, image_priors
 from virgil.models import (
@@ -271,8 +272,8 @@ def test_a_uniform_prior_on_linear_pixels_still_fits_with_lbfgs():
 def test_a_line_search_that_meets_an_undefined_point_restarts(monkeypatch):
     # The model is NaN at an all-zero linear image (0/0), a corner L-BFGS-B's
     # line search can clip a trial point to on some platforms; NaN there ends
-    # it with "ABNORMAL" after a few steps. Make the 6th evaluation undefined
-    # (about the second trial point) and check the fit restarts and converges.
+    # the round after a few steps. Make the 6th evaluation undefined (about
+    # the second trial point) and check the fit restarts and converges.
     import virgil.fitting as fitting
 
     truth = _scene(_disc(0.5))
@@ -305,7 +306,6 @@ def test_a_line_search_that_meets_an_undefined_point_restarts(monkeypatch):
     assert not clean.info["undefined"] and clean.info["restarts"] == 0
     assert clean.info["converged"] and result.info["converged"], result.info
     assert result.info["loss"] == pytest.approx(clean.info["loss"], rel=1e-6)
-    assert "ABNORMAL" in result.info["message"]  # the first round's message
 
 
 def test_the_undefined_flag_and_restarts_count_over_certificate_rounds(
@@ -455,3 +455,24 @@ def test_outer_rounds_end_at_the_step_limit_uncertified(monkeypatch):
     assert result.info["steps"] == 30 == len(calls)
     assert result.info["certificate"]["certified"] is False
     assert result.info["certificate"]["rounds"] > 1
+
+
+# scipy's first trial step, of length about 1, took every pixel to 0 and the
+# fit stalled. Which problem does so depends on the data's precision. The
+# solver is judged alone: the certificate's lift would rescue the old fit.
+@pytest.mark.parametrize("x64, n, scale", [(True, 6, 16.0), (False, 7, 14.0)])
+def test_the_first_step_does_not_empty_a_linear_image(x64, n, scale):
+    from .test_kkt_report import TSV_, _disc, _scene
+
+    with jax.enable_x64(x64):
+        data = OIData(ami_grid_record(pitch_m=1.0)).with_model(
+            _scene(_disc(n, 0.5), scale),
+            key=jax.random.PRNGKey(1),
+            noise_scale=3.0,
+        )
+        start = _scene(onp.full((n, n), 0.5 / n**2), scale)
+        priors = image_priors(start)
+        result = fit(start, priors, data, TSV_, method="lbfgsb", certify=False)
+        report = kkt_report(result, priors, data, TSV_)
+    assert result.info["converged"], result.info
+    assert report["certified"], report

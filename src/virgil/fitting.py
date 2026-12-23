@@ -149,6 +149,12 @@ def _log_jacobian(bijection, z):
     return bijection.log_abs_det_jacobian(z, bijection(z))
 
 
+# deliberate: how far inside its bounds a start on one is moved, as a fraction
+# of the prior's range: far below any useful resolution of a parameter, with
+# enough slope left in the bounded-to-unbounded map to move away.
+_NUDGE = 1e-5
+
+
 def _nudge_inside(prior, start):
     """``start`` moved just inside the support of ``prior`` if it is on a bound.
 
@@ -160,13 +166,22 @@ def _nudge_inside(prior, start):
     lo = np.asarray(getattr(support, "lower_bound", -np.inf), float)
     hi = np.asarray(getattr(support, "upper_bound", np.inf), float)
     bound = np.where(np.isfinite(lo), lo, np.where(np.isfinite(hi), hi, 0.0))
-    eps = 1e-5 * np.where(
+    eps = _NUDGE * np.where(
         np.isfinite(hi - lo), hi - lo, np.maximum(1.0, np.abs(bound))
     )
     start = np.asarray(start, float)
     # Only values on or outside a bound move; interior ones are kept.
     inside = (start > lo) & (start < hi)
     return np.where(inside, start, np.clip(start, lo + eps, hi - eps))
+
+
+def _off_the_ends(problem, prior, z):
+    """``z`` at least ``_NUDGE`` of the range inside an interval's ends, and so
+    finite; a boxed problem's ``z`` are the values, and are left alone."""
+    if problem.boxed or not _interval(prior, problem.flat):
+        return z
+    end = math.log((1.0 - _NUDGE) / _NUDGE)
+    return np.clip(z, -end, end)
 
 
 class _Objective(eqx.Module):
@@ -328,7 +343,9 @@ class _Objective(eqx.Module):
                 mean = np.asarray(prior.mean, float)
                 if site in values or not bool(np.all(np.isfinite(mean))):
                     mean = _nudge_inside(prior, start)
-                z[site] = self.bijection(prior).inv(mean)
+                z[site] = _off_the_ends(
+                    self, prior, self.bijection(prior).inv(mean)
+                )
         for path, prior in self.priors.items():
             if is_angle_vector(prior) and vector_site(path) in values:
                 z[path] = np.asarray(values[vector_site(path)], float)
@@ -351,7 +368,11 @@ class _Objective(eqx.Module):
                 # On or outside a bound (e.g. a railed earlier stage):
                 # nudge just inside it, keeping the fitted value.
                 start = _nudge_inside(prior, start)
-                z[path] = self.bijection(prior).inv(start)
+                # Also in the fitted coordinate: 1e-5 of 180 degrees from
+                # a pole is 1e-10 of cos i, where the slope vanishes.
+                z[path] = _off_the_ends(
+                    self, prior, self.bijection(prior).inv(start)
+                )
         bad = [p for p, v in z.items() if not bool(np.all(np.isfinite(v)))]
         if bad:
             raise ValueError(
@@ -708,8 +729,9 @@ class FitResult:
         method ending on a non-finite loss is unconverged), ``"failed"`` (another LM failure)
         or ``"bound"`` (a parameter ended at a prior bound with the loss still
         falling inward: its gradient is squashed to nothing there, so the test
-        in the unconstrained coordinate passed; ``bound_stall`` names them; not
-        checked after Adam's ``ftol_abs`` stop);
+        in the unconstrained coordinate passed; ``bound_stall`` names them);
+        ``function_model``, ``True`` if the fitted model was a function, not a
+        ``SourceModel`` (``model`` is then the model built at ``values``);
         ``at_bound``, a tuple of the parameters and error terms that ended within 1/1000
         of their prior's range of a finite end, in the coordinate they are
         fitted in (a fit at a bound, say an eccentricity at 0.9, is often not
@@ -1113,6 +1135,7 @@ def fit(
             "chi2_red": sum(chi2) / scale,
             "grad_norm": float(grad_norm),
             **({"loss_history": parts["history"]} if method == "adam" else {}),
+            "function_model": not isinstance(problem.model, SourceModel),
             "post_step": post_step is not None,
             "precondition": "diag"
             if precondition and method not in ("lm", "lbfgsb")
@@ -1428,9 +1451,6 @@ def _convergence(problem, z, start, outcome):
     """
     z0, scale, gtol = start
     method, converged, stop, loss, grad_norm = outcome
-    # Adam's window stop is the caller's own criterion (``ftol_abs``) and says
-    # nothing about the gradient, so the bound check leaves it be.
-    plateau = method == "adam" and converged is True
     if method == "adam" and not converged:
         tolerance = _lm_tolerance(problem, z0, scale, gtol)
         converged = bool(float(grad_norm) <= float(tolerance))
@@ -1439,7 +1459,7 @@ def _convergence(problem, z, start, outcome):
         # E.g. LM or Adam ending on NaN parameters.
         converged, stop = False, "non-finite"
     stalled = ()
-    if converged and not plateau and _bounded_sites(problem):
+    if converged and _bounded_sites(problem):
         tolerance = _lm_tolerance(problem, z0, scale, gtol)
         stalled = _bound_stall(problem, z, scale, tolerance)
         if stalled:
@@ -1456,6 +1476,12 @@ def _convergence(problem, z, start, outcome):
 # ``_AT_BOUND`` of an end: further in, the gradient in t of a converged fit
 # can exceed it for the same reason, with the optimum short of the end.
 _SIGMOID_SLOPE = 4.0
+
+# deliberate: the closest to an end, as a fraction of the range, where the
+# bound check is evaluated. A long step can saturate the sigmoid, leaving
+# dt/dz = 0 exactly and hiding the gradient; at 1e-6 the slope is resolved
+# in float32, and the point is still well inside ``_AT_BOUND``.
+_SATURATED = 1e-6
 
 
 def _bounded_sites(problem):
@@ -1492,8 +1518,9 @@ def _bound_stall(problem, z, scale, tolerance):
     sites = _bounded_sites(problem)
     if not sites:
         return ()  # no full-model gradient for an unbounded fit
-    gradient = _gradient(problem, z, scale)
-    values = problem.constrain(z)
+    end = math.log((1.0 - _SATURATED) / _SATURATED)
+    inner = {**z, **{site: np.clip(z[site], -end, end) for site in sites}}
+    gradient, at_inner = (_gradient(problem, v, scale) for v in (z, inner))
     stalled = []
     for site, (prior, (_, low, high)) in sites.items():
         bijection = problem.bijection(prior)
@@ -1504,21 +1531,19 @@ def _bound_stall(problem, z, scale, tolerance):
         )
         t, slope = jax.jvp(
             lambda zk: (to_interval(zk) - low) / (high - low),
-            (z[site],),
-            (np.ones_like(z[site]),),
+            (inner[site],),
+            (np.ones_like(inner[site]),),
         )
-        t, slope, g = (
-            onp.asarray(a, float) for a in (t, slope, gradient[site])
-        )
+        # Only a moved coordinate takes the gradient at the moved point: the
+        # move of a neighbour would change the gradient of the others.
+        g = np.where(inner[site] == z[site], gradient[site], at_inner[site])
+        t, slope, g = (onp.asarray(a, float) for a in (t, slope, g))
         with onp.errstate(divide="ignore", invalid="ignore"):
             g = onp.where(slope > 0, g / slope, 0.0)
         inward = onp.where(t < 0.5, -g, g)
-        # Sphere coordinate poles are not prior bounds: ``_bound_fraction`` is
-        # None (both ends) or NaN (one end) there.
-        fraction = _bound_fraction(prior, values[site], problem.flat)
-        if fraction is None:
-            continue
-        at_end = (onp.minimum(t, 1 - t) < _AT_BOUND) & ~onp.isnan(fraction)
+        # Every end, the poles of isotropic priors too: a step saturates
+        # there as well, and at a true optimum g points outward.
+        at_end = onp.minimum(t, 1 - t) < _AT_BOUND
         if onp.any(at_end & (inward > _SIGMOID_SLOPE * float(tolerance))):
             stalled.append(site)
     return tuple(stalled)
@@ -2821,19 +2846,19 @@ class _NoBox(TypeError):
 
 
 # deliberate: the bounds of an L-BFGS-B fit, kept apart from the host loop
-def _box(problem, z, strict=True):
+def _box(problem, z, strict=True, pixels=None):
     """``(lower, upper)`` flat bounds of the coordinates of a boxed problem.
 
     From ``Uniform`` priors, and from the non-negative pixels of a linear
     ``LinearImage`` (``LinearImage.bounds``); the two are intersected. Other
     priors (``LogUniform``, isotropic angles, positive ``ImproperUniform``)
     raise ``TypeError``, as do angle vectors and error terms; a function model
-    gets no image bounds, with a warning if a flat prior could hold pixels.
+    gets bounds only on pixels it passes through, else a warning if flat.
     With ``strict=False`` (``kkt_report``) a coordinate without a box is
     unbounded instead, so the others keep theirs. An unboxed problem (any
     method but ``lbfgsb``) fits in unconstrained coordinates: no box at all;
     only ``lbfgsb`` builds a boxed problem, so its ``strict=True`` caller never
-    sees this branch.
+    sees this branch. ``pixels``, a list, receives the image-bounded values.
     """
     import numpyro.distributions as dist
 
@@ -2843,6 +2868,10 @@ def _box(problem, z, strict=True):
     if problem.noise and strict:
         raise _NoBox("method='lbfgsb' does not fit error terms.")
     lower, upper = [], []
+    model = problem.model
+    function = not isinstance(model, SourceModel)
+    if function:
+        model, values = problem.build(z), problem.constrain(z)
     for path, prior in problem.priors.items():
         base, shape = _base(prior), onp.shape(z[path])
         support = base.support
@@ -2874,7 +2903,21 @@ def _box(problem, z, strict=True):
             lo, hi = onp.full(shape, -onp.inf), onp.full(shape, onp.inf)
             flat_real = False
         parent, _, name = path.rpartition(".")
-        if not isinstance(problem.model, SourceModel) and flat_real:
+        try:
+            image = model.get(parent) if parent else model
+        except (AttributeError, KeyError):
+            image = None  # a function's parameter need not be in the model
+        box = None if image is None else _box_bounds(image, name)
+        # A function model gets the box only where the built model holds the
+        # parameter itself at ``path``: a transform of it has bounds of its own.
+        if function and box is not None:
+            if not onp.array_equal(model.get(path), values[path]):
+                box = None
+        if box is not None:
+            lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
+            if pixels is not None:
+                pixels.append(onp.ravel(z[path]))
+        elif function and flat_real:
             warnings.warn(
                 f"method='lbfgsb' cannot see inside a function model: "
                 f"{path!r} is unbounded, so LinearImage pixels may go "
@@ -2882,11 +2925,6 @@ def _box(problem, z, strict=True):
                 UserWarning,
                 stacklevel=external_stacklevel(),
             )
-        if isinstance(problem.model, SourceModel):
-            image = problem.model.get(parent) if parent else problem.model
-            box = _box_bounds(image, name)
-            if box is not None:
-                lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
         lower.append(onp.ravel(lo))
         upper.append(onp.ravel(hi))
     for site in problem.coordinate_keys[len(problem.priors) :]:  # error terms
@@ -2918,7 +2956,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
 
     memory = 10 if memory is None else memory
     x0, unravel = problem.ravel(z0)
-    lower, upper = _box(problem, z0)
+    pixels = []
+    lower, upper = _box(problem, z0, pixels=pixels)
     x0 = onp.asarray(x0, float)
     if onp.any((x0 < lower) | (x0 > upper)):
         warnings.warn(
@@ -2935,11 +2974,22 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         value, grad = _value_and_gradient(problem, z0, scale, np.asarray(x))
         return float(value), onp.asarray(grad, float)
 
-    def evaluate_flagged(x):
-        value, grad = evaluate(x)
+    # scipy's first trial step has length about 1: enough to take every
+    # pixel of a linear image, far smaller than 1, to 0, where the loss is
+    # undefined. If every coordinate is such a pixel, it works in ``x /
+    # unit``, the largest; that changes only a round's first step, and ``gtol
+    # * unit`` there is ``gtol`` in ``x`` (stricter next to a bound). A fit
+    # that mixes pixels with other parameters keeps the old first step:
+    # rescaling it too changed fits that did not stall.
+    largest = x0.max(initial=0.0)  # a pixel's, where unit uses it
+    images_only = sum(p.size for p in pixels) == x0.size
+    unit = float(min(largest, 1.0)) if images_only and largest > 0 else 1.0
+
+    def evaluate_flagged(scaled):
+        value, grad = evaluate(unit * scaled)
         if not (onp.isfinite(value) and onp.isfinite(grad).all()):
             undefined.append(True)
-        return value, grad
+        return value, unit * grad
 
     def projected(x, grad):
         return _projected_norm(x, grad, lower, upper)
@@ -2949,7 +2999,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
     out_of_time, trace = [], []
 
     def callback(intermediate_result):
-        x = intermediate_result.x
+        x = unit * intermediate_result.x
         trace.append(1)
 
         def report():
@@ -2972,28 +3022,28 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         undefined.clear()
         res = minimize(
             evaluate_flagged,
-            x0,
+            x0 / unit,
             jac=True,
             method="L-BFGS-B",
-            bounds=Bounds(lower, upper),
+            bounds=Bounds(lower / unit, upper / unit),
             callback=callback,
             options={
                 "maxiter": max_steps - nit,
                 "maxfun": 3 * max_steps - nfev,
                 "maxcor": memory,
                 "ftol": 0.0,
-                "gtol": tolerance,
+                "gtol": tolerance * unit,
             },
         )
         nit, nfev = nit + int(res.nit), nfev + int(res.nfev)
         hit = hit or bool(undefined)
         if first_message is None:
             first_message = res.message
-        x = onp.clip(res.x, lower, upper)
+        x = onp.clip(unit * res.x, lower, upper)
         value, grad = evaluate(x)
-        # A line search ends "ABNORMAL" at a NaN, or stalls early (ftol=0, which scipy
-        # reports as success even above gtol)
-        # with stale curvature pairs. Either way restart from the last accepted
+        # A line search that meets a NaN, or stalls, ends the round early with
+        # stale curvature pairs: scipy says "ABNORMAL", or (ftol=0) reports
+        # success even above gtol. Either way restart from the last accepted
         # point with fresh memory, while the round gained loss, the projected
         # gradient is above the tolerance and the budgets and the cap remain.
         # ``_lbfgs`` restarts only a round that hit its step limit: no stall
