@@ -664,7 +664,13 @@ def test_error_scales_weight_the_nuisances_at_their_stated_widths(widths):
     # Gains and closure offsets add covariance that no scale multiplies: they
     # are refitted at each trial scale, and count towards γ.
     model = _gp_scene(jax.random.normal(jax.random.PRNGKey(4), (N, N)), 1.5)
-    data = DATA.with_model(model, key=jax.random.PRNGKey(5), noise_scale=1.5)
+    # Three wavelengths: the offsets are achromatic, so at one they would
+    # absorb every closure phase and leave their noise without a scale.
+    rich = vlti_oidata(
+        hour_angles_h=(-3.0, 0.0, 3.0),
+        wavelengths_m=[3.2e-6, 3.5e-6, 3.8e-6],
+    )
+    data = rich.with_model(model, key=jax.random.PRNGKey(5), noise_scale=1.5)
     if widths != "with_closure_offsets":
         data = data.with_gains(telescope=0.05)
     if widths != "with_gains":
@@ -689,7 +695,8 @@ def test_error_scales_weight_the_nuisances_at_their_stated_widths(widths):
     doubled = error_scale(model, data.with_error_scale(2.0))
     assert doubled == pytest.approx(one / 2.0, rel=1e-10)
     again = error_scale(model, data.with_error_scale(by), by_observable=True)
-    assert again == pytest.approx({"vis": 1.0, "phi": 1.0}, rel=1e-10)
+    # (To the rounding of the rescaled float32 errors.)
+    assert again == pytest.approx({"vis": 1.0, "phi": 1.0}, rel=1e-6)
     s, report = error_scale(model, data, full=True)
     assert s == one == report["groups"]["all"]["s"]
     assert list(report)[:2] == ["chi2_total", "n_total"]
@@ -768,7 +775,8 @@ def test_refitting_at_each_scale_reaches_the_dense_maximum(monkeypatch):
 
     monkeypatch.setattr(imaging, "_pooled_white_problem", white)
     monkeypatch.setattr(imaging, "_jitted_white_jacobian", jacobian)
-    model = _gp_scene(onp.zeros((8, 8)), 1.5)
+    field = GaussianField(onp.zeros((8, 8)), 1.5, 2.0)
+    model = System(star=PointSource(), env=Image(field, H, flux=0.4))
     for _ in range(100):
         step = error_scale(
             model,
