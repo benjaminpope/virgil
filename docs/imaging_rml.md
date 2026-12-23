@@ -241,7 +241,7 @@ The softmax image of the fits above keeps the brightness positive and the flux s
 
 The parametrization changes how the optimizer moves, not the problem: both minimize ½χ² + wR over non-negative fluxes, so the image at the optimum is the same.
 
-Put a `LinearImage` in a `System` with a fixed-flux component (a star), or use maximum entropy: otherwise nothing stops TSV, TV or L1 from shrinking the flux to zero.
+Put a `LinearImage` in a `System` with a fixed-flux component (a star), use maximum entropy, or set `regularize_unit_sum=True`: otherwise nothing stops TSV, TV or L1 from shrinking the flux to zero.
 
 ## TV and TSV images from V² and closure phases
 
