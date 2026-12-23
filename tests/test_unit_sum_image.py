@@ -85,3 +85,30 @@ def test_fits_certify_from_a_v2_first_start_whatever_the_total_flux(reg):
         )
         losses.append(float(result.info["loss"]))
     assert losses[0] == pytest.approx(losses[1], abs=0.1)
+
+
+def test_the_total_stays_at_its_start_and_the_fit_does_not_stop_early():
+    # Where the gradient shrinks as the total grows, a fit could pass the
+    # solver's tolerance, and the certificate, a nat above its valley's floor.
+    reg = TV(1.0, beam_mas=BEAM)
+    data = vlti_night(60000.0, frames=4)
+    data = data.with_model(
+        _image(1.0), key=jax.random.PRNGKey(101), noise_scale=1.0
+    )
+    start = LinearImage(
+        np.full((N, N), 0.01 / N**2), SCALE, regularize_unit_sum=True
+    )
+    priors = image_priors(start)
+    kwargs = dict(method="lbfgsb")
+    first = fit(
+        start,
+        priors,
+        data.select(observables="vis"),
+        [reg],
+        certify=False,
+        **kwargs,
+    )
+    result = fit(first.model, priors, data, [reg], **kwargs)
+    again = fit(result.model, priors, data, [reg], gtol=1e-10, **kwargs)
+    assert float(result.model.total_flux) == pytest.approx(0.01, rel=0.01)
+    assert float(result.info["loss"] - again.info["loss"]) < 0.01

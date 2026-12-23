@@ -2562,7 +2562,10 @@ class LinearImage(_BrightnessImage):
     on the unit-sum ``fluxes / total_flux`` instead, as on an ``Image``. Use it
     for V² and closure phases when nothing else fixes the flux scale; not for
     radio data, where the total flux is measured. TSV, TV and ``StarletL1``
-    are then not convex. Source: SMILI's non-negative linear pixels,
+    are then not convex. For those data alone the total flux, and so a fitted
+    ``total_flux``, means nothing; ``fit(method="lbfgsb")`` keeps it at its
+    start. A certified fit is the bottom of one valley, not necessarily the
+    lowest: compare more than one start. Source: SMILI's non-negative linear pixels,
     [Akiyama et al. (2017)](../references.md#akiyama2017) (also AJ 153, 159); the ``"sqrt"`` form
     is experimental, with no published source found.
 

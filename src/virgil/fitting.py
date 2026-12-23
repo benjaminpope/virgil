@@ -2945,6 +2945,45 @@ def _value_and_gradient(problem, template, scale, x):
     return jax.value_and_grad(lambda x: problem.loss(unravel(x)) / scale)(x)
 
 
+def _unit_sum_slices(problem, z):
+    """Where the pixels of each linear ``regularize_unit_sum`` image sit in the
+    flat coordinates, which are in ``coordinate_keys`` order."""
+    model, out, start = problem.build(z), [], 0
+    for key in problem.coordinate_keys:
+        size = onp.size(z[key])
+        parent, _, name = key.rpartition(".")
+        if name == "pixels" and isinstance(model, SourceModel):
+            image = model.get(parent) if parent else model
+            # ``"sqrt"`` pixels are left alone: their fluxes are not ``x``
+            if (
+                getattr(image, "regularize_unit_sum", False)
+                and image.parametrization == "linear"
+            ):
+                out.append(slice(start, start + size))
+        start += size
+    return out
+
+
+def _hold_total(x, value, grad, total, slices, evaluate, box):
+    """``(x, value, grad, held)`` with the unit-sum pixels rescaled, by one common
+    factor, to ``total`` where the loss does not see it (V² and closure phases
+    alone). The penalties never do, so each step raises the total, which shrinks
+    the gradient until it passes the tolerance by itself."""
+    now = sum(x[s].sum() for s in slices)
+    if not (total > 0 and now > 0):
+        return x, value, grad, False
+    held = x.copy()
+    for s in slices:
+        held[s] *= total / now
+    held = onp.clip(held, *box)
+    there, slope = evaluate(held)
+    # a few thousand rounding errors of the loss, in the fit's precision
+    noise = 4096 * onp.finfo(np.asarray(value).dtype).eps
+    if not abs(there - value) <= noise * max(1.0, abs(value)):
+        return x, value, grad, False
+    return held, there, slope, True
+
+
 # deliberate: the L-BFGS-B host loop, kept apart from fit
 def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
     """Box-constrained fit by scipy's L-BFGS-B (Byrd et al. 1995; Zhu et al. 1997).
@@ -3014,6 +3053,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             raise StopIteration
 
     undefined = []  # a trial point where the model is NaN (e.g. 0/0)
+    slices = _unit_sum_slices(problem, z0)
+    total = sum(x0[s].sum() for s in slices)
     nit = nfev = restarts = 0
     reasons = []
     stalls = 0
@@ -3041,6 +3082,11 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             first_message = res.message
         x = onp.clip(unit * res.x, lower, upper)
         value, grad = evaluate(x)
+        held = False
+        if slices:  # judge the round at the starting total
+            x, value, grad, held = _hold_total(
+                x, value, grad, total, slices, evaluate, (lower, upper)
+            )
         # A line search that meets a NaN, or stalls, ends the round early with
         # stale curvature pairs: scipy says "ABNORMAL", or (ftol=0) reports
         # success even above gtol. Either way restart from the last accepted
@@ -3057,7 +3103,9 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             or not projected(x, grad) > tolerance
             or nit >= max_steps
             or nfev >= 3 * max_steps
-            or (not undefined and stalls >= _RESTART_MAX)
+            # a held total ends rounds early by design: there the gain floor
+            # and the budgets alone bound the restarts
+            or (not (undefined or held) and stalls >= _RESTART_MAX)
         ):
             break
         reasons.append(reason)
