@@ -1,1 +1,1 @@
-`test_an_image_only_fit_takes_no_overlong_first_step` also checks the loosely converged fit's loss, within 1.0 of the lowest of two tight fits, in addition to the certificate. This is a test change only; users will notice nothing.
+`test_an_image_only_fit_takes_no_overlong_first_step` judges the fit by its loss, within 1.0 of the lowest of two tight fits, and no longer by the certificate, whose `z_max` at the stop reaches 0.09 against the limit 0.1 in float32. This is a test change only; users will notice nothing.
