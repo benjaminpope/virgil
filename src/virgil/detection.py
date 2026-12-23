@@ -41,7 +41,13 @@ from .grid_fit import (
     _likelihood_grid,
     _refine_flux_grid,
 )
-from ._noise_scale import group_scales, warn_flipped_phases, white_problem
+from ._noise_scale import (
+    closed_triangles,
+    flat_basis,
+    group_scales,
+    warn_flipped_phases,
+    white_problem,
+)
 from ._precision import cast_tree, run_in
 from .likelihood import build_model, loglike
 from .limits import nsigma
@@ -522,7 +528,16 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     with run_in("float64"):
         null64, data64 = cast_tree((null_scene, data), "float64")
         problem = white_problem(null64, data64)
-        flat = _flat_columns(null64, data64, paths) if paths else None
+        flat = None
+        if paths:
+            flat = _flat_columns(null64, closed_triangles(data64), paths)
+            flat = flat_basis(
+                flat,
+                1e-12 * flat.shape[0] ** 0.5,
+                [data64],
+                paths,
+                "rescale_errors",
+            )
     report = group_scales(problem, flat=flat)
 
     kinds = ["vis", "phi", *(b.kind for b in data.extras)]
