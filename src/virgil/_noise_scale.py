@@ -250,9 +250,11 @@ def _orthogonal(problem):
     )
 
 
-# Cut on the singular values of the unit flat columns (relative to the
-# largest), and the value below which a counted one is reported as unsafe.
-_FLAT_CUT, _FLAT_WEAK = 1e-9, 1e-3
+# Cuts on the singular values of the unit flat columns, relative to the
+# largest: below ``_FLAT_CUT`` a direction is not counted, and below ``_WEAK``
+# a counted one is reported as unsafe. Closing triangles removes the rounding
+# noise; a phase operator has none to close, and its noise can reach 3e-5.
+_FLAT_CUT, _WEAK, _WEAK_OPERATOR = 1e-9, 1e-6, 1e-3
 
 
 def _unit_svd(columns, floor):
@@ -306,15 +308,14 @@ def closed_triangles(data):
     )
 
 
-def flat_basis(columns, floor, datasets, paths, caller):
+def flat_basis(columns, floor, datasets, caller):
     """`_flat_basis` of the free parameters' columns, computed on
     `closed_triangles` data, warning where the count may still be wrong."""
     u, sv = _unit_svd(columns, floor)
     counted = sv > _FLAT_CUT * sv[0] if sv.size else sv > 0
-    # An operator over phases (DISCO, kernel phases) cannot be closed.
-    shift = any(p.rsplit(".", 1)[-1] in ("dra", "ddec") for p in paths)
-    operator = shift and any(d.phi_mat is not None for d in datasets)
-    if operator or onp.any(counted & (sv < _FLAT_WEAK * sv[:1])):
+    operator = any(d.phi_mat is not None for d in datasets)
+    weak = _WEAK_OPERATOR if operator else _WEAK
+    if onp.any(counted & (sv < weak * sv[:1])):
         warnings.warn(
             f"{caller}: the data may barely see some combination of the free "
             "parameters, such as a common shift of all the sources, so the "

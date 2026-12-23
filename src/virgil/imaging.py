@@ -3366,7 +3366,7 @@ def _scale_columns(jac, n_data, n_z):
         shrink = 1.0 / onp.sqrt(1.0 + s_reg**2) - 1.0
         dense = dense + ((dense @ vt_reg.T) * shrink) @ vt_reg
     if n_z > n_data:
-        # Only the column space of ``dense`` enters the normal equations.
+        # Only J Jᵀ enters, so Rᵀ from Jᵀ = QR replaces J: n_data columns.
         dense = np.linalg.qr(dense.T, mode="r").T
     return dense, extra
 
@@ -3476,9 +3476,8 @@ def error_scale(
     UserWarning
         Scales not converged, ``s > 2``, or closure phases far from the model
         (as when 180° out, which the scales cannot show). A combination of
-        ``priors`` that the data barely see, or a free position beside a DISCO
-        or kernel-phase operator, which may make the scales miscount the
-        parameters.
+        ``priors`` that the data barely see, which may make the scales
+        miscount the parameters.
     """
     model = _single_model(model, "error_scale")
     latent_paths = _evidence_latents(model, path, "error_scale")
@@ -3509,9 +3508,7 @@ def error_scale(
             # A column at round-off of ``dense`` (the total flux of a
             # normalized image) is noise of float32 inputs, not a parameter.
             floor = onp.finfo(onp.float32).eps * np.linalg.norm(dense, 2)
-            flat = flat_basis(
-                flat, floor, datasets, extra_paths, "error_scale"
-            )
+            flat = flat_basis(flat, floor, datasets, "error_scale")
         else:
             flat = None
         report = group_scales(problem, dense=dense, flat=flat)

@@ -165,7 +165,7 @@ def test_a_shift_one_dataset_sees_is_counted():
     assert _count("error_scale", model, data, ALL)[0] == 5
 
 
-def test_an_operator_over_phases_warns_when_a_position_is_free():
+def test_an_operator_over_phases_warns_only_when_barely_seen():
     # A DISCO operator has no triangles to close.
     model = _disk()
     data = OIData(ami_grid_record(pitch_m=0.5)).with_model(
@@ -175,20 +175,22 @@ def test_an_operator_over_phases_warns_when_a_position_is_free():
         _count("rescale_errors", model, data, ALL)
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*miscounted")
-        _count("rescale_errors", model, data, ["env.flux"])
+        # A companion fit: the star, fixed, is the reference.
+        _count("rescale_errors", model, data, ONE)
 
 
 def test_a_barely_constrained_combination_warns():
     from virgil._noise_scale import flat_basis
 
-    a, b = jax.random.normal(jax.random.PRNGKey(0), (2, 30))
-    columns = np.stack([a, a + 1e-5 * b], axis=1)
-    with pytest.warns(UserWarning, match="miscounted"):
-        basis = flat_basis(columns, 0.0, [], ["x", "y"], "error_scale")
-    assert basis.shape[1] == 2
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        flat_basis(np.stack([a, b], axis=1), 0.0, [], ["x", "y"], "f")
+    with jax.enable_x64(True):
+        a, b = jax.random.normal(jax.random.PRNGKey(0), (2, 30))
+        columns = np.stack([a, a + 1e-7 * b], axis=1)
+        with pytest.warns(UserWarning, match="miscounted"):
+            basis = flat_basis(columns, 0.0, [], "error_scale")
+        assert basis.shape[1] == 2
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            flat_basis(np.stack([a, a + 1e-5 * b], axis=1), 0.0, [], "f")
 
 
 def test_closing_moves_only_data_with_closure_phases():
