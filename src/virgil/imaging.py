@@ -4584,6 +4584,23 @@ def _held_fluxes(fs):
     )
 
 
+def _on_bounds(problem, z, values):
+    """``z`` with each softmax flux that ``values`` puts on a prior bound left
+    there: ``init`` moves it inside, where it would not count as held."""
+    if problem.boxed:
+        return z
+    for kind, parent, _ in _image_kinds(problem, problem.build(z)).values():
+        key = f"{parent}.flux".lstrip(".")
+        if kind != "softmax" or key not in problem.priors or key not in values:
+            continue
+        interval = _interval(problem.priors[key], flat=False)
+        for bound, end in zip(interval[1:] if interval else (), (-1, 1)):
+            if bound is not None and onp.all(values[key] == bound):
+                # far enough out that the bounded map returns the bound
+                z = {**z, key: np.full_like(z[key], 800.0 * end)}
+    return z
+
+
 def _data_diagonal(fs):
     """``(H, path, approximate)``: data-only Gauss–Newton diagonal by the
     ``"linear"``, ``"exact"`` or ``"hutchinson"`` path (Bekas 2007)."""
@@ -5183,7 +5200,7 @@ def kkt_report(
                 "dataclasses.replace(result, model=<the fitted function>); "
                 f"a prior has no site in the model ({error.args[0]})."
             ) from error
-        z = problem.init(result.values)
+        z = _on_bounds(problem, problem.init(result.values), result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
         lower, upper, offsets = _box_offsets(problem, z)

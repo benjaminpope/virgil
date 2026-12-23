@@ -1986,6 +1986,21 @@ def test_a_flux_on_its_prior_bound_is_held_and_certified(method):
     assert float(result.values["env.flux"]) == pytest.approx(0.9, abs=1e-6)
     assert result.info["certificate"]["certified"] is True
     assert kkt_report(result, priors, data, reg)["certified"]
+    # exactly on the bound, as the solver leaves it on some machines
+    on = FitResult(
+        result.model,
+        {**result.values, "env.flux": np.asarray(0.9)},
+        result.info,
+    )
+    assert kkt_report(on, priors, data, reg)["certified"]
+    low = {**priors, "env.flux": dist.Uniform(0.01, 0.05)}
+    top = fit(
+        start.set("env.flux", 0.03), low, data, reg, method=method, gtol=1e-9
+    )
+    top = FitResult(
+        top.model, {**top.values, "env.flux": np.asarray(0.05)}, top.info
+    )
+    assert kkt_report(top, low, data, reg)["certified"]
     if method == "lbfgsb":  # the same point, the bound now on the other side
         upper = {**priors, "env.flux": dist.Uniform(0.01, 0.9)}
         assert not kkt_report(result, upper, data, reg)["certified"]
