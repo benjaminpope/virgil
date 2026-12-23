@@ -1,0 +1,1 @@
+An image fit that virgil cannot vouch for no longer reports `converged=True`: where the certificate's pixel floor moves the loss by more than ½ nat, `fit` now gives `certified=False`, `converged=False` and a warning that says so, and `kkt_report` returns the same refusal instead of raising `NotImplementedError`.
