@@ -443,7 +443,7 @@ def test_a_flux_scales_z_is_the_datas_alone():
         [TSV(1e-6, beam_mas=1.0)],
         likelihoods=[term],
     )
-    v = scale * onp.asarray(data.model(scene(values), values, _nuis(data)))
+    v = onp.asarray(data.model(scene(values), values, nuis))  # s V
     d, w = onp.asarray(data.vis), onp.asarray(data.weight)
     z = abs(onp.sum(w * onp.real(onp.conj(v) * (d - v)))) / onp.sqrt(
         onp.sum(w * onp.abs(v) ** 2)
