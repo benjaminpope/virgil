@@ -76,7 +76,11 @@ from .fitting import (
     fit,
 )
 from .spectra import flux_at
-from .likelihood import _whitened_errors_and_log_norm, whitened_residuals
+from .likelihood import (
+    _whitened_errors_and_log_norm,
+    build_model,
+    whitened_residuals,
+)
 from .models import (
     _scene_images,
     Image,
@@ -4295,30 +4299,35 @@ def _image_kinds(problem, built):
 
 
 def _pixel_image(problem, z, key, kind, parent):
-    """``(image, built)``: the image at ``key``. A function model's holds the
-    fitted coordinate, before any beam or taper of the function's own;
-    ``built`` is the array the function made of it."""
+    """``(image, built)``: the image at ``key`` and the array the model holds
+    there. Where a function model only scales or masks each pixel's flux (a
+    beam, a taper), the image holds the fitted coordinate instead."""
     model = problem.build(z)
     image = model.get(parent) if parent else model
     name = key.rpartition(".")[2]
     built = onp.asarray(getattr(image, name))
     if isinstance(problem.model, SourceModel):
         return image, built
-    x = onp.asarray(z[key])
+    values = problem.constrain(z)
+    x = onp.asarray(values[key])
     if built.shape != x.shape:
         raise NotImplementedError(f"the model function reshapes {key!r}.")
-    # pixels the function only scales or masks keep their signs and zeros;
-    # anything else (exp, an offset) is not the pixel flux
-    if (
-        kind != "softmax"
-        and not (built < 0).any()
-        and not onp.all(
-            ((built == 0) | (onp.sign(built) == onp.sign(x)))
-            & ((x != 0) | (built == 0))
-        )
+    if onp.array_equal(built, x):
+        return image, built
+    # a scale of each pixel on its own is, for a log-brightness, a shift
+    move = onp.add if kind == "softmax" else onp.multiply
+    r = onp.random.default_rng(0).uniform(0.5, 1.5, x.shape)
+    values = {**values, key: np.asarray(move(x, r))}
+    other = build_model(
+        problem.model, problem.paths, [values[p] for p in problem.paths]
+    )
+    other = other.get(parent) if parent else other
+    atol = 1e-5 if kind == "softmax" else 0.0
+    if onp.allclose(
+        getattr(other, name), move(built, r), rtol=1e-5, atol=atol
     ):
-        raise NotImplementedError(f"{key!r} is not the pixel flux itself.")
-    return image.set(name, np.asarray(x)), built
+        image = image.set(name, np.asarray(x))
+    return image, built
 
 
 def _lift_support(problem, kinds):

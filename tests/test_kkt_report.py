@@ -1800,13 +1800,12 @@ def test_the_certificate_is_given_only_where_the_flux_map_reproduces_the_loss():
         scene, image_priors(scene), {"env.pixels": pixels}, boxed=True
     )
     assert given["certified"] is not None and "z_max" in given
-    beam = onp.linspace(0.2, 1.8, n * n).reshape(n, n)
 
-    def rescaled(pixels):
-        return LinearImage(pixels * beam, scale, reference_flux=0.5)
+    def offset(pixels):  # not a scale of the fitted pixels
+        return LinearImage(pixels + 0.001, scale, reference_flux=0.5)
 
     refused = _flux_map_certificate(
-        rescaled,
+        offset,
         {"pixels": dist.ImproperUniform(dist.constraints.real, (), (n, n))},
         {"pixels": pixels},
         boxed=False,
@@ -2023,7 +2022,7 @@ def test_a_model_function_with_negative_pixels_is_not_certified(method):
         return _scene(flat, 24.0).set("env.pixels", p["env.pixels"])
 
     real = dist.ImproperUniform(dist.constraints.real, (), (10, 10))
-    with pytest.warns(UserWarning, match="pixels are negative"):
+    with pytest.warns(RuntimeWarning, match="pixels are negative"):
         result = fit(
             model,
             {"env.pixels": real},
