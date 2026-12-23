@@ -997,14 +997,26 @@ def test_error_scale_on_nuisance_blocks_solves_the_dense_score(make):
 
 
 def test_error_scale_of_a_very_wide_differential_phase_prior_is_the_flat_one():
-    # Design A14, the limit.
+    # Design A14, the limit. It needs every channel in the continuum: with a
+    # line window the flat form counts the line rows only, and a finite prior
+    # counts the continuum rows too.
     model = _gp_scene(jax.random.normal(jax.random.PRNGKey(4), (N, N)), 1.5)
-    flat = _extras_data().with_continuum(lines=[LINE], order=1)
-    flat = flat.with_model(model, key=jax.random.PRNGKey(5))
-    wide = flat.with_continuum(lines=[LINE], order=1, prior_width=(1e6, 1e6))
+    base = _extras_data().with_model(model, key=jax.random.PRNGKey(5))
+    flat = base.with_continuum(lines=None, order=1)
+    wide = base.with_continuum(lines=None, order=1, prior_width=(1e6, 1e6))
     expected = error_scale(model, flat, by_observable=True)
     got = error_scale(model, wide, by_observable=True)
     assert got == pytest.approx(expected, rel=1e-6)
+    # Collinear columns this wide must not swamp the noise in the Gram sums.
+    first, second = (
+        error_scale(
+            model,
+            base.with_continuum(lines=[LINE], order=1, prior_width=(w, w)),
+            by_observable=True,
+        )
+        for w in (1e6, 1e8)
+    )
+    assert first == pytest.approx(second, rel=1e-6)
 
 
 def test_error_scale_ignores_the_penalty_rows():

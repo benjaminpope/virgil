@@ -13,7 +13,7 @@ import jax
 import jax.numpy as np
 import numpy as onp
 
-from ._linear import arrow_solve, arrow_split
+from ._linear import arrow_problem, arrow_solve, arrow_split
 from ._precision import cast_tree
 from .likelihood import (
     _gain_inputs,
@@ -232,6 +232,19 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         return _group_scales(args[0], groups, *args[1:])
 
 
+def _orthogonal(problem):
+    """``problem`` with each block's columns rotated to be orthogonal
+    (``Ũ Ũᵀ`` unchanged), so that very wide, collinear columns do not swamp
+    ``s² I`` in the Gram sums."""
+    n_row, n_mode = problem.local.shape[1:]
+    if n_row == 0 or n_mode < 2:
+        return problem
+    u, sv, _ = np.linalg.svd(problem.local, full_matrices=False)
+    return arrow_problem(
+        problem.x, problem.rows, u * sv[:, None, :], problem.spanning
+    )
+
+
 def _group_scales(problem, groups, dense, flat, prior):
     x = np.asarray(problem.x, float)
     n, k = x.shape[0], len(groups.labels)
@@ -249,7 +262,7 @@ def _group_scales(problem, groups, dense, flat, prior):
         for key, p in problem.nuisance.items()
         if p.x.shape[0]
     ]
-    splits = [(r, arrow_split(p, gidx[r], k)) for r, p in splits]
+    splits = [(r, arrow_split(_orthogonal(p), gidx[r], k)) for r, p in splits]
     zero = np.zeros((n, 0))
     dense = zero if dense is None else np.asarray(dense, float)
     n_z = dense.shape[1]
