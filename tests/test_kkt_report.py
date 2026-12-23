@@ -1,6 +1,8 @@
 """kkt_report: convergence certificates of image fits (not a loss plateau)."""
 
 import warnings
+from pathlib import Path
+from types import SimpleNamespace
 
 import equinox as eqx
 import jax
@@ -12,7 +14,7 @@ import pytest
 from virgil import PowerLaw
 from virgil import fitting as fitting_module
 from virgil import imaging as imaging_module
-from virgil.coverage import ami_grid_record
+from virgil.coverage import ami_grid_record, nrm_oidata
 from virgil._precision import cast_tree
 from virgil.fields import LatentField
 from virgil.fitting import _EXACT_DIAG, FitResult, _Objective, fit
@@ -31,6 +33,7 @@ from virgil.imaging import (
     image_priors,
     kkt_report,
     l_curve,
+    newton_polish,
 )
 from virgil.models import (
     Image,
@@ -1338,19 +1341,27 @@ def test_an_image_only_fit_takes_no_overlong_first_step(x64):
     # The same fit without the position. At full length scipy's first step
     # left the solver at a loss of 1728 in float64 and 295.5 in float32,
     # calling itself converged; it now reaches 243 and 216. The solver is
-    # judged alone: the certificate's lift would rescue the old fit. It is
-    # judged by its loss: at this loose gtol, z_max where L-BFGS-B stops is
-    # about 0.03 to 0.2 under a 1e-6 change of the start, on either side of
-    # Z_TOL; the loss is within 0.12 of the optimum.
+    # judged alone: the certificate's lift would rescue the old fit.
+    # gtol: at 0.5 the solver stops where z is 0.03 to 0.24, so rounding
+    # decides the verdict. Looser than 0.1 in float32 for the old fit to fail.
+    gtol = 0.1 if x64 else 0.3
     with jax.enable_x64(x64):
         start, priors, data = _problem(10, 24.0)
         result = fit(
-            start, priors, data, TSV_, method="lbfgsb", gtol=0.5, certify=False
+            start,
+            priors,
+            data,
+            TSV_,
+            method="lbfgsb",
+            gtol=gtol,
+            certify=False,
         )
+        report = kkt_report(result, priors, data, TSV_)
         # The reference is the lowest loss of two tight fits from different
-        # starts, not a stored number: the optimum differs by platform (242.83
-        # on macOS, 249.0 on Linux CI, float64). Neither need converge: the
-        # lowest counts, so a poor one cannot loosen the bound.
+        # starts, not a stored number: the optimum differs by platform (the
+        # AMI record's SVD modes take their signs from LAPACK, and the noise
+        # is drawn per mode). Neither need converge: the lowest counts, so a
+        # poor one cannot loosen the bound.
         other = _scene(onp.full((10, 10), 0.9 / 100), 24.0)
         best = min(
             fit(
@@ -1365,10 +1376,11 @@ def test_an_image_only_fit_takes_no_overlong_first_step(x64):
             for begin in (start, other)
         )
     assert result.info["converged"], result.info
-    # limit: science: the overlong first step stops at least 53 above the
-    # optimum (1728 float64, 295.5 float32); a loosely converged correct fit
-    # stops within 0.12 of it, so 1.0 catches the bug with room to spare.
-    # Approved by Ben, PR #893.
+    assert report["certified"], report
+    # limit: science: the overlong first step stops at least 3.5 above the
+    # optimum (246.3 against 242.8 in float64, 295.5 against 216.2 in
+    # float32); a correct fit at these gtols stops within 0.06 of it, so 1.0
+    # catches the bug with room to spare. Approved by Ben, PR #893.
     assert result.info["loss"] - best < 1.0
 
 
@@ -1823,13 +1835,14 @@ def test_the_certificate_is_given_only_where_the_flux_map_reproduces_the_loss():
         scene, image_priors(scene), {"env.pixels": pixels}, boxed=True
     )
     assert given["certified"] is not None and "z_max" in given
-    beam = onp.linspace(0.2, 1.8, n * n).reshape(n, n)
 
-    def rescaled(pixels):
-        return LinearImage(pixels * beam, scale, reference_flux=0.5)
+    ramp = onp.linspace(0.0, 0.02, n * n).reshape(n, n)
+
+    def offset(pixels):  # not a scale of the fitted pixels
+        return LinearImage(pixels + ramp, scale, reference_flux=0.5)
 
     refused = _flux_map_certificate(
-        rescaled,
+        offset,
         {"pixels": dist.ImproperUniform(dist.constraints.real, (), (n, n))},
         {"pixels": pixels},
         boxed=False,
@@ -1926,6 +1939,7 @@ def test_kkt_report_reports_a_softmax_image_fitted_through_a_function():
     )
     for key in ("certified", "guard", "path"):
         assert report[key] == given[key], key
+    assert "reason" not in report  # radio data: no closure phase, no null rule
     for key in ("z_max", "decrement_lower"):
         assert report[key] == pytest.approx(given[key], rel=1e-6), key
     assert report["approximate"] is given["approximate"]
@@ -1983,3 +1997,508 @@ def test_a_point_whose_loss_is_nan_is_not_certified():
     result = FitResult(start, {"env.pixels": onp.zeros((8, 8))}, {})
     report = kkt_report(result, priors, data, TSV_)
     assert onp.isnan(report["z_max"]) and not report["certified"]
+
+
+@pytest.mark.parametrize("x64", [True, False])
+@pytest.mark.parametrize("method", ["lbfgsb", "lbfgs"])
+def test_a_flux_on_its_prior_bound_is_held_and_certified(method, x64):
+    with jax.enable_x64(x64):
+        # the data want less flux than the lower bound allows: a KKT point
+        start, priors, data = _free_flux_problem()
+        priors = {**priors, "env.flux": dist.Uniform(0.9, 2.0)}
+        start = start.set("env.flux", 1.0)
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        result = fit(start, priors, data, reg, method=method, gtol=1e-9)
+        assert float(result.values["env.flux"]) == pytest.approx(0.9, abs=1e-6)
+        assert result.info["certificate"]["certified"] is True
+        assert kkt_report(result, priors, data, reg)["certified"]
+        # exactly on the bound, as the solver leaves it on some machines
+        on = FitResult(
+            result.model,
+            {**result.values, "env.flux": np.asarray(0.9)},
+            result.info,
+        )
+        assert kkt_report(on, priors, data, reg)["certified"]
+        low = {**priors, "env.flux": dist.Uniform(0.01, 0.05)}
+        top = fit(
+            start.set("env.flux", 0.03),
+            low,
+            data,
+            reg,
+            method=method,
+            gtol=1e-9,
+        )
+        top = FitResult(
+            top.model, {**top.values, "env.flux": np.asarray(0.05)}, top.info
+        )
+        assert kkt_report(top, low, data, reg)["certified"]
+        # the same point with the bound on the other side, which the data pull off
+        upper = {**priors, "env.flux": dist.Uniform(0.01, 0.9)}
+        assert not kkt_report(on, upper, data, reg)["certified"]
+
+
+@pytest.mark.parametrize("x64", [True, False])
+@pytest.mark.parametrize("excess", [0.03, -0.04])
+def test_a_flux_next_to_a_bound_the_data_pull_it_off_is_refused(excess, x64):
+    with jax.enable_x64(x64):
+        start, priors, data = _free_flux_problem()
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        best = fit(start, priors, data, reg, method="lbfgs", gtol=1e-9)
+        dtype = onp.float64 if x64 else onp.float32
+        flux = dtype(float(best.values["env.flux"]) * (1 + excess))
+        image = {"env.log_brightness": priors["env.log_brightness"]}
+        start = best.model.set("env.flux", float(flux))
+        result = fit(start, image, data, reg, method="lbfgs", gtol=1e-9)
+        # the bound at the flux, on the side the data pull it away from
+        # (the wide one so wide that 1e-5 of its range reaches the best flux)
+        wide = float(flux) * (1 - 1e5 * excess)
+        ends = (0.001, float(flux)) if excess > 0 else (float(flux), wide)
+        bounded = {**priors, "env.flux": dist.Uniform(*ends)}
+        step = onp.nextafter(flux, dtype(flux - onp.sign(excess)))
+        for value in (flux, step):  # on the bound, one float step inside
+            values = {**result.values, "env.flux": np.asarray(value)}
+            point = FitResult(result.model, values, result.info)
+            report = kkt_report(point, bounded, data, reg)
+            assert not report["certified"] and report["z_max"] > Z_TOL
+        # `fit` judges the solver's coordinate, which may have saturated
+        problem = _Objective(result.model, bounded, data, reg)
+        z = problem.init(values)
+        z = {**z, "env.flux": np.asarray(40.0 if excess > 0 else -40.0)}
+        assert not imaging_module._certificate(problem, z)["certified"]
+
+
+@pytest.mark.parametrize("x64", [True, False])
+@pytest.mark.parametrize("flux", [0.8999, 2.0002, [1.0, 2.5]])  # past a bound
+@pytest.mark.parametrize("method", ["lbfgs", "lbfgsb"])
+def test_a_flux_just_outside_either_bound_is_an_error(method, flux, x64):
+    with jax.enable_x64(x64):
+        start, priors, data = _free_flux_problem()
+        priors = {**priors, "env.flux": dist.Uniform(0.9, 2.0)}
+        values = {path: start.get(path) for path in priors}
+        values["env.flux"] = np.asarray(flux)
+        point = FitResult(start, values, {"method": method})
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        with pytest.raises(ValueError, match="outside its prior"):
+            kkt_report(point, priors, data, reg)
+
+
+@pytest.mark.parametrize("parametrization", ["linear", "sqrt", "softmax"])
+def test_a_model_functions_beam_is_judged_on_the_fitted_pixels(
+    parametrization,
+):
+    n, scale = 8, 24.0
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    beam = np.asarray(onp.exp(-(xx**2 + yy**2) / (n / 2.5) ** 2))
+    if parametrization == "softmax":
+        key, x = "env.log_brightness", onp.log(_disc(n) + 1e-3)
+
+        def model(**p):
+            flux = p.get("env.flux", 0.6)
+            env = Image(p[key] + np.log(beam), scale, flux=flux)
+            return System(star=PointSource(), env=env)
+
+        wrong = x + onp.log(onp.asarray(beam))  # the beam applied twice
+    else:
+        key, x = "env.pixels", _disc(n, 0.5)
+        x = onp.sqrt(x) if parametrization == "sqrt" else x
+        gain = np.sqrt(beam) if parametrization == "sqrt" else beam
+
+        def model(**p):
+            start = _scene(np.full((n, n), 0.1), scale, parametrization)
+            return start.set(key, gain * p[key])
+
+        wrong = x / onp.asarray(gain)  # the beam taken as already applied
+    priors = {key: dist.ImproperUniform(dist.constraints.real, (), (n, n))}
+    data = DATA.with_model(model(**{key: np.asarray(x)}), noise_scale=0.0)
+    for point, certified in ((x, True), (wrong, False)):
+        result = FitResult(model, {key: np.asarray(point)}, {})
+        assert kkt_report(result, priors, data)["certified"] is certified
+    if parametrization == "softmax":  # with the flux fitted too: refused
+        priors = {**priors, "env.flux": dist.Uniform(0.1, 2.0)}
+        values = {key: np.asarray(x), "env.flux": np.asarray(0.6)}
+        with pytest.raises(NotImplementedError, match="flux is fitted"):
+            kkt_report(FitResult(model, values, {}), priors, data)
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "lm"])
+def test_a_model_function_with_negative_pixels_is_not_certified(method):
+    data = DATA.with_model(
+        _scene(_disc(10, 0.5), 24.0),
+        noise_scale=1.0,
+        key=jax.random.PRNGKey(1),
+    )
+    flat = np.full((10, 10), 0.005)
+
+    def model(**p):
+        return _scene(flat, 24.0).set("env.pixels", p["env.pixels"])
+
+    real = dist.ImproperUniform(dist.constraints.real, (), (10, 10))
+    with pytest.warns(RuntimeWarning, match="pixels are negative"):
+        result = fit(
+            model,
+            {"env.pixels": real},
+            data,
+            [TSV(1.0, beam_mas=60.0, path="env")],
+            init={"env.pixels": flat},
+            method=method,
+            max_steps=2000,
+            gtol=1e-9,
+        )
+    assert float(result.values["env.pixels"].min()) < 0
+    assert result.info["certificate"]["certified"] is False
+    assert not result.info["converged"]
+
+
+def test_kkt_report_refuses_the_model_built_from_a_function():
+    start, priors, data = _problem(8, 24.0)
+
+    def model(**p):
+        return start.set("env.pixels", p["env.pixels"])
+
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(
+        model,
+        priors,
+        data,
+        reg,
+        init={"env.pixels": start.env.pixels},
+        method="lbfgsb",
+        max_steps=3,
+        certify=False,
+    )
+    with pytest.raises(ValueError, match="function as the model"):
+        kkt_report(result, priors, data, reg)
+
+
+def test_pixels_fitted_under_another_name_say_so():
+    start, priors, data = _problem(8, 24.0)
+
+    def model(**p):
+        return start.set("env.pixels", p["px"])
+
+    with pytest.warns(UserWarning, match="No convergence certificate"):
+        result = fit(
+            model,
+            {"px": priors["env.pixels"]},
+            data,
+            [TSV(10.0, beam_mas=60.0, path="env")],
+            init={"px": start.env.pixels},
+            method="lbfgsb",
+            max_steps=3,
+        )
+    assert result.info["certificate"]["certified"] is None
+
+
+def test_the_report_says_the_total_flux_is_not_tested_separately():
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(start, priors, data, reg, method="lbfgs", max_steps=30)
+    report = kkt_report(result, priors, data, reg)
+    note = report["nuisances"]["env.flux"]["note"]
+    assert "total flux is not tested separately" in note
+
+
+def test_a_nuisance_only_its_prior_fixes_is_judged_on_the_priors_scale():
+    # V² and closure phases cannot see a lone image's shift: the data give
+    # dra no curvature, so under Normal(0, σ) its z is |dra|/σ. The baselines
+    # must be float64, or the closure triangles close only to rounding and see
+    # the shift (DATA's are float32)
+    data = OIData(ami_grid_record(pitch_m=1.0)).with_model(
+        LinearImage(_disc(10, 0.5), 24.0, reference_flux=0.5),
+        noise_scale=1.0,
+        key=jax.random.PRNGKey(1),
+    )
+    start = LinearImage(
+        np.full((10, 10), onp.sqrt(0.005)),
+        24.0,
+        parametrization="sqrt",
+        reference_flux=0.5,
+    )
+    priors = {**image_priors(start), "dra": dist.Normal(0.0, 5.0)}
+    reg = [TSV(1.0, beam_mas=60.0)]
+    result = fit(start, priors, data, reg, method="lbfgs", gtol=1e-9)
+    report = kkt_report(result, priors, data, reg)
+    assert report["certified"], report["z_max"]
+    moved = FitResult(
+        start, {**result.values, "dra": np.asarray(5.0)}, result.info
+    )
+    report = kkt_report(moved, priors, data, reg)
+    assert report["nuisances"]["dra"]["z"] == pytest.approx(1.0, rel=1e-5)
+    assert not report["certified"]
+
+
+def test_a_point_where_the_pixel_floor_moves_the_loss_is_never_certified(
+    monkeypatch,
+):
+    # many pixels under the floor move the loss more than rounding does; a
+    # large floor stands in for the closure-phase fit where this happens
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(start, priors, data, reg, method="lbfgs", max_steps=2000)
+    assert result.info["certificate"]["certified"], result.info["certificate"]
+    # 0.003 nats here, 1e-5 of the loss: more than rounding, under ½ nat
+    monkeypatch.setattr(imaging_module, "_FLOOR", 1e-4)
+    with pytest.warns(UserWarning, match="pixel floor"):
+        report = kkt_report(result, priors, data, reg)
+    # reported at the floored point, where z alone would pass
+    assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
+    assert not report["certified"] and not report["converged"]
+    with pytest.warns(RuntimeWarning, match="pixel floor"):
+        # from the certified point, so that only the floor is in the way
+        again = fit(
+            result.model, priors, data, reg, method="lbfgs", max_steps=2000
+        )
+    verdict = again.info["certificate"]
+    assert verdict["certified"] is False and not again.info["converged"]
+    assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
+    monkeypatch.setattr(imaging_module, "_FLOOR", 1e-1)  # beyond ½ nat
+    with pytest.raises(NotImplementedError, match="do not reproduce"):
+        kkt_report(result, priors, data, reg)
+
+
+def test_a_sloping_priors_edge_does_not_certify_a_wrong_flux():
+    # there the log map bends: that curvature is no width of the prior
+    n, scale = 6, 24.0
+    root = np.asarray(onp.sqrt(_disc(n, 0.5)))
+
+    def scene(flux):
+        env = LinearImage(
+            root, scale, parametrization="sqrt", reference_flux=0.5
+        )
+        comp = PointSource(flux=flux, dra=150.0, ddec=90.0)
+        return System(star=PointSource(), comp=comp, env=env)
+
+    data = DATA.with_model(
+        scene(0.05), noise_scale=1.0, key=jax.random.PRNGKey(1)
+    )
+    priors = {
+        **image_priors(scene(1e-12)),
+        "comp.flux": dist.Exponential(20.0),
+    }
+    values = {"env.pixels": root, "comp.flux": np.asarray(1e-12)}
+    report = kkt_report(
+        FitResult(scene(1e-12), values, {"method": "lbfgs"}),
+        priors,
+        data,
+        [TSV(3.0, beam_mas=60.0, path="env")],
+    )
+    assert report["nuisances"]["comp.flux"]["z"] > 1
+    assert not report["certified"]
+
+
+@pytest.mark.parametrize("factor,refused", [(0.5, True), (2.0, False)])
+def test_the_null_rule_cuts_at_a_thousandth_of_the_largest_visibility(
+    factor, refused
+):
+    # a binary whose flux ratio sets |V| on baseline 0, at its first null
+    data = nrm_oidata()
+    u, v = (
+        float(x[0]) / float(onp.ravel(data.wavel)[0]) for x in (data.u, data.v)
+    )
+    dra, ddec = (0.5 * s / (u**2 + v**2) / MAS for s in (u, v))
+
+    def binary(q):
+        comp = PointSource(flux=(1 - q) / (1 + q), dra=dra, ddec=ddec)
+        model = System(star=PointSource(), comp=comp)
+        return model, onp.abs(onp.asarray(data._cvis(model)))
+
+    largest = binary(0.0)[1].max()
+    model, vis = binary(factor * 1e-3 * largest)
+    assert vis[0] / vis.max() == pytest.approx(factor * 1e-3, rel=0.01)
+
+    def on_null(d):
+        problem = SimpleNamespace(
+            data=[d], noise={}, constrain=lambda z: {}, build=lambda z: model
+        )
+        return imaging_module._on_null(problem, None)
+
+    assert on_null(data) == refused
+    # closure phases only: V² alone is never refused
+    assert not on_null(data.select(observables="vis"))
+
+
+@pytest.mark.parametrize("name", ["env.pixels", "px"])
+def test_a_null_is_refused_where_no_certificate_can_be_formed(
+    name, monkeypatch
+):
+    # certified=None would leave converged to the solver's own test
+    start, priors, data = _problem(8, 24.0)
+
+    def broken(*args):
+        raise NotImplementedError("no flux coordinates")
+
+    monkeypatch.setattr(imaging_module, "_on_null", lambda *args: True)
+    monkeypatch.setattr(imaging_module, "_certify", broken)
+    model, options = start, {}
+    if name == "px":  # pixels under another name: no pixel site
+
+        def model(**p):
+            return start.set("env.pixels", p["px"])
+
+        priors = {"px": priors["env.pixels"]}
+        options = {"init": {"px": start.env.pixels}}
+    with pytest.warns(RuntimeWarning, match="almost zero"):
+        result = fit(
+            model,
+            priors,
+            data,
+            [TSV(10.0, beam_mas=60.0, path="env")],
+            method="lbfgsb",
+            max_steps=3,
+            **options,
+        )
+    verdict = result.info["certificate"]
+    assert verdict["certified"] is False and "almost zero" in verdict["reason"]
+    assert not result.info["converged"]
+    assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
+
+
+def _stuck_image():
+    """A stored image stuck where V = 0 on a closure baseline, and its data."""
+    stored = onp.load(Path(__file__).parent / "data" / "closure_null_trap.npz")
+    log_b = np.asarray(stored["log_b"])
+    data = eqx.tree_at(
+        lambda d: (d.vis, d.phi),
+        nrm_oidata(),
+        (np.asarray(stored["vis"]), np.asarray(stored["phi"])),
+    )
+    return log_b, data
+
+
+def test_newton_polish_reports_a_stuck_image_and_never_certifies_it():
+    # that image as a sqrt LinearImage, stationary at the same sky: pixel
+    # fluxes exp(-K) p and the weight times exp(K), K = sum(p ln(p N))
+    log_b, data = _stuck_image()
+    p = onp.exp(onp.asarray(log_b, float))
+    p /= p.sum()
+    k = float(onp.sum(p * onp.log(p * p.size)))
+    image = LinearImage(
+        np.asarray(onp.sqrt(onp.exp(-k) * p)),
+        30.0,
+        parametrization="sqrt",
+        reference_flux=1.0,
+    )
+    priors, regs = image_priors(image), [MaxEntropy(10.0 * onp.exp(k))]
+    hand = FitResult(image, {"pixels": image.pixels}, {})
+    with pytest.warns(UserWarning, match="almost zero"):
+        report = kkt_report(hand, priors, data, regs, level=2)
+    assert report["z_max"] <= Z_TOL  # the zero of V is what refuses it
+    assert "almost zero" in report["reason"] and not report["certified"]
+    with pytest.warns(UserWarning) as warned:
+        out = newton_polish(hand, priors, data, regs)
+    said = [
+        str(w.message) for w in warned if "newton_polish" in str(w.message)
+    ]
+    assert len(said) == 1 and "almost zero" in said[0]
+    assert not out.info["converged"] and out.info["stop"] == "stalled"
+    assert out.info["steps"] == 0  # a step would only go deeper into the zero
+    cert = out.info["certificate"]
+    assert not cert["certified"] and cert["reason"] == report["reason"]
+
+
+def test_a_fit_stuck_at_zero_visibility_is_not_certified():
+    # z = 0.02 at chi2/N = 600: certified without the null rule
+    log_b, data = _stuck_image()
+    model = Image(log_b, 30.0)
+    real = dist.ImproperUniform(dist.constraints.real, (), log_b.shape)
+    priors, reg = {"log_brightness": real}, [MaxEntropy(10.0)]
+    stuck = FitResult(model, {"log_brightness": log_b}, {"method": "lbfgs"})
+    with pytest.warns(UserWarning, match="almost zero"):
+        report = kkt_report(stuck, priors, data, reg)
+    assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
+    assert report["chi2_red_raw"] > 100
+    assert not report["certified"] and not report["converged"]
+    with pytest.warns(RuntimeWarning, match="almost zero"):
+        result = fit(model, priors, data, reg, method="lbfgs")
+    verdict = result.info["certificate"]
+    assert verdict["certified"] is False and not result.info["converged"]
+    assert verdict["reason"] == report["reason"]
+    # neither lifted nor restarted for this
+    assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
+
+
+def test_closure_phases_away_from_a_zero_of_visibility_still_certify():
+    # the noise-free optimum of V² and closure phases, as in the test above
+    n, scale = 10, 24.0
+    disc = _disc(n, 0.5)
+    start = _scene(onp.full((n, n), 0.5 / n**2), scale)
+    data = nrm_oidata().with_model(_scene(disc, scale), noise_scale=0.0)
+    result = FitResult(start, {"env.pixels": disc}, {})
+    report = kkt_report(result, image_priors(start), data)
+    assert data.cp_flag and report["certified"], report
+    assert "reason" not in report
+
+
+@pytest.mark.parametrize(
+    "term", ["wavel_scale", "wavel_offset", "north_angle"]
+)
+def test_the_null_is_sought_where_the_fitted_terms_put_the_data(term):
+    # the stuck image again, on data that reach their null only through the term
+    log_b, data = _stuck_image()
+    shift = 0.02 * float(onp.ravel(data.wavel)[0])
+    value, moved = {
+        "wavel_scale": (1.02, data.with_wavelength_scale(1 / 1.02)),
+        "wavel_offset": (shift, data.with_wavelength_scale(offset=-shift)),
+        "north_angle": (5.0, data.with_north_angle(-5.0)),
+    }[term]
+    noise = {term: dist.Normal(value, 1e-7 * value)}  # as good as fixed
+    values = {"log_brightness": log_b, f"noise.{term}": np.asarray(value)}
+    stuck = FitResult(Image(log_b, 30.0), values, {"method": "lbfgs"})
+    real = dist.ImproperUniform(dist.constraints.real, (), log_b.shape)
+    priors = {"log_brightness": real}
+    with pytest.warns(UserWarning, match="almost zero"):
+        report = kkt_report(
+            stuck, priors, moved, [MaxEntropy(10.0)], noise=noise
+        )
+    assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
+    assert not report["certified"]
+
+
+@pytest.mark.parametrize("x64", [True, False])
+def test_a_fit_whose_flux_ends_at_zero_is_not_converged(x64):
+    with jax.enable_x64(x64):
+        start, priors, _ = _free_flux_problem()
+        priors = {**priors, "env.flux": dist.Uniform(0.0, 5.0)}
+        star = System(star=PointSource())  # no image: its best flux is 0
+        data = DATA.with_model(
+            star, noise_scale=0.0, key=jax.random.PRNGKey(1)
+        )
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        with pytest.warns(RuntimeWarning, match="the fitted flux is 0"):
+            result = fit(start, priors, data, reg, method="lbfgsb")
+        assert float(result.values["env.flux"]) == 0
+        assert not result.info["converged"]
+        verdict = result.info["certificate"]
+        assert verdict["certified"] is False
+        for method in ("lbfgsb", "lbfgs"):  # with and without a box
+            point = FitResult(result.model, result.values, {"method": method})
+            with pytest.warns(UserWarning, match="the fitted flux is 0"):
+                report = kkt_report(point, priors, data, reg)
+            assert report["certified"] is report["converged"] is False
+            assert report["reason"] == verdict["reason"]
+            with pytest.warns(UserWarning, match="the fitted flux is 0"):
+                two = kkt_report(point, priors, data, reg, level=2)
+            assert two["decrement_upper"] == onp.inf and not two["certified"]
+            assert two["level"] == 2 and two["level2_reason"]
+
+
+def test_a_flux_outside_its_prior_is_an_error():
+    # else it is judged as it stands, or at the bound it passed
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    best = fit(start, priors, data, reg, method="lbfgs", gtol=1e-9)
+    flux = float(best.values["env.flux"])  # 0.1105
+    outside = (
+        (dist.Uniform(0.001, flux), 1.5 * flux),
+        # the data's own best flux, under priors that leave it out
+        (dist.Uniform(0.001, flux / 1.5), flux),
+        (dist.Uniform(1.5 * flux, 5.0), flux),
+    )
+    for method in ("lbfgs", "lbfgsb"):
+        for prior, value in outside:
+            bounded = {**priors, "env.flux": prior}
+            values = {**best.values, "env.flux": np.asarray(value)}
+            info = {**best.info, "method": method}
+            point = FitResult(best.model, values, info)
+            with pytest.raises(ValueError, match="outside its prior"):
+                kkt_report(point, bounded, data, reg)

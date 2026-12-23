@@ -94,7 +94,9 @@ $\hat s$, the restricted-maximum-likelihood noise scale at the null scene
 Gaussian components with stated widths are marginalized at those widths and
 never scaled. Parameters named in `priors=` are fitted out, so for a linear
 model $\hat s^2 = \chi^2/(N-p)$; without `priors=` it is $\chi^2/N$, biased
-low by about $p/(2N)$. $N$ counts independent observables, as in
+low by about $p/(2N)$. A combination the data cannot see is not counted in
+$p$ (see [free positions](imaging_gp.md#are-the-error-bars-right)). $N$ counts
+independent observables, as in
 [`n_independent`][virgil.oidata.OIData.n_independent]; the periodic penalty
 rows of correlated closure phases are not data and do not enter. With
 `full=True` the report gives the raw $\chi^2/N$ on the quoted errors first.
