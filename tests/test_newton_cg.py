@@ -990,7 +990,8 @@ def test_stop_ends_on_a_true_upper_bound_of_the_decrement(line_search):
 
 def test_relinearize_passes_the_iterate_to_the_hessian():
     """Data ``Σ exp(Af) − yᵀAf`` (convex, not quadratic): the Hessian product
-    needs the current ``f``, and the run ends at a zero gradient."""
+    needs the current ``f``. The run ends at a zero gradient, in fewer steps
+    than with the Hessian left at its start."""
     rng = onp.random.default_rng(4)
     A = rng.uniform(0.0, 1.0, (30, N)) / N
     y = onp.exp(A @ rng.uniform(0.5, 2.0, N))
@@ -1003,19 +1004,25 @@ def test_relinearize_passes_the_iterate_to_the_hessian():
     def hvp(v, at):
         return Aj.T @ (np.exp(Aj @ at) * (Aj @ v))
 
-    res = newton_cg(
-        vg,
-        hvp,
-        onp.full(N, 1.0),
-        weight=W,
-        flux=float(N),
-        relinearize=True,
-        positivity="log",
-        gtol=1e-9,
-        max_steps=50,
+    def frozen(v, at):
+        return hvp(v, np.ones(N))
+
+    res, stale = (
+        newton_cg(
+            vg,
+            product,
+            onp.full(N, 1.0),
+            weight=W,
+            flux=float(N),
+            relinearize=True,
+            positivity="log",
+            gtol=1e-9,
+            max_steps=50,
+        )
+        for product in (hvp, frozen)
     )
     f = res.f
     g = A.T @ (onp.exp(A @ f) - y) + W / N * onp.log(f)
-    assert res.reason == "converged"
+    assert res.reason == "converged" and res.steps < stale.steps
     # limit: rounding: the gtol asked of newton_cg
     assert onp.max(onp.abs(g)) < 1e-9

@@ -485,7 +485,7 @@ def newton_certificate(
 
     ``decrement`` is ``½ ∇Jᵀ H⁻¹ ∇J`` by device CG to ``rtol``; ``H`` is the Hessian of ``J`` (data plus ``(w/F)/f`` on the diagonal). ``converged``
     needs CG at ``rtol``, ``decrement < dtol`` (which sees correlated errors) and ``max_i ½ g_i² / (w/(F q) + max(H_ii, 0)) < dtol`` (which sees
-    faint pixels). Without ``hessian_diag``, ``H_ii`` is found by one product per pixel that needs it. Runs in float64.
+    faint pixels). Without ``hessian_diag``, ``H_ii`` is found by one product per pixel that needs it, which may be thousands on a large image. Runs in float64.
 
     Parameters
     ----------

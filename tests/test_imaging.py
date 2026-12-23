@@ -1670,8 +1670,11 @@ def _weak_radio(n=32):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("make", [_weak_optical, _weak_radio])
-def test_newton_polish_certifies_what_lbfgsb_left(make):
+# radio is cut off early: run out, it stops too close to Level 2 to test
+@pytest.mark.parametrize(
+    "make, lbfgsb_steps", [(_weak_optical, 20000), (_weak_radio, 10000)]
+)
+def test_newton_polish_certifies_what_lbfgsb_left(make, lbfgsb_steps):
     """MEM on 32² pixels at weights weak for L-BFGS-B."""
     with jax.enable_x64(True):
         model, priors, data, kw, regs = make()
@@ -1681,7 +1684,7 @@ def test_newton_polish_certifies_what_lbfgsb_left(make):
             data,
             regs,
             method="lbfgsb",
-            max_steps=20000,
+            max_steps=lbfgsb_steps,
             certify=False,
             **kw,
         )
@@ -1689,9 +1692,7 @@ def test_newton_polish_certifies_what_lbfgsb_left(make):
         if result.info["function_model"]:
             result = dataclasses.replace(result, model=model)
         before = kkt_report(result, priors, data, regs, level=2, **kw)
-        # radio is only just short of the gate: that may differ by platform
-        if make is _weak_optical:
-            assert not before["certified"]
+        assert not before["certified"]
         out = newton_polish(result, priors, data, regs, max_steps=1000, **kw)
         cert = out.info["certificate"]
         assert out.info["converged"], (out.info["stop"], cert)
