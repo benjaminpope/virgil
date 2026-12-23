@@ -1338,15 +1338,19 @@ def test_an_image_only_fit_takes_no_overlong_first_step(x64):
     # The same fit without the position. At full length scipy's first step
     # left the solver at a loss of 1728 in float64 and 295.5 in float32,
     # calling itself converged; it now reaches 243 and 216. The solver is
-    # judged alone: the certificate's lift would rescue the old fit.
+    # judged alone: the certificate's lift would rescue the old fit. It is
+    # judged by its loss: at this loose gtol, z_max where L-BFGS-B stops is
+    # about 0.03 to 0.2 under a 1e-6 change of the start, on either side of
+    # Z_TOL; the loss is within 0.12 of the optimum.
     with jax.enable_x64(x64):
         start, priors, data = _problem(10, 24.0)
         result = fit(
             start, priors, data, TSV_, method="lbfgsb", gtol=0.5, certify=False
         )
-        report = kkt_report(result, priors, data, TSV_)
+        best = fit(start, priors, data, TSV_, method="lbfgsb", gtol=1e-6)
     assert result.info["converged"], result.info
-    assert report["certified"], report
+    assert best.info["converged"], best.info
+    assert result.info["loss"] - best.info["loss"] < 1.0
 
 
 @pytest.mark.parametrize("steps", [5, 30])
