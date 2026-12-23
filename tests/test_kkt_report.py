@@ -1,5 +1,7 @@
 """kkt_report: convergence certificates of image fits (not a loss plateau)."""
 
+import warnings
+
 import equinox as eqx
 import jax
 import jax.numpy as np
@@ -28,6 +30,7 @@ from virgil.imaging import (
     _smooth,
     image_priors,
     kkt_report,
+    l_curve,
 )
 from virgil.models import (
     Image,
@@ -79,7 +82,15 @@ def _problem(n, scale, parametrization="linear"):
 
 
 def _polish(
-    result, start, priors, data, regularizers, method, rounds=3, gtol=1e-4
+    result,
+    start,
+    priors,
+    data,
+    regularizers,
+    method,
+    rounds=3,
+    gtol=1e-4,
+    **kw,
 ):
     """Restart a fit: the stop tolerance is relative to the start gradient, so a
     restart from a converged point goes on to a tighter one. Since I5 ``fit`` stops
@@ -94,6 +105,7 @@ def _polish(
             method=method,
             gtol=gtol,
             init=result.values,
+            **kw,
         )
     return result
 
@@ -250,8 +262,9 @@ def test_frozen_softmax_pixels_want_to_grow():
     eta[15:17, 15:17] = onp.log(1e-12)
     start = Image(eta, 7.5)
     priors, reg = image_priors(start), [MaxEntropy(30.0)]
-    result = fit(start, priors, data, reg, method="lbfgs", gtol=1e-6)
-    result = _polish(result, start, priors, data, reg, "lbfgs", 3)
+    kw = {"certify": False}  # fit would lift the frozen pixels out
+    result = fit(start, priors, data, reg, method="lbfgs", gtol=1e-6, **kw)
+    result = _polish(result, start, priors, data, reg, "lbfgs", 3, **kw)
     report = kkt_report(result, priors, data, reg)
     image = report["images"]["."]
     assert image["want_grow"] == 4 / 32**2, report
@@ -1293,9 +1306,13 @@ def test_a_model_function_with_one_model_per_dataset_has_a_chi2():
 
 
 # I5: `fit` decides "converged" with the certificate (design D-I 1.4-1.5).
-def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed():
+def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed(
+    monkeypatch,
+):
     # gtol=0.5 stops L-BFGS-B after 3 steps on its relative test, with z_max
-    # of order 10: before I5 that was converged=True.
+    # of order 10: before I5 that was converged=True. The lift would carry
+    # even this fit to its optimum, so it is switched off.
+    monkeypatch.setattr(imaging_module, "_lift", lambda *args: None)
     start, priors, data = _problem(10, 24.0)
     # The image's position is fitted too: the test needs a solver that says
     # converged at a poor point, and a fit that mixes pixels with other
@@ -1383,6 +1400,71 @@ def test_an_uncertifiable_fit_keeps_the_solvers_verdict(monkeypatch):
         "certified": None,
         "reason": "not certifiable here",
     }
+
+
+def _dead_pixel_fit(scene):
+    """``(priors, data, regularizers, init, start)`` of a softmax fit that begins
+    at the truth with one lit pixel at e^-60, where its gradient has vanished."""
+    eta = onp.log(_disc(8) + 1e-3)
+    eta[3, 3] = eta.max() - 60.0
+    if scene == "free flux":
+        start, priors, data = _free_flux_problem()
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        init = {"env.log_brightness": eta, "env.flux": 0.6}
+    else:
+        _, start, data = _softmax_problem(8, 30.0)
+        priors, reg = image_priors(start), [MaxEntropy(10.0)]
+        init = {"log_brightness": eta}
+    return priors, data, reg, init, start
+
+
+@pytest.mark.parametrize(
+    "scene, dtype",
+    [
+        ("free flux", "float64"),
+        ("free flux", "float32"),
+        ("fixed flux", "float64"),
+    ],
+)
+def test_a_pixel_stuck_near_zero_is_lifted_and_the_fit_certifies(
+    monkeypatch, scene, dtype
+):
+    priors, data, reg, init, start = _dead_pixel_fit(scene)
+    solver = {"dtype": dtype, "certify": False}
+    plain = fit(start, priors, data, reg, method="lbfgs", init=init, **solver)
+    assert plain.info["converged"] is True  # the solver sees no slope
+    # refit from where the solver ends, so that the first round gains nothing
+    plain = _polish(plain, start, priors, data, reg, "lbfgs", **solver)
+    options = {"method": "lbfgs", "init": plain.values, "dtype": dtype}
+    lifted = fit(start, priors, data, reg, **options)
+    assert lifted.info["converged"] is True
+    assert lifted.info["certificate"]["lifts"] >= 1
+    assert lifted.info["loss"] < plain.info["loss"]
+    monkeypatch.setattr(imaging_module, "_lift", lambda *args: None)
+    stuck = fit(start, priors, data, reg, **options)
+    assert stuck.info["converged"] is False
+    assert stuck.info["certificate"]["lifts"] == 0
+    assert stuck.info["certificate"]["dead_fraction"] > 0
+
+
+def test_a_lift_does_not_leave_a_flux_prior_that_lbfgsb_fits_directly():
+    priors, data, reg, init, start = _dead_pixel_fit("free flux")
+    # the data want more flux than the prior allows, so a full step oversteps it
+    priors = {**priors, "env.flux": dist.Uniform(0.01, 0.06)}
+    init = {**init, "env.flux": 0.057}
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        result = fit(
+            start,
+            priors,
+            data,
+            reg,
+            method="lbfgsb",
+            init=init,
+            max_steps=3000,
+        )
+    assert not [w for w in seen if "outside the bounds" in str(w.message)]
+    assert priors["env.flux"].support(result.model.env.flux)
 
 
 def _free_flux_tsv(max_steps, weight=10.0, restart=False):
@@ -1722,6 +1804,51 @@ def test_the_certificate_is_given_only_where_the_flux_map_reproduces_the_loss():
         boxed=False,
     )
     assert refused["certified"] is None and "reproduce" in refused["reason"]
+
+
+@pytest.mark.parametrize(
+    "dtype, parametrization, told",
+    [
+        ("float32", "softmax", 1),
+        ("float64", "softmax", 0),
+        ("float32", "sqrt", 0),
+    ],
+)
+def test_a_converged_float32_softmax_fit_says_to_use_float64(
+    dtype, parametrization, told
+):
+    if parametrization == "softmax":
+        _, start, data = _softmax_problem(8, 30.0)
+        priors, reg = image_priors(start), MaxEntropy(10.0)
+    else:
+        start, priors, data = _problem(8, 30.0, "sqrt")
+        reg = TSV(10.0, beam_mas=60.0, path="env")
+    options = {"dtype": dtype, "method": "lbfgs"}
+
+    def curve():
+        return l_curve(start, priors, data, reg, [30.0, 10.0], **options)
+
+    def caveats():
+        return [w for w in caught if "nats short" in str(w.message)]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        said = []
+        result = fit(start, priors, data, [reg], **options)
+        said.append(len(caveats()))
+        first = curve()
+        first.refit(20.0, first.results[0].values)
+        said.append(len(caveats()))
+        with fitting_module._float32_warned_once():  # as an ensemble does
+            curve()
+            curve()
+        said.append(len(caveats()))
+    assert result.info["converged"] is True
+    assert all(r.info["converged"] for r in first.results)
+    assert said == [told, 2 * told, 3 * told]
+    for warning in caveats():
+        assert 'dtype="float64"' in str(warning.message)
+        assert warning.filename == __file__
 
 
 def _function_model_fit():

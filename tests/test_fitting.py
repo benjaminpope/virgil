@@ -2192,6 +2192,43 @@ def test_rounds_that_gain_nothing_end_stalled():
     assert "certificate failed" in warned[0] and "z_max = 3" in warned[0]
 
 
+@pytest.mark.parametrize(
+    "ends, certified",
+    [((4.0, 0.0), True), ((3.0, 3.0), False), ((4.0, 4.0), False)],
+)
+def test_a_lifted_round_that_gains_nothing_yields_to_a_plain_restart(
+    monkeypatch, ends, certified
+):
+    import virgil.fitting
+
+    # the loss is x; a lifted round ending worse (4) or level (3) is followed
+    # by a restart from the last point, and two such rounds end the fit
+    monkeypatch.setattr(
+        virgil.fitting, "_forward_summary", lambda problem, z: (z["x"],)
+    )
+    starts, outcomes = [], iter(ends)
+
+    def solve(z, steps):
+        starts.append(z["x"])
+        return {"x": next(outcomes)}, 1, True, None, None
+
+    def hook(asked, z):
+        lift = lambda z, loss: {"x": z["x"] - 0.5}  # noqa: E731
+        return {"certified": z["x"] <= 0, "lift": lift, "at": z["x"]}
+
+    first = ({"x": 5.0}, {"x": 3.0}, 1, True, None, None)
+    z, steps, converged, stop, _, verdict = virgil.fitting._certified(
+        (None, None, hook), solve, first, (100, 1)
+    )
+    assert starts == [2.5, 3.0]
+    assert converged is certified and stop == (
+        None if certified else "stalled"
+    )
+    assert z["x"] == (0.0 if certified else 3.0)
+    assert verdict["at"] == z["x"]  # the verdict is of the point returned
+    assert (verdict["rounds"], verdict["lifts"], steps) == (3, 1, 3)
+
+
 def test_a_cap_reached_uncertified_is_a_failure_that_names_the_cap():
     result, warned = _rounds([_verdict(False)], max_steps=4)
     assert result.info["converged"] is False and result.info["stop"] == "limit"
