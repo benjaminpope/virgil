@@ -9,16 +9,21 @@ residuals into the white residual and the nuisance columns (`white_problem`).
 import warnings
 from typing import NamedTuple
 
+import equinox as eqx
 import jax
 import jax.numpy as np
 import numpy as onp
+from scipy import sparse
+from scipy.sparse.linalg import lsqr
 
-from ._linear import arrow_solve, arrow_split
-from ._precision import cast_tree
+from ._linear import arrow_problem, arrow_solve, arrow_split
+from ._deprecate import external_stacklevel
+from ._precision import cast_tree, run_in
 from .likelihood import (
     _gain_inputs,
     _prediction_and_errors,
     _whiten_phases,
+    whitened_residuals,
 )
 from .observables import FluxSpectrum
 
@@ -232,6 +237,132 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         return _group_scales(args[0], groups, *args[1:])
 
 
+def _orthogonal(problem):
+    """``problem`` with each block's columns rotated to be orthogonal
+    (``Ũ Ũᵀ`` unchanged), so that very wide, collinear columns do not swamp
+    ``s² I`` in the Gram sums."""
+    n_row, n_mode = problem.local.shape[1:]
+    if n_row == 0 or n_mode < 2:
+        return problem
+    u, sv, _ = np.linalg.svd(problem.local, full_matrices=False)
+    return arrow_problem(
+        problem.x, problem.rows, u * sv[:, None, :], problem.spanning
+    )
+
+
+# Cuts on the singular values of the unit flat columns, relative to the
+# largest: below ``_FLAT_CUT`` a direction is not counted, and below ``_WEAK``
+# a counted one is reported as unsafe. Closing triangles removes the rounding
+# noise; a phase operator has none to close, and its noise can reach 3e-5.
+_FLAT_CUT, _WEAK, _WEAK_OPERATOR = 1e-9, 1e-6, 1e-3
+
+
+def _unit_svd(columns, floor):
+    """Left singular vectors and values of the unit ``columns``.
+
+    A column of norm at most ``floor`` is rounding noise, not a parameter. The
+    others are normalized, so that one in small units (per metre) does not
+    decide, through the relative cut on the singular values, which of the rest
+    survive.
+    """
+    norms = np.linalg.norm(columns, axis=0)
+    keep = onp.asarray(norms > floor)
+    if not keep.any():
+        return columns[:, :0], onp.zeros(0)
+    unit = columns[:, keep] / norms[keep]
+    u, sv, _ = np.linalg.svd(unit, full_matrices=False)
+    return u, onp.asarray(sv)
+
+
+def _flat_basis(columns, floor):
+    """Orthonormal basis of the span of ``columns``, whatever their units."""
+    u, sv = _unit_svd(columns, floor)
+    return u[:, sv > _FLAT_CUT * sv[0]] if sv.size else u
+
+
+def closed_triangles(data):
+    """``data`` with (u, v) moved to the nearest values that close.
+
+    Stored coordinates close around a triangle only to their precision, so a
+    common shift of the sources, which closure phases cannot see, looks faintly
+    visible. For the Jacobian of the flat columns only: the model, residuals
+    and other columns keep the stored coordinates. Data without closure phases
+    are returned as they are.
+    """
+    if not data.cp_flag or data.i_cps1 is None:
+        return data
+    legs = [onp.asarray(i) for i in (data.i_cps1, data.i_cps2, data.i_cps3)]
+    n = legs[0].size
+    sign = onp.repeat([1.0, 1.0, -1.0], n)
+    index = (onp.tile(onp.arange(n), 3), onp.concatenate(legs))
+    closure = sparse.csr_matrix((sign, index), shape=(n, data.u.size))
+
+    def close(x):
+        x = onp.asarray(x, float)
+        # LSQR from zero gives the least-norm correction.
+        fix = lsqr(closure, closure @ x, atol=1e-15, btol=1e-15)[0]
+        return np.asarray(x - fix, dtype=data.u.dtype)
+
+    return eqx.tree_at(
+        lambda d: (d.u, d.v), data, (close(data.u), close(data.v))
+    )
+
+
+def flat_basis(columns, floor, datasets, caller):
+    """`_flat_basis` of the free parameters' columns, computed on
+    `closed_triangles` data, warning where the count may still be wrong."""
+    u, sv = _unit_svd(columns, floor)
+    counted = sv > _FLAT_CUT * sv[0] if sv.size else sv > 0
+    operator = any(d.phi_mat is not None for d in datasets)
+    weak = _WEAK_OPERATOR if operator else _WEAK
+    if onp.any(counted & (sv < weak * sv[:1])):
+        warnings.warn(
+            f"{caller}: the data may barely see some combination of the free "
+            "parameters, such as a common shift of all the sources, so the "
+            "scale may be miscounted. Fix one component's position, or "
+            "another degenerate parameter.",
+            stacklevel=external_stacklevel(),
+        )
+    return u[:, counted]
+
+
+def warn_flipped_phases(model, data, scale, caller, reference):
+    """Warn if the closure phases are far from ``model``, as when 180° out.
+
+    Correlated closure phases add periodic-penalty rows after their
+    independent combinations. The noise groups leave these out, and the
+    independent rows see only the sine of the phase error, so the noise scale
+    ``scale`` cannot show a flip. ``model`` and ``data`` are float64.
+    """
+    if not (data._phases_wrap and data.cp_noise is not None):
+        return
+    # deliberate: at error σ a phase 180° out adds 4/σ² to the penalty rows
+    # and a good one about 3σ²/4, so 2 per phase tells them apart for σ up to
+    # about 1 rad. σ is the larger of the quoted and rescaled errors: errors
+    # quoted too small are what ŝ measures, not a flip, while ŝ < 1 also comes
+    # from sin Δ saturating at large σ. Closure-offset widths are stated, so
+    # they are not scaled, and count here even with ``scale_penalty=False``.
+    with run_in("float64"):
+        scaled = data.with_error_scale({"phi": max(scale, 1.0)})
+        start = scaled.vis.size + scaled.cp_noise.size
+        n_phi = scaled.phi.size
+        rows = whitened_residuals(model, scaled)[start : start + n_phi]
+        offsets = scaled.phase_offsets
+        if offsets is not None and not offsets.scale_penalty:
+            sigma = scaled.d_phi
+            rows = rows * sigma / np.hypot(sigma, offsets.marginal_std())
+    left_out = float(np.sum(rows**2))
+    if left_out > 2 * n_phi:
+        warnings.warn(
+            f"{caller}(): closure phases are far from {reference}, which the "
+            f"noise scales do not count (penalty χ² = {left_out:.3g} for "
+            f"{n_phi} phases at the larger of the quoted and rescaled errors). "
+            "Check for phases 180 degrees out; a very strong signal can also "
+            "do this.",
+            stacklevel=external_stacklevel(),
+        )
+
+
 def _group_scales(problem, groups, dense, flat, prior):
     x = np.asarray(problem.x, float)
     n, k = x.shape[0], len(groups.labels)
@@ -249,14 +380,17 @@ def _group_scales(problem, groups, dense, flat, prior):
         for key, p in problem.nuisance.items()
         if p.x.shape[0]
     ]
-    splits = [(r, arrow_split(p, gidx[r], k)) for r, p in splits]
+    splits = [(r, arrow_split(_orthogonal(p), gidx[r], k)) for r, p in splits]
     zero = np.zeros((n, 0))
     dense = zero if dense is None else np.asarray(dense, float)
     n_z = dense.shape[1]
     flat = np.asarray(zero if flat is None else flat, float)
-    if flat.size:  # orthonormal basis of the span, singular values < 1e-12 cut
-        u, sv, _ = np.linalg.svd(flat, False)
-        flat = u[:, sv > 1e-12 * sv[0] if sv[0] > 0 else sv > 0]
+    if flat.size:
+        # A column is invisible if a unit step of its parameter moves the
+        # residual by under 1e-12 of an error bar (or of the latents' columns,
+        # which have no units).
+        size = float(np.linalg.norm(dense, 2)) if n_z else 0.0
+        flat = _flat_basis(flat, 1e-12 * max(size, n**0.5))
     else:
         flat = flat.reshape(n, 0)
     cols = np.concatenate([dense, flat], axis=1)

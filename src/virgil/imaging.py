@@ -68,13 +68,29 @@ from .fitting import (
     _gn_diagonal,
     _gn_params_diagonal,
     _hessian_diagonal,
+    _interval,
+    NoLeastSquaresForm,
     _Objective,
     _projected_norm,
     _scalar,
     fit,
 )
 from .spectra import flux_at
-from .likelihood import _whitened_errors_and_log_norm, whitened_residuals
+from ._noise_scale import (
+    NoiseGroups,
+    WhiteProblem,
+    closed_triangles,
+    flat_basis,
+    group_scales,
+    warn_flipped_phases,
+    white_problem,
+)
+from .likelihood import (
+    noise_for,
+    _whitened_errors_and_log_norm,
+    build_model,
+    whitened_residuals,
+)
 from .models import (
     _scene_images,
     Image,
@@ -3063,7 +3079,10 @@ def _warn_misfit(chi2, chi2_map, expected, n_data):
     chi2 = onp.where(onp.isfinite(chi2), chi2, onp.inf)
     excess = chi2 - expected
     n = excess.size
-    se = 1.2533 * onp.std(excess, ddof=1) / onp.sqrt(n) if n > 1 else onp.inf
+    # deliberate: the MAD, not the standard deviation, which one outlying draw
+    # inflates until the warning never fires
+    mad = 1.4826 * onp.median(onp.abs(excess - onp.median(excess)))
+    se = 1.2533 * mad / onp.sqrt(n) if n > 1 else onp.inf
     if not onp.all(onp.isfinite(chi2)) or (
         onp.median(excess) - _MISFIT_SIGMAS * se
         > _MISFIT_SIGMAS * onp.sqrt(2.0 * n_data)
@@ -3284,80 +3303,88 @@ def _observable_blocks(datasets):
     return {k: onp.concatenate(v) for k, v in rows.items()}, counts
 
 
-def _block_precisions(r, jac, rows, counts, max_iter=1000, rtol=1e-10):
-    """MacKay's noise precision β_b of each block of residual rows, by iterating
-    ``β_b ← N_b / (χ²_b + γ_b / β_b)`` (monotone, so it does not oscillate) from
-    ``N_b / χ²_b``; see [Error scale](imaging.md#error-scale). ``A``'s factor
-    comes from a QR of the stacked, row-scaled Jacobian, never the Gram matrix.
-    """
-    from scipy.linalg import solve_triangular
+@eqx.filter_jit
+def _jitted_white_jacobian(model, datasets, paths, regularizers):
+    """The Jacobian of the white residual of ``datasets`` (``white_problem``'s
+    ``x``), then of the regularizers' residuals, with respect to the raveled
+    leaves at ``paths``."""
+    leaves = [np.asarray(model.get(p), dtype=float) for p in paths]
+    edges = onp.cumsum([0] + [v.size for v in leaves])
+    leaf = np.concatenate([v.ravel() for v in leaves])
 
-    kinds = list(rows)
-    n_rows, n_latent = jac.shape
-    chi2 = onp.array([float(r[rows[k]] @ r[rows[k]]) for k in kinds])
-    n = onp.array([counts[k] for k in kinds], dtype=float)
-    if n_rows <= n_latent:
-        # The n x n form: with Jᵀ = Q R, K = B½ J Jᵀ B½ = (R B½)ᵀ (R B½),
-        # and the hat matrix's diagonal is h = 1 − diag((K + I)⁻¹).
-        reduced = onp.linalg.qr(jac.T, mode="r")
-        eye = onp.eye(n_rows)
+    def residuals(x):
+        values = [
+            x[a:b].reshape(v.shape)
+            for a, b, v in zip(edges, edges[1:], leaves)
+        ]
+        changed = _set_each(model, paths, values)
+        parts = [white_problem(changed, d).x for d in datasets]
+        parts += [np.ravel(reg.residuals(changed)) for reg in regularizers]
+        return np.concatenate(parts)
 
-        def traces(beta):
-            per_row = onp.zeros(n_rows)
-            for k, b in zip(kinds, beta):
-                per_row[rows[k]] = b
-            scaled = reduced * onp.sqrt(per_row)
-            factor = onp.linalg.qr(onp.vstack([scaled, eye]), mode="r")
-            inverse = solve_triangular(factor, eye)
-            hat = 1.0 - onp.sum(inverse**2, axis=1)
-            return onp.array(
-                [onp.sum(hat[rows[k]]) / b for k, b in zip(kinds, beta)]
-            )
+    r, pullback = jax.vjp(residuals, leaf)
 
-    else:
-        # The latent form: G_b = R_bᵀ R_b with J_b = Q_b R_b, so A is
-        # factored from the stacked √β_b R_b, and t_b = |R_A⁻ᵀ R_bᵀ|².
-        reduced = [onp.linalg.qr(jac[rows[k]], mode="r") for k in kinds]
-        eye = onp.eye(n_latent)
+    def row(i):
+        return pullback(np.zeros_like(r).at[i].set(1.0))[0]
 
-        def traces(beta):
-            stacked = [onp.sqrt(b) * rb for b, rb in zip(beta, reduced)]
-            factor = onp.linalg.qr(onp.vstack(stacked + [eye]), mode="r")
-            return onp.array(
-                [
-                    onp.sum(solve_triangular(factor.T, rb.T, lower=True) ** 2)
-                    for rb in reduced
-                ]
-            )
+    def column(j):
+        tangent = np.zeros_like(leaf).at[j].set(1.0)
+        return jax.jvp(residuals, (leaf,), (tangent,))[1]
 
-    if not onp.all(chi2 > 0.0):
-        raise ValueError(
-            "error_scale: a block of observables is fitted exactly (χ² = 0), "
-            "so its noise scale is undefined."
-        )
-    beta = n / chi2
-    for _ in range(max_iter):
-        new = n / (chi2 + traces(beta))
-        change = onp.max(onp.abs(new - beta) / new)
-        beta = new
-        if change < rtol:
-            break
-    else:
-        warnings.warn(
-            f"error_scale: the block noise scales did not converge in "
-            f"{max_iter} iterations (relative change {change:.1e}).",
-            RuntimeWarning,
-            stacklevel=external_stacklevel(),
-        )
-    return dict(zip(kinds, beta))
+    # Rows (reverse mode) or columns (forward), whichever are fewer.
+    if r.size < leaf.size:
+        return jax.lax.map(row, np.arange(r.size), batch_size=_JACOBIAN_BATCH)
+    return jax.lax.map(
+        column, np.arange(leaf.size), batch_size=_JACOBIAN_BATCH
+    ).T
+
+
+def _pooled_white_problem(model, datasets, by_observable):
+    """One ``WhiteProblem`` over ``datasets``, its groups per kind of observable
+    or (``by_observable=False``) the single group ``"all"``."""
+    problems = [white_problem(model, d) for d in datasets]
+    nuisance, rows, start = {}, {}, 0
+    for i, p in enumerate(problems):
+        for name, part in p.nuisance.items():
+            nuisance[f"{i}:{name}"] = part
+            rows[f"{i}:{name}"] = p.rows[name] + start
+        start += p.x.shape[0]
+    groups = NoiseGroups.pooled(
+        [
+            p.groups if by_observable else d.noise_groups(None)
+            for p, d in zip(problems, datasets)
+        ]
+    )
+    x = np.concatenate([p.x for p in problems])
+    return WhiteProblem(x, nuisance, rows, groups)
+
+
+def _scale_columns(jac, n_data, n_z):
+    """``(dense, flat)``: the columns of the Jacobian of the white residual
+    (``n_data`` rows, then the regularizers') in the ``n_z`` latents, ready for
+    ``group_scales``, and in the other free parameters, as they are."""
+    dense, extra = jac[:n_data, :n_z], jac[:n_data, n_z:]
+    reg = jac[n_data:, :n_z]
+    if reg.shape[0]:
+        # A probabilistic regularizer (e.g. Centroid) adds prior precision
+        # J_regᵀJ_reg to the latents, which does not scale with the errors;
+        # whiten the latent columns by (I + J_regᵀJ_reg)^(-1/2).
+        s_reg, vt_reg = _svd(reg)
+        shrink = 1.0 / onp.sqrt(1.0 + s_reg**2) - 1.0
+        dense = dense + ((dense @ vt_reg.T) * shrink) @ vt_reg
+    if n_z > n_data:
+        # Only J Jᵀ enters, so Rᵀ from Jᵀ = QR replaces J: n_data columns.
+        dense = np.linalg.qr(dense.T, mode="r").T
+    return dense, extra
 
 
 def unscalable_nuisances(d):
     """What in dataset ``d`` has a covariance that does not scale with its errors.
 
-    Calibration gains, closure-phase offsets and extra blocks that are
-    marginalized, have a finite ``prior_width`` or have nuisance modes: a
-    list of phrases, empty if the errors can be rescaled.
+    Calibration gains, closure-phase offsets and extra blocks with data that
+    are marginalized, have a finite ``prior_width`` or have nuisance modes: a
+    list of phrases. Used only by ``DiskPipeline``'s ``error_scale="auto"``;
+    [`error_scale`][virgil.imaging.error_scale] weights all of these.
     """
     reasons = []
     if d.gains is not None:
@@ -3365,6 +3392,8 @@ def unscalable_nuisances(d):
     if d.phase_offsets is not None:
         reasons.append("closure-phase offsets (with_closure_offsets)")
     for b in d.extras:
+        if not onp.size(b.data()):
+            continue
         if b.model_dependent_covariance:
             reasons.append(f"a marginalized {b.kind} block")
         elif getattr(b, "prior_width", None) is not None:
@@ -3382,21 +3411,33 @@ def error_scale(
     by_observable=False,
     priors=None,
     regularizers=(),
+    full=False,
 ):
     r"""Re-estimate the scale of the error bars from a Gaussian-field fit.
 
     Returns the factor ``s`` to multiply every error bar by for consistency with
-    the fit (``s < 1``: bars too large), solving ``s² = χ² / (N − γ)`` with ``γ`` the effective number of
-    parameters the data measure; see
+    the fit (``s < 1``: bars too large), solving ``s² = χ² / (N − γ)`` with
+    ``γ`` the effective number of parameters the data measure; see
     [Error scale](../imaging_gp.md#are-the-error-bars-right). Fit, call this,
-    rescale with [`OIData.with_error_scale`][virgil.oidata.OIData.with_error_scale],
-    refit, and do so before choosing hyperparameters (bars that are too large
-    make the evidence over-regularize). ``s`` much greater than 1 means a failed
-    or inadequate model, not a noise fix: unmodelled structure is absorbed into
-    ``s``. It uses the quoted errors, so no ``noise=`` terms or per-dataset
-    models. Data with gains, closure-phase offsets or other covariance that
-    does not scale with the errors raise ``ValueError``.
-    Source: MacKay (1992), [references](../references.md#mackay1992).
+    rescale with [`OIData.with_error_scale`][virgil.oidata.OIData.with_error_scale]
+    and refit, until ``s`` settles at 1: the latents are held at the fitted MAP,
+    so one call can be tens of percent from the evidence maximum. A call that
+    does not converge also returns 1, with a warning (``report["converged"]``
+    is then False). Refit before choosing hyperparameters (bars that are too large make the evidence
+    over-regularize). ``s > 2`` means a failed model or calibration problem, not
+    a noise fix, and warns.
+
+    With a line window, differential phases with the default flat prior count
+    only the line channels, but the continuum channels too with a finite
+    ``prior_width``, so the two give different scales; see
+    [differential phases](../spectro_observables.md#differential-phases).
+
+    Gains, closure-phase offsets and the nuisances of extra blocks
+    (experimental) are marginalized at their stated widths, which are not
+    scaled; they are linearized at the fit. The quoted errors are used, so no
+    ``noise=`` terms or per-dataset models.
+    Source: MacKay (1992), [references](../references.md#mackay1992); Harville
+    (1977), [references](../references.md#harville1977).
 
     Parameters
     ----------
@@ -3410,18 +3451,40 @@ def error_scale(
     by_observable : bool, optional
         One scale per kind of observable instead of one for all.
     priors : dict or sequence of str, optional
-        Free parameters (priors or paths) besides the latents; they enter
-        through their ``JᵀJ`` block, with no unit-Gaussian prior.
+        Free parameters (priors or paths) besides the latents. They count as
+        fitted out of the data, with no prior.
     regularizers : sequence, optional
-        Fit regularizers; probabilistic ones (``Centroid``) enter ``J``.
+        Fit regularizers; probabilistic ones (``Centroid``) add to the prior
+        precision of the latents.
+    full : bool, optional
+        Also return the report: raw ``chi2_total`` and ``n_total`` first, then
+        ``groups`` (``"all"``, or one per kind): ``chi2``, ``n``, ``gamma``,
+        ``n_minus_gamma``, ``s``, ``s_se``; then ``n_flat``, ``converged``,
+        ``iterations``, ``residual``. ``s_se`` ignores the coupling between
+        groups, so it can be about 20% too small.
 
     Returns
     -------
     float or dict
         The scale ``s``, or with ``by_observable=True`` a dict from each
         observable kind (``"vis"``, ``"phi"``, ...) to its scale, ready for
-        ``OIData.with_error_scale``. A warning is issued if the block scales do
-        not converge.
+        ``OIData.with_error_scale``. All 1, with a warning, if the estimator
+        did not converge.
+    report : dict
+        Only with ``full=True``, as ``(s, report)``.
+
+    Raises
+    ------
+    ValueError
+        If a kind is fitted exactly or has no degrees of freedom left.
+
+    Warns
+    -----
+    UserWarning
+        Scales not converged, ``s > 2``, or closure phases far from the model
+        (as when 180° out, which the scales cannot show). A combination of
+        ``priors`` that the data barely see, which may make the scales
+        miscount the parameters.
     """
     model = _single_model(model, "error_scale")
     latent_paths = _evidence_latents(model, path, "error_scale")
@@ -3430,70 +3493,46 @@ def error_scale(
         for p in (priors or ())
         if p not in latent_paths and not p.endswith("_vec")
     )
-    all_paths = latent_paths + extra_paths
-    datasets = _as_list(data)
-    # Refuse data whose covariance is not s² D: their nuisance widths do not
-    # scale with the quoted errors.
-    for i, d in enumerate(datasets):
-        reasons = unscalable_nuisances(d)
-        if reasons:
-            raise ValueError(
-                f"error_scale(by_observable={by_observable}) cannot rescale "
-                f"dataset {i}: it has {', '.join(reasons)}, whose nuisance "
-                "widths do not scale with the quoted errors. Estimate the "
-                "scales without them, or fit the nuisance widths as noise "
-                "terms."
-            )
-    r, jac = _residual_jacobian(
-        model, data, all_paths, on_device=True, regularizers=regularizers
+    probs = tuple(
+        r for r in (regularizers or ()) if getattr(r, "probabilistic", False)
     )
-    n_data_rows = sum(d.n_residuals for d in datasets)
-    r_data = r[:n_data_rows]
-    if not extra_paths and jac.shape[0] == n_data_rows:
-        jac_z = jac
-        r_extra = 0
-    else:
-        jac = onp.asarray(jac, dtype=float)
-        jac_data = jac[:n_data_rows]
-        jac_reg = jac[n_data_rows:]
+    with run_in("float64"):
+        model, datasets, probs = cast_tree(
+            (model, tuple(_as_list(data)), probs), "float64"
+        )
+        problem = _pooled_white_problem(model, datasets, by_observable)
+        jac = _jitted_white_jacobian(
+            model, datasets, latent_paths + extra_paths, probs
+        )
         n_z = sum(int(onp.size(model.get(p))) for p in latent_paths)
-        jac_z = jac_data[:, :n_z]
-        if jac_reg.shape[0]:
-            # Probabilistic regularizers (e.g. Centroid) add prior precision
-            # J_reg^T J_reg on the latents, which does not scale with β; whiten
-            # the latent columns by (I + J_reg^T J_reg)^(-1/2).
-            s_reg, vt_reg = _svd(jac_reg[:, :n_z])
-            scale_reg = 1.0 / onp.sqrt(1.0 + s_reg**2) - 1.0
-            jac_z = jac_z + ((jac_z @ vt_reg.T) * scale_reg) @ vt_reg
+        n_data = problem.x.shape[0]
+        dense, flat = _scale_columns(jac, n_data, n_z)
         if extra_paths:
-            u_extra, s_extra, _ = onp.linalg.svd(
-                jac_data[:, n_z:], full_matrices=False
-            )
-            keep = s_extra > (1e-12 * s_extra[0] if s_extra.size else 0.0)
-            q = u_extra[:, keep]
-            r_extra = int(q.shape[1])
-            jac_z = jac_z - q @ (q.T @ jac_z)
+            closed = tuple(closed_triangles(d) for d in datasets)
+            columns = _jitted_white_jacobian(model, closed, extra_paths, ())
+            flat = columns[:n_data, -flat.shape[1] :]
+        if flat.shape[1]:
+            # A column at round-off of ``dense`` (the total flux of a
+            # normalized image) is noise of float32 inputs, not a parameter.
+            floor = onp.finfo(onp.float32).eps * np.linalg.norm(dense, 2)
+            flat = flat_basis(flat, floor, datasets, "error_scale")
         else:
-            r_extra = 0
-    if by_observable:
-        rows, counts = _observable_blocks(datasets)
-        # The block fixed point factors on the host (NumPy QR).
-        beta = _block_precisions(r_data, onp.asarray(jac_z), rows, counts)
-        return {k: float(1.0 / onp.sqrt(b)) for k, b in beta.items()}
-    chi2 = float(r_data @ r_data)
-    # Independent data, not residuals: penalty rows are not observations.
-    n_data = sum(d.n_independent for d in datasets) - r_extra
-    lam = _singular_values(jac_z) ** 2
-    # Newton on g(β) = β χ² + γ(β) − N, increasing and concave: monotone from 0.
-    beta = 0.0
-    for _ in range(100):
-        g = beta * chi2 + onp.sum(beta * lam / (1.0 + beta * lam))
-        slope = chi2 + onp.sum(lam / (1.0 + beta * lam) ** 2)
-        step = (g - n_data) / slope
-        beta -= step
-        if abs(step) <= 1e-12 * beta:
-            break
-    return float(1.0 / onp.sqrt(beta))
+            flat = None
+        report = group_scales(problem, dense=dense, flat=flat)
+    if report["converged"]:
+        scales = {k: g["s"] for k, g in report["groups"].items()}
+    else:
+        warnings.warn(
+            "error_scale: the noise scales did not converge, so 1 is returned: "
+            "leave the errors as they are.",
+            stacklevel=external_stacklevel(),
+        )
+        scales = dict.fromkeys(report["groups"], 1.0)
+    phi = scales.get("phi", 1.0) if by_observable else scales["all"]
+    for d in datasets:
+        warn_flipped_phases(model, d, phi, "error_scale", "the model")
+    s = scales if by_observable else scales["all"]
+    return (s, report) if full else s
 
 
 @renamed()
@@ -4133,15 +4172,13 @@ def _peak(grad, start, key, pen):
     return float(top) or 1.0
 
 
-def _pixel_gradient(problem, z, grads, key, parent):
+def _pixel_gradient(problem, z, grads, key, parent, image):
     """``(d, dp, mu, b, live, scale)`` at ``z`` for a softmax or √I image.
 
     ``d`` and ``dp`` are the total and penalty gradients per pixel flux, ``mu``
     the multiplier, ``b`` the pixel fluxes, ``live`` the pixels whose gradient is
     defined and ``scale`` the rms gradient over the active pixels.
     """
-    image = problem.build(z)
-    image = image.get(parent) if parent else image
     g, gp = (onp.asarray(t[key], float).ravel() for t in grads)
     if isinstance(image, Image):
         b = onp.asarray(image.brightness, float).ravel()
@@ -4240,6 +4277,8 @@ def _data_band_limit(data, image, b, terms=()):
     # a radio term holds its own (padded, wavelength) u, v
     sets += [
         types.SimpleNamespace(u=t.arrays["u"], v=t.arrays["v"])
+        if "u" in t.arrays
+        else types.SimpleNamespace(u=t.uv_max, v=0.0)  # a Toeplitz term
         for t in terms
         if hasattr(t, "arrays")
     ]
@@ -4290,6 +4329,47 @@ def _image_kinds(problem, built):
         elif isinstance(image, LinearImage) and name == "pixels":
             out[key] = (image.parametrization, parent, image)
     return out
+
+
+def _pixel_image(problem, z, key, kind, parent):
+    """``(image, built)``: the image at ``key`` and the array the model holds
+    there. Where a function model only scales or masks each pixel's flux (a
+    beam, a taper), the image holds the fitted coordinate instead."""
+    model = problem.build(z)
+    image = model.get(parent) if parent else model
+    name = key.rpartition(".")[2]
+    built = onp.asarray(getattr(image, name))
+    if isinstance(problem.model, SourceModel):
+        return image, built
+    values = problem.constrain(z)
+    x = onp.asarray(values[key])
+    if built.shape != x.shape:
+        raise NotImplementedError(f"the model function reshapes {key!r}.")
+    if onp.array_equal(built, x):
+        return image, built
+    # a scale of each pixel on its own is, for a log-brightness, a shift
+    move = onp.add if kind == "softmax" else onp.multiply
+    r = onp.random.default_rng(0).uniform(0.5, 1.5, x.shape)
+    values = {**values, key: np.asarray(move(x, r))}
+    other = build_model(
+        problem.model, problem.paths, [values[p] for p in problem.paths]
+    )
+    other = other.get(parent) if parent else other
+    atol = 1e-5 if kind == "softmax" else 0.0
+    if onp.allclose(
+        getattr(other, name), move(built, r), rtol=1e-5, atol=atol
+    ):
+        flux = f"{parent}.flux" if parent else "flux"
+        # moving a pixel moves the total too, but only part of it passes the
+        # beam, so z would be too small
+        if kind == "softmax" and flux in problem.priors:
+            if onp.ptp(built - x) > atol:
+                raise NotImplementedError(
+                    "the model function weights a softmax image whose flux "
+                    "is fitted."
+                )
+        image = image.set(name, np.asarray(x))
+    return image, built
 
 
 def _lift_support(problem, kinds):
@@ -4403,16 +4483,18 @@ def _penalty_diagonal(prob, z_of, v, key):
     return _hessian_diagonal(penalty, v, _DIAG_PROBES, key)
 
 
-def _flux_space(problem, z, box):
+def _flux_space(problem, z, box, held=()):
     """Namespace of ``problem`` at ``z`` with images in absolute flux per pixel
-    (``prob``, ``v``, ``z_of``, ``lo``, ``hi``, ``free``, ``blocks``, ``nuis``)."""
+    (``prob``, ``v``, ``z_of``, ``lo``, ``hi``, ``free``, ``blocks``, ``nuis``,
+    ``negative``). The softmax fluxes in ``held`` stay fixed."""
     lower, upper, offsets = box
     kinds = _image_kinds(problem, problem.build(z))
     fkeys = {
         f"{p}.flux" if p else "flux"
         for kind, p, _ in kinds.values()
         if kind == "softmax"
-    } & set(problem.priors)
+    } & set(problem.priors) - set(held)
+    negative = []
     spec, parts, lo, hi, free, blocks, nuis, start = (
         [],
         [],
@@ -4425,7 +4507,7 @@ def _flux_space(problem, z, box):
     )
     peak = 0.0
     for key in problem.coordinate_keys:
-        if key in fkeys:
+        if key in fkeys or key in held:
             continue
         x, off = onp.asarray(z[key], float), offsets[key]
         sl, flux = slice(start, start + x.size), None
@@ -4433,10 +4515,14 @@ def _flux_space(problem, z, box):
         box_lo, box_hi = lower[off : off + x.size], upper[off : off + x.size]
         kind, parent, image = kinds.get(key, (None, "", None))
         ok = onp.ones(x.size, bool)
+        bad = onp.zeros(x.size, bool)
         f = x.ravel()
         if kind is None:
             nuis[key] = sl
         else:
+            image, built = _pixel_image(problem, z, key, kind, parent)
+            if kind == "linear":
+                bad = built.ravel() < 0
             if image.support is not None:
                 ok = onp.asarray(image.support).ravel() != 0
             if kind == "softmax":
@@ -4466,6 +4552,7 @@ def _flux_space(problem, z, box):
                 shape=x.shape,
                 free=ok,
                 kind=kind,
+                flux=flux and flux[0],
                 fixed=kind == "softmax" and flux is None,
             )
         spec.append((key, kind, x.shape, sl, flux))
@@ -4473,6 +4560,7 @@ def _flux_space(problem, z, box):
         lo.append(box_lo)
         hi.append(box_hi)
         free.append(ok)
+        negative.append(bad)
 
     floor = _FLOOR * (peak if peak > 0 else 1.0)
 
@@ -4497,7 +4585,77 @@ def _flux_space(problem, z, box):
         free=cat(free),
         blocks=blocks,
         nuis=nuis,
+        negative=cat(negative),
     )
+
+
+def _held_fluxes(fs):
+    """The fitted softmax fluxes on a prior bound with the loss still falling
+    outward: fixed there, as a pixel on its bound is."""
+    v = onp.asarray(fs.v, float)
+    scale, ends = onp.ones(v.size), {}
+    for b in fs.blocks.values():
+        interval = b.get("flux") and _interval(
+            fs.prob.priors[b["flux"]], flat=False
+        )
+        if not interval:
+            continue
+        total = v[b["sl"]].sum()
+        for bound, inward in zip(interval[1:], (1.0, -1.0)):
+            if bound and onp.isclose(total, bound, 1e-6, 0.0):
+                # the flux's coordinate is infinite at the bound: look inside
+                inside = bound + inward * 1e-6 * abs(bound)
+                scale[b["sl"]] = inside / total
+                ends[b["flux"]] = (b["sl"], inward)
+    if not ends:
+        return ()
+    w = np.asarray(v * scale)
+    g = onp.asarray(_loss_gradient(fs.prob, fs.z_of, w), float)
+    return tuple(
+        p for p, (sl, inward) in ends.items() if inward * (v[sl] @ g[sl]) >= 0
+    )
+
+
+_DARK = (
+    "the fitted flux is 0, so the image cannot be judged; check the starting "
+    "flux and the prior's lower bound"
+)
+
+
+def _dark(problem, kinds, values):
+    """Whether a fitted softmax flux is 0 in ``values``: its image is not in the
+    model."""
+    return any(
+        onp.all(onp.asarray(values[key]) < onp.finfo(onp.float32).tiny)
+        for kind, parent, _ in kinds.values()
+        if kind == "softmax"
+        and (key := f"{parent}.flux".lstrip(".")) in problem.priors
+    )
+
+
+def _on_bounds(problem, z, values):
+    """``z`` with each softmax flux that ``values`` puts on a prior bound just inside it.
+
+    The flux's coordinate is infinite on the bound, and ``init`` would move it by
+    1e-5 of the prior's range. ``_held_fluxes`` still holds a flux this close.
+    A boxed coordinate is the flux itself, so it stays. Either raises
+    ``ValueError`` on a flux outside its prior.
+    """
+    moved = {}
+    for kind, parent, _ in _image_kinds(problem, problem.build(z)).values():
+        key = f"{parent}.flux".lstrip(".")
+        if kind != "softmax" or key not in problem.priors or key not in values:
+            continue
+        flux = onp.asarray(values[key], float)
+        interval = _interval(problem.priors[key], flat=False)
+        for bound, inward in zip(interval[1:] if interval else (), (1, -1)):
+            near = bound * (1 + inward * 5e-7)  # fluxes are never negative
+            if onp.any(inward * (flux - bound) < -1e-6 * abs(bound)):
+                raise ValueError(f"{key} = {flux} is outside its prior.")
+            if not problem.boxed and onp.all(inward * (flux - near) < 0):
+                moved[key] = onp.full(flux.shape, near)
+    inside = problem.init({**values, **moved}) if moved else z
+    return {**z, **{key: inside[key] for key in moved}}
 
 
 def _data_diagonal(fs):
@@ -4754,23 +4912,102 @@ def _lift(fs, d, h, box, z, loss):
     return None
 
 
+def _prior_curvature(problem, key, zk):
+    """``max(0, ∂²[-ln p])`` of the own elementwise prior of the nuisance
+    ``key`` in its fitted coordinate ``zk``, less what the bend of the log or
+    logit map adds to it; 0 where flat or not finite."""
+    prior = dict(problem._coordinate_priors())[key]
+    try:
+        if problem._no_prior_curvature(prior, False):
+            return 0.0
+    except NoLeastSquaresForm:  # not elementwise: the data's curvature alone
+        return 0.0
+    bijection = problem.bijection(prior)
+    grad = jax.grad(lambda v: -np.sum(prior.log_prob(bijection(v))))
+    zk = np.asarray(zk)
+    one = np.ones_like(zk)
+    c = onp.ravel(jax.jvp(grad, (zk,), (one,))[1]).astype(float)
+    # The bend: (-ln p)'(x) x''(v). At a sloping prior's edge it would give
+    # any pull a small z.
+    bend = jax.jvp(
+        lambda v: jax.jvp(bijection, (v,), (one,))[1], (zk,), (one,)
+    )
+    pull = jax.grad(lambda x: -np.sum(prior.log_prob(x)))(bijection(zk))
+    c = c - onp.maximum(onp.ravel(pull * bend[1]), 0.0)
+    return onp.where(onp.isfinite(c) & (c > 0), c, 0.0)
+
+
+# deliberate: the null-trap rule of design/imaging_convergence_criteria.md H1a
+_NULL = 1e-3  # |V| below this fraction of the largest: no closure phase there
+_STUCK = (
+    "the model visibility is almost zero on a baseline used in a closure phase, "
+    "where the phase is undefined, so the fit may be stuck (or the source may "
+    "have a real null there); fit V² first and add closure phases after, or start "
+    "from a point plus a halo"
+)
+_FLOORED = (
+    "the certificate's pixel floor moves the loss here, so this point cannot be "
+    "certified; z is that of the floored point"
+)
+
+
+def _on_null(problem, z):
+    """Whether a baseline in a fitted closure phase has ``|V|`` below ``_NULL``
+    of the largest model ``|V|`` of its dataset, at ``z``."""
+    values = problem.constrain(z)
+    models = _per_dataset(problem.build(z), len(problem.data))
+    for i, (m, d) in enumerate(zip(models, problem.data)):
+        if not getattr(d, "cp_flag", False):
+            continue
+        # sample where the likelihood does: fitted wavelength and North terms
+        terms = noise_for(problem.noise, values, i)
+        wavel = {
+            k.removeprefix("wavel_"): v
+            for k, v in terms.items()
+            if k.startswith("wavel_")
+        }
+        if wavel:
+            d = d.with_wavelength_scale(**wavel)
+        if "north_angle" in terms:
+            d = d.with_north_angle(terms["north_angle"])
+        vis = onp.abs(onp.asarray(d._cvis(m)))
+        legs = onp.concatenate(
+            [onp.asarray(i) for i in (d.i_cps1, d.i_cps2, d.i_cps3)]
+        )
+        if vis[legs].min() < _NULL * onp.nanmax(vis):
+            return True
+    return False
+
+
 def _certify(problem, z, box, regularizers):
     """The Level 1 certificate at ``z``: per-image and nuisance ``z``, the guard and
     ``"lift"``, the step from here (see ``_lift``)."""
     fs = _flux_space(problem, z, box)
-    here, there = (
-        float(_forward_summary(problem, x)[0]) for x in (z, fs.z_of(fs.v))
-    )
-    if onp.isfinite(here) and not abs(there - here) <= 1e-6 * max(
-        1.0, abs(here)
-    ):
-        raise NotImplementedError(
-            "the certificate's flux coordinates do not reproduce this model."
-        )
+    if held := _held_fluxes(fs):
+        fs = _flux_space(problem, z, box, held)
+    loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
+    here, there = loss(z), loss(fs.z_of(fs.v))
+    close = 1e-6 * max(1.0, abs(here))
+    moved = 0.0
+    if onp.isfinite(here) and not abs(there - here) <= close:
+        # the pixel floor alone may move the loss, and z is then reported there,
+        # never certified; the coordinates must not move it
+        unfloored = eqx.tree_at(lambda m: m.floor, fs.z_of, np.zeros(()))
+        exact = loss(unfloored(fs.v))
+        if not (
+            abs(exact - here) <= close and abs(there - here) <= GUARD_NATS
+        ):
+            raise NotImplementedError(
+                "the certificate's flux coordinates do not reproduce this model."
+            )
+        moved = abs(there - here)
     d = onp.asarray(_loss_gradient(fs.prob, fs.z_of, fs.v), float)
     data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
     dd = onp.asarray(_loss_gradient(data_only, fs.z_of, fs.v), float)
     h, path, approximate = _data_diagonal(fs)
+    h = onp.array(h, float)
+    for key, sl in fs.nuis.items():  # a nuisance's σ includes its own prior
+        h[sl] += _prior_curvature(problem, key, z[key])
     x = onp.asarray(fs.v, float)
     with onp.errstate(all="ignore"):
         # no curvature: an unmoved coordinate has z = 0, a pulled one is infinite
@@ -4778,6 +5015,7 @@ def _certify(problem, z, box, regularizers):
         step = onp.where(h > 0, d / onp.where(h > 0, h, 1.0), inf(d))
         pi = x - onp.clip(x - step, fs.lo, fs.hi)
         zs = onp.where(h > 0, pi * onp.sqrt(h), inf(pi))
+    zs = onp.where(fs.negative, onp.inf, zs)  # not a sky: never certified
     images, pixel = {}, onp.zeros(x.size, bool)
     for name, b in fs.blocks.items():
         sl, ok = b["sl"], b["free"]
@@ -4811,6 +5049,9 @@ def _certify(problem, z, box, regularizers):
         "z_rms": float(onp.sqrt(onp.mean(live**2))) if live.size else 0.0,
         "path": path,
         "approximate": approximate,
+        "negative_pixels": int(fs.negative.sum()),
+        "stuck": _on_null(problem, z),
+        "floored": moved,  # nats the pixel floor moves the loss, if beyond rounding
         "decrement_lower": None,
         "kappa_est": None,
         "guard_convex": None,
@@ -4827,11 +5068,47 @@ def _box_offsets(problem, z):
     return lower, upper, dict(zip(keys, sizes))
 
 
-def _verdict(cert):
-    """Whether ``cert`` (from ``_certify``) certifies: ``z_max`` within ``Z_TOL``
-    and a soft-mode guard that neither fired nor met a non-finite product."""
+def _level1(cert):
+    """Whether ``z_max`` of ``cert`` (from ``_certify``) is within ``Z_TOL`` and
+    its soft-mode guard neither fired nor met a non-finite product."""
     unsure = cert["guard"] == "fired" or "non-finite" in cert["guard"]
     return bool(cert["z_max"] <= Z_TOL) and not unsure
+
+
+def _verdict(cert):
+    """Whether ``cert`` certifies: ``_level1``, no closure-phase null, and a
+    loss the pixel floor leaves alone."""
+    return _level1(cert) and not (cert["stuck"] or cert["floored"])
+
+
+def _refused():
+    """The verdict on a closure-phase null alone: ``final``, so that ``fit``
+    neither lifts nor restarts it."""
+    return {"certified": False, "reason": _STUCK, "final": True}
+
+
+def _unnamed_pixels(problem, z, built):
+    """The verdict without a pixel site: ``None``, or ``certified=None`` with a
+    warning where a regularized pixel array is there but fitted elsewhere."""
+    for r in problem.regularizers:
+        if isinstance(r, _ImageRegulariser):
+            image = r.image(built)
+            field = getattr(image, "log_brightness", None)
+            if not hasattr(field, "evaluate"):
+                reason = (
+                    "no fitted parameter is the 'pixels' or 'log_brightness' "
+                    "of a bare Image or LinearImage"
+                )
+                if _on_null(problem, z):
+                    return _refused()
+                warnings.warn(
+                    f"No convergence certificate: {reason}, so converged is "
+                    "the solver's verdict.",
+                    UserWarning,
+                    stacklevel=external_stacklevel(),
+                )
+                return {"certified": None, "reason": reason}
+    return None
 
 
 def _certificate(problem, z):
@@ -4839,13 +5116,18 @@ def _certificate(problem, z):
     ``None`` without an image, ``certified=None`` if unsure; ``lift`` if rejected."""
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
-        if not _image_kinds(problem, problem.build(z)):
-            return None
+        if not (kinds := _image_kinds(problem, built := problem.build(z))):
+            return _unnamed_pixels(problem, z, built)
+        if _dark(problem, kinds, values := problem.constrain(z)):
+            return {"certified": False, "reason": _DARK, "final": True}
         try:
+            z = _on_bounds(problem, z, values)
             cert = _certify(
                 problem, z, _box_offsets(problem, z), problem.regularizers
             )
         except NotImplementedError as error:
+            if _on_null(problem, z):  # not left to the solver's verdict
+                return _refused()
             return {"certified": None, "reason": str(error)}
     verdict = {
         "certified": _verdict(cert),
@@ -4856,8 +5138,14 @@ def _certificate(problem, z):
             (i["dead_fraction"] for i in cert["images"].values()), default=0.0
         ),
         **{k: cert[k] for k in ("decrement_lower", "path", "approximate")},
+        "negative_pixels": cert["negative_pixels"],
     }
-    if not verdict["certified"]:
+    if cert["stuck"]:
+        verdict["reason"] = _STUCK
+        verdict["final"] = _level1(cert)  # the null is all that is wrong
+    elif cert["floored"] and _level1(cert):
+        verdict.update(reason=_FLOORED, final=True)
+    if not (verdict["certified"] or verdict.get("final")):
         verdict["lift"] = cert["lift"]
     return verdict
 
@@ -4884,15 +5172,28 @@ def kkt_report(
     ``Z_TOL`` = 0.1 and the soft-mode guard has neither fired nor met a
     non-finite Hessian-vector product (it then reports why it was skipped).
 
+    **Zero visibility.** A closure phase is undefined where ``V = 0``, and a fit
+    can stick there. It is not certified, and ``"reason"`` says so, if a baseline
+    of a fitted closure phase has model ``|V|`` below 10⁻³ of the largest
+    ``|V|`` of its dataset. A correct fit of data that really sample a null (a
+    resolved disc, a near-equal binary) is refused too: the certificate cannot
+    tell the two apart. To get out of a stuck fit, try
+    ``data.select(observables="vis")`` first, then all the data from that fit's
+    ``model``.
+
     **z.** Each free coordinate has ``z_j = π_j (H_jj)^½``: ``π_j`` is the
     projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
     diagonal, with images in absolute flux per pixel whatever their
     parametrization, so ``z`` is in σ of one pixel given the others and does not
-    depend on the start. For a softmax image of fixed flux ``H`` is the curvature
+    depend on the start. A nuisance's ``H`` adds its own prior's curvature,
+    where positive. For a softmax image of fixed flux ``H`` is the curvature
     along ``e_j - b/F`` (Gill et al. 1981; Nocedal & Wright 2006): within a factor
     2 of the per-pixel curvature for complex visibilities, unbounded for V², either
     way. Pixels outside a support are fixed; their ``support_pull`` is reported,
-    never gated. A dark pixel the data want lit gives ``dead_fraction``.
+    never gated. A dark pixel the data want lit gives ``dead_fraction``. A
+    softmax flux on its prior bound is held there (one outside its prior raises
+    ``ValueError``), and the total flux is not tested separately. A negative
+    linear pixel has ``z = inf``.
 
     **Guard.** CG on the pixel Newton system (at most 61 products), clipped to
     pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
@@ -4927,6 +5228,14 @@ def kkt_report(
             FutureWarning,
             stacklevel=external_stacklevel(),
         )
+    if result.info.get("function_model") and isinstance(
+        result.model, SourceModel
+    ):
+        raise ValueError(
+            "kkt_report needs the fitted function as the model, not the model "
+            "built from it: pass dataclasses.replace(result, "
+            "model=<the fitted function>)."
+        )
     with run_in("float64"):
         try:
             problem = cast_tree(
@@ -4953,6 +5262,17 @@ def kkt_report(
                 f"a prior has no site in the model ({error.args[0]})."
             ) from error
         z = problem.init(result.values)
+        kinds = _image_kinds(problem, problem.build(z))
+        if _dark(problem, kinds, result.values):  # as `fit` does
+            warnings.warn(
+                f"kkt_report: {_DARK}.",
+                UserWarning,
+                stacklevel=external_stacklevel(),
+            )
+            nan = float("nan")
+            verdict = {"certified": False, "converged": False, "reason": _DARK}
+            return {"images": {}, "nuisances": {}, "z_max": nan, **verdict}
+        z = _on_bounds(problem, z, result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
         lower, upper, offsets = _box_offsets(problem, z)
@@ -4982,6 +5302,8 @@ def kkt_report(
                 continue
             out = {}
             top = _peak(grad, None, key, pen)
+            kind = "softmax" if softmax else image.parametrization
+            image = _pixel_image(problem, z, key, kind, parent)[0]
             if softmax and not isinstance(problem.model, SourceModel):
                 if f"{parent}.flux".lstrip(".") not in problem.priors:
                     # a function model with a fixed flux: no template to differentiate
@@ -4995,7 +5317,7 @@ def kkt_report(
                 out = _linear_certificate(x, g, image, top, w)[0]
             else:
                 d, dp, mu, b, live, scale = _pixel_gradient(
-                    problem, z, (grad, pen), key, parent
+                    problem, z, (grad, pen), key, parent, image
                 )
                 inside = (
                     onp.ones(b.shape, bool)
@@ -5061,7 +5383,18 @@ def kkt_report(
         owner = images.get(key.rpartition(".")[0] or ".")
         if "z" not in entry and owner is not None:
             entry["z"] = owner["z_max"]
+            entry["note"] = (
+                "the pixels' z; the total flux is not tested separately"
+            )
     certified = _verdict(cert)
+    stuck, floored = cert.pop("stuck"), cert.pop("floored")
+    if stuck or floored:
+        cert["reason"] = _STUCK if stuck else _FLOORED
+        warnings.warn(
+            f"kkt_report: {cert['reason']}.",
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
     if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
         warnings.warn(
             f"kkt_report: kappa_est = {cert['kappa_est']:.3g} is above "

@@ -188,7 +188,14 @@ def chi2_reduced(
 
 
 def error_scale(
-    scales, *, warn=2.0, fail=5.0, kind="fitted", n=None, n_params=None
+    scales,
+    *,
+    warn=2.0,
+    fail=5.0,
+    kind="fitted",
+    n=None,
+    n_params=None,
+    converged=True,
 ):
     """Error-scale factors ``s``: fitted (``error_scale="fit"``) or estimated
     once by MacKay's rule (``"rescale"``, ``kind="estimated"``).
@@ -201,6 +208,7 @@ def error_scale(
     observables) makes the limits N-aware as in ``chi2_reduced``: ``s`` is
     √(χ²/N), so its limits are the square roots of the χ²/N ones. Each scale is judged
     against its own limits and the worst status is reported; ``n_params`` is as there.
+    With ``converged=False`` the scales are placeholders (1), and it warns.
     """
     values = [float(s) for s in scales.values()]
     worst = max(values, default=1.0) if all(map(_finite, values)) else math.nan
@@ -229,6 +237,11 @@ def error_scale(
     elif worst > warn:
         status = "warn"
         meaning = "the quoted errors are too small or the model is wrong"
+    elif not converged:
+        status = "warn"
+        meaning = (
+            "the estimate did not converge, so the errors are left as quoted"
+        )
     else:
         status, meaning = "pass", "close to the quoted errors"
     return Check(
