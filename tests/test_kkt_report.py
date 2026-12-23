@@ -2089,8 +2089,10 @@ def test_the_report_says_the_total_flux_is_not_tested_separately():
 
 def test_a_nuisance_only_its_prior_fixes_is_judged_on_the_priors_scale():
     # V² and closure phases cannot see a lone image's shift: the data give
-    # dra no curvature, so under Normal(0, σ) its z is |dra|/σ
-    data = DATA.with_model(
+    # dra no curvature, so under Normal(0, σ) its z is |dra|/σ. The baselines
+    # must be float64, or the closure triangles close only to rounding and see
+    # the shift (DATA's are float32)
+    data = OIData(ami_grid_record(pitch_m=1.0)).with_model(
         LinearImage(_disc(10, 0.5), 24.0, reference_flux=0.5),
         noise_scale=1.0,
         key=jax.random.PRNGKey(1),
