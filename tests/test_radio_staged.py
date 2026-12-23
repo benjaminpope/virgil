@@ -9,7 +9,14 @@ import pytest
 from virgil import CalibrationNuisance, ComplexVisData, Image, LinearImage
 from virgil._utils import mas2rad
 from virgil.fitting import FitResult
-from virgil.imaging import TSV, Z_TOL, MaxEntropy, image_priors, kkt_report
+from virgil.imaging import (
+    TSV,
+    Z_TOL,
+    MaxEntropy,
+    _band_limit,
+    image_priors,
+    kkt_report,
+)
 from virgil.radio import fit_staged_nuisances
 
 PIXEL = 2.0  # mas
@@ -382,10 +389,16 @@ def test_linear_pixels_keep_their_bound_at_zero():
 
 def test_the_certificate_takes_a_toeplitz_term_with_maxentropy():
     data = _data([1.0, 1.0, 1.0])
-    start = np.full((NPIX, NPIX), 1.0 / NPIX)
-    term = data.toeplitz(_scene({"pixels": start}), _nuis(data)).term(
-        _scene, _nuis(data)
-    )
+    # an image with power at every frequency, so that the band limit is not 0
+    rough = onp.random.default_rng(3).uniform(size=(NPIX, NPIX))
+    start = np.asarray(rough / rough.sum())
+    radius = onp.hypot(*(onp.asarray(x) for x in (data.u, data.v)))
+    mask = radius < 0.9 * radius.max()  # the longest baselines are left out
+    term = data.toeplitz(
+        _scene({"pixels": start}), _nuis(data), mask=mask
+    ).term(_scene, _nuis(data))
+    # the band limit's cut: the longest used baseline, in wavelengths
+    assert float(term.uv_max) == pytest.approx(radius[mask].max(), rel=1e-6)
 
     def model(**values):
         return _scene(values)
@@ -403,6 +416,9 @@ def test_the_certificate_takes_a_toeplitz_term_with_maxentropy():
         likelihoods=[term],
     )
     assert onp.isfinite(report["images"]["."]["z_max"])
+    assert report["images"]["."]["band_limit"] == pytest.approx(
+        _band_limit(onp.asarray(start), PIXEL, radius[mask].max()), rel=1e-6
+    )
 
 
 def test_a_flux_scales_z_is_the_datas_alone():

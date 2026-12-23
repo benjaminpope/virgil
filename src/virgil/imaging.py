@@ -4867,8 +4867,13 @@ def _prior_curvature(problem, key, zk):
 _NULL = 1e-3  # |V| below this fraction of the largest: no closure phase there
 _STUCK = (
     "the model visibility is almost zero on a baseline used in a closure phase, "
-    "where the phase is undefined, so the fit may be stuck; fit V² first and add "
-    "closure phases after, or start from a point plus a halo"
+    "where the phase is undefined, so the fit may be stuck (or the source may "
+    "have a real null there); fit V² first and add closure phases after, or start "
+    "from a point plus a halo"
+)
+_FLOORED = (
+    "the certificate's pixel floor moves the loss here, so this point cannot be "
+    "certified; z is that of the floored point"
 )
 
 
@@ -4909,8 +4914,10 @@ def _certify(problem, z, box, regularizers):
     loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
     here, there = loss(z), loss(fs.z_of(fs.v))
     close = 1e-6 * max(1.0, abs(here))
+    moved = 0.0
     if onp.isfinite(here) and not abs(there - here) <= close:
-        # the pixel floor alone may move the loss; the coordinates must not
+        # the pixel floor alone may move the loss, and z is then reported there,
+        # never certified; the coordinates must not move it
         unfloored = eqx.tree_at(lambda m: m.floor, fs.z_of, np.zeros(()))
         exact = loss(unfloored(fs.v))
         if not (
@@ -4919,6 +4926,7 @@ def _certify(problem, z, box, regularizers):
             raise NotImplementedError(
                 "the certificate's flux coordinates do not reproduce this model."
             )
+        moved = abs(there - here)
     d = onp.asarray(_loss_gradient(fs.prob, fs.z_of, fs.v), float)
     data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
     dd = onp.asarray(_loss_gradient(data_only, fs.z_of, fs.v), float)
@@ -4969,6 +4977,7 @@ def _certify(problem, z, box, regularizers):
         "approximate": approximate,
         "negative_pixels": int(fs.negative.sum()),
         "stuck": _on_null(problem, z),
+        "floored": moved,  # nats the pixel floor moves the loss, if beyond rounding
         "decrement_lower": None,
         "kappa_est": None,
         "guard_convex": None,
@@ -4993,8 +5002,9 @@ def _level1(cert):
 
 
 def _verdict(cert):
-    """Whether ``cert`` certifies: ``_level1``, and no closure-phase null."""
-    return _level1(cert) and not cert["stuck"]
+    """Whether ``cert`` certifies: ``_level1``, no closure-phase null, and a
+    loss the pixel floor leaves alone."""
+    return _level1(cert) and not (cert["stuck"] or cert["floored"])
 
 
 def _refused():
@@ -5056,6 +5066,8 @@ def _certificate(problem, z):
     if cert["stuck"]:
         verdict["reason"] = _STUCK
         verdict["final"] = _level1(cert)  # the null is all that is wrong
+    elif cert["floored"] and _level1(cert):
+        verdict.update(reason=_FLOORED, final=True)
     if not (verdict["certified"] or verdict.get("final")):
         verdict["lift"] = cert["lift"]
     return verdict
@@ -5086,8 +5098,11 @@ def kkt_report(
     **Zero visibility.** A closure phase is undefined where ``V = 0``, and a fit
     can stick there. It is not certified, and ``"reason"`` says so, if a baseline
     of a fitted closure phase has model ``|V|`` below 10⁻³ of the largest
-    ``|V|`` of its dataset. To get out, try ``data.select(observables="vis")``
-    first, then all the data from that fit's ``model``.
+    ``|V|`` of its dataset. A correct fit of data that really sample a null (a
+    resolved disc, a near-equal binary) is refused too: the certificate cannot
+    tell the two apart. To get out of a stuck fit, try
+    ``data.select(observables="vis")`` first, then all the data from that fit's
+    ``model``.
 
     **z.** Each free coordinate has ``z_j = π_j (H_jj)^½``: ``π_j`` is the
     projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
@@ -5283,10 +5298,11 @@ def kkt_report(
                 "the pixels' z; the total flux is not tested separately"
             )
     certified = _verdict(cert)
-    if cert.pop("stuck"):
-        cert["reason"] = _STUCK
+    stuck, floored = cert.pop("stuck"), cert.pop("floored")
+    if stuck or floored:
+        cert["reason"] = _STUCK if stuck else _FLOORED
         warnings.warn(
-            f"kkt_report: {_STUCK}.",
+            f"kkt_report: {cert['reason']}.",
             UserWarning,
             stacklevel=external_stacklevel(),
         )

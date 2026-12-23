@@ -60,7 +60,11 @@ elementwise, or where the second derivative is negative or not finite. The held-
 every baseline sample that enters a fitted (unflagged) closure phase has model |V| ≥ **10⁻³** of the largest model |V|
 among its dataset's samples. A closure phase is undefined at V = 0, where a fit can stick. (c) concerns closure phases
 only, not V², complex visibilities or radio data. It alone starts no lift or restart, holds even where (a) and (b)
-cannot be computed, and binds Level 2 and any polish as well.
+cannot be computed, and binds Level 2 and any polish as well. A correct fit of data that really sample a null (a
+disc, a near-equal binary) is refused too: (c) sees the model alone and cannot tell the two apart. (d) Evaluating J
+at b + 10⁻¹² max_k b_k moves it by no more than 10⁻⁶ max(1, |J|). Where it moves it further, by up to ½ nat and
+with the unfloored coordinates still reproducing J, z is reported at the floored point and the image is not
+certified. (d) binds Level 2 and any polish as well.
 
 - **Guard.** Jacobi-preconditioned CG (at most 50 iterations) on the pixel block of the flux-space Newton system, H =
   data Gauss–Newton + the penalty's Hessian, nuisances held fixed. It fires when a lower bound on the decrease of the
@@ -182,7 +186,8 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
   - **H1a**, all cells: virgil-validation reproduces every reported z_max (paths 1–2, to the tolerance above), and every
     guard firing is correct (as defined above). The checker recomputes the verdict of every fit from the reported
     numbers: certified ⇔ all of: z_max ≤ 0.1; `decrement_lower` ≤ ½ nat, or the guard skipped with no free pixel; no
-    non-finite bound; no closure-phase null (Level 1 (c), from the checker's own model visibilities); and, in a Level 2
+    non-finite bound; no closure-phase null (Level 1 (c), from the checker's own model visibilities); J unmoved by the pixel
+    floor (Level 1 (d), from the checker's own J with and without it); and, in a Level 2
     report, `decrement_upper` ≤ 0.005 nats. "No free pixel" means that every pixel
     sits on a bound with d_j pointing out of the box; the checker confirms it from its own b and d_j on every path, and
     it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
@@ -262,3 +267,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-23 | Ben's ruling ("Yes, refuse"): an image on a closure-phase null is not certified (Level 1 (c), added to the H1a verdict). A further condition for certifying; nothing is loosened | Prompted by a survey on pilot seed 101, in which fits on a null were certified. No held-out seed has been run |
 | 2026-12-23 | Correction to the clarification above: run 1 fits with `fit`'s default method, not `lbfgsb`, so its `cal.flux` adds nothing to J or d_j (the checker's z from pilot fits agrees). No change in what is computed | No: no held-out seed has been run |
 | 2026-12-23 | Correction: an angle vector's prior does add to H^d_jj and H_jj, through its least-squares rows (as do a tied noise term's rows); the text said it added nothing. The code is unchanged | No: no held-out run fits an angle vector, so nothing computed there changes |
+| 2026-12-23 | An image where the pixel floor moves J beyond rounding is reported but never certified (Level 1 (d), added to the H1a verdict); before, the flux coordinates refused it without a report. No tolerance is added for certifying. Also says that (c) refuses a real null too | No: no held-out seed has been run |

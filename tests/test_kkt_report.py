@@ -2136,18 +2136,27 @@ def test_a_nuisance_only_its_prior_fixes_is_judged_on_the_priors_scale():
     assert not report["certified"]
 
 
-def test_the_pixel_floor_may_move_the_loss_by_less_than_the_guards_limit(
+def test_a_point_where_the_pixel_floor_moves_the_loss_is_never_certified(
     monkeypatch,
 ):
     # many pixels under the floor move the loss more than rounding does; a
     # large floor stands in for the closure-phase fit where this happens
     start, priors, data = _free_flux_problem()
     reg = [TSV(10.0, beam_mas=60.0, path="env")]
-    result = fit(start, priors, data, reg, method="lbfgs", max_steps=30)
+    result = fit(start, priors, data, reg, method="lbfgs", max_steps=2000)
+    assert result.info["certificate"]["certified"], result.info["certificate"]
     # 0.003 nats here, 1e-5 of the loss: more than rounding, under ½ nat
     monkeypatch.setattr(imaging_module, "_FLOOR", 1e-4)
-    report = kkt_report(result, priors, data, reg)
-    assert onp.isfinite(report["z_max"])
+    with pytest.warns(UserWarning, match="pixel floor"):
+        report = kkt_report(result, priors, data, reg)
+    # reported at the floored point, where z alone would pass
+    assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
+    assert not report["certified"] and not report["converged"]
+    with pytest.warns(RuntimeWarning, match="pixel floor"):
+        again = fit(start, priors, data, reg, method="lbfgs", max_steps=2000)
+    verdict = again.info["certificate"]
+    assert verdict["certified"] is False and not again.info["converged"]
+    assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
     monkeypatch.setattr(imaging_module, "_FLOOR", 1e-1)  # beyond ½ nat
     with pytest.raises(NotImplementedError, match="do not reproduce"):
         kkt_report(result, priors, data, reg)
