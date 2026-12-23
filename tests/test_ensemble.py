@@ -324,14 +324,23 @@ def test_fields_are_capped_at_one_on_a_uv_lattice():
         assert d.npix * d.pixel_scale_mas <= 100.0 + d.pixel_scale_mas
 
 
-# The tsv fit is the one that compiles the LM solver (about 50 s on CI).
+def test_the_default_families_leave_out_starlet_but_accept_it():
+    # starlet is opt-in, not one of the default families
+    assert "starlet" not in EnsembleSpec().families
+    spec = EnsembleSpec(families=("starlet",))
+    draws = draw_groups(DATA, 2, jax.random.PRNGKey(0), spec)
+    assert {d.family for d in draws} == {"starlet"}
+
+
+# The tsv fit is the one that compiles the LM solver (about 50 s on CI). Since I5
+# the certified fits at high weights take up to 20,000 steps, so tv and maxent are
+# integration too; take the marks off if the pixel repair (K3) brings them under 30 s.
 @pytest.mark.parametrize(
     "family",
     [
         pytest.param("tsv", marks=pytest.mark.integration),
-        "tv",
-        "maxent",
-        "starlet",
+        pytest.param("tv", marks=pytest.mark.integration),
+        pytest.param("maxent", marks=pytest.mark.integration),
     ],
 )
 def test_default_weight_ranges_hold_the_corner_with_room_below(family):
@@ -493,6 +502,7 @@ def test_v2_only_combine_registers_point_inverted_members():
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_ensemble_recovers_two_blobs():
     npix, scale = 24, 19.0
     blobs = gaussian_blob(npix, scale, 25.0, dra=60.0) + 0.6 * gaussian_blob(
@@ -575,14 +585,25 @@ def test_oriented_template_renders_back_onto_the_sky_template():
 
 
 def test_rotated_member_is_rendered_onto_the_common_grid_without_cropping():
-    n = 16
-    blob = gaussian_blob(n, 1.0, 2.0, dra=5.0, ddec=5.0)
+    # A 16-pixel member whose blob is 5.5 mas out on its diagonal, turned by 45
+    # degrees, sits 5.5 sqrt 2 mas East on the sky, beyond the member's own
+    # field, on a common grid of 24 pixels. The normalization hides lost flux,
+    # so the test reads the position: a rendering cropped to the member's field
+    # (or one that ignores the rotation) moves the centroid.
+    n, npix = 16, 24
+    blob = gaussian_blob(n, 1.0, 1.0, dra=5.5, ddec=5.5)
     image = Image.from_brightness(blob, 1.0, rotation_deg=45.0)
-    pixels = _on_common_grid(image, n, 1.0)
-    sky = onp.asarray(image.render(n, float(n)))
-    # The member keeps its unit flux, and is the rendering up to that.
-    assert abs(pixels.sum() - 1.0) < 1e-9
-    onp.testing.assert_allclose(pixels / pixels.sum(), sky / sky.sum())
+    pixels = _on_common_grid(image, npix, 1.0)
+    offset = (npix - 1) / 2 - onp.arange(
+        npix
+    )  # mas; column 0 is East, row 0 North
+    dra = (pixels.sum(axis=0) * offset).sum()
+    ddec = (pixels.sum(axis=1) * offset).sum()
+    # limit: rounding: the member's 576 float64 pixels sum to one, n eps = 1.3e-13
+    assert abs(pixels.sum() - 1.0) < 1e-12
+    # limit: science: the member sits at its rotated position to a tenth of a
+    # pixel (0.01 here); a crop to the member's field is 0.74 off
+    assert abs(dra - 5.5 * onp.sqrt(2.0)) < 0.1 and abs(ddec) < 0.1
 
 
 def test_gp_draw_has_no_regulariser_weights():

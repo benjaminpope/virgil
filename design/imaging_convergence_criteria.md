@@ -1,0 +1,270 @@
+# Imaging convergence criteria (committed before any held-out run)
+
+Pre-registration for the held-out test of the image-fit certificate of virgil 0.4.3: an image fit reports `converged`
+only when an optimality certificate passes. About 2,500 synthetic fits are checked against the rules H1–H4 below by
+independent code in virgil-validation. A change after a run is a recorded decision in git; nothing is loosened after a
+failure without Ben's ruling.
+
+Sources: the convergence design (D-I, approved by Ben 2026-12-17), sections 1.2–1.5, 6 and 8, with the guard amendment
+of 2026-12-21; the finishing plan approved by Ben 2026-12-22; Ben's rulings of 2026-12-22 on the independent review
+(image type, distance check, soft-mode trials, H4, a further attempt, code changed after run 1; H3 unchanged).
+
+## Commit rule
+
+- The criteria commit is `git log -1 --first-parent --format=%H origin/main -- design/imaging_convergence_criteria.md`,
+  after a fetch. It is resolved at submission, not on the compute node. The runner accepts no other, and records it.
+  Both runs use the same one. This file is therefore not edited between the start of run 1 and the 0.4.3 tag, except to
+  start the one further attempt; rulings made in that time are recorded in virgil-validation and copied here afterwards.
+- Before run 1, a change is a new commit on main with a change-log row, and gives new seeds. After run 1 has started
+  there is no re-roll, except as Ben rules under Consequence.
+- There is no hash registry and no override flag.
+- Nothing is loosened after a failure without Ben's ruling.
+
+## Seeds
+
+- **Held-out seeds** come from the criteria commit's hash: its first 8 hex digits, read as an integer, seed a numpy
+  `SeedSequence`.
+- **Pilot seeds** are the `SeedSequence` entropies **101, 102 and 103**, and no others. The held-out runs never use
+  them: the runner refuses a held-out run whose entropy from the hash is one of them.
+- A pilot may stop the campaign, but it is never evidence for H1–H4.
+
+## The certificate under test
+
+J is the negative log posterior in nats (½χ² plus the penalties). J also includes −ln p_j of the prior of each
+fitted parameter j, evaluated at the constrained value x_j without the Jacobian of the map x_j(v_j), so d_j includes
+its gradient in v_j. The exception is a prior fitted in its own flat coordinate (a log-uniform in ln x, as `fit`
+does for every method but `lbfgsb`), which J leaves out. Under `lbfgsb`, v_j is the value itself: a log-uniform adds
+ln x_j to J (up to a constant) and 1/x_j to d_j, and nothing to H_jj, that curvature being negative. Run 1 fits with
+`fit`'s default method (LM or L-BFGS), so its `cal.flux` is fitted in ln x and adds nothing to J, d_j or H_jj. An
+`AngleVector` prior adds its ring (and von Mises) density to J and d_j; having least-squares rows, it also adds their
+Gauss–Newton curvature to H^d_jj and H_jj, as do the rows of a tied `noise` term that has them.
+b is the image in flux per pixel. The free coordinates
+are every pixel with lo_j < hi_j plus the fitted nuisances; pixels outside the support are fixed and excluded. On the
+support the pixel box is [0, ∞) for a softmax or sqrt image, and the fit's own box for a linear one. Softmax and sqrt
+pixels are differentiated at b + 10⁻¹² max_k b_k. A fitted `flux` of a softmax image itself is carried by its pixels,
+not scored as a nuisance; `cal.flux`, which run 1 fits for radio, is a nuisance and is scored. d_j = ∂J/∂b_j − μ, with μ
+= Σ b_j ∂J/∂b_j / F when the total flux F is fixed and μ = 0 when it is free. H^d_jj is the data-only Gauss–Newton
+(Fisher) curvature along coordinate j's free direction: e_j − b/F where the flux of a softmax image is fixed, e_j
+otherwise. The scaled step is π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use
+the same form in the prior's coordinate, with the prior's box. For a nuisance j only, H_jj is that data curvature plus
+max(0, ∂²[−ln p_j(x_j(v_j))]/∂v_j²), the curvature of its own elementwise prior in that coordinate v_j (no Jacobian
+term), and π_j and z_j both use it. Of that second derivative, the part that is the bend of the map x_j(v_j),
+max(0, [−ln p_j]′(x_j)·x_j″(v_j)), is subtracted before the max with 0: it is no width of the prior.
+Nothing is added where the prior is flat in v_j (`Uniform`, `ImproperUniform`, a
+log-uniform fitted in its flat coordinate), for an angle vector (its curvature is already in H^d_jj) or a prior that is not
+elementwise, or where the second derivative is negative or not finite. The held-out runs use none of: a softmax flux held on its prior bound
+(fixed like a bounded pixel), z = ∞ for a negative linear pixel, or the fitted coordinate of a model function's beam.
+
+**Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates,
+(b) the soft-mode guard neither fires nor reports a non-finite bound, and (c) the image is not on a closure-phase null:
+every baseline sample that enters a fitted (unflagged) closure phase has model |V| ≥ **10⁻³** of the largest model |V|
+among its dataset's samples. A closure phase is undefined at V = 0, where a fit can stick. (c) concerns closure phases
+only, not V², complex visibilities or radio data. It alone starts no lift or restart, holds even where (a) and (b)
+cannot be computed, and binds Level 2 and any polish as well. A correct fit of data that really sample a null (a
+disc, a near-equal binary) is refused too: (c) sees the model alone and cannot tell the two apart. (d) Evaluating J
+at b + 10⁻¹² max_k b_k moves it by no more than 10⁻⁶ max(1, |J|). Where it moves it further, by up to ½ nat and
+with the unfloored coordinates still reproducing J, z is reported at the floored point and the image is not
+certified. (d) binds Level 2 and any polish as well.
+
+- **Guard.** Jacobi-preconditioned CG (at most 50 iterations) on the pixel block of the flux-space Newton system, H =
+  data Gauss–Newton + the penalty's Hessian, nuisances held fixed. It fires when a lower bound on the decrease of the
+  quadratic model inside the box of the pixel bounds, at fixed group flux where the flux is fixed, exceeds **½ nat**.
+  The bound is evaluated at feasible points, so it holds for any H. A non-finite bound is reported as such, never
+  dropped. It is skipped for a non-convex penalty.
+- **H^d, by path.** (1) The diagonal is one constant over the free pixels (data linear in the image, on a free flux or
+  a `LinearImage`: Σ_i w_i |a(u_i)|²), checked by exact Hessian–vector products at up to 13 pixels to 1e-10 relative.
+  (2) Otherwise, exact autodiff over min(coordinates, data rows) passes when that number is at most 1024; data rows
+  include the closure-phase wrap-penalty rows. (3) Above that, Hutchinson probes until each pixel's relative standard
+  error is below 10 %, or 256 probes; `approximate=True`. The number of fits on path 3 is reported.
+- Level 1 makes no distance claim.
+
+**Level 2** (opt-in gate): an upper bound on the Newton decrement ½gᵀH⁻¹g of the pixel block ≤ **ε = ½τ² = 0.005 nats**.
+With X = diag(√b), M = 4X H^D X + (4w/F₀) I and q = −2X g, where H^D is the full data Gauss–Newton matrix, gᵀH⁻¹g =
+qᵀM⁻¹q, so the gate is ½ × (upper bound on qᵀM⁻¹q) ≤ ε, from `qᵀM⁻¹q ≤ (2qᵀx − xᵀMx) + ‖r‖²/λ_lo` with r = q − Mx the
+true float64 residual and λ_lo = 4w/F₀. Here F₀ is the fixed reference flux of the entropy (`image.reference_flux`), not
+the fitted total F. This λ_lo holds when the penalty's Hessian in b is (w/F₀) diag(1/b) (Skilling's entropy): 4X H^D X
+is then positive semi-definite and λ_min(M) ≥ 4w/F₀. Computable for a lone `MaxEntropy`, free total flux and a float64
+Gauss–Newton Hessian–vector product. It is not computed for a softmax `Image`.
+
+**Verdict and stop rule.** For image fits `converged ⇔ certified`. A fit that reaches `max_steps` or `time_limit`
+uncertified is `converged=False`. `fit` runs rounds until the certificate passes or a round gains nothing
+(`"stalled"`/`"limit"`); `certify=False` is the pre-certificate path.
+
+## Cases
+
+Synthetic only; no named target.
+
+- **Data** (index): OI V² plus closure phases on a non-redundant 7-hole grid (0); OI on a 4-telescope sparse track
+  (1); radio complex visibilities on a sparse track (2) and on a Y snapshot (3).
+- **Morphologies** (index): point + disc (0), ring (1), binary with an extended companion (2), a field-filling disc (3),
+  a gapped disc (4).
+- **Regularizers:** MEM, TSV and TV, at weights {10, 1, 0.1, 0.01} × w_D, where w_D is Morozov's raw χ²/N = 1 weight,
+  found by virgil-validation.
+- **Seeds:** 3 per cell.
+- **Size:** 64² for all 2,496 fits; 32² for the H2 trials only.
+- **Image:** run 1 uses the ordinary softmax `Image` alone (no star, support, `Centroid` or smoothing) with one
+  regularizer. Its flux is fixed at 1. For radio the total flux is fitted as `cal.flux`, the only way virgil fits one
+  with a softmax `Image`, with its default LogUniform(1e-4, 1e2) prior and no other calibration term. The polish arm and
+  the H2 trials use `LinearImage` with free flux: `parametrization="sqrt"` for MEM, which refuses a linear one, and
+  `"linear"` with the box [0, ∞) for TSV and TV.
+- **Convex cells** are radio data on a `LinearImage` with a fixed reference flux.
+- **Pixel scale:** Δx = (λ/B_max)/n for n px per λ/B_max, with λ/B_max the smallest over the unflagged samples.
+  `nyquist_pixel_scale` is λ/(2 B_max) and `starting_image` uses that divided by `oversample`, so n = 2 × `oversample`:
+  the main arm's n = 4 is `oversample=2`, and n = 2 and 6 are `oversample=1` and `3`. virgil's default starting image, n
+  = 8 (`oversample=4`), is **not tested**. A few pilot fits at n = 8 are run for information only, with no pass rule
+  (Ben, 2026-12-22).
+
+`StarletL1` and `Laplacian` are not tested; no claim is made that such fits certify.
+
+**Frozen inputs.** Geometries, noise levels, morphology parameters, true and reference total fluxes, start widths,
+priors, every regularizer constant (`beam_mas`, `epsilon`, the default image), the w_D solver, bracket and tolerance,
+the two sets of ten pilot fits named under Consequence, the job time limit per fit, and the exact `fit` and
+`newton_polish` calls are in one table in virgil-validation, `imaging_convergence/cases.toml`. Its commit is written on
+the next line, with a change-log row that says what the pilot changed, after the pilot and before run 1. The runner
+refuses any other, and refuses to start a held-out run while the line says "not set"; the pilot runs before it is set.
+
+Case-table commit: not set.
+
+- No dataset has more than 1024 data rows (two per radio visibility), so every run 1 fit takes path 2. Radio datasets of
+  more than 512 visibilities are therefore not tested. Any fit that takes path 3 is listed for Ben.
+- Each dataset is simulated once in float64 by virgil-validation from `SeedSequence(entropy, spawn_key=(data,
+  morphology, sampling, seed, npix))`, with the data and morphology indices above, `sampling` = n of the pixel scale,
+  `seed` = 0, 1 or 2 and `npix` = 64 or 32, saved, and read by every fit of it: all regularizers, weights, starts and
+  both virgil versions.
+- Fits use `dtype="float64"`, the `moments` start (except the flat arm), here a circular Gaussian of the width given in
+  the case table, built directly on the 64² grid because `starting_image` chooses its own grid and takes no radio data,
+  virgil's default method and step limit (L-BFGS-B followed by `newton_polish` in the polish arm), no `time_limit`, and
+  no free parameter but the pixels and, where free, the total flux.
+- w_D is found once per dataset and regularizer, before any scored fit, and used by every arm on that dataset. N is the
+  number of independent real data: two per radio visibility, and for OI the V² plus the independent closure phases.
+  virgil-validation computes every raw χ²/N from the saved data, because `kkt_report` returns none for radio. If χ²/N =
+  1 has no root in the bracket, the end nearest 1 is used and flagged, and the fits stay in the denominators.
+
+## Runs
+
+| Arm | Design | Fits | Run |
+|---|---|---:|---:|
+| main | 4 px per λ/B_max, full factorial: 4 data × 5 morphologies × 3 regularizers × 4 weights × 3 seeds | 720 | 1 |
+| oversampling | 2 and 6 px; ring and field-filling disc only | 576 | 1 |
+| 0.4.2 baselines for H4 | main arm, run on virgil 0.4.2 | 720 | 1 |
+| flat start | report-only; linear data, 4 px | 360 | 1 |
+| polish | MEM, 0.1 and 0.01 w_D, 4 px | 120 | 2 |
+| **total** | | **2,496** | |
+
+Run 1 is 2,376 fits. Run 2 is the 120 polish fits, after package I6 (`newton_polish` and the Level 2 bound) merges. Both
+are OzSTAR stages that Ben submits. The SPIE contest data are report-only: SPIE contest fits are outside the 2,496 and
+every rule.
+
+## Independent check (virgil-validation `imaging_convergence/`)
+
+It shares no virgil internals.
+
+- A NumPy certificate and guard with a dense Jacobian and Hessian; z_max agrees to 1e-6 × max(1, z_max) on paths 1–2;
+  an infinite or NaN value agrees only with the same.
+- The exact decrement: the largest decrease of the quadratic model (data Gauss–Newton + penalty Hessian) inside the
+  pixel box, at fixed group flux where the flux is fixed, from a dense solve. A guard firing is correct if the checker
+  finds a feasible point whose decrease is at least the reported lower bound, to 1e-6 relative; for an indefinite H any
+  such point is enough.
+- A float64 reference optimum b* on convex cells (dense projected Newton; 64² for H1b and H1c, 32² for H2), with
+  marginal σ from the face-reduced dense inverse of H, the same data Gauss–Newton plus penalty Hessian as in the
+  decrement.
+
+These supply H1 and H2.
+
+## Pass rules
+
+Every cell reports raw χ²/N.
+
+**Counting.** Denominators are fixed at the planned numbers. A fit counts as uncertified unless it returns
+`certified=True`: exceptions, non-finite results, `certified=None`, step caps and out-of-memory all count against H3. A
+task lost to the cluster (node failure, or the job's time limit) is rerun at the same commits and seeds, and the rerun
+counts; a fit that reaches the job's time limit twice counts as uncertified. No rule is scored until its run is
+complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, not gated by H3.
+
+- **H1 soundness.** Zero tolerance: one failing fit fails H1. It is then a bug with a reproducing case, fixed in code,
+  never by changing τ or ε.
+  - **H1a**, all cells: virgil-validation reproduces every reported z_max (paths 1–2, to the tolerance above), and every
+    guard firing is correct (as defined above). The checker recomputes the verdict of every fit from the reported
+    numbers: certified ⇔ all of: z_max ≤ 0.1; `decrement_lower` ≤ ½ nat, or the guard skipped with no free pixel; no
+    non-finite bound; no closure-phase null (Level 1 (c), from the checker's own model visibilities); J unmoved by the pixel
+    floor (Level 1 (d), from the checker's own J with and without it); and, in a Level 2
+    report, `decrement_upper` ≤ 0.005 nats. "No free pixel" means that every pixel
+    sits on a bound with d_j pointing out of the box; the checker confirms it from its own b and d_j on every path, and
+    it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
+    H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`. For every certified run 1 fit the
+    checker also reports its own exact decrement; fits above ½ nat are listed for Ben, not gated.
+  - **H1b**, the polish arm's radio cells (60 fits, run 2), at 64²; this replaces the design's 32² (Ben, 2026-12-22):
+    every Level-2-certified fit has max_j |b_j − b*_j|/σ_j ≤ 0.2. This is an empirical criterion: 0.1 by Cauchy–Schwarz
+    for quadratic J, with a 2× margin because the entropy is not quadratic.
+  - **H1c**, the same 60 fits, before the polish: Level 1's distance to b* and κ_s are reported per cell, not gated,
+    because Level 1 makes no distance claim. κ_s is the condition number of D^-½ H D^-½ on the free pixels, D =
+    diag(H^d).
+- **H2 detection.** Trials perturb virgil-validation's b* on the convex cells at 32² (2 data × 5 morphologies × 3
+  regularizers × 4 weights × 3 seeds = 360 optima); they are calls to `kkt_report`, not fits, and are outside the 2,496.
+  Each of the five types (at b*; one pixel; zeroed pixels; softest mode; out-of-band ln b mode, MEM only) has 100 trials
+  on optima drawn without replacement by the held-out seeds. The optima have their own 32² datasets at n = 4. Type t
+  (0–4, in the order listed) draws from `default_rng(SeedSequence(entropy, spawn_key=(t,)))`: first a permutation of its
+  optima, indexed by (data, morphology, regularizer, weight, seed) in the orders given above with the last fastest, then
+  any pixels. If fewer than 100 optima are eligible, each eligible one is used once (Ben's ruling of 2026-12-22: trials
+  only where possible, with the count reported); a type with none goes to Ben. For every type the numbers of eligible
+  optima and of trials run are reported. Zero tolerance. Level 2 is judged on the MEM trials only, in run 2.
+  - at b*, Levels 1 and 2 pass;
+  - a single-pixel displacement to z = 0.5 fails Level 1;
+  - zeroing 1% of lit pixels fails, with `dead_fraction` > 0;
+  - a displacement along the softest mode, and (MEM) along an out-of-band ln b mode, each to an exact decrement of 2
+    nats, fails Level 1 through the guard, and fails Level 2.
+  - One pixel: drawn uniformly from all pixels, and raised until the checker's own z_j is 0.5.
+  - Zeroed pixels: 1% (rounded up) of the lit pixels, drawn at random. Lit means b*_j·(H^d_jj)^½ ≥ 1. An optimum with no
+    lit pixel is not eligible.
+  - Modes: b* + s·v on the pixels with b* > 0, with s raised from 0 until the exact decrement is first 2 nats. The
+    softest mode is the eigenvector of H at b* on those pixels with the smallest eigenvalue, signed so that its
+    component of largest magnitude is positive. The out-of-band ln b mode is v_j = b*_j·(−1)^(row + column). An optimum
+    where a pixel reaches its bound first is not eligible and the next is drawn. The number of eligible optima is
+    reported.
+- **H3 reachability**, per stratum (data type × regularizer, 12 strata), pooled over morphologies, oversamplings, seeds
+  and weights ≥ 0.1 w_D:
+  - n = 81 fits per stratum, so a stratum passes with at most 4 uncertified fits (⌊0.05n⌋);
+  - polish arm at 0.01 w_D: n = 60 pooled, at most 3 failures. A failure is a fit that `newton_polish` does not return
+    certified at both Level 2 and Level 1. The 60 fits at 0.1 w_D are reported;
+  - nominal Clopper–Pearson 95% intervals reported (they assume independent fits);
+  - no re-rolls;
+  - 100% of uncertified fits must report `converged=False`.
+- **H4 no harm.** Over the main-arm pairs where the 0.4.2 fit is certified when the new `kkt_report` is applied to it:
+  every new objective is ≤ the old + 0.01 nats. A missing or non-finite new objective counts as worse. For radio pairs,
+  one worse fit fails H4. For OI pairs, every exception is listed and Ben rules on the list. Both objectives are
+  evaluated by the new virgil in float64. The number of pairs is reported per stratum; a stratum with none goes to Ben.
+  Both versions run on the same node type and JAX version. Raw χ²/N, old against new, is tabulated. The runtime ratio is
+  per pair, on the `fit` call, compilation included; its median over all pairs above 3× goes to Ben and does not fail
+  H4.
+
+## Records
+
+Each run records the criteria, virgil, virgil-validation and case-table commits, the JAX version, the node type,
+container and x64 flag, and for every fit the H^d path, rounds, stop code, steps and wall time, with raw χ²/N for every
+cell.
+Results stay in virgil-validation, never in public docs.
+
+## Consequence
+
+The test gates the **0.4.3 tag**. The test passes only if H1–H4 all pass. After a failure, one further attempt is
+allowed: only after a code fix, on new seeds from a new criteria commit, with every arm rerun. Run 1 counts for the tag
+only if ten pilot-seed fits, named in the case table and covering both data types and all three regularizers, give
+bit-identical pixels, fluxes and certificate numbers at its virgil commit and at the release commit on one machine;
+otherwise it is repeated. Run 2 counts only if ten pilot-seed polish fits, named in the case table and covering both
+data types, pass the same check; otherwise it is repeated (Ben, 2026-12-22). A repeat of either run uses the same
+criteria commit and seeds, and replaces that run. If a run failed, only the one further attempt applies. If the test
+does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
+
+## Change log
+
+| Date | Change | After seeing a result it affects? |
+|---|---|---|
+| 2026-12-22 | First version | No: no held-out run or pilot exists |
+| 2026-12-22 | Independent review fixes. Ben's rulings: n = 8 not tested (information-only pilot fits); the ten-fit bit-identity check covers run 2 as well as run 1; H1b at 64², replacing the design's 32²; fewer than 100 H2 trials where no more are eligible, with the count reported | No: no held-out run or pilot exists |
+| 2026-12-23 | Ben's ruling: a nuisance's curvature includes its own elementwise prior's (pixels, τ, the guard and Level 2 unchanged) | No: no held-out seed has been run (solves on pilot seed 101 and a 12-fit pilot ran on 2026-12-23) |
+| 2026-12-23 | Ben's ruling: only the prior's own width counts, so a nuisance's added curvature is that of its prior in the fitted coordinate, less the part that comes only from the bend of the log or logit map. Replaces the whole curvature in that coordinate (row above), which could certify a parameter at the edge of a sloping prior (found by the independent review of the code) | No: no held-out seed has been run |
+| 2026-12-23 | Clarification: what J and d_j hold of each fitted parameter's prior, and that an angle vector's is in J. No change in what is computed | No: no held-out seed has been run |
+| 2026-12-23 | Ben's ruling ("Yes, refuse"): an image on a closure-phase null is not certified (Level 1 (c), added to the H1a verdict). A further condition for certifying; nothing is loosened | Prompted by a survey on pilot seed 101, in which fits on a null were certified. No held-out seed has been run |
+| 2026-12-23 | Correction to the clarification above: run 1 fits with `fit`'s default method, not `lbfgsb`, so its `cal.flux` adds nothing to J or d_j (the checker's z from pilot fits agrees). No change in what is computed | No: no held-out seed has been run |
+| 2026-12-23 | Correction: an angle vector's prior does add to H^d_jj and H_jj, through its least-squares rows (as do a tied noise term's rows); the text said it added nothing. The code is unchanged | No: no held-out run fits an angle vector, so nothing computed there changes |
+| 2026-12-23 | An image where the pixel floor moves J beyond rounding is reported but never certified (Level 1 (d), added to the H1a verdict); before, the flux coordinates refused it without a report. No tolerance is added for certifying. Also says that (c) refuses a real null too | No: no held-out seed has been run |

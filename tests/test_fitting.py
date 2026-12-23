@@ -1,5 +1,6 @@
 import warnings
 
+import equinox as eqx
 import jax
 import jax.numpy as np
 import lineax as lx
@@ -24,7 +25,9 @@ from virgil.imaging import TSV, TV, Centroid, MaxEntropy, image_priors
 from virgil.likelihood import numpyro_model, whitened_residuals
 from virgil.models import (
     BinaryModelCartesian,
+    GaussianRing,
     Image,
+    MultipoleDisk,
     PointSource,
     QuadraticLimbDarkenedDisk,
     System,
@@ -87,7 +90,10 @@ def test_a_function_model_needs_starting_values():
     with pytest.raises(ValueError, match="init"):
         fit(binary, PRIORS, DATA)
     init = {"dra": 140.0, "ddec": -70.0, "flux": 0.01}
-    assert abs(fit(binary, PRIORS, DATA, init=init).values["dra"] - 150) < 3
+    result = fit(binary, PRIORS, DATA, init=init)
+    assert abs(result.values["dra"] - 150) < 3
+    assert result.info["function_model"] is True
+    assert fit(START, PRIORS, DATA).info["function_model"] is False
 
 
 @pytest.mark.validates("virgil.fitting.fit", roots=["self-consistency"])
@@ -216,6 +222,11 @@ def test_non_least_squares_objectives_default_to_lbfgs():
         ]
         == "lm"
     )
+
+
+# Its own test: every fit compiles its own loop, and together with the image fits
+# above they passed the 30 s budget on slow runners.
+def test_priors_decide_the_default_method():
     # A prior with no least-squares form (here a Beta flux) also falls back.
     beta = dict(PRIORS, flux=dist.Beta(1.0, 20.0))
     assert fit(START, beta, DATA).info["method"] == "lbfgs"
@@ -1981,25 +1992,53 @@ def test_bound_stall_signs_and_band(x, truth, flagged):
     assert got == (("x",) if flagged else ())
 
 
-def test_bound_stall_skips_an_isotropic_prior_with_both_ends_poles():
-    from virgil.fitting import _bound_stall
+def test_a_step_that_saturates_at_a_pole_is_not_converged():
+    # From near edge-on LM steps to inc = 0, a pole of the isotropic prior,
+    # where the slope is 0 and the data (inc = 35) still pull inward.
     from virgil.priors import IsotropicInclination
 
-    def term(v):  # loss rising towards a pole of the coordinate
-        return (v["inc"] - 2.0) * np.ones(100)
+    priors = {"inc": IsotropicInclination(0.0, 90.0)}
+    data = _disk_data(35.0, 1.0)
+    result = fit(_flat_disk(0.0), priors, data, init={"inc": 88.0})
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+    assert result.info["bound_stall"] == ("inc",)
 
-    with run_in("float64"):
-        problem = cast_tree(
-            _Objective(
-                lambda **_: None,
-                {"inc": IsotropicInclination()},
-                (),
-                likelihoods=[term],
-            ),
-            "float64",
-        )
-        z = problem.init({"inc": 1e-4})
-        assert _bound_stall(problem, z, 100.0, 1e-6) == ()
+
+def test_a_face_on_optimum_at_the_pole_is_converged():
+    # The data's inc is the pole itself: the gradient there points outward.
+    from virgil.priors import IsotropicInclination
+
+    priors = {"inc": IsotropicInclination(0.0, 90.0)}
+    data = _disk_data(0.0, 1.0)
+    result = fit(_flat_disk(30.0), priors, data, init={"inc": 30.0})
+    assert result.info["converged"], result.info
+    assert result.info["bound_stall"] == result.info["at_bound"] == ()
+
+
+def test_a_boxed_start_is_not_moved_in_logit_units():
+    prior = dist.Uniform(100.0, 200.0).expand([2]).to_event(1)
+    objective = _Objective(lambda **_: None, {"x": prior}, (), boxed=True)
+    z = objective.init({"x": np.array([150.0, np.inf])})
+    assert z["x"][0] == 150.0 and 199.0 < z["x"][1] <= 200.0
+
+
+@pytest.mark.parametrize("y_opt", [1e-4, 5e-4])
+def test_a_saturated_neighbour_does_not_hide_an_optimum(y_opt):
+    # x ends saturated at its bound; y's optimum, just inside its own, must be
+    # judged at x's fitted value, not at where the bound check moves x.
+    def term(v):
+        x, y = v["x"], v["y"]
+        return np.stack([x + 0.01, y - y_opt, x - y + y_opt]) / 1e-3
+
+    result = fit(
+        lambda **_: None,
+        {"x": dist.Uniform(0.0, 1.0), "y": dist.Uniform(0.0, 1.0)},
+        (),
+        init={"x": 0.3, "y": 0.3},
+        likelihoods=[term],
+    )
+    assert result.info["converged"], result.info
 
 
 @pytest.mark.parametrize("method", ["lm", "lbfgs"])
@@ -2081,6 +2120,173 @@ def test_an_interior_optimum_started_nearby_is_not_a_bound_stall():
     assert result.info["bound_stall"] == ()
 
 
+# The stop rule (design D-I 1.5): an image regularizer's ``certify`` hook decides
+# convergence, and an uncertified fit goes on in rounds. The hook here is scripted,
+# so that the rule is tested apart from the certificate.
+_VERDICTS = []  # one verdict per call of the hook; the last one repeats
+
+
+def _verdict(certified, z_max=1.0):
+    return {
+        "certified": certified,
+        "z_max": z_max,
+        "guard": "passed",
+        "z_tol": 0.1,
+    }
+
+
+class _Hook(eqx.Module):
+    """A regularizer that adds nothing and reports the scripted verdicts."""
+
+    def value(self, model):
+        return 0.0
+
+    def certify(self, problem, z):
+        verdict = _VERDICTS.pop(0) if len(_VERDICTS) > 1 else _VERDICTS[0]
+        return verdict and dict(verdict)
+
+
+def _rounds(verdicts, **options):
+    _VERDICTS[:] = verdicts
+    options = {"method": "lbfgs", "gtol": 0.5, **options}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = fit(START, PRIORS, DATA, [_Hook()], **options)
+    return result, [str(w.message) for w in caught]
+
+
+def test_an_uncertified_fit_restarts_until_the_certificate_holds():
+    result, warned = _rounds([_verdict(False), _verdict(True)])
+    once, _ = _rounds([_verdict(True)])
+    assert result.info["converged"] is True and result.info["stop"] is None
+    assert result.info["certificate"]["rounds"] == 2
+    assert result.info["loss"] < once.info["loss"]
+    assert not warned
+
+
+def test_a_fit_certified_after_its_first_round_is_returned_unchanged():
+    once, _ = _rounds([_verdict(True)])
+    plain, _ = _rounds([_verdict(True)], certify=False)
+    for key in once.values:
+        assert onp.array_equal(once.values[key], plain.values[key])
+    assert once.info["loss"] == plain.info["loss"]
+    assert once.info["steps"] == plain.info["steps"]
+
+
+def test_certify_false_never_calls_the_hook(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        _Hook, "certify", lambda self, problem, z: calls.append(1)
+    )
+    result = fit(
+        START, PRIORS, DATA, [_Hook()], method="lbfgs", gtol=0.5, certify=False
+    )
+    assert not calls and result.info["certificate"] is None
+
+
+def test_rounds_that_gain_nothing_end_stalled():
+    result, warned = _rounds([_verdict(False, 3.0)])
+    assert result.info["converged"] is False
+    assert result.info["stop"] == "stalled"
+    assert result.info["certificate"]["certified"] is False
+    assert "certificate failed" in warned[0] and "z_max = 3" in warned[0]
+
+
+@pytest.mark.parametrize(
+    "ends, certified",
+    [((4.0, 0.0), True), ((3.0, 3.0), False), ((4.0, 4.0), False)],
+)
+def test_a_lifted_round_that_gains_nothing_yields_to_a_plain_restart(
+    monkeypatch, ends, certified
+):
+    import virgil.fitting
+
+    # the loss is x; a lifted round ending worse (4) or level (3) is followed
+    # by a restart from the last point, and two such rounds end the fit
+    monkeypatch.setattr(
+        virgil.fitting, "_forward_summary", lambda problem, z: (z["x"],)
+    )
+    starts, outcomes = [], iter(ends)
+
+    def solve(z, steps):
+        starts.append(z["x"])
+        return {"x": next(outcomes)}, 1, True, None, None
+
+    def hook(asked, z):
+        lift = lambda z, loss: {"x": z["x"] - 0.5}  # noqa: E731
+        return {"certified": z["x"] <= 0, "lift": lift, "at": z["x"]}
+
+    first = ({"x": 5.0}, {"x": 3.0}, 1, True, None, None)
+    z, steps, converged, stop, _, verdict = virgil.fitting._certified(
+        (None, None, hook), solve, first, (100, 1)
+    )
+    assert starts == [2.5, 3.0]
+    assert converged is certified and stop == (
+        None if certified else "stalled"
+    )
+    assert z["x"] == (0.0 if certified else 3.0)
+    assert verdict["at"] == z["x"]  # the verdict is of the point returned
+    assert (verdict["rounds"], verdict["lifts"], steps) == (3, 1, 3)
+
+
+def test_a_cap_reached_uncertified_is_a_failure_that_names_the_cap():
+    result, warned = _rounds([_verdict(False)], max_steps=4)
+    assert result.info["converged"] is False and result.info["stop"] == "limit"
+    assert "max_steps" in warned[0] and "certificate failed" in warned[0]
+
+
+def test_a_cap_reached_at_a_certified_point_is_converged():
+    capped, warned = _rounds([_verdict(True)], max_steps=2, gtol=1e-12)
+    assert capped.info["converged"] is True and capped.info["stop"] is None
+    assert not warned
+    solver, _ = _rounds(
+        [_verdict(True)], max_steps=2, gtol=1e-12, certify=False
+    )
+    assert solver.info["converged"] is False and solver.info["stop"] == "limit"
+
+
+def test_a_time_limit_ends_the_rounds_uncertified(monkeypatch):
+    monkeypatch.setattr("virgil.fitting._LBFGS_CHUNK", 2)
+    result, warned = _rounds([_verdict(False)], time_limit=0.0)
+    assert result.info["converged"] is False and result.info["stop"] == "time"
+    assert result.info["certificate"]["rounds"] == 1
+    assert "time_limit" in warned[0]
+
+
+@pytest.mark.parametrize(
+    "verdict", [None, {"certified": None, "reason": "no"}]
+)
+def test_a_certificate_that_cannot_say_leaves_the_solvers_verdict(verdict):
+    result, _ = _rounds([verdict])
+    plain, _ = _rounds([verdict], certify=False)
+    assert result.info["converged"] is plain.info["converged"] is True
+    assert result.info["steps"] == plain.info["steps"]
+    assert result.info["certificate"] == verdict
+
+
+def test_adams_verdict_comes_from_the_certificate():
+    options = {"method": "adam", "max_steps": 3, "gtol": 1e-4}
+    # three steps from the start leave Adam far from stationary
+    solver, _ = _rounds([_verdict(False)], **options, certify=False)
+    assert solver.info["converged"] is False
+    assert _rounds([_verdict(True)], **options)[0].info["converged"] is True
+    result, _ = _rounds([_verdict(False)], **options)
+    assert result.info["converged"] is False and result.info["stop"] == "limit"
+
+
+def test_progress_across_rounds_keeps_counting_and_changes_no_value():
+    reports, script = [], [_verdict(False), _verdict(True)]
+    bare, _ = _rounds(script)
+    shown, _ = _rounds(
+        script, progress=lambda report: reports.append(report["steps"])
+    )
+    steps = onp.asarray(reports)
+    assert steps.size > 1 and onp.all(onp.diff(steps) >= 0)
+    assert steps[-1] == shown.info["steps"] == bare.info["steps"]
+    for key in bare.values:
+        assert onp.array_equal(bare.values[key], shown.values[key])
+
+
 # I5a: the eager maps of the certificate's diagonals, against analytic ones.
 def _linear_rows(n, m):
     """A fixed ``m x n`` matrix ``A`` (float32) and its ``diag(AᵀA)``."""
@@ -2145,3 +2351,81 @@ def test_eager_hessian_and_params_diagonals_are_analytic():
         eager=True,
     )
     onp.testing.assert_allclose(probed, hd * q**2, rtol=1e-5)
+
+
+def _flat_disk(inc):
+    return MultipoleDisk(GaussianRing(100.0, 30.0), inc=inc, pa=30.0, n_r=24)
+
+
+def _disk_data(inc, error_scale):
+    """A flat disk's simulated data, with the errors scaled."""
+    data = eqx.tree_at(
+        lambda o: (o.d_vis, o.d_phi),
+        oidata,
+        (oidata.d_vis * error_scale, oidata.d_phi * error_scale),
+    )
+    return data.with_model(_flat_disk(inc), key=jax.random.PRNGKey(0))
+
+
+def test_a_step_that_saturates_a_bound_is_not_converged():
+    # On precise data LM's first steps saturate the bounded map, where the
+    # slope is exactly 0, far from the optimum at inc = 55.
+    from virgil.priors import IsotropicInclination
+
+    priors = {"inc": IsotropicInclination(0.0, 85.0)}
+    result = fit(_flat_disk(0.0), priors, _disk_data(55.0, 0.01))
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+    assert result.info["bound_stall"] == ("inc",)
+
+
+@pytest.mark.parametrize("pole, high", [(0.0, 90.0), (180.0, 180.0)])
+def test_a_fit_that_starts_at_a_pole_of_an_inclination_leaves_it(pole, high):
+    from virgil.priors import IsotropicInclination
+
+    result = fit(
+        _flat_disk(0.0),
+        {"inc": IsotropicInclination(0.0, high)},
+        _disk_data(55.0, 10.0),
+        init={"inc": pole},
+    )
+    inc = float(result.values["inc"])
+    assert min(abs(inc - 55.0), abs(180.0 - inc - 55.0)) < 5.0, inc
+
+
+def test_adams_loss_plateau_is_not_convergence_at_a_bound():
+    # A start next to the bound at 0, where the loss barely changes, so
+    # ``ftol_abs`` stops Adam there; the optimum is 42.5.
+    target = np.linspace(40.0, 45.0, 20)
+    result = fit(
+        lambda **_: None,
+        {"x": dist.Uniform(0.0, 100.0)},
+        (),
+        init={"x": 0.02},
+        likelihoods=[lambda v: (v["x"] - target) / 2.0],
+        method="adam",
+        ftol_abs=1.0,
+        learning_rate=1e-3,
+        max_steps=3000,
+    )
+    assert float(result.values["x"]) < 1.0  # still stuck
+    assert not result.info["converged"]
+    assert result.info["stop"] == "bound"
+
+
+@pytest.mark.parametrize(
+    "site, dtype", [("dra", "float64"), ("noise.vis_scale", "float32")]
+)
+def test_a_start_one_rounding_step_inside_a_bound_can_start(site, dtype):
+    # Its prior's cdf rounds to 1, so the start's coordinate was infinite.
+    real = onp.float64 if dtype == "float64" else onp.float32
+    init, priors, noise = START, PRIORS, None
+    if site == "dra":
+        priors = dict(PRIORS, dra=dist.Uniform(-1.0, 0.1))
+        init = START.set("dra", onp.nextafter(real(0.1), real(0.0)))
+        start = None
+    else:
+        noise = {"vis_scale": dist.LogUniform(1.0, 300.0)}
+        start = {site: onp.nextafter(real(300.0), real(0.0))}
+    result = fit(init, priors, DATA, init=start, noise=noise, dtype=dtype)
+    assert onp.isfinite(result.info["loss"])

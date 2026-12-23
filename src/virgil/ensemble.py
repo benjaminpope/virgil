@@ -37,7 +37,7 @@ import numpy as onp
 import numpyro.distributions as dist
 
 from .fields import GaussianField
-from .fitting import FitResult, fit
+from .fitting import FitResult, _float32_warned_once, fit
 from .imaging import (
     TSV,
     TV,
@@ -87,8 +87,9 @@ class EnsembleSpec:
     Attributes
     ----------
     families : tuple of str
-        Families drawn uniformly: ``"tv"``, ``"tsv"``, ``"maxent"``,
-        ``"starlet"`` or ``"gp"`` ([`gp_members`][virgil.ensemble.gp_members]).
+        Families drawn uniformly: ``"tv"``, ``"tsv"``, ``"maxent"`` (the
+        default), ``"starlet"`` (only on request) or
+        ``"gp"`` ([`gp_members`][virgil.ensemble.gp_members]).
     weight_ranges : dict
         Per family, the ``(low, high)`` weight per data point; ``n_weights``
         (at least 3) log-uniform weights are drawn, one per bin of ``log w``.
@@ -140,7 +141,7 @@ class EnsembleSpec:
         Add anisotropic fields if a Gaussian fits below this axis ratio.
     """
 
-    families: tuple = ("tv", "tsv", "maxent", "starlet")
+    families: tuple = ("tv", "tsv", "maxent")
     # Weight per data point. Set on the SPIE imaging-contest bench, the data
     # the ensemble is judged on, with no held-out check: each range holds
     # that bench's L-curve corners with a decade to spare below them. See
@@ -1231,7 +1232,9 @@ def _on_common_grid(image, npix, scale):
             resample(image, image.pixel_scale_mas, npix, scale), dtype=float
         )
     sky = onp.asarray(image.render(npix, npix * scale), dtype=float)
-    return sky / sky.sum() * float(onp.sum(image.brightness))
+    # unit total, as ``brightness`` has; summing that in float32 would put
+    # the platform's rounding (~5e-7) into the flux
+    return sky / sky.sum()
 
 
 def _parts(model, star):
@@ -1544,8 +1547,11 @@ def ensemble(data, n_groups, key, *, spec=None, star=True, **fit_options):
     starts = reference_starts(
         data, star, sorted({d.start for d in draws}), spec.aperture_mas
     )
-    groups = [
-        run_group(data, d, star=star, starts=starts, spec=spec, **fit_options)
-        for d in draws
-    ]
-    return combine(data, groups, spec=spec, star=star)
+    with _float32_warned_once():
+        groups = [
+            run_group(
+                data, d, star=star, starts=starts, spec=spec, **fit_options
+            )
+            for d in draws
+        ]
+        return combine(data, groups, spec=spec, star=star)

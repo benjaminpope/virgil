@@ -1,12 +1,19 @@
+import dataclasses
+import types
+
 import equinox as eqx
 import jax
 import jax.numpy as np
 import numpy as onp
 import pytest
 
+from virgil import radio
 from virgil.coverage import ami_grid_record
-from virgil.fitting import fit
+from virgil.fitting import FitResult, fit
 from virgil.imaging import (
+    _polish_setup,
+    LEVEL2_NATS,
+    Z_TOL,
     TSV,
     Beam,
     beam,
@@ -20,11 +27,19 @@ from virgil.imaging import (
     MaxEntropy,
     StarletL1,
     image_priors,
+    kkt_report,
     l_curve,
+    newton_polish,
     nyquist_pixel_scale,
     starting_image,
 )
-from virgil.models import GaussianDisk, Image, PointSource, System
+from virgil.models import (
+    GaussianDisk,
+    Image,
+    LinearImage,
+    PointSource,
+    System,
+)
 from virgil.oidata import OIData
 from virgil.plotting import plot_model
 from virgil.scenes import gaussian_blob
@@ -966,7 +981,11 @@ def test_evidence_and_laplace_account_for_non_pixel_priors():
             )
         )
     )
-    assert beta * float(r0 @ r0) + gamma_beta == pytest.approx(
+    # The flat env.flux is re-solved with the scale (REML): the residual along
+    # its column goes, which is not zero as the fit stopped short of the MAP.
+    column = jac[:, n * n]
+    r_flat = r0 - column * (column @ r0) / (column @ column)
+    assert beta * float(r_flat @ r_flat) + gamma_beta == pytest.approx(
         float(data.n_independent), rel=1e-10
     )
     # Unit-rescaling invariance: scaling both star.flux and env.flux by 10
@@ -1302,3 +1321,401 @@ def test_log_evidence_is_finite_for_a_prior_constrained_parameter():
     )
     assert onp.isfinite(ev)
     assert ev == pytest.approx(dense, rel=1e-8)
+
+
+def test_corner_skips_a_fit_that_did_not_converge():
+    # I5: an uncertified fit at its step or time limit (converged=False) is out
+    # of the sweep, like a non-finite one.
+    curve = _curve_from_turns([120, 120, 175, 150, 150])
+    assert curve.corner() == curve.weights[3]
+
+    class Fit:
+        def __init__(self, converged):
+            self.info = {"converged": converged}
+
+    flags = [True, True, True, False, True, True]
+    marked = LCurve(
+        curve.weights,
+        curve.chi2,
+        curve.chi2_red,
+        curve.penalty,
+        [Fit(c) for c in flags],
+        ndata=curve.ndata,
+    )
+    assert marked.corner() == _without(curve, [3]).corner()
+    assert marked.corner() != curve.weights[3]
+
+
+def test_the_flat_start_is_flat_and_needs_complex_visibilities():
+    truth = System(
+        star=PointSource(),
+        env=_image(gaussian_blob(NPIX, SCALE, 40.0, dra=30.0), flux=0.1),
+    )
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(7))
+    start = starting_image(data, start="flat")
+    brightness = onp.asarray(start.env.brightness)
+    assert onp.allclose(brightness, brightness.flat[0])
+    assert brightness.shape == starting_image(data).env.brightness.shape
+    from virgil.coverage import nrm_oidata
+
+    with pytest.raises(ValueError, match="complex visibilities"):
+        starting_image(nrm_oidata(), start="flat")
+    with pytest.raises(ValueError, match="'moments', 'dirty' or 'flat'"):
+        starting_image(data, start="nope")
+
+
+# Level 2 and newton_polish. A radio √ image with fixed calibration is data
+# linear in the pixel fluxes, so the loss, its gradient and its Hessian can be
+# written out here from the visibilities of single pixels.
+
+_NR, _WR = 8, 0.3  # pixels a side; entropy weight
+_FREQ, _SIG = 22e9, 0.01
+
+
+def _sqrt_image(fluxes, flux=1.0):
+    return LinearImage(
+        np.sqrt(fluxes), 3.0, parametrization="sqrt", reference_flux=flux
+    )
+
+
+@pytest.fixture
+def radio_mem():
+    """``(image, priors, kw, regs, dense)``: a disc seen by 80 baselines, and
+    ``dense(f) -> (loss, gradient, Hessian)`` in the pixel fluxes ``f``."""
+    with jax.enable_x64(True):
+        rng = onp.random.default_rng(101)
+        u, v = rng.uniform(-2e7, 2e7, (2, 80))
+        wavel = 299792458.0 / _FREQ
+        yy, xx = onp.mgrid[:_NR, :_NR] - (_NR - 1) / 2
+        disc = (xx**2 + yy**2 < 7.0).astype(float)
+        image = _sqrt_image(onp.full((_NR, _NR), 1.0 / _NR**2))
+        # model() takes baselines in metres, the data in wavelengths
+        uv = np.asarray(u * wavel), np.asarray(v * wavel), wavel
+        noise = rng.standard_normal(80) + 1j * rng.standard_normal(80)
+        vis = onp.asarray(_sqrt_image(disc / disc.sum()).model(*uv))
+        data = radio.ComplexVisData.from_arrays(
+            u,
+            v,
+            vis + _SIG * noise,
+            onp.full(80, _SIG**-2),
+            onp.full(80, _FREQ),
+        )
+        nuisance = radio.CalibrationNuisance(
+            data,
+            gains=False,
+            offsets=False,
+            sigmas=False,
+            alpha=False,
+            fit_flux=False,
+        )
+        term = data.term(
+            lambda values: image.set("pixels", values["pixels"]), nuisance
+        )
+        A = onp.stack(
+            [
+                onp.asarray(_sqrt_image(e.reshape(_NR, _NR)).model(*uv))
+                for e in onp.eye(_NR**2)
+            ],
+            axis=1,
+        )
+        y = vis + _SIG * noise
+        q = 1.0 / _NR**2
+
+        def dense(f):
+            r = (A @ f - y) / _SIG
+            entropy = onp.sum(f * onp.log(f / q) - f + q)
+            loss = 0.5 * onp.vdot(r, r).real + _WR * entropy
+            grad = (A.conj().T @ r).real / _SIG + _WR * onp.log(f / q)
+            hess = (A.conj().T @ A).real / _SIG**2 + onp.diag(_WR / f)
+            return loss, grad, hess
+
+        kw = dict(likelihoods=[term])
+        yield image, image_priors(image), kw, [MaxEntropy(_WR)], dense
+
+
+def _dense_decrement(dense, pixels):
+    f = onp.asarray(pixels, float).ravel() ** 2
+    _, g, H = dense(f)
+    return 0.5 * g @ onp.linalg.solve(H, g)
+
+
+def test_level_2_bounds_the_dense_newton_decrement(radio_mem):
+    image, priors, kw, regs, dense = radio_mem
+    for seed, spread in [(1, 0.3), (2, 3.0)]:
+        jitter = onp.random.default_rng(seed).normal(0.0, spread, (_NR, _NR))
+        pixels = np.asarray(onp.exp(0.5 * jitter) / _NR)
+        hand = FitResult(image, {"pixels": pixels}, {})
+        report = kkt_report(hand, priors, (), regs, level=2, **kw)
+        exact = _dense_decrement(dense, pixels)
+        assert report["level"] == 2 and report["level2_reason"] is None
+        # rigorous above; CG stops with the residual's share below 0.1 eps.
+        # limit: rounding: n eps cond(M), cond < 1e6
+        assert exact * (1 - 1e-8) <= report["decrement_upper"]
+        assert report["decrement_upper"] <= exact * (1 + 1e-8) + 5e-4
+        assert not report["certified"]  # far from the optimum
+
+
+def test_newton_polish_reaches_level_2(radio_mem):
+    image, priors, kw, regs, dense = radio_mem
+    with pytest.warns(RuntimeWarning, match="certificate failed"):
+        rough = fit(
+            image, priors, (), regs, method="lbfgsb", max_steps=3, **kw
+        )
+    start = onp.array(rough.values["pixels"])
+    info = dict(rough.info)
+    before = kkt_report(rough, priors, (), regs, level=2, **kw)
+    assert not before["certified"]
+
+    out = newton_polish(rough, priors, (), regs, **kw)
+
+    pixels = out.values["pixels"]
+    cert = out.info["certificate"]
+    assert out.info["converged"] and out.info["stop"] is None
+    assert cert["certified"] and cert["level"] == 2
+    # limit: science: the pre-registered Level 2 gate, in nats
+    assert _dense_decrement(dense, pixels) <= 0.005
+    assert pixels.dtype == onp.float64 and out.info["steps"] > 0
+    # the input is left as it was
+    onp.testing.assert_array_equal(rough.values["pixels"], start)
+    assert rough.info.keys() == info.keys()
+    loss = [dense(onp.ravel(p).astype(float) ** 2)[0] for p in (start, pixels)]
+    assert loss[1] < loss[0]
+    # limit: rounding: the same sum over 80 visibilities and 64 pixels
+    assert out.info["loss"] == pytest.approx(loss[1], rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "stop, limits",
+    [
+        ("limit", {"max_steps": 1}),
+        ("time", {"time_limit": 0.0}),
+        ("stalled", {}),
+    ],
+)
+def test_newton_polish_returns_what_it_could_not_converge(
+    radio_mem, monkeypatch, stop, limits
+):
+    image, priors, kw, regs, _ = radio_mem
+    if stop == "stalled":  # a solver that can take no step
+
+        def stuck(value_and_grad, hvp, f, **unused):
+            return types.SimpleNamespace(f=f, steps=0, reason="stalled")
+
+        monkeypatch.setattr("virgil.imaging.newton_cg", stuck)
+    flat = FitResult(image, {"pixels": image.pixels}, {})
+    with pytest.warns(
+        UserWarning, match=f"did not converge \\({stop}\\)"
+    ) as w:
+        out = newton_polish(flat, priors, (), regs, **limits, **kw)
+    assert ("raise max_steps" in str(w[0].message)) == (stop == "limit")
+    assert not out.info["converged"] and out.info["stop"] == stop
+    assert out.info["steps"] == (1 if stop == "limit" else 0)
+    assert not out.info["certificate"]["certified"]
+
+
+def test_level_2_refuses_what_level_1_passes(radio_mem):
+    image, priors, kw, regs, dense = radio_mem
+    flat = FitResult(image, {"pixels": image.pixels}, {})
+    best = newton_polish(flat, priors, (), regs, **kw)
+    f = onp.asarray(best.values["pixels"], float).ravel() ** 2
+    # off the optimum by a fraction of each pixel's data-only sigma
+    sigma = 1 / onp.sqrt(onp.diag(dense(f)[2]) - _WR / f.sum() / f)
+    step = 0.025 * sigma * onp.random.default_rng(101).choice([-1, 1], f.size)
+    moved = f + onp.where(f > 5 * onp.abs(step), step, 0.0)
+    pixels = np.asarray(onp.sqrt(moved).reshape(_NR, _NR))
+    near = FitResult(image, {"pixels": pixels}, {})
+
+    first = kkt_report(near, priors, (), regs, **kw)
+    assert first["certified"] and first["z_max"] <= Z_TOL
+    second = kkt_report(near, priors, (), regs, level=2, **kw)
+    # limit: science: the Level 2 criterion itself, half of Z_TOL squared
+    assert second["decrement_upper"] > LEVEL2_NATS
+    assert not second["certified"] and not second["converged"]
+
+
+def test_level_2_says_when_its_bound_is_loose(radio_mem, monkeypatch):
+    image, priors, kw, regs, _ = radio_mem
+    flat = FitResult(image, {"pixels": image.pixels}, {})
+    assert (
+        kkt_report(flat, priors, (), regs, level=2, **kw)["level2_reason"]
+        is None
+    )
+    monkeypatch.setattr("virgil.imaging._L2_CG_ITERS", 3)
+    report = kkt_report(flat, priors, (), regs, level=2, **kw)
+    assert "iteration limit" in report["level2_reason"]
+    assert onp.isfinite(report["decrement_upper"]) and not report["certified"]
+
+
+@pytest.mark.parametrize("value", [onp.nan, 0.0, 1e200])
+def test_level_2_reports_a_point_with_no_loss(radio_mem, value):
+    image, priors, kw, regs, _ = radio_mem
+    hand = FitResult(image, {"pixels": np.full((_NR, _NR), value)}, {})
+    report = kkt_report(hand, priors, (), regs, level=2, **kw)
+    assert report["decrement_upper"] == onp.inf and not report["converged"]
+    assert report["level2_reason"] and report["level"] == 2
+
+
+@pytest.mark.parametrize(
+    "regularizers, match",
+    [
+        ([TSV(1.0, beam_mas=10.0)], "lone MaxEntropy"),
+        ([MaxEntropy(1.0), TSV(1.0, beam_mas=10.0)], "lone MaxEntropy"),
+        ([MaxEntropy(1.0, smoothed=True)], "smoothed"),
+    ],
+)
+def test_level_2_says_why_it_cannot_bound(radio_mem, regularizers, match):
+    """A report is never refused or left without a number; the polish raises."""
+    image, priors, kw, _, _ = radio_mem
+    hand = FitResult(image, {"pixels": image.pixels}, {})
+    report = kkt_report(hand, priors, (), regularizers, level=2, **kw)
+    assert report["decrement_upper"] == onp.inf and not report["certified"]
+    assert match in report["level2_reason"]
+    with pytest.raises(ValueError, match=match):
+        newton_polish(hand, priors, (), regularizers, **kw)
+
+
+def test_level_2_needs_a_sqrt_image():
+    start = Image(np.zeros((6, 6)), pixel_scale_mas=SCALE)
+    hand = FitResult(start, {"log_brightness": start.log_brightness}, {})
+    priors, regs = image_priors(start), [MaxEntropy(1.0)]
+    report = kkt_report(hand, priors, DATA, regs, level=2)
+    assert report["decrement_upper"] == onp.inf and not report["certified"]
+    assert "sqrt" in report["level2_reason"]
+    with pytest.raises(ValueError, match="sqrt"):
+        newton_polish(hand, priors, DATA, regs)
+
+
+def test_polish_difference_form_matches_the_loss(radio_mem):
+    """For quadratic data the polish sums ``g_ref·δ + ½ δᵀHδ``; it equals the
+    change of the loss written out from the visibilities."""
+    image, priors, kw, regs, dense = radio_mem
+    hand = FitResult(image, {"pixels": image.pixels}, {})
+    rng = onp.random.default_rng(5)
+    with jax.enable_x64(True):
+        a, b = rng.uniform(0.2, 2.0, (2, _NR**2)) / _NR**2
+        setup = _polish_setup(hand, priors, (), regs, None, kw["likelihoods"])
+        assert setup.options == {"line_search": "quadratic"}
+        change = float(setup.value_and_grad(b, setup.context(a))[0])
+        data_term = lambda f: dense(f)[0] - _WR * onp.sum(  # noqa: E731
+            f * onp.log(f * _NR**2) - f + 1.0 / _NR**2
+        )
+        # limit: rounding: the direct difference loses eps |loss| / |change|
+        assert change == pytest.approx(data_term(b) - data_term(a), rel=1e-12)
+
+
+def _disc(n):
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    disc = (xx**2 + yy**2 < (n / 5) ** 2).astype(float)
+    return disc / disc.sum()
+
+
+def _weak_optical(n=32):
+    """A disc round a star, AMI-like data: ``(model, priors, data, kw, regs)``."""
+
+    def scene(pixels):
+        env = LinearImage(
+            pixels, 120.0 / n, parametrization="sqrt", reference_flux=0.5
+        )
+        return System(star=PointSource(), env=env)
+
+    start = scene(onp.full((n, n), onp.sqrt(0.5) / n))
+    data = OIData(ami_grid_record(pitch_m=1.0)).with_model(
+        scene(onp.sqrt(0.5 * _disc(n))),
+        key=jax.random.PRNGKey(101),
+        noise_scale=1.0,
+    )
+    return start, image_priors(start), data, {}, [MaxEntropy(1e-4, path="env")]
+
+
+def _weak_radio(n=32):
+    """A disc seen by 600 baselines, with a `CalibrationNuisance` term."""
+
+    def image(pixels):
+        return LinearImage(
+            pixels, 24.0 / n, parametrization="sqrt", reference_flux=1.0
+        )
+
+    rng = onp.random.default_rng(101)
+    u, v = rng.uniform(-3e7, 3e7, (2, 600))
+    wavel = 299792458.0 / _FREQ
+    clean = image(onp.sqrt(_disc(n))).model(
+        np.asarray(u * wavel), np.asarray(v * wavel), wavel
+    )
+    noise = rng.standard_normal(600) + 1j * rng.standard_normal(600)
+    data = radio.ComplexVisData.from_arrays(
+        u,
+        v,
+        onp.asarray(clean) + 0.005 * noise,
+        onp.full(600, 0.005**-2),
+        onp.full(600, _FREQ),
+    )
+    nuisance = radio.CalibrationNuisance(
+        data,
+        gains=False,
+        offsets=False,
+        sigmas=False,
+        alpha=False,
+        fit_flux=False,
+    )
+    start = image(onp.full((n, n), 1.0 / n))
+
+    def model(**values):
+        return start.set("pixels", values["pixels"])
+
+    term = data.term(lambda values: model(**values), nuisance)
+    priors = {**image_priors(start), **nuisance.priors()}
+    init = {"pixels": onp.asarray(start.pixels), **nuisance.defaults()}
+    kw = {"likelihoods": [term], "init": init}
+    return model, priors, (), kw, [MaxEntropy(0.1)]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("make", [_weak_optical, _weak_radio])
+def test_newton_polish_certifies_what_lbfgsb_left(make):
+    """MEM on 32² pixels at weights weak for L-BFGS-B."""
+    with jax.enable_x64(True):
+        model, priors, data, kw, regs = make()
+        result = fit(
+            model,
+            priors,
+            data,
+            regs,
+            method="lbfgsb",
+            max_steps=20000,
+            certify=False,
+            **kw,
+        )
+        kw.pop("init", None)
+        if result.info["function_model"]:
+            result = dataclasses.replace(result, model=model)
+        before = kkt_report(result, priors, data, regs, level=2, **kw)
+        # radio is only just short of the gate: that may differ by platform
+        if make is _weak_optical:
+            assert not before["certified"]
+        out = newton_polish(result, priors, data, regs, max_steps=1000, **kw)
+        cert = out.info["certificate"]
+        assert out.info["converged"], (out.info["stop"], cert)
+        # limit: measured: lifting zero pixels adds 4e-9 nats; slack 1e-6
+        assert out.info["loss"] <= result.info["loss"] + 1e-6
+        chi2 = cert["chi2_red_raw"]
+        if chi2 is None:  # the data are in the likelihood term
+            term = kw["likelihoods"][0]
+            chi2 = float(onp.mean(onp.asarray(term(out.values)) ** 2))
+        print(f"{out.info['steps']} steps, raw chi2/N {chi2:.3f}")
+
+
+def test_level_2_refuses_a_unit_sum_image():
+    """The penalty is not convex in the total flux, so neither can bound."""
+    start = LinearImage(
+        np.full((6, 6), 1.0 / 6),
+        SCALE,
+        parametrization="sqrt",
+        regularize_unit_sum=True,
+    )
+    priors, regs = image_priors(start), [MaxEntropy(1.0)]
+    hand = FitResult(start, {"pixels": start.pixels}, {})
+    report = kkt_report(hand, priors, DATA, regs, level=2)
+    assert report["decrement_upper"] == onp.inf and not report["certified"]
+    assert "regularize_unit_sum" in report["level2_reason"]
+    with pytest.raises(ValueError, match="regularize_unit_sum"):
+        newton_polish(hand, priors, DATA, regs)

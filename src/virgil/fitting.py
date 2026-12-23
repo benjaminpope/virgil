@@ -15,6 +15,8 @@ posterior, pass the same arguments to ``numpyro_model``; it samples in numpyro's
 coordinates unless told ``flat_coordinates=True``.
 """
 
+import contextlib
+import contextvars
 import dataclasses
 import math
 import time
@@ -147,6 +149,12 @@ def _log_jacobian(bijection, z):
     return bijection.log_abs_det_jacobian(z, bijection(z))
 
 
+# deliberate: how far inside its bounds a start on one is moved, as a fraction
+# of the prior's range: far below any useful resolution of a parameter, with
+# enough slope left in the bounded-to-unbounded map to move away.
+_NUDGE = 1e-5
+
+
 def _nudge_inside(prior, start):
     """``start`` moved just inside the support of ``prior`` if it is on a bound.
 
@@ -158,13 +166,22 @@ def _nudge_inside(prior, start):
     lo = np.asarray(getattr(support, "lower_bound", -np.inf), float)
     hi = np.asarray(getattr(support, "upper_bound", np.inf), float)
     bound = np.where(np.isfinite(lo), lo, np.where(np.isfinite(hi), hi, 0.0))
-    eps = 1e-5 * np.where(
+    eps = _NUDGE * np.where(
         np.isfinite(hi - lo), hi - lo, np.maximum(1.0, np.abs(bound))
     )
     start = np.asarray(start, float)
     # Only values on or outside a bound move; interior ones are kept.
     inside = (start > lo) & (start < hi)
     return np.where(inside, start, np.clip(start, lo + eps, hi - eps))
+
+
+def _off_the_ends(problem, prior, z):
+    """``z`` at least ``_NUDGE`` of the range inside an interval's ends, and so
+    finite; a boxed problem's ``z`` are the values, and are left alone."""
+    if problem.boxed or not _interval(prior, problem.flat):
+        return z
+    end = math.log((1.0 - _NUDGE) / _NUDGE)
+    return np.clip(z, -end, end)
 
 
 class _Objective(eqx.Module):
@@ -326,7 +343,9 @@ class _Objective(eqx.Module):
                 mean = np.asarray(prior.mean, float)
                 if site in values or not bool(np.all(np.isfinite(mean))):
                     mean = _nudge_inside(prior, start)
-                z[site] = self.bijection(prior).inv(mean)
+                z[site] = _off_the_ends(
+                    self, prior, self.bijection(prior).inv(mean)
+                )
         for path, prior in self.priors.items():
             if is_angle_vector(prior) and vector_site(path) in values:
                 z[path] = np.asarray(values[vector_site(path)], float)
@@ -349,7 +368,11 @@ class _Objective(eqx.Module):
                 # On or outside a bound (e.g. a railed earlier stage):
                 # nudge just inside it, keeping the fitted value.
                 start = _nudge_inside(prior, start)
-                z[path] = self.bijection(prior).inv(start)
+                # Also in the fitted coordinate: 1e-5 of 180 degrees from
+                # a pole is 1e-10 of cos i, where the slope vanishes.
+                z[path] = _off_the_ends(
+                    self, prior, self.bijection(prior).inv(start)
+                )
         bad = [p for p, v in z.items() if not bool(np.all(np.isfinite(v)))]
         if bad:
             raise ValueError(
@@ -706,8 +729,9 @@ class FitResult:
         method ending on a non-finite loss is unconverged), ``"failed"`` (another LM failure)
         or ``"bound"`` (a parameter ended at a prior bound with the loss still
         falling inward: its gradient is squashed to nothing there, so the test
-        in the unconstrained coordinate passed; ``bound_stall`` names them; not
-        checked after Adam's ``ftol_abs`` stop);
+        in the unconstrained coordinate passed; ``bound_stall`` names them);
+        ``function_model``, ``True`` if the fitted model was a function, not a
+        ``SourceModel`` (``model`` is then the model built at ``values``);
         ``at_bound``, a tuple of the parameters and error terms that ended within 1/1000
         of their prior's range of a finite end, in the coordinate they are
         fitted in (a fit at a bound, say an eccentricity at 0.9, is often not
@@ -805,6 +829,7 @@ def fit(
     ftol_abs=None,
     ftol_window=100,
     post_step=None,
+    certify=True,
 ):
     """Find the maximum a posteriori parameters of a model given data.
 
@@ -872,6 +897,15 @@ def fit(
         (Provisional.) Adam only, not with ``precondition``: a jax-traceable ``post_step(z) -> z``
         on the unconstrained coordinates ``z`` (a dict by path, not ``values``),
         applied after each update. Source: [Charles et al. (2026)](../references.md#dorito).
+    certify : bool, optional
+        (Provisional.) With an image regularizer, ``converged`` means that the
+        certificate of [`kkt_report`][virgil.imaging.kkt_report] holds, whatever
+        stopped the solver: an uncertified fit is restarted while it still gains,
+        from the certificate's projected diagonal-Newton step of the pixels
+        ([Bertsekas (1982)](../references.md#bertsekas1982)).
+        ``False`` keeps the solver's own test. ``info["certificate"]`` has the
+        last verdict; see [fit stopping](../common_arguments.md#fit-stopping). Never change a
+        likelihood, regularizer or model function in place between calls: make a new one.
     precondition : {None, "diag"}, optional
         ``"diag"`` rescales each coordinate by the Gauss–Newton curvature
         diagonal for L-BFGS and Adam (provisional); see
@@ -931,6 +965,7 @@ def fit(
         # A term's size is its ``n_data``, or the length of its residuals.
         start = problem.constrain(z0)
         originals = problem.likelihoods
+        asked = problem  # the certificate sees the terms as the user gave them
         resolved = [
             t.resolve(start, method == "lm")
             if hasattr(t, "resolve")
@@ -951,57 +986,103 @@ def fit(
         # Numbers go to the jitted solvers as arrays, which are traced, so
         # that new values do not recompile.
         traced_scale, gtol = np.asarray(scale), np.asarray(gtol)
-        stop = grad_norm = None
-        rounds, extra = [], {}
-        if method == "lbfgsb":
-            limit = 20_000 if max_steps is None else max_steps
+        limit = (
+            max_steps
+            if max_steps is not None
+            else {"lm": 1000, "adam": 2000}.get(method, 20_000)
+        )
+        parts = {"extra": {}, "rounds": []}  # what the last round reported
+
+        def solve(start, room):
+            """One round from ``start``: ``(z, steps, converged, stop, grad_norm)``."""
             budget.start(limit)
-            z, steps, converged, stop, grad_norm, extra = _lbfgsb(
-                problem, z0, traced_scale, limit, gtol, lbfgs_memory, budget
+            budget.offset = limit - room
+            if method == "lbfgsb":
+                *out, extra = _lbfgsb(
+                    problem,
+                    start,
+                    traced_scale,
+                    room,
+                    gtol,
+                    lbfgs_memory,
+                    budget,
+                )
+                if parts["extra"]:  # the counts of the earlier rounds add
+                    old = parts["extra"]
+                    extra = extra | {
+                        k: old[k] + extra[k]
+                        for k in ("nit", "restarts", "restart_reasons")
+                    }
+                    extra["undefined"] = old["undefined"] or extra["undefined"]
+                parts["extra"] = extra
+            elif method == "lm":
+                out = (
+                    *_lm(
+                        problem,
+                        start,
+                        traced_scale,
+                        room,
+                        gtol,
+                        cg_steps,
+                        budget,
+                    ),
+                    None,
+                )
+            elif method == "lbfgs":
+                *out, rounds = _lbfgs(
+                    problem,
+                    start,
+                    traced_scale,
+                    np.asarray(room),
+                    gtol,
+                    np.asarray(max_step_size),
+                    _lbfgs_memory(lbfgs_memory, start),
+                    budget,
+                    precondition,
+                )
+                parts["rounds"] += rounds
+            else:
+                metric = None
+                if precondition:
+                    metric, stats = _metric(problem, start, traced_scale)
+                    parts["rounds"].append(stats)
+                *out, history = _adam_run(
+                    problem,
+                    start,
+                    traced_scale,
+                    (
+                        learning_rate
+                        if callable(learning_rate)
+                        else np.asarray(learning_rate),
+                        np.asarray(adam_eps),
+                    ),
+                    room,
+                    (ftol_abs, ftol_window),
+                    budget,
+                    None if metric is None else metric.normalized(),
+                    post_step,
+                )
+                if "history" in parts:
+                    history = onp.concatenate([parts["history"], history])
+                parts["history"] = history
+                out.append(None)
+            return tuple(out)
+
+        z, steps, converged, stop, grad_norm = solve(z0, limit)
+        certificate = None
+        hook = next(
+            (r.certify for r in problem.regularizers if hasattr(r, "certify")),
+            None,
+        )
+        decided = None  # the certificate's verdict, if it was computed
+        if certify and hook is not None:
+            z, steps, converged, stop, grad_norm, certificate = _certified(
+                (problem, asked, hook),
+                solve,
+                (z0, z, steps, converged, stop, grad_norm),
+                (limit, traced_scale),
             )
-        elif method == "lm":
-            limit = 1000 if max_steps is None else max_steps
-            budget.start(limit)
-            z, steps, converged, stop = _lm(
-                problem, z0, traced_scale, limit, gtol, cg_steps, budget
-            )
-        elif method == "lbfgs":
-            limit = 20_000 if max_steps is None else max_steps
-            budget.start(limit)
-            z, steps, converged, stop, grad_norm, rounds = _lbfgs(
-                problem,
-                z0,
-                traced_scale,
-                np.asarray(limit),
-                gtol,
-                np.asarray(max_step_size),
-                _lbfgs_memory(lbfgs_memory, z0),
-                budget,
-                precondition,
-            )
-        else:
-            limit = 2000 if max_steps is None else max_steps
-            metric = None
-            if precondition:
-                metric, stats = _metric(problem, z0, traced_scale)
-                rounds = [stats]
-            budget.start(limit)
-            z, steps, converged, stop, history = _adam_run(
-                problem,
-                z0,
-                traced_scale,
-                (
-                    learning_rate
-                    if callable(learning_rate)
-                    else np.asarray(learning_rate),
-                    np.asarray(adam_eps),
-                ),
-                limit,
-                (ftol_abs, ftol_window),
-                budget,
-                None if metric is None else metric.normalized(),
-                post_step,
-            )
+            decided = None if certificate is None else certificate["certified"]
         budget.close()  # before any warning, which would print through the bar
         z = _recentre(problem, z)
         model = problem.build(z)
@@ -1012,14 +1093,34 @@ def fit(
             problem,
             z,
             (z0, traced_scale, gtol),
-            (method, converged, stop, loss, grad_norm),
+            # the certificate has decided, not Adam's gradient test
+            (
+                method if decided is None else None,
+                converged,
+                stop,
+                loss,
+                grad_norm,
+            ),
         )
-        if converged is False:
-            warnings.warn(
-                _not_converged(method, stop, steps, limit, dtype, time_limit),
-                RuntimeWarning,
-                stacklevel=external_stacklevel(),
-            )
+        # a softmax Image's pixels are being fitted
+        softmax = isinstance(model, SourceModel) and any(
+            prefix + "log_brightness" in problem.coordinate_keys
+            for prefix, _ in _scene_images(model)
+        )
+        from .imaging import TSV, TV  # imaging imports this module
+
+        tv = any(isinstance(r, (TV, TSV)) for r in problem.regularizers)
+        hint = _UNIT_SUM_HINT if softmax and tv else ""
+        _warn_verdict(
+            converged,
+            lambda: (
+                _unconverged(
+                    certificate, method, stop, steps, limit, dtype, time_limit
+                )
+                + hint
+            ),
+            softmax and dtype == "float32",
+        )
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
             if new is not old:  # report the direct χ², which cancels no terms
@@ -1035,13 +1136,15 @@ def fit(
             "ndata": ndata,
             "chi2_red": sum(chi2) / scale,
             "grad_norm": float(grad_norm),
-            **({"loss_history": history} if method == "adam" else {}),
+            **({"loss_history": parts["history"]} if method == "adam" else {}),
+            "function_model": not isinstance(problem.model, SourceModel),
             "post_step": post_step is not None,
             "precondition": "diag"
             if precondition and method not in ("lm", "lbfgsb")
             else None,
-            "precondition_rounds": rounds,
-            **extra,
+            "precondition_rounds": parts["rounds"],
+            **parts["extra"],
+            "certificate": certificate,
             "at_bound": _at_bound(problem, values),
             "bound_stall": stalled,
             "derived": {
@@ -1109,6 +1212,7 @@ class _Budget:
         self._reported = None
         self._bar = None
         self._valued = -math.inf
+        self.offset = 0  # steps of the rounds before, in a restarted fit
 
     @property
     def chunked(self):
@@ -1159,6 +1263,7 @@ class _Budget:
         return self._report(steps, loss_and_gradient, loss, gradient, True)
 
     def _report(self, steps, loss_and_gradient, loss, gradient, final):
+        steps += self.offset
         now = time.monotonic()
         elapsed = now - self.began
         if self.progress is not None and self._reported != steps:
@@ -1186,7 +1291,7 @@ class _Budget:
 
 # A parameter is at a bound of its prior when it is within this fraction of
 # the prior's range of one end, in the coordinate it is fitted in. This is a
-# MAP position test; pipeline._common._BOUND_FRACTION (1e-2) instead counts the
+# MAP position test; _sampling._BOUND_FRACTION (1e-2) instead counts the
 # share of posterior samples in a band at the edge, so it is wider by design.
 # deliberate: a reporting threshold, not a fit setting. 1e-3 of a uniform range
 # is 6.9 units from the edge in logit, where a MAP pushed against a bound sits
@@ -1268,6 +1373,81 @@ def _at_bound(problem, values):
     return tuple(found)
 
 
+def _certified(problems, solve, first, limits):
+    """Rounds of ``solve`` (from the certificate's lift, if any) until certified,
+    stalled or capped: ``(z, steps, converged, stop, grad_norm, verdict)``."""
+    # ``first`` is the first round's start and outcome; each later round starts
+    # a fresh solver from the last point, its tolerance relative to its own
+    # gradient (design D-I 1.5). ``hook`` returns None where it cannot say. A
+    # softmax pixel driven low has a vanishing gradient that no restart escapes,
+    # so each starts from the verdict's ``lift`` (Bertsekas 1982) if that helps.
+    problem, asked, hook = problems
+    limit, scale = limits
+    z0, z, steps, converged, stop, grad_norm = first
+    loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
+    before, rounds, lifts, lifted, idle = None, 1, 0, False, set()
+    known = None  # the verdict of a point already certified
+    while True:
+        # a diverged or failed solve has nothing to certify (and may hold NaN)
+        verdict, known = known, None
+        if verdict is None and stop not in ("non-finite", "failed"):
+            verdict = hook(asked, z)
+        if verdict is None or verdict["certified"] is None:  # cannot say
+            return z, steps, converged, stop, grad_norm, verdict
+        verdict["rounds"], verdict["lifts"] = rounds, lifts
+        lift = verdict.pop("lift", None)
+        if verdict[
+            "certified"
+        ]:  # even where a cap or a stall ended the solver
+            return z, steps, True, None, grad_norm, verdict
+        if verdict.pop("final", False):  # no lift or restart mends this
+            if stop not in ("time", "non-finite", "failed"):
+                stop = "limit" if steps >= limit else "stalled"
+            return z, steps, False, stop, grad_norm, verdict
+        after = loss(z)
+        gain = ((loss(z0) if before is None else before) - after) / float(
+            scale
+        )
+        stop = (
+            stop
+            if stop in ("time", "non-finite", "failed")
+            else "limit"
+            if steps >= limit
+            else None
+        )
+        # A lifted and a plain start may each gain nothing (or NaN) once: the
+        # lifted one then yields to the plain one, and both end the rounds
+        idle = set() if gain > _RESTART_GAIN else idle | {lifted}
+        moved = None if stop or lift is None or True in idle else lift(z, loss)
+        if not (stop or moved is not None or False not in idle):
+            stop = "stalled"
+        if stop:
+            return z, steps, False, stop, grad_norm, verdict
+        before, kept, lifted = after, (z, grad_norm), moved is not None
+        lifts = verdict["lifts"] = lifts + lifted
+        z, more, converged, stop, grad_norm = solve(
+            moved if lifted else z, limit - steps
+        )
+        steps, rounds = steps + more, rounds + 1
+        verdict["rounds"] = rounds  # a dropped round counts too
+        if (
+            not loss(z) <= after
+        ):  # a worse or undefined round: keep the last point
+            ended = stop in ("time", "non-finite", "failed") or steps >= limit
+            z, grad_norm = kept
+            if lifted and not ended:  # the plain start is still to try
+                converged, stop, known = False, None, verdict
+                continue
+            stop = (
+                stop
+                if stop in ("time", "non-finite", "failed")
+                else "limit"
+                if steps >= limit
+                else "stalled"
+            )
+            return z, steps, False, stop, grad_norm, verdict
+
+
 # deliberate: fit is over the 120-line cap and the size gate bars growing it, so its convergence verdict (Adam's gradient test, non-finite loss, bound stall) lives here
 def _convergence(problem, z, start, outcome):
     """``(converged, stop, stalled)`` of a finished fit.
@@ -1277,9 +1457,6 @@ def _convergence(problem, z, start, outcome):
     """
     z0, scale, gtol = start
     method, converged, stop, loss, grad_norm = outcome
-    # Adam's window stop is the caller's own criterion (``ftol_abs``) and says
-    # nothing about the gradient, so the bound check leaves it be.
-    plateau = method == "adam" and converged is True
     if method == "adam" and not converged:
         tolerance = _lm_tolerance(problem, z0, scale, gtol)
         converged = bool(float(grad_norm) <= float(tolerance))
@@ -1288,7 +1465,7 @@ def _convergence(problem, z, start, outcome):
         # E.g. LM or Adam ending on NaN parameters.
         converged, stop = False, "non-finite"
     stalled = ()
-    if converged and not plateau and _bounded_sites(problem):
+    if converged and _bounded_sites(problem):
         tolerance = _lm_tolerance(problem, z0, scale, gtol)
         stalled = _bound_stall(problem, z, scale, tolerance)
         if stalled:
@@ -1305,6 +1482,12 @@ def _convergence(problem, z, start, outcome):
 # ``_AT_BOUND`` of an end: further in, the gradient in t of a converged fit
 # can exceed it for the same reason, with the optimum short of the end.
 _SIGMOID_SLOPE = 4.0
+
+# deliberate: the closest to an end, as a fraction of the range, where the
+# bound check is evaluated. A long step can saturate the sigmoid, leaving
+# dt/dz = 0 exactly and hiding the gradient; at 1e-6 the slope is resolved
+# in float32, and the point is still well inside ``_AT_BOUND``.
+_SATURATED = 1e-6
 
 
 def _bounded_sites(problem):
@@ -1341,8 +1524,9 @@ def _bound_stall(problem, z, scale, tolerance):
     sites = _bounded_sites(problem)
     if not sites:
         return ()  # no full-model gradient for an unbounded fit
-    gradient = _gradient(problem, z, scale)
-    values = problem.constrain(z)
+    end = math.log((1.0 - _SATURATED) / _SATURATED)
+    inner = {**z, **{site: np.clip(z[site], -end, end) for site in sites}}
+    gradient, at_inner = (_gradient(problem, v, scale) for v in (z, inner))
     stalled = []
     for site, (prior, (_, low, high)) in sites.items():
         bijection = problem.bijection(prior)
@@ -1353,21 +1537,19 @@ def _bound_stall(problem, z, scale, tolerance):
         )
         t, slope = jax.jvp(
             lambda zk: (to_interval(zk) - low) / (high - low),
-            (z[site],),
-            (np.ones_like(z[site]),),
+            (inner[site],),
+            (np.ones_like(inner[site]),),
         )
-        t, slope, g = (
-            onp.asarray(a, float) for a in (t, slope, gradient[site])
-        )
+        # Only a moved coordinate takes the gradient at the moved point: the
+        # move of a neighbour would change the gradient of the others.
+        g = np.where(inner[site] == z[site], gradient[site], at_inner[site])
+        t, slope, g = (onp.asarray(a, float) for a in (t, slope, g))
         with onp.errstate(divide="ignore", invalid="ignore"):
             g = onp.where(slope > 0, g / slope, 0.0)
         inward = onp.where(t < 0.5, -g, g)
-        # Sphere coordinate poles are not prior bounds: ``_bound_fraction`` is
-        # None (both ends) or NaN (one end) there.
-        fraction = _bound_fraction(prior, values[site], problem.flat)
-        if fraction is None:
-            continue
-        at_end = (onp.minimum(t, 1 - t) < _AT_BOUND) & ~onp.isnan(fraction)
+        # Every end, the poles of isotropic priors too: a step saturates
+        # there as well, and at a true optimum g points outward.
+        at_end = onp.minimum(t, 1 - t) < _AT_BOUND
         if onp.any(at_end & (inward > _SIGMOID_SLOPE * float(tolerance))):
             stalled.append(site)
     return tuple(stalled)
@@ -2549,7 +2731,87 @@ def _lbfgs_run(
     return carry, tolerance
 
 
+# The mark of a batch of fits (``_float32_warned_once``): non-empty once said
+_FLOAT32_SAID = contextvars.ContextVar("virgil_float32_said", default=None)
+
+
+@contextlib.contextmanager
+def _float32_warned_once(said=None):
+    """Within the block ``fit`` gives its ``float32`` caveat only once. Yields
+    the batch's mark, to pass back for later fits of the same batch."""
+    said = _FLOAT32_SAID.get() if said is None else said
+    said = [] if said is None else said
+    token = _FLOAT32_SAID.set(said)
+    try:
+        yield said
+    finally:
+        _FLOAT32_SAID.reset(token)
+
+
+def _warn_verdict(converged, failure, softmax32):
+    """``fit``'s warning on its verdict: ``failure()`` if it did not converge,
+    else that a ``float32`` fit of softmax pixels can fall short."""
+    if converged is False:
+        warnings.warn(
+            failure(), RuntimeWarning, stacklevel=external_stacklevel()
+        )
+        return
+    said = _FLOAT32_SAID.get()
+    if converged and softmax32 and not said:
+        warnings.warn(
+            'fit(dtype="float32"): a softmax image fit can report convergence '
+            "while still several nats short of the best answer; use "
+            'dtype="float64" for final results.',
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
+        if said is not None:
+            said.append(True)
+
+
+_UNIT_SUM_HINT = (
+    " For V² and closure phases with nothing else to fix the flux, TV and TSV "
+    "fits certify more often on `LinearImage(..., regularize_unit_sum=True)` "
+    'with `fit(method="lbfgsb")`.'
+)
+
+
 # deliberate: message for an unconverged fit saying why; test_unconverged_lm_message_says_why calls it with raw stop codes
+def _unconverged(certificate, method, stop, *run):
+    """The warning text: a refusal's own reason, else why the solver stopped."""
+    refused = bool(certificate) and certificate["certified"] is False
+    if refused and "reason" in certificate:
+        return f"fit(method={method!r}) did not converge: {certificate['reason']}."
+    return _not_converged(method, stop, *run) + _certificate_note(certificate)
+
+
+def _certificate_note(certificate):
+    """What a failed certificate adds to the unconverged warning: its numbers,
+    the pixels stuck near zero, and what to try."""
+    if not certificate or certificate["certified"] is not False:
+        return ""
+    note = (
+        f" The convergence certificate failed after {certificate['rounds']} "
+        f"round(s): z_max = {certificate['z_max']:.3g} (limit "
+        f"{certificate['z_tol']:g}), soft-mode guard {certificate['guard']}; "
+        "see kkt_report."
+    )
+    if certificate.get("negative_pixels"):
+        note += (
+            f" {certificate['negative_pixels']} pixels are negative, which is "
+            "not a sky: fit a log or square-root parametrization, or pass the "
+            "pixels through the model function unchanged."
+        )
+    dead = certificate.get("dead_fraction", 0.0)
+    if dead > 0:
+        note += (
+            f" {dead:.0%} of the pixels sit near zero where the data want them "
+            f"lit, after {certificate.get('lifts', 0)} lifted round(s); try "
+            "starting_image(start='flat')."
+        )
+    return note + " certify=False keeps the solver's verdict."
+
+
 def _not_converged(method, stop, steps, limit, dtype, time_limit):
     """The warning for an unconverged fit, saying why it stopped."""
     if stop == "bound":
@@ -2611,19 +2873,19 @@ class _NoBox(TypeError):
 
 
 # deliberate: the bounds of an L-BFGS-B fit, kept apart from the host loop
-def _box(problem, z, strict=True):
+def _box(problem, z, strict=True, pixels=None):
     """``(lower, upper)`` flat bounds of the coordinates of a boxed problem.
 
     From ``Uniform`` priors, and from the non-negative pixels of a linear
     ``LinearImage`` (``LinearImage.bounds``); the two are intersected. Other
     priors (``LogUniform``, isotropic angles, positive ``ImproperUniform``)
     raise ``TypeError``, as do angle vectors and error terms; a function model
-    gets no image bounds, with a warning if a flat prior could hold pixels.
+    gets bounds only on pixels it passes through, else a warning if flat.
     With ``strict=False`` (``kkt_report``) a coordinate without a box is
     unbounded instead, so the others keep theirs. An unboxed problem (any
     method but ``lbfgsb``) fits in unconstrained coordinates: no box at all;
     only ``lbfgsb`` builds a boxed problem, so its ``strict=True`` caller never
-    sees this branch.
+    sees this branch. ``pixels``, a list, receives the image-bounded values.
     """
     import numpyro.distributions as dist
 
@@ -2633,6 +2895,10 @@ def _box(problem, z, strict=True):
     if problem.noise and strict:
         raise _NoBox("method='lbfgsb' does not fit error terms.")
     lower, upper = [], []
+    model = problem.model
+    function = not isinstance(model, SourceModel)
+    if function:
+        model, values = problem.build(z), problem.constrain(z)
     for path, prior in problem.priors.items():
         base, shape = _base(prior), onp.shape(z[path])
         support = base.support
@@ -2664,7 +2930,21 @@ def _box(problem, z, strict=True):
             lo, hi = onp.full(shape, -onp.inf), onp.full(shape, onp.inf)
             flat_real = False
         parent, _, name = path.rpartition(".")
-        if not isinstance(problem.model, SourceModel) and flat_real:
+        try:
+            image = model.get(parent) if parent else model
+        except (AttributeError, KeyError):
+            image = None  # a function's parameter need not be in the model
+        box = None if image is None else _box_bounds(image, name)
+        # A function model gets the box only where the built model holds the
+        # parameter itself at ``path``: a transform of it has bounds of its own.
+        if function and box is not None:
+            if not onp.array_equal(model.get(path), values[path]):
+                box = None
+        if box is not None:
+            lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
+            if pixels is not None:
+                pixels.append(onp.ravel(z[path]))
+        elif function and flat_real:
             warnings.warn(
                 f"method='lbfgsb' cannot see inside a function model: "
                 f"{path!r} is unbounded, so LinearImage pixels may go "
@@ -2672,11 +2952,6 @@ def _box(problem, z, strict=True):
                 UserWarning,
                 stacklevel=external_stacklevel(),
             )
-        if isinstance(problem.model, SourceModel):
-            image = problem.model.get(parent) if parent else problem.model
-            box = _box_bounds(image, name)
-            if box is not None:
-                lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
         lower.append(onp.ravel(lo))
         upper.append(onp.ravel(hi))
     for site in problem.coordinate_keys[len(problem.priors) :]:  # error terms
@@ -2697,6 +2972,47 @@ def _value_and_gradient(problem, template, scale, x):
     return jax.value_and_grad(lambda x: problem.loss(unravel(x)) / scale)(x)
 
 
+def _unit_sum_slices(problem, z):
+    """Where the pixels of each linear ``regularize_unit_sum`` image sit in the
+    flat coordinates, which are in ``coordinate_keys`` order."""
+    model, out, start = problem.build(z), [], 0
+    for key in problem.coordinate_keys:
+        size = onp.size(z[key])
+        parent, _, name = key.rpartition(".")
+        if name == "pixels" and isinstance(model, SourceModel):
+            image = model.get(parent) if parent else model
+            # ``"sqrt"`` pixels are left alone: their fluxes are not ``x``
+            if (
+                getattr(image, "regularize_unit_sum", False)
+                and image.parametrization == "linear"
+            ):
+                out.append(slice(start, start + size))
+        start += size
+    return out
+
+
+def _hold_total(x, value, grad, total, slices, evaluate, box):
+    """``(x, value, grad, held)`` with the unit-sum pixels rescaled, by one common
+    factor, to ``total`` where the loss does not see it (V² and closure phases
+    alone). The penalties never do, so each step raises the total, which shrinks
+    the gradient until it passes the tolerance by itself."""
+    now = sum(x[s].sum() for s in slices)
+    if not (total > 0 and now > 0):
+        return x, value, grad, False
+    held = x.copy()
+    for s in slices:
+        held[s] *= total / now
+    held = onp.clip(held, *box)
+    there, slope = evaluate(held)
+    # An invariant loss still moves by the round-off of its sum, at most n eps
+    # for n terms (Higham 2002, ch. 4); 4096 covers the terms here. lbfgsb is
+    # float64 whatever the global precision, so this is 9e-13 of the loss.
+    noise = 4096 * onp.finfo(float).eps
+    if not abs(there - value) <= noise * max(1.0, abs(value)):
+        return x, value, grad, False
+    return held, there, slope, True
+
+
 # deliberate: the L-BFGS-B host loop, kept apart from fit
 def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
     """Box-constrained fit by scipy's L-BFGS-B (Byrd et al. 1995; Zhu et al. 1997).
@@ -2708,7 +3024,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
 
     memory = 10 if memory is None else memory
     x0, unravel = problem.ravel(z0)
-    lower, upper = _box(problem, z0)
+    pixels = []
+    lower, upper = _box(problem, z0, pixels=pixels)
     x0 = onp.asarray(x0, float)
     if onp.any((x0 < lower) | (x0 > upper)):
         warnings.warn(
@@ -2725,11 +3042,22 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         value, grad = _value_and_gradient(problem, z0, scale, np.asarray(x))
         return float(value), onp.asarray(grad, float)
 
-    def evaluate_flagged(x):
-        value, grad = evaluate(x)
+    # scipy's first trial step has length about 1: enough to take every
+    # pixel of a linear image, far smaller than 1, to 0, where the loss is
+    # undefined. If every coordinate is such a pixel, it works in ``x /
+    # unit``, the largest; that changes only a round's first step, and ``gtol
+    # * unit`` there is ``gtol`` in ``x`` (stricter next to a bound). A fit
+    # that mixes pixels with other parameters keeps the old first step:
+    # rescaling it too changed fits that did not stall.
+    largest = x0.max(initial=0.0)  # a pixel's, where unit uses it
+    images_only = sum(p.size for p in pixels) == x0.size
+    unit = float(min(largest, 1.0)) if images_only and largest > 0 else 1.0
+
+    def evaluate_flagged(scaled):
+        value, grad = evaluate(unit * scaled)
         if not (onp.isfinite(value) and onp.isfinite(grad).all()):
             undefined.append(True)
-        return value, grad
+        return value, unit * grad
 
     def projected(x, grad):
         return _projected_norm(x, grad, lower, upper)
@@ -2739,7 +3067,7 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
     out_of_time, trace = [], []
 
     def callback(intermediate_result):
-        x = intermediate_result.x
+        x = unit * intermediate_result.x
         trace.append(1)
 
         def report():
@@ -2754,6 +3082,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             raise StopIteration
 
     undefined = []  # a trial point where the model is NaN (e.g. 0/0)
+    slices = _unit_sum_slices(problem, z0)
+    total = sum(x0[s].sum() for s in slices)
     nit = nfev = restarts = 0
     reasons = []
     stalls = 0
@@ -2762,28 +3092,33 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         undefined.clear()
         res = minimize(
             evaluate_flagged,
-            x0,
+            x0 / unit,
             jac=True,
             method="L-BFGS-B",
-            bounds=Bounds(lower, upper),
+            bounds=Bounds(lower / unit, upper / unit),
             callback=callback,
             options={
                 "maxiter": max_steps - nit,
                 "maxfun": 3 * max_steps - nfev,
                 "maxcor": memory,
                 "ftol": 0.0,
-                "gtol": tolerance,
+                "gtol": tolerance * unit,
             },
         )
         nit, nfev = nit + int(res.nit), nfev + int(res.nfev)
         hit = hit or bool(undefined)
         if first_message is None:
             first_message = res.message
-        x = onp.clip(res.x, lower, upper)
+        x = onp.clip(unit * res.x, lower, upper)
         value, grad = evaluate(x)
-        # A line search ends "ABNORMAL" at a NaN, or stalls early (ftol=0, which scipy
-        # reports as success even above gtol)
-        # with stale curvature pairs. Either way restart from the last accepted
+        held = False
+        if slices:  # judge the round at the starting total
+            x, value, grad, held = _hold_total(
+                x, value, grad, total, slices, evaluate, (lower, upper)
+            )
+        # A line search that meets a NaN, or stalls, ends the round early with
+        # stale curvature pairs: scipy says "ABNORMAL", or (ftol=0) reports
+        # success even above gtol. Either way restart from the last accepted
         # point with fresh memory, while the round gained loss, the projected
         # gradient is above the tolerance and the budgets and the cap remain.
         # ``_lbfgs`` restarts only a round that hit its step limit: no stall
@@ -2797,7 +3132,9 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             or not projected(x, grad) > tolerance
             or nit >= max_steps
             or nfev >= 3 * max_steps
-            or (not undefined and stalls >= _RESTART_MAX)
+            # a held total ends rounds early by design: there the gain floor
+            # and the budgets alone bound the restarts
+            or (not (undefined or held) and stalls >= _RESTART_MAX)
         ):
             break
         reasons.append(reason)

@@ -12,4 +12,5 @@ Truncated Newton-CG for entropy-regularized positive-image fits: Eisenstat–Wal
         - NewtonCGResult
         - newton_certificate
         - cg_solve_scaled
+        - decrement_bounds
         - ForcingTerm

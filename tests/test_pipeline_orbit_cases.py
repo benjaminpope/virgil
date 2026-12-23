@@ -31,7 +31,6 @@ def test_a_twin_is_labels_free(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.timeout(900)
 def test_a_single_star_is_no_orbit(tmp_path):
     data = _simulate(SEASONS, flux=None, seed=9)
     _, res = _blind(data, tmp_path / "run")

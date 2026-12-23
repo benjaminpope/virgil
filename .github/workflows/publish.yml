@@ -19,7 +19,7 @@ jobs:
   # lock is current; see CONTRIBUTING.md, "Releasing".
   gate:
     name: the tagged commit passed the release checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       actions: read  # list the workflow runs of the tagged commit
       contents: read
@@ -50,7 +50,7 @@ jobs:
 
   build:
     needs: gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read  # building needs no write access
     steps:
@@ -82,7 +82,7 @@ jobs:
 
   publish:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: pypi
       url: https://pypi.org/p/virgil-astro

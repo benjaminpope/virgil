@@ -94,14 +94,19 @@ $\hat s$, the restricted-maximum-likelihood noise scale at the null scene
 Gaussian components with stated widths are marginalized at those widths and
 never scaled. Parameters named in `priors=` are fitted out, so for a linear
 model $\hat s^2 = \chi^2/(N-p)$; without `priors=` it is $\chi^2/N$, biased
-low by about $p/(2N)$. $N$ counts independent observables, as in
+low by about $p/(2N)$. A combination the data cannot see is not counted in
+$p$ (see [free positions](imaging_gp.md#are-the-error-bars-right)). $N$ counts
+independent observables, as in
 [`n_independent`][virgil.oidata.OIData.n_independent]; the periodic penalty
 rows of correlated closure phases are not data and do not enter. With
 `full=True` the report gives the raw $\chi^2/N$ on the quoted errors first.
 Gains are linearized in log-gain (valid for small widths) and closure-phase
 offsets for phases below about 0.3 rad. If the solver does not converge,
 nothing is rescaled and a warning says so; $\hat s>2$ warns that the model or
-calibration has failed, which is not a noise problem. With gains,
+calibration has failed, which is not a noise problem. With correlated closure
+phases, a further warning says that the penalty rows are large at
+$\max(\hat s, 1)$ times the quoted errors, as when phases are 180° out; it
+misses this for errors above about 1 rad. With gains,
 closure-phase offsets or extras this is experimental until its independent
 check (virgil-validation) passes.
 

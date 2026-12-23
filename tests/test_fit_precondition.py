@@ -518,7 +518,9 @@ def test_the_fitted_log_brightness_is_gauge_fixed_for_every_method(
         warm = result.values
     if method != "lm":  # the others stop unconverged, and may amplify 1e-11
         return
-    base = onp.asarray(result.values["log_brightness"], float)
+    # From a flat image, stopped while each step still gains well above rounding.
+    # A restart from the optimum is decided by rounding: 1e-15 in the start moves
+    # its end point by up to 7e-5, or takes it to the step limit.
     runs = [
         fit(
             start,
@@ -526,16 +528,23 @@ def test_the_fitted_log_brightness_is_gauge_fixed_for_every_method(
             data,
             [TSV(1e2, beam_mas=12.0)],
             init={"log_brightness": b},
-            **options,
+            method="lm",
+            max_steps=30,
+            certify=False,
         )
-        for b in (base, base + 1e5)
+        for b in (onp.zeros((8, 8)), onp.full((8, 8), 1e5))
     ]
     assert runs[1].info["loss"] == pytest.approx(
         runs[0].info["loss"], rel=1e-6
     )
     x0, x1 = (onp.asarray(r.values["log_brightness"]) for r in runs)
     lit = _lit(x0, 1e-3)
-    onp.testing.assert_allclose(x1[lit], x0[lit], atol=1e-4)
+    ran = "; ".join(
+        f"converged={r.info['converged']} stop={r.info.get('stop')} "
+        f"steps={r.info['steps']} z_max={(r.info.get('certificate') or {}).get('z_max')}"
+        for r in runs
+    )
+    onp.testing.assert_allclose(x1[lit], x0[lit], atol=1e-4, err_msg=ran)
     onp.testing.assert_allclose(
         runs[1].model.brightness, runs[0].model.brightness, atol=1e-7
     )
@@ -586,6 +595,7 @@ def _l_curve_steps(dtype, npix=41):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.acceptance
 def test_the_l_curve_converges_at_every_weight(dtype):
     """Stage 7: flat-prior MaxEntropy, w = 0.1 ... 1e4, default step limit."""
     # A float32 case builds its noise draws, scenes and starting image in

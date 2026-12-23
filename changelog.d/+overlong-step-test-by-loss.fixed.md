@@ -1,0 +1,1 @@
+`test_an_image_only_fit_takes_no_overlong_first_step` also checks the loosely converged fit's loss, within 1.0 of the lowest of two tight fits, in addition to the certificate. This is a test change only; users will notice nothing.

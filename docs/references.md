@@ -202,6 +202,7 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 |---|---|---|
 | `(module)` | [Kingma & Ba (2014)](#kingma2015), [arXiv:1412.6980](https://arxiv.org/abs/1412.6980), [ADS](https://ui.adsabs.harvard.edu/abs/2014arXiv1412.6980K/abstract) | after |
 | `(module)` | [Liu & Nocedal (1989)](#liu1989), [ADS](https://ui.adsabs.harvard.edu/abs/1989MatPr..45..503L/abstract), [doi:10.1007/BF01589116](https://doi.org/10.1007/BF01589116) | after |
+| `fit` | [Bertsekas (1982)](#bertsekas1982), [doi:10.1137/0320018](https://doi.org/10.1137/0320018) | after |
 | `fit` | [Byrd, Lu, Nocedal & Zhu (1995)](#byrd1995), [ADS](https://ui.adsabs.harvard.edu/abs/1995SJSC...16.1190B/abstract), [doi:10.1137/0916069](https://doi.org/10.1137/0916069) | after |
 | `fit` | [Charles et al. (2026)](#dorito), [arXiv:2510.10924](https://arxiv.org/abs/2510.10924), [ADS](https://ui.adsabs.harvard.edu/abs/2026PASA...43...48C/abstract) | ported |
 | `fit` | [Hutchinson (1989)](#hutchinson1989), [ADS](https://ui.adsabs.harvard.edu/abs/1989CoSSC..18.1059H/abstract), [doi:10.1080/03610918908812806](https://doi.org/10.1080/03610918908812806) | after |
@@ -279,15 +280,21 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 | `clean` | [Högbom (1974)](#hogbom1974), [ADS](https://ui.adsabs.harvard.edu/abs/1974A&AS...15..417H/abstract) | after |
 | `clean` | [Rau & Cornwell (2011)](#rau2011), [arXiv:1106.2745](https://arxiv.org/abs/1106.2745), [ADS](https://ui.adsabs.harvard.edu/abs/2011A&A...532A..71R/abstract), [doi:10.1051/0004-6361/201117104](https://doi.org/10.1051/0004-6361/201117104) | after |
 | `diagnose` | [Thiébaut & Young (2017)](#thiebaut2017), [arXiv:1708.08390](https://arxiv.org/abs/1708.08390), [ADS](https://ui.adsabs.harvard.edu/abs/2017JOSAA..34..904T/abstract) | after |
+| `error_scale` | [Harville (1977)](#harville1977), [doi:10.1080/01621459.1977.10480998](https://doi.org/10.1080/01621459.1977.10480998) | after |
 | `error_scale` | [MacKay (1992)](#mackay1992), [doi:10.1162/neco.1992.4.3.415](https://doi.org/10.1162/neco.1992.4.3.415) | after |
 | `evidence_weights` | [Rue, Martino & Chopin (2009)](#rue2009), [doi:10.1111/j.1467-9868.2008.00700.x](https://doi.org/10.1111/j.1467-9868.2008.00700.x) | after |
 | `kkt_report` | [Bertsekas (1982)](#bertsekas1982), [doi:10.1137/0320018](https://doi.org/10.1137/0320018) | after |
+| `kkt_report` | [Boyd & Vandenberghe (2004)](#boyd2004), [doi:10.1017/CBO9780511804441](https://doi.org/10.1017/CBO9780511804441) | after |
 | `kkt_report` | [Gill, Murray & Wright (1981)](#gill1981) | after |
 | `kkt_report` | [Golub & Meurant (1997)](#golubmeurant1997), [doi:10.1007/BF02510247](https://doi.org/10.1007/BF02510247) | after |
 | `kkt_report` | [Hestenes & Stiefel (1952)](#hestenes1952), [doi:10.6028/jres.049.044](https://doi.org/10.6028/jres.049.044) | after |
 | `l_curve` | [Hansen & O'Leary (1993)](#hansen1993), [ADS](https://ui.adsabs.harvard.edu/abs/1993SJSC...14.1487H/abstract), [doi:10.1137/0914086](https://doi.org/10.1137/0914086) | after |
 | `laplace_samples` | [MacKay (1992)](#mackay1992), [doi:10.1162/neco.1992.4.3.415](https://doi.org/10.1162/neco.1992.4.3.415) | after |
 | `log_evidence` | [MacKay (1992)](#mackay1992), [doi:10.1162/neco.1992.4.3.415](https://doi.org/10.1162/neco.1992.4.3.415) | after |
+| `newton_polish` | [Boyd & Vandenberghe (2004)](#boyd2004), [doi:10.1017/CBO9780511804441](https://doi.org/10.1017/CBO9780511804441) | after |
+| `newton_polish` | [Eisenstat & Walker (1996)](#eisenstatwalker1996), [doi:10.1137/0917003](https://doi.org/10.1137/0917003) | after |
+| `newton_polish` | [Higham (2002)](#higham2002), [doi:10.1137/1.9780898718027](https://doi.org/10.1137/1.9780898718027) | after |
+| `newton_polish` | [Skilling & Bryan (1984)](#skillingbryan1984), [ADS](https://ui.adsabs.harvard.edu/abs/1984MNRAS.211..111S/abstract) | after |
 | `short_baseline_residual` | [Ireland, Monnier & Thureau (2006)](#ireland2006), [arXiv:2007.00716](https://arxiv.org/abs/2007.00716), [ADS](https://ui.adsabs.harvard.edu/abs/2006SPIE.6268E..1TI/abstract), [doi:10.1117/12.670940](https://doi.org/10.1117/12.670940) | after |
 | `starlet` | [Starck, Murtagh & Fadili (2010)](#starck2010) | after |
 | `starting_image` | [Charles et al. (2026)](#dorito), [arXiv:2510.10924](https://arxiv.org/abs/2510.10924), [ADS](https://ui.adsabs.harvard.edu/abs/2026PASA...43...48C/abstract) | ported |
@@ -386,6 +393,8 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 | Symbol | Source | Relation |
 |---|---|---|
 | `ForcingTerm` | [Eisenstat & Walker (1996)](#eisenstatwalker1996), [doi:10.1137/0917003](https://doi.org/10.1137/0917003) | after |
+| `decrement_bounds` | [Boyd & Vandenberghe (2004)](#boyd2004), [doi:10.1017/CBO9780511804441](https://doi.org/10.1017/CBO9780511804441) | after |
+| `decrement_bounds` | [Golub & Meurant (1997)](#golubmeurant1997), [doi:10.1007/BF02510247](https://doi.org/10.1007/BF02510247) | after |
 | `newton_cg` | [Skilling & Bryan (1984)](#skillingbryan1984), [ADS](https://ui.adsabs.harvard.edu/abs/1984MNRAS.211..111S/abstract) | after |
 
 ### `virgil.night_summaries`
@@ -624,7 +633,6 @@ Cited by the paper, not a source of virgil's methods.
 | [Albert (2020)](#albert2020), [arXiv:2012.15286](https://arxiv.org/abs/2012.15286) | jaxns, the alternative JAX nested sampler considered for candidate (d); not measured, BlackJAX is already a dependency |
 | [Ben-Israel (1966)](#benisrael1966), [doi:10.1016/0022-247X(66)90115-6](https://doi.org/10.1016/0022-247X(66)90115-6) | J. Math. Anal. Appl. 15, 243; Newton with the Moore-Penrose inverse for underdetermined systems; planned minimum-norm set step and C-steps of the orbit-cells search |
 | [Beskos, Pillai, Roberts, Sanz-Serna & Stuart (2013)](#beskos2013), [doi:10.3150/12-bej414](https://doi.org/10.3150/12-bej414) | Bernoulli 19, 1501; acceptance target 0.651 |
-| [Boyd & Vandenberghe (2004)](#boyd2004), [doi:10.1017/CBO9780511804441](https://doi.org/10.1017/CBO9780511804441) | Cambridge University Press; 9.5.1: the Newton decrement as a stopping rule; planned stop of the orbit-cells set step and C-steps |
 | [Buchholz, Chopin & Jacob (2021)](#buchholz2021), [arXiv:1808.07730](https://arxiv.org/abs/1808.07730), [ADS](https://ui.adsabs.harvard.edu/abs/2018arXiv180807730B/abstract), [doi:10.1214/20-ba1222](https://doi.org/10.1214/20-ba1222) | Bayesian Anal. 16, 745; fixed-L HMC kernels tuned per stage |
 | [Celeux & Govaert (1992)](#celeux1992), [doi:10.1016/0167-9473(92)90042-E](https://doi.org/10.1016/0167-9473(92)90042-E) | Comput. Stat. Data Anal. 14, 315; classification EM: block ascent over labels and parameters; planned inlier-scale step of the orbit-cells search |
 | [Chavez et al. (2026)](#chavez2026), [arXiv:2606.04094](https://arxiv.org/abs/2606.04094), [ADS](https://ui.adsabs.harvard.edu/abs/2026ApJ..1005..132C/abstract) |  |
@@ -674,7 +682,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="bekas2007"></a>**Bekas, Kokiopoulou & Saad (2007)**. An estimator for the diagonal of a matrix. [ADS](https://ui.adsabs.harvard.edu/abs/2007ApNM...57.1214B/abstract), [doi:10.1016/j.apnum.2007.01.003](https://doi.org/10.1016/j.apnum.2007.01.003). Appl. Numer. Math. 57, 1214; the estimator mean(v ⊙ Hv) over Rademacher v for the regularizer Hessian diagonal.
 - <a id="benisrael1966"></a>**Ben-Israel (1966)**. A Newton-Raphson method for the solution of systems of equations. [doi:10.1016/0022-247X(66)90115-6](https://doi.org/10.1016/0022-247X(66)90115-6). J. Math. Anal. Appl. 15, 243; Newton with the Moore-Penrose inverse for underdetermined systems; planned minimum-norm set step and C-steps of the orbit-cells search.
 - <a id="benkevitch2016"></a>**Benkevitch et al. (2016)**. Reconstruction of Static Black Hole Images Using Simple Geometric Forms. [arXiv:1609.00055](https://arxiv.org/abs/1609.00055). the eccentric ring with a brightness gradient (xs-ring); virgil takes the geometry and derives the visibility by automatic differentiation.
-- <a id="bertsekas1982"></a>**Bertsekas (1982)**. Projected Newton Methods for Optimization Problems with Simple Constraints. [doi:10.1137/0320018](https://doi.org/10.1137/0320018). SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate.
+- <a id="bertsekas1982"></a>**Bertsekas (1982)**. Projected Newton Methods for Optimization Problems with Simple Constraints. [doi:10.1137/0320018](https://doi.org/10.1137/0320018). SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate; fit takes that step, halved until the loss falls, before each restart of a rejected image fit.
 - <a id="beskos2013"></a>**Beskos, Pillai, Roberts, Sanz-Serna & Stuart (2013)**. Optimal tuning of the hybrid Monte Carlo algorithm. [doi:10.3150/12-bej414](https://doi.org/10.3150/12-bej414). Bernoulli 19, 1501; acceptance target 0.651.
 - <a id="betancourt2017"></a>**Betancourt (2017)**. A Conceptual Introduction to Hamiltonian Monte Carlo. [arXiv:1701.02434](https://arxiv.org/abs/1701.02434), [ADS](https://ui.adsabs.harvard.edu/abs/2017arXiv170102434B/abstract).
 - <a id="betancourt2013"></a>**Betancourt & Girolami (2013)**. Hamiltonian Monte Carlo for Hierarchical Models. [arXiv:1312.0906](https://arxiv.org/abs/1312.0906), [ADS](https://ui.adsabs.harvard.edu/abs/2013arXiv1312.0906B/abstract).
@@ -770,7 +778,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="hansen1993"></a>**Hansen & O'Leary (1993)**. The Use of the L-Curve in the Regularization of Discrete Ill-Posed Problems. [ADS](https://ui.adsabs.harvard.edu/abs/1993SJSC...14.1487H/abstract), [doi:10.1137/0914086](https://doi.org/10.1137/0914086).
 - <a id="hansen2007"></a>**Hansen, Jensen & Rodriguez (2007)**. An adaptive pruning algorithm for the discrete L-curve criterion. [doi:10.1016/j.cam.2005.09.026](https://doi.org/10.1016/j.cam.2005.09.026). J. Comput. Appl. Math. 198, 483; the corner of a discrete L-curve from the angles between consecutive segments. virgil takes the largest clockwise turn after merging fits closer than 1/N; the multi-level pruning is not adopted.
 - <a id="hartkopf1989"></a>**Hartkopf, McAlister & Franz (1989)**. Binary star orbits from speckle interferometry. II. Combined visual-spectroscopic orbits of 31 close binaries. [ADS](https://ui.adsabs.harvard.edu/abs/1989AJ.....98.1014H/abstract), [doi:10.1086/115193](https://doi.org/10.1086/115193). AJ 98, 1014; bibcode 1989AJ.....98.1014H.
-- <a id="harville1977"></a>**Harville (1977)**. Maximum Likelihood Approaches to Variance Component Estimation and to Related Problems. [doi:10.1080/01621459.1977.10480998](https://doi.org/10.1080/01621459.1977.10480998). J. Am. Stat. Assoc. 72, 320; ML and REML equations for several variance components.
+- <a id="harville1977"></a>**Harville (1977)**. Maximum Likelihood Approaches to Variance Component Estimation and to Related Problems. [doi:10.1080/01621459.1977.10480998](https://doi.org/10.1080/01621459.1977.10480998). J. Am. Stat. Assoc. 72, 320; ML and REML equations for several variance components; error_scale's weighting of nuisances is experimental.
 - <a id="jaxoplanet"></a>**Hattori et al. (2024)**. jaxoplanet. [ADS](https://ui.adsabs.harvard.edu/abs/2024zndo..10736936H/abstract), [doi:10.5281/zenodo.10736936](https://doi.org/10.5281/zenodo.10736936), [GitHub](https://github.com/exoplanet-dev/jaxoplanet). Zenodo; https://github.com/exoplanet-dev/jaxoplanet.
 - <a id="hestenes1952"></a>**Hestenes & Stiefel (1952)**. Methods of conjugate gradients for solving linear systems. [doi:10.6028/jres.049.044](https://doi.org/10.6028/jres.049.044). J. Res. Natl. Bur. Stand. 49, 409; the conjugate-gradient method and the monotone energy bound 2g'x - x'Hx of its iterates.
 - <a id="hesterberg1995"></a>**Hesterberg (1995)**. Weighted average importance sampling and defensive mixture distributions. [doi:10.1080/00401706.1995.10484303](https://doi.org/10.1080/00401706.1995.10484303). Technometrics 37, 185; a prior share in the proposal bounds the importance weights by the likelihood maximum over the share.

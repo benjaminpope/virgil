@@ -80,8 +80,8 @@ def problems(needs, matrix, expected, counts, tier, failed=None):
             for k in keys
             if outputs.get(k) != "true"
         ]
-    if tier not in ("full", "nightly"):
-        out.append(f"tier is {tier}, not full or nightly")
+    if tier != "full":
+        out.append(f"tier is {tier}, not full")
     ids, want = leg_ids(matrix), leg_ids(expected)
     if not want:
         out.append("the expected matrix is empty")
@@ -99,7 +99,7 @@ def problems(needs, matrix, expected, counts, tier, failed=None):
         out.append("a matrix leg differs from the expected one in its flags")
     legs = expected["include"]
     # What the support policy promises: a platform, float64, the floors, and
-    # more than one Python.
+    # the oldest and newest Python.
     if not any(j["os"].startswith("macos") for j in legs):
         out.append("the full tier has no macOS leg")
     if not any(j["x64"] == "1" for j in legs):
@@ -117,8 +117,9 @@ def problems(needs, matrix, expected, counts, tier, failed=None):
             )
     if not any(j.get("lowest") for j in legs):
         out.append("the full tier has no dependency-floor leg")
-    if len({j["python-version"] for j in legs}) < 2:
-        out.append("the full tier covers one Python version only")
+    for version in (ci.OLDEST_PYTHON, ci.NEWEST_PYTHON):
+        if not any(j["python-version"] == version for j in legs):
+            out.append(f"the full tier has no Python {version} leg")
     for leg in want:
         if (counts.get(leg) or 0) <= 0:
             out.append(f"leg {leg}: {counts.get(leg)} tests ran")

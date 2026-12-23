@@ -1133,7 +1133,7 @@ def test_a_nan_site_makes_the_worst_chain_health_nan_in_any_order(order):
     whichever the site order, and the checks then fail."""
     import numpy as onp
 
-    from virgil.pipeline._common import _chain_health, _sampler_report
+    from virgil._sampling import _chain_health, _sampler_report
 
     site = {
         "a": {"r_hat": 1.0, "ess_bulk": 900.0},
@@ -1155,7 +1155,7 @@ def test_a_nan_site_makes_the_worst_chain_health_nan_in_any_order(order):
 def test_a_stuck_element_of_a_vector_site_makes_its_diagnostics_nan():
     import numpy as onp
 
-    from virgil.pipeline._common import _diagnostics
+    from virgil._sampling import _diagnostics
 
     rng = onp.random.default_rng(0)
     moving = rng.normal(size=(2, 200, 3))
@@ -1567,3 +1567,28 @@ def test_error_scale_judges_each_scale_on_its_own_n():
     )
     assert _status(checks.error_scale(scales, n=n)) == "warn"
     assert _status(checks.error_scale({"large": 2.5}, n=n)) == "warn"
+
+
+def test_an_error_scale_that_did_not_converge_does_not_pass():
+    from types import SimpleNamespace
+
+    from virgil.pipeline import disk, image
+
+    ones = {"vis": 1.0, "phi": 1.0}
+    assert checks.error_scale(ones).status == "pass"
+    hyper = {"scale_by_observable": ones, "scale_converged": False}
+    compare = {
+        "chi2_reduced": 1.0,
+        "n_independent": 100,
+        "error_scales": {"mackay": 1.0},
+        "error_scale_converged": False,
+    }
+    found = [
+        *image._run_checks(
+            {"member_grids": False}, {"hyperparameters": hyper}
+        ),
+        *disk._chi2_checks(SimpleNamespace(label="GP"), compare),
+    ]
+    found = [c for c in found if c.name == "error_scale"]
+    assert [c.status for c in found] == ["warn", "warn"]
+    assert all("did not converge" in c.message for c in found)

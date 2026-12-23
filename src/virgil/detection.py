@@ -41,7 +41,13 @@ from .grid_fit import (
     _likelihood_grid,
     _refine_flux_grid,
 )
-from ._noise_scale import group_scales, white_problem
+from ._noise_scale import (
+    closed_triangles,
+    flat_basis,
+    group_scales,
+    warn_flipped_phases,
+    white_problem,
+)
 from ._precision import cast_tree, run_in
 from .likelihood import build_model, loglike
 from .limits import nsigma
@@ -515,14 +521,26 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     Warns
     -----
     UserWarning
-        If the scales did not converge (nothing is rescaled), or ``ŝ > 2``.
+        Scales not converged, ``ŝ > 2``, or closure phases far from the null
+        scene (as when 180° out) at the larger of quoted and rescaled errors.
+        A combination of ``priors`` that the data barely see, which may make
+        the scales miscount the parameters.
     """
     paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
     with run_in("float64"):
         null64, data64 = cast_tree((null_scene, data), "float64")
         problem = white_problem(null64, data64)
-        flat = _flat_columns(null64, data64, paths) if paths else None
+        flat = None
+        if paths:
+            flat = _flat_columns(null64, closed_triangles(data64), paths)
+            flat = flat_basis(
+                flat,
+                1e-12 * flat.shape[0] ** 0.5,
+                [data64],
+                "rescale_errors",
+            )
     report = group_scales(problem, flat=flat)
+
     kinds = ["vis", "phi", *(b.kind for b in data.extras)]
     factors = dict.fromkeys(kinds, 1.0)
     if report["converged"]:
@@ -534,6 +552,9 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
             "errors are left as they are.",
             stacklevel=external_stacklevel(),
         )
+    warn_flipped_phases(
+        null64, data64, factors["phi"], "rescale_errors", "the null scene"
+    )
     return (data, factors, report) if full else (data, factors)
 
 

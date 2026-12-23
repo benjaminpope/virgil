@@ -12,34 +12,36 @@ from typing import Callable
 import numpy as onp
 
 from .._precision import in_float64
+from .._sampling import (
+    _chain_health,
+    _interior_start,
+    _noise_quantiles,
+    _prior_bounds,
+    _sampler_report,
+    _site_diagnostics,
+    _site_summary,
+)
 from . import _checks, _checks_disk, _io
 from ._common import (
     _BASE_DATA_KEYS,
     _OVERVIEW_OUTPUTS,
     _SAMPLER_DEFAULTS,
     _SAMPLER_KEYS,
-    _chain_health,
     _chi2_64,
     _geometry,
     _integer,
-    _interior_start,
     _load_report,
     _m2loglike_64,
     _model_files,
-    _noise_quantiles,
     _nuts as _common_nuts,
     _overview_plots,
     _pick,
     _positive,
-    _prior_bounds,
     _quicklook,
     _sampler_checks,
-    _sampler_report,
     _save,
     _save_fit,
     _scales_of,
-    _site_diagnostics,
-    _site_summary,
     _validate_common,
     _write_samples,
 )
@@ -1769,7 +1771,7 @@ def _profile_gp(p):
         searches.append(search)
         if search["delta_chi2"] >= p.settings["companion_min_delta_chi2"]:
             planet = _planet_start(search, ctx)
-    factor = 1.0
+    factor, converged = 1.0, True
     if p.error_mode == "rescale":
         # One scale from the baseline fit at the middle ℓ, then fixed: every
         # fit, evidence and check after this is on the rescaled errors. The
@@ -1778,7 +1780,8 @@ def _profile_gp(p):
         # into the scale.
         base, _ = _gp_fit(p, ctx.ell_mid, planet, geo=geo, release=True)
         # MacKay's error scale s² = χ² / (N − γ) at the disk's MAP
-        factor = float(error_scale(base.model, data, path="disk"))
+        factor, report = error_scale(base.model, data, path="disk", full=True)
+        factor, converged = float(factor), bool(report["converged"])
         p._error_factor = factor
     candidates = []
     for ell in ctx.ells:
@@ -1806,6 +1809,7 @@ def _profile_gp(p):
         "searches": searches,
         "geometry_search": starts,
         "error_scale_factor": factor if p.error_mode == "rescale" else None,
+        "error_scale_converged": converged,
         "grid": {
             "first_best_on_edge": side,
             "extended": extended,
@@ -1863,6 +1867,11 @@ def _common_compare(p, model, chi2, extra):
         "chi2_reduced": chi2 / n,
         "error_scales": {"mackay": factor} if rescaled else None,
         "error_scale_factor": factor if rescaled else None,
+        "error_scale_converged": (
+            p._report("profile").get("error_scale_converged", True)
+            if rescaled
+            else True
+        ),
         "at_bound": list(best.get("at_bound") or []),
         "degree": ctx.degree,
         "outer_fraction": num / den if den > 0 else float("nan"),
@@ -2018,7 +2027,12 @@ def _render_stats(p, model):
     try:
         wavel = onp.unique(onp.round(onp.asarray(data.wavel, float), 12))
         w0 = wavel[onp.argmin(onp.abs(wavel - ctx.wavel0))]
-        channel = data.select(w0 * (1.0 - 1e-6), w0 * (1.0 + 1e-6))
+        channel = data  # one wavelength needs no selection
+        if wavel.size > 1:
+            try:
+                channel = data.select(w0 * (1.0 - 1e-6), w0 * (1.0 + 1e-6))
+            except ValueError as err:  # lattice and DISCO data cannot be split
+                return {**out, "skipped": str(err)}
         n = int(channel.n_independent)
         # colour removed: the pixel image has one brightness
         if model.disk.spectral_index is not None:
@@ -2452,6 +2466,7 @@ def _chi2_checks(entry, compare):
                 compare["error_scales"],
                 kind="estimated",
                 n=compare["n_independent"],
+                converged=compare.get("error_scale_converged", True),
             )
         )
     return checks
@@ -2480,6 +2495,7 @@ def _fit_checks(entry, settings, overview, geometry, compare):
             compare["render"]["chi2_model"],
             compare["render"]["chi2_render"],
             tolerance=settings["render_tolerance"],
+            skipped=compare["render"].get("skipped"),
         )
         by["inner_edge"] = _checks_disk.inner_edge(
             compare["inner_fraction"],

@@ -1,0 +1,1 @@
+When a TV or TSV fit of an `Image` does not converge, the warning now says what else to try: `LinearImage(..., regularize_unit_sum=True)` with `fit(method="lbfgsb")`, for V² and closure phases with nothing else to fix the flux.

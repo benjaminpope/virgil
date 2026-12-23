@@ -526,8 +526,9 @@ class MultipoleField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         Radial (mas; default five node spacings) and azimuthal (radians; 1)
         correlation lengths.
     inc, pa, dra, ddec : float or array-like, optional
-        Disk inclination, major-axis position angle (degrees, North to East)
-        and centre (mas) relative to the Image's.
+        Disk inclination (above 90 as ``180 - inc``), major-axis position
+        angle (degrees, North to East) and centre (mas) relative to the
+        Image's.
     nu, nu_theta : {0.5, 1.5, 2.5, inf}, optional
         Kernel smoothness (default 1.5; ``nu_theta`` defaults to ``nu``).
     geometry_from : str or None, optional
@@ -765,7 +766,7 @@ class MultipoleField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         x = pixel_offsets(ncol, pixel_scale_mas)[None, :] - dra
         y = pixel_offsets(nrow, pixel_scale_mas)[:, None] - ddec
         x, y = np.broadcast_arrays(x, y)
-        stretch = np.maximum(np.cos(inc * dtor), 1e-8)
+        stretch = np.maximum(np.abs(np.cos(inc * dtor)), 1e-8)
         xe, ye = undo_elliptical_transf_coord(x, y, pa, stretch)
         r = safe_radius(xe, ye)
         # The azimuth runs from the deprojected North towards East, as for

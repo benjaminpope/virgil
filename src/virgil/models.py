@@ -2003,7 +2003,7 @@ def _lattice_axis(xx, yy):
 
 def _blur_in_plane(image, fwhm, pa, stretch, pixel_scale_mas, xx, yy):
     """``image`` convolved with a Gaussian of FWHM ``fwhm`` (mas) that is
-    isotropic in the plane of a disk inclined by ``stretch = cos(inc)``.
+    isotropic in the plane of a disk inclined by ``stretch = |cos(inc)|``.
 
     The kernel is odd-sized and centred on a pixel, so ``mode="same"`` adds no
     shift. Its minor-axis sigma on the sky is kept at least half a pixel (or
@@ -2056,11 +2056,12 @@ class ModulatedGaussianRim(Component):
     ----------
     diam, fwhm : float or array-like
         Rim diameter, and Gaussian FWHM in the rim plane (``fwhm`` along the
-        projected major axis, ``fwhm * cos(inc)`` along the minor axis on the
+        projected major axis, ``fwhm * |cos(inc)|`` along the minor axis on the
         sky), in mas.
     inc, pa : float or array-like
         Apparent inclination, and position angle of the projected major axis
-        (North to East), in degrees.
+        (North to East), in degrees; ``inc`` above 90 is drawn as
+        ``180 - inc`` (not mirrored).
     az_amps, az_pas : float or array-like, optional
         Cosine modulation amplitudes, first order up (default none;
         ``sum(abs(az_amps)) <= 1`` keeps the brightness non-negative), and
@@ -2118,10 +2119,12 @@ class ModulatedGaussianRim(Component):
 
     def _ring_angle(self, sky_pa):
         """The in-plane azimuth whose projection points at ``sky_pa``."""
-        # Deprojected first: the rim compresses its minor axis by cos(inc).
+        # Deprojected first: the rim compresses its minor axis by |cos(inc)|.
         d = np.deg2rad(sky_pa - self.pa)
         return self.pa + np.rad2deg(
-            np.arctan2(np.sin(d) / np.cos(np.deg2rad(self.inc)), np.cos(d))
+            np.arctan2(
+                np.sin(d) / np.abs(np.cos(np.deg2rad(self.inc))), np.cos(d)
+            )
         )
 
     def _centred_cvis(self, uu, vv):
@@ -2145,7 +2148,7 @@ class ModulatedGaussianRim(Component):
         )
 
     def _centred_image(self, xx, yy, pixel_scale_mas):
-        stretch = np.maximum(np.cos(self.inc * dtor), 1e-8)
+        stretch = np.maximum(np.abs(np.cos(self.inc * dtor)), 1e-8)
         xx_ell, yy_ell = undo_elliptical_transf_coord(xx, yy, self.pa, stretch)
         r_ell = safe_radius(xx_ell, yy_ell)
         theta_ell = safe_azimuth(xx_ell, yy_ell)
@@ -2555,7 +2558,14 @@ class LinearImage(_BrightnessImage):
     Regularizers act on ``fluxes / reference_flux``, so their weights keep
     their meaning and TSV, TV and ``StarletL1`` stay convex in a linear
     image; the weight drifts by ``(F / reference_flux)**2`` if the fitted
-    flux ``F`` moves far from it. Source: SMILI's non-negative linear pixels,
+    flux ``F`` moves far from it. With ``regularize_unit_sum=True`` they act
+    on the unit-sum ``fluxes / total_flux`` instead, as on an ``Image``. Use it
+    for V² and closure phases when nothing else fixes the flux scale; not for
+    radio data, where the total flux is measured. TSV, TV and ``StarletL1``
+    are then not convex. For those data alone the total flux, and so a fitted
+    ``total_flux``, means nothing; ``fit(method="lbfgsb")`` keeps it at its
+    start. A certified fit is the bottom of one valley, not necessarily the
+    lowest: compare more than one start. Source: SMILI's non-negative linear pixels,
     [Akiyama et al. (2017)](../references.md#akiyama2017) (also AJ 153, 159); the ``"sqrt"`` form
     is experimental, with no published source found.
 
@@ -2576,6 +2586,9 @@ class LinearImage(_BrightnessImage):
     reference_flux : float, optional
         The fixed flux ``F0`` that regularizers divide by (default: the sum of
         the starting pixel fluxes).
+    regularize_unit_sum : bool, optional
+        Regularizers see the unit-sum image (default ``False``), and
+        ``reference_flux`` does not enter them.
 
     Examples
     --------
@@ -2592,6 +2605,7 @@ class LinearImage(_BrightnessImage):
     blur_fwhm_mas: float | None = eqx.field(static=True)
     parametrization: str = eqx.field(static=True)
     reference_flux: float = eqx.field(static=True)
+    regularize_unit_sum: bool = eqx.field(static=True)
 
     def __init__(
         self,
@@ -2605,6 +2619,7 @@ class LinearImage(_BrightnessImage):
         blur_fwhm_mas=None,
         parametrization="linear",
         reference_flux=None,
+        regularize_unit_sum=False,
     ):
         if parametrization not in ("linear", "sqrt"):
             raise ValueError(
@@ -2638,6 +2653,7 @@ class LinearImage(_BrightnessImage):
                 f"reference_flux must be finite and positive, not {reference_flux}."
             )
         self.reference_flux = float(reference_flux)
+        self.regularize_unit_sum = bool(regularize_unit_sum)
         self._place(1.0, dra, ddec)
 
     def _fluxes(self, pixels):
@@ -2669,8 +2685,14 @@ class LinearImage(_BrightnessImage):
 
     @property
     def regularized_pixels(self):
-        """``fluxes / reference_flux``, the pixels that regularizers penalize."""
-        return self.fluxes / self.reference_flux
+        """The pixels that regularizers penalize: ``fluxes / reference_flux``,
+        or ``fluxes / total_flux`` with ``regularize_unit_sum`` (left as they
+        are if the total is not positive, so that no NaN arises)."""
+        fluxes = self.fluxes
+        if not self.regularize_unit_sum:
+            return fluxes / self.reference_flux
+        total = np.sum(fluxes)
+        return fluxes / np.where(total > 0.0, total, 1.0)
 
     def _weight(self, wavel=None):
         return self.total_flux
@@ -4781,7 +4803,8 @@ def _polar_frequencies(u, v, inc, pa, stretch=None):
     axis of each baseline ``(u, v)``.
     """
     if stretch is None:
-        stretch = np.maximum(np.cos(inc * dtor), 1e-8)
+        # Above 90 degrees the disk is drawn as at 180 - inc.
+        stretch = np.maximum(np.abs(np.cos(inc * dtor)), 1e-8)
     ut, vt = undo_elliptical_transf_spat_freq(u, v, pa, stretch)
     q2 = ut**2 + vt**2
     positive = q2 > 0.0
@@ -4833,14 +4856,14 @@ def multipole_disk_cvis(
         shape ``(n_r,)`` (``w`` may be ``u.shape + (n_r,)`` for a chromatic
         profile); each ``w`` is normalized to unit sum.
     inc, pa, blur_fwhm : float or array-like, optional
-        Inclination and position angle in degrees; FWHM in mas, in the disk
-        plane, of a smoothing Gaussian.
+        Inclination (above 90 as ``180 - inc``) and position angle in
+        degrees; FWHM in mas, in the disk plane, of a smoothing Gaussian.
     c, s, height, stretch : array-like or None, optional
         Linear harmonic coefficients at the nodes, shape ``(M, n_r)`` (row ``m
         - 1`` is order ``m``; keeping the brightness non-negative is the
         caller's task); ring heights above the disk plane in mas, shape
         ``(n_r,)`` (``None`` is flat); minor-axis foreshortening on the sky
-        (default ``cos(inc)``; negative mirrors the azimuth).
+        (default ``|cos(inc)|``; negative mirrors the azimuth).
 
     Returns
     -------
@@ -5053,7 +5076,8 @@ class MultipoleDisk(Component):
         each ring above the disk plane (see the notes).
     inc, pa, blur_fwhm : float or array-like, optional
         Inclination (0 is face-on) and position angle of the projected major
-        axis (North to East), in degrees; FWHM in mas, in the disk plane, of a
+        axis (North to East), in degrees (above 90 the disk is drawn as at
+        ``180 - inc``, not mirrored); FWHM in mas, in the disk plane, of a
         smoothing Gaussian (exact envelope).
     flux, dra, ddec : optional
         As for any [`Component`][virgil.models.Component].
@@ -5424,7 +5448,7 @@ class MultipoleDisk(Component):
         return sites
 
     def _centred_image(self, xx, yy, pixel_scale_mas):
-        stretch = np.maximum(np.cos(self.inc * dtor), 1e-8)
+        stretch = np.maximum(np.abs(np.cos(self.inc * dtor)), 1e-8)
         if self.height is not None:
             # A disk with a height: splat thin rings. The ring at each radius
             # of a fine grid is a set of points round it, lifted and

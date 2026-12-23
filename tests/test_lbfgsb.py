@@ -12,6 +12,7 @@ from virgil.fitting import (
     _Objective,
     _value_and_gradient,
     fit,
+    kkt_report,
 )
 from virgil.imaging import TSV, MaxEntropy, image_priors
 from virgil.models import (
@@ -271,8 +272,8 @@ def test_a_uniform_prior_on_linear_pixels_still_fits_with_lbfgs():
 def test_a_line_search_that_meets_an_undefined_point_restarts(monkeypatch):
     # The model is NaN at an all-zero linear image (0/0), a corner L-BFGS-B's
     # line search can clip a trial point to on some platforms; NaN there ends
-    # it with "ABNORMAL" after a few steps. Make the 6th evaluation undefined
-    # (about the second trial point) and check the fit restarts and converges.
+    # the round after a few steps. Make the 6th evaluation undefined (about
+    # the second trial point) and check the fit restarts and converges.
     import virgil.fitting as fitting
 
     truth = _scene(_disc(0.5))
@@ -305,7 +306,42 @@ def test_a_line_search_that_meets_an_undefined_point_restarts(monkeypatch):
     assert not clean.info["undefined"] and clean.info["restarts"] == 0
     assert clean.info["converged"] and result.info["converged"], result.info
     assert result.info["loss"] == pytest.approx(clean.info["loss"], rel=1e-6)
-    assert "ABNORMAL" in result.info["message"]  # the first round's message
+
+
+def test_the_undefined_flag_and_restarts_count_over_certificate_rounds(
+    monkeypatch,
+):
+    # An undefined point in round 1; Z_TOL = 1e-300 makes every round uncertified,
+    # so later rounds follow. Their clean verdicts do not clear the flag.
+    import virgil.fitting as fitting
+    import virgil.imaging as imaging
+
+    truth = _scene(_disc(0.5))
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(1), noise_scale=3.0)
+    start = _scene(onp.full((NPIX, NPIX), 0.5 / NPIX**2))
+    original, calls = fitting._value_and_gradient, []
+
+    def undefined_once(problem, template, scale, x):
+        calls.append(1)
+        value, grad = original(problem, template, scale, x)
+        if len(calls) == 6:
+            return value * np.nan, grad * np.nan
+        return value, grad
+
+    monkeypatch.setattr(fitting, "_value_and_gradient", undefined_once)
+    monkeypatch.setattr(imaging, "Z_TOL", 1e-300)
+    with pytest.warns(RuntimeWarning, match="certificate failed"):
+        result = fit(
+            start,
+            image_priors(start),
+            data,
+            [TSV(0.02, path="env", beam_mas=60.0)],
+            method="lbfgsb",
+            max_steps=3000,
+        )
+    assert result.info["certificate"]["rounds"] >= 2
+    assert result.info["undefined"] and result.info["restarts"] >= 1
+    assert "non-finite" in result.info["restart_reasons"]
 
 
 def test_a_start_that_overshoots_to_zero_flux_still_converges():
@@ -391,6 +427,8 @@ def test_a_stall_reported_as_success_above_tolerance_restarts(
 def test_a_stall_that_gains_less_than_the_floor_does_not_restart(monkeypatch):
     import virgil.fitting as fitting
 
+    # one lift is tried even so, and would carry this fit to its optimum
+    monkeypatch.setattr("virgil.imaging._lift", lambda *args: None)
     _stalling_minimize(monkeypatch, rounds=1)
     monkeypatch.setattr(fitting, "_RESTART_GAIN", 1e9)
     result = fit(*_stall_problem(), method="lbfgsb", max_steps=3000)
@@ -400,6 +438,41 @@ def test_a_stall_that_gains_less_than_the_floor_does_not_restart(monkeypatch):
 
 def test_stall_restarts_are_capped(monkeypatch):
     calls = _stalling_minimize(monkeypatch, rounds=10**6, iterations=1)
-    result = fit(*_stall_problem(), method="lbfgsb", max_steps=3000)
+    # certify=False: this is the inner cap; the outer rounds are tested below.
+    result = fit(
+        *_stall_problem(), method="lbfgsb", max_steps=3000, certify=False
+    )
     assert result.info["restarts"] == _RESTART_MAX == len(calls) - 1
     assert result.info["restart_reasons"] == ["stalled"] * _RESTART_MAX
+
+
+def test_outer_rounds_end_at_the_step_limit_uncertified(monkeypatch):
+    # I5: a solver that stalls every call but gains each time is bounded only by
+    # the step limit, and the fit is failed, not converged.
+    calls = _stalling_minimize(monkeypatch, rounds=10**6, iterations=1)
+    result = fit(*_stall_problem(), method="lbfgsb", max_steps=30)
+    assert not result.info["converged"] and result.info["stop"] == "limit"
+    assert result.info["steps"] == 30 == len(calls)
+    assert result.info["certificate"]["certified"] is False
+    assert result.info["certificate"]["rounds"] > 1
+
+
+# scipy's first trial step, of length about 1, took every pixel to 0 and the
+# fit stalled. Which problem does so depends on the data's precision. The
+# solver is judged alone: the certificate's lift would rescue the old fit.
+@pytest.mark.parametrize("x64, n, scale", [(True, 6, 16.0), (False, 7, 14.0)])
+def test_the_first_step_does_not_empty_a_linear_image(x64, n, scale):
+    from .test_kkt_report import TSV_, _disc, _scene
+
+    with jax.enable_x64(x64):
+        data = OIData(ami_grid_record(pitch_m=1.0)).with_model(
+            _scene(_disc(n, 0.5), scale),
+            key=jax.random.PRNGKey(1),
+            noise_scale=3.0,
+        )
+        start = _scene(onp.full((n, n), 0.5 / n**2), scale)
+        priors = image_priors(start)
+        result = fit(start, priors, data, TSV_, method="lbfgsb", certify=False)
+        report = kkt_report(result, priors, data, TSV_)
+    assert result.info["converged"], result.info
+    assert report["certified"], report

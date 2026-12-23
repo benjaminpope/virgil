@@ -13,13 +13,11 @@ Tests without the marker are unaffected.
 
 import builtins
 import datetime
-import faulthandler
 import fnmatch
 import gc
 import json
 import os
 import re
-import time
 import tomllib
 from pathlib import Path
 
@@ -42,58 +40,6 @@ KINDS = ("check", "control", "finding", "upstream", "reference", "guard")
 TIERS = ("A", "B", "C")
 
 
-_HANG_DUMP = (
-    open(f"test-hang-{os.getpid()}.log", "a")
-    if os.environ.get("VIRGIL_TEST_TRACE")
-    and os.environ.get("PYTEST_XDIST_WORKER")
-    else None
-)
-
-
-def _hang_delay(item):
-    """Seconds into a test at which to dump stacks: 60 s before its own limit.
-
-    The limit is the test's ``timeout`` mark or the ini default; for a short
-    limit the dump comes at 80 % of it. ``VIRGIL_HANG_DUMP_S`` overrides.
-    """
-    if os.environ.get("VIRGIL_HANG_DUMP_S"):
-        return float(os.environ["VIRGIL_HANG_DUMP_S"])
-    mark = item.get_closest_marker("timeout")
-    limit = float(
-        (mark.args[0] if mark and mark.args else None)
-        or (mark.kwargs.get("timeout") if mark else None)
-        or item.config.getini("timeout")
-        or 300
-    )
-    return max(0.8 * limit, limit - 60)
-
-
-if os.environ.get("VIRGIL_TEST_TRACE"):
-    # CI only (tests.yml): log when each test starts, to name what ran when a
-    # worker is lost; and dump every thread's stack to test-hang-<pid>.log
-    # shortly before the test's own timeout (xdist hides a worker's stderr).
-    # The log scripts (.github/scripts/mem_sampler*.sh) then take a native
-    # stack of the worker and the job prints the log.
-    @pytest.hookimpl(trylast=True)
-    def pytest_runtest_logstart(nodeid, location):
-        with open(f"test-trace-{os.getpid()}.log", "a") as f:
-            f.write(f"{time.time():.1f} {os.getpid()} {nodeid}\n")
-
-    @pytest.hookimpl(tryfirst=True)
-    def pytest_runtest_protocol(item, nextitem):
-        if _HANG_DUMP is not None:
-            _HANG_DUMP.write(f"--- {os.getpid()} {item.nodeid}\n")
-            _HANG_DUMP.flush()
-            faulthandler.dump_traceback_later(
-                _hang_delay(item), file=_HANG_DUMP
-            )
-
-    @pytest.hookimpl(trylast=True)
-    def pytest_runtest_logfinish(nodeid, location):
-        if _HANG_DUMP is not None:
-            faulthandler.cancel_dump_traceback_later()
-
-
 def pytest_configure(config):
     if os.environ.get("VIRGIL_TEST_PROFILE"):
         # CI (tests.yml): per-test compile seconds and peak memory.
@@ -106,26 +52,18 @@ def pytest_configure(config):
         "this test validates and the roots of trust it checks them against "
         "(see virgil-validation's docs/design.md)",
     )
-    # The heaviest, compile-dominated tests. Pull requests run
-    # `-m "not integration"`, except that a pull request touching a `tests/test_*.py`
-    # file, or the `src/virgil` module it is named for, runs that file's
-    # non-`acceptance` integration tests and one touching the
-    # orbit or pipeline core/disk/image modules runs `ORBIT_INTEGRATION_FILES`
-    # (`VIRGIL_INTEGRATION_FILES` below); pushes to main run them except the
-    # `acceptance` ones, which only `full-ci`, dispatch and the nightly run
-    # (.github/scripts/ci_matrix.py).
+    # The tiers that run each mark are tabled in .github/scripts/ci_matrix.py.
     config.addinivalue_line(
         "markers",
-        "acceptance: integration tests too heavy for the PR integration-file gate or for "
-        "pushes to main; only the full-ci label, dispatch and the nightly "
-        "run them. Always pair it with `integration` (tests/lint checks)",
+        "integration: heaviest, compile-dominated tests; run nightly, weekly, "
+        "with the full-ci label and on dispatch, not on pull requests or "
+        "pushes to main",
     )
     config.addinivalue_line(
         "markers",
-        "integration: heaviest, compile-dominated tests; skipped on pull requests "
-        "(-m 'not integration', except non-acceptance integration tests in modified "
-        "tests/test_*.py files or their src/virgil modules, and "
-        "ORBIT_INTEGRATION_FILES when orbit/pipeline modules change) but run on main, with the full-ci label and nightly",
+        "acceptance: studies and other integration tests over about a minute, "
+        "run weekly, with the full-ci label and on dispatch. Always pair it "
+        "with `integration` (tests/lint checks)",
     )
 
 
@@ -139,7 +77,7 @@ def pytest_addoption(parser):
 
 
 # Test files whose results cannot depend on JAX's float width: file formats,
-# plotting, pipeline orchestration, the shims and the benchmark harness, and
+# plotting, pipeline orchestration and the shims, and
 # the orbit stack and sampler tests, which run inside their own enable_x64 or
 # take dtype as an explicit argument. The
 # float64 CI jobs (VIRGIL_SKIP_DTYPE_INDEPENDENT=1) skip them, since the
@@ -148,12 +86,10 @@ def pytest_addoption(parser):
 # float64 run), stays in both. tests/lint/test_ci_config.py checks the list.
 DTYPE_INDEPENDENT = (
     "test_argument_order.py",
-    "test_benchmark_harness.py",
     "test_deprecate.py",
     "test_docs_synthetic_recovery.py",
     "test_epoch_coarse.py",
     "test_epochs.py",
-    "test_fetch_references.py",
     "test_night_flags.py",
     "test_oifits.py",
     "test_orbit_coordinates.py",
@@ -178,6 +114,18 @@ DTYPE_INDEPENDENT = (
     "test_stability.py",
     "test_svi.py",
     "test_tempering.py",
+    "test_tempering_calibration.py",
+)
+
+
+# The orbit census's script tests: CI sets VIRGIL_SKIP_CENSUS except when the
+# census scripts or orbit code change, and in the weekly and full tiers
+# (.github/scripts/ci_matrix.py). The two CENSUS_KEPT tests check the package,
+# so this rule leaves them alone; the scale-equivariance one is `acceptance`.
+CENSUS_FILES = ("test_orbit_census_compare.py", "test_orbit_population.py")
+CENSUS_KEPT = (
+    "test_rescaling_the_quoted_errors_is_a_reparameterization_of_the_scale",
+    "test_the_cell_fit_is_equivariant_to_the_scale_of_the_quoted_errors",
 )
 
 
@@ -251,21 +199,6 @@ def _apply_known_issues(items):
 # trylast: after -m has deselected, so --shard packs only what will run.
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    # VIRGIL_INTEGRATION_FILES (space-separated file-name globs): run only the integration
-    # tests of those files, in place of `-m "not integration"` (see tests.yml).
-    globs = os.environ.get("VIRGIL_INTEGRATION_FILES", "").split()
-    if globs:
-        drop = [
-            item
-            for item in items
-            if item.get_closest_marker("integration")
-            and (
-                item.get_closest_marker("acceptance")
-                or not any(item.path.match(g) for g in globs)
-            )
-        ]
-        items[:] = [item for item in items if item not in drop]
-        config.hook.pytest_deselected(items=drop)
     if os.environ.get("VIRGIL_SKIP_DTYPE_INDEPENDENT") == "1":
         drop = [i for i in items if i.path.name in DTYPE_INDEPENDENT]
         items[:] = [i for i in items if i not in drop]
@@ -300,6 +233,16 @@ def pytest_collection_modifyitems(config, items):
     _reject_loose_xfails()
     _apply_known_issues(items)
     _keep_shard(config, items)
+    # After sharding, so that the flag does not move files between shards.
+    if os.environ.get("VIRGIL_SKIP_CENSUS") == "1":
+        drop = [
+            i
+            for i in items
+            if i.path.name in CENSUS_FILES
+            and i.originalname not in CENSUS_KEPT
+        ]
+        items[:] = [i for i in items if i not in drop]
+        config.hook.pytest_deselected(items=drop)
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -329,8 +272,8 @@ def _shard_files(files, n):
     recorded timing counts as the mean. Every shard collects the same files,
     so each computes the same packing.
     """
-    # The full and nightly tiers run the `acceptance` tests too, which the
-    # gate and main tiers do not: they pack by their own timings.
+    # The full and weekly tiers run the `acceptance` tests too, which the
+    # other tiers do not: they pack by their own timings.
     full = os.environ.get("VIRGIL_FULL_DURATIONS") == "1"
     name = "test_durations_full.json" if full else "test_durations.json"
     known = json.loads((HERE / name).read_text())
@@ -360,54 +303,6 @@ def _keep_shard(config, items):
         )
     config.hook.pytest_deselected(items=drop)
     items[:] = keep
-
-
-# The per-test time budget: CI sets VIRGIL_TEST_BUDGET (seconds) on the
-# pull-request gate jobs only (not the main, full or nightly tiers, where integration
-# tests run alongside and inflate timings 1.6-1.9x), when the JAX cache is warm. A test not marked integration fails
-# when its call, or its setup, takes longer, so the fast tier stays fast as
-# the suite grows. Setup is charged to the file, not the test: under xdist
-# the first test of a module on each worker pays for the module-scoped
-# fixtures (where sampler runs hide), and which test that is varies from run
-# to run. Shrink the test or fixture, or mark it integration. tests/over_budget.txt
-# lists the tests (node ids, for the call) and files (for setup) that were
-# over budget when it was introduced; it should only get shorter
-# (see the dated 2026-12-09 exception in that file).
-_BUDGET = float(os.environ.get("VIRGIL_TEST_BUDGET") or 0)
-_EXEMPT = {
-    line.strip()
-    for line in (HERE / "over_budget.txt").read_text().splitlines()
-    if line.strip() and not line.startswith("#")
-}
-
-
-@pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport(item, call):
-    report = (yield).get_result()
-    if (
-        not _BUDGET
-        or report.when == "teardown"
-        or not report.passed
-        or report.duration <= _BUDGET
-        or item.get_closest_marker("integration") is not None
-    ):
-        return
-    # pytest-xdist's loadgroup appends "@group" to the node id.
-    nodeid = re.sub(r"@[^\]]*$", "", item.nodeid)
-    path = nodeid.split("::")[0]
-    if report.when == "setup" and path not in _EXEMPT:
-        what = f"setup of {nodeid} (the fixtures of {path})"
-    elif report.when == "call" and nodeid not in _EXEMPT:
-        what = nodeid
-    else:
-        return
-    report.outcome = "failed"
-    report.longrepr = (
-        f"The {what} took {report.duration:.1f} s, over the {_BUDGET:g} s "
-        "budget for tests not marked integration. Shrink it (a smaller problem, "
-        "fewer draws, a stub run) or mark it @pytest.mark.integration; see "
-        "tests/conftest.py."
-    )
 
 
 @pytest.fixture

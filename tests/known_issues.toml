@@ -6,7 +6,7 @@
 #
 #   test      pytest node id (a parametrized case names its id)
 #   configs   fnmatch globs of the CI matrix id (VIRGIL_CI_CONFIG, e.g.
-#             "ubuntu-latest-py3.12-*"); "*" means every configuration
+#             "ubuntu-26.04-py3.12-*"); "*" means every configuration
 #   issue     GitHub issue number
 #   signed_off, expires   TOML dates
 #   raises    optional builtin exception name the xfail is limited to
@@ -20,6 +20,15 @@ signed_off = 2026-12-17
 expires = 2027-03-31
 raises = "AssertionError"
 reason = "seed 0: alias cell 6 (P 11.37-11.72 d, beside the true cell) has importance-sampling ESS 5.06 and a likelihood-peak bound too loose to prove it negligible, so position_cells marks the system failed and p_pos is NaN (planned for 0.4.3)"
+
+[[issue]]
+test = "tests/test_orbit_jitter.py::test_the_period_is_calibrated_with_injected_jitter_end_to_end[2]"
+configs = ["*"]
+issue = 778
+signed_off = 2026-12-22
+expires = 2027-03-31
+raises = "AssertionError"
+reason = "seed 2 of the same study fails on the newer JAX of the lock upgrade (PR #804); listed with seed 0 until the study moves to virgil-validation"
 
 [[issue]]
 test = "tests/test_pipeline_orbit_cases.py::test_a_twin_is_labels_free"

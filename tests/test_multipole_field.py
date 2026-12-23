@@ -847,3 +847,10 @@ def test_the_origin_taper_is_set_by_the_correlation_length_not_the_grid():
     expected = (onp.tanh(1.0 / ell) / onp.tanh(8.0 / ell)) ** (2 * m)
     for r in ratios:
         assert r == pytest.approx(expected, rel=0.2)
+
+
+def test_a_field_above_90_degrees_is_drawn_as_its_supplement():
+    behind, front = _field(inc=120.0), _field(inc=60.0)
+    onp.testing.assert_allclose(
+        behind.evaluate(0.5), front.evaluate(0.5), atol=1e-4
+    )

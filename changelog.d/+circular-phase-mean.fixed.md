@@ -1,0 +1,1 @@
+`likelihood.posterior_predictive_summary` averages closure and absolute phases on the circle: a phase near ±180° no longer gets a mean near 0° and a scatter near 180°. Kernel phases and DISCO combinations are unchanged, as are phases away from the wrap.

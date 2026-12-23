@@ -228,6 +228,7 @@ def test_the_period_is_calibrated_with_injected_jitter_end_to_end(seed):
 @x64
 # raised 2026-12-18 (Ben's ruling): worst 294 s on CI; C6p of the 0.4.3 plan (virgil#852) removes this
 @pytest.mark.timeout(480)
+@pytest.mark.acceptance
 def test_one_cell_fit_with_marginal_jitter_recovers_the_jitter_scale():
     """The marginal ``position_leg`` of the true cell (8 nights, jitter 3 sigma)
     finishes with finite evidence and draws of ``σ_J`` inside the prior range,
