@@ -1,5 +1,6 @@
 import warnings
 
+import equinox as eqx
 import jax
 import jax.numpy as np
 import numpy as onp
@@ -25,6 +26,7 @@ from virgil.imaging import (
 )
 from virgil.likelihood import whitened_residuals
 from virgil.models import GaussianDisk, Image, PointSource, System
+from virgil.spectra import GaussianLine, PowerLaw, Sum
 
 from ._compiles import count_compiles
 from .test_noise_scale import (
@@ -1036,6 +1038,132 @@ def test_error_scale_ignores_the_penalty_rows():
         assert report["groups"]["phi"]["n"] == data.cp_noise.size
         scales.append(by)
     assert scales[0] == pytest.approx(scales[1], rel=1e-12)
+
+
+def test_error_scale_keeps_free_parameters_beside_one_in_small_units():
+    # ``line_wavel`` is in metres, so its column is 1e8 times the others'.
+    def scene(amplitude, line_wavel, flux):
+        brg = GaussianLine(
+            amplitude=amplitude, line_wavel=line_wavel, fwhm=3e-9
+        )
+        star = Sum(cont=PowerLaw(1.0, 0.0, wavel0=2.166e-6), brg=brg)
+        latent = jax.random.normal(jax.random.PRNGKey(4), (8, 8))
+        env = Image(GaussianField(latent, 1.0, 2.0), 0.6, flux=flux)
+        return System(star=PointSource(flux=star), env=env)
+
+    data = vlti_oidata(
+        hour_angles_h=(0.0,),
+        wavelengths_m=list(onp.linspace(2.160e-6, 2.172e-6, 5)),
+    ).with_model(
+        scene(0.5, 2.166e-6, 0.4),
+        key=jax.random.PRNGKey(5),
+        noise_scale=1.5,
+    )
+    line = "star.flux.brg."
+    free = ["env.flux", "env.dra", "env.ddec"]
+    free += [line + "amplitude", line + "line_wavel"]
+    # A fit of the free parameters to these data.
+    model = scene(0.589398, 2.1671173e-6, 0.434475)
+    model = model.set(["env.dra", "env.ddec"], [-0.086405, 0.011409])
+    s, report = error_scale(model, data, priors=free, full=True)
+    # By hand: project the normalized free columns out, then solve MacKay's
+    # s² = χ²/(N − k − γ) with γ = Σ λ/(λ + s²).
+    r, jac, _ = _hand_jacobian(
+        model, data, ["env.log_brightness.latent", *free]
+    )
+    n = data.n_independent
+    columns = jac[:n, -5:] / onp.linalg.norm(jac[:n, -5:], axis=0)
+    assert onp.linalg.matrix_rank(columns) == 5
+    q = onp.linalg.qr(columns, mode="complete")[0][:, 5:]
+    y, a = q.T @ r[:n], q.T @ jac[:n, :-5]
+    lam = onp.linalg.svd(a, compute_uv=False) ** 2
+    s2 = scipy.optimize.brentq(
+        lambda t: y @ y / t + onp.sum(lam / (lam + t)) - (n - 5), 1e-3, 1e3
+    )
+    assert report["n_flat"] == 5
+    assert s == pytest.approx(onp.sqrt(s2), rel=1e-6)
+
+
+def test_error_scale_warns_of_closure_phases_flipped_by_180_degrees():
+    # The independent combinations see sin Δ, and sin(Δ + π) = −sin Δ: the
+    # scales cannot show a flip, so a warning has to.
+    latent = 0.3 * jax.random.normal(jax.random.PRNGKey(0), (8, 8))
+    env = Image(GaussianField(latent, 1.0, 2.0), 0.6, flux=0.3)
+    model = System(star=PointSource(), env=env)
+    data = vlti_oidata(
+        hour_angles_h=(-2.0, 0.0, 2.0),
+        wavelengths_m=[3.2e-6, 3.5e-6, 3.8e-6],
+    ).with_model(model, key=jax.random.PRNGKey(1))
+    assert data.cp_noise is not None  # four telescopes: penalty rows
+    flipped = eqx.tree_at(lambda d: d.phi, data, data.phi + np.pi)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        good = error_scale(model, data, by_observable=True)
+    assert not any("180 degrees" in str(w.message) for w in caught)
+    with pytest.warns(UserWarning, match="180 degrees"):
+        bad = error_scale(model, flipped, by_observable=True)
+    assert bad["phi"] == pytest.approx(good["phi"], rel=1e-5)
+    with pytest.warns(UserWarning, match="180 degrees"):
+        error_scale(model, [data, flipped])
+
+
+def _visphi_scale_by_hand(block, width):
+    """The differential-phase noise scale of a point source (model phase 0)
+    on one frame: flat prior (``width=None``) or its wide-width limit."""
+    rows = onp.unique(block.row)
+    wavel = onp.unique(block.wavel)
+    phase, sigma = onp.zeros((2, rows.size, wavel.size))
+    incidence = onp.zeros((rows.size, 5))
+    for i, row in enumerate(rows):
+        at = onp.flatnonzero(block.row == row)
+        at = at[onp.argsort(block.wavel[at])]
+        phase[i], sigma[i] = block.values[at], block.errors[at]
+        a, b = block.stations[at[0]]
+        incidence[i, a], incidence[i, b] = 1.0, -1.0
+    u, sv, _ = onp.linalg.svd(incidence, full_matrices=False)
+    q = u[:, sv > 1e-10].T  # telescope differences: no closure phase
+    basis = onp.stack([onp.ones(wavel.size), wavel.mean() / wavel], axis=1)
+    line = (wavel >= LINE[0]) & (wavel <= LINE[1])
+    if width is None:
+        # Offset and slope fitted to the continuum, counted on the line.
+        fit_cont = onp.zeros((wavel.size, wavel.size))
+        fit_cont[:, ~line] = basis @ onp.linalg.pinv(basis[~line])
+        a = onp.kron(q, (onp.eye(wavel.size) - fit_cont)[line])
+        columns = onp.zeros((a.shape[0], 0))
+    else:
+        # Offset and slope marginalized, flat, over every channel.
+        a = onp.kron(q, onp.eye(wavel.size))
+        columns = onp.kron(onp.eye(q.shape[0]), basis)
+    cov = (a * sigma.ravel() ** 2) @ a.T
+    chol = onp.linalg.cholesky(cov)
+    y = scipy.linalg.solve_triangular(chol, a @ phase.ravel(), lower=True)
+    if columns.shape[1]:
+        x = scipy.linalg.solve_triangular(chol, columns, lower=True)
+        y = y - x @ onp.linalg.lstsq(x, y, rcond=None)[0]
+    dof = a.shape[0] - columns.shape[1]
+    return onp.sqrt(y @ y / dof), dof
+
+
+def test_error_scale_of_a_line_window_depends_on_the_differential_phase_prior():
+    # The two likelihoods use different data when there is a line window: the
+    # default counts the line rows, a finite prior the continuum too.
+    latent = jax.random.normal(jax.random.PRNGKey(4), (N, N))
+    env = Image(GaussianField(latent, 1.5, 2.0), H, flux=0.0)
+    model = System(star=PointSource(), env=env)  # a point source
+    base = _extras_data().with_model(model, key=jax.random.PRNGKey(5))
+    got = {}
+    for width in (None, 1e6):
+        data = base.with_continuum(
+            lines=[LINE],
+            order=1,
+            prior_width=None if width is None else (width, width),
+        )
+        (block,) = [b for b in data.extras if b.kind == "visphi"]
+        expected, dof = _visphi_scale_by_hand(block, width)
+        assert dof == (6 if width is None else 30)
+        got[width] = error_scale(model, data, by_observable=True)["visphi"]
+        assert got[width] == pytest.approx(expected, rel=1e-5)
+    assert abs(got[None] / got[1e6] - 1) > 0.1
 
 
 @pytest.mark.parametrize("n_telescopes", [3, 4])

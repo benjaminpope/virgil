@@ -1771,7 +1771,7 @@ def _profile_gp(p):
         searches.append(search)
         if search["delta_chi2"] >= p.settings["companion_min_delta_chi2"]:
             planet = _planet_start(search, ctx)
-    factor = 1.0
+    factor, converged = 1.0, True
     if p.error_mode == "rescale":
         # One scale from the baseline fit at the middle ℓ, then fixed: every
         # fit, evidence and check after this is on the rescaled errors. The
@@ -1780,7 +1780,8 @@ def _profile_gp(p):
         # into the scale.
         base, _ = _gp_fit(p, ctx.ell_mid, planet, geo=geo, release=True)
         # MacKay's error scale s² = χ² / (N − γ) at the disk's MAP
-        factor = float(error_scale(base.model, data, path="disk"))
+        factor, report = error_scale(base.model, data, path="disk", full=True)
+        factor, converged = float(factor), bool(report["converged"])
         p._error_factor = factor
     candidates = []
     for ell in ctx.ells:
@@ -1808,6 +1809,7 @@ def _profile_gp(p):
         "searches": searches,
         "geometry_search": starts,
         "error_scale_factor": factor if p.error_mode == "rescale" else None,
+        "error_scale_converged": converged,
         "grid": {
             "first_best_on_edge": side,
             "extended": extended,
@@ -1865,6 +1867,11 @@ def _common_compare(p, model, chi2, extra):
         "chi2_reduced": chi2 / n,
         "error_scales": {"mackay": factor} if rescaled else None,
         "error_scale_factor": factor if rescaled else None,
+        "error_scale_converged": (
+            p._report("profile").get("error_scale_converged", True)
+            if rescaled
+            else True
+        ),
         "at_bound": list(best.get("at_bound") or []),
         "degree": ctx.degree,
         "outer_fraction": num / den if den > 0 else float("nan"),
@@ -2459,6 +2466,7 @@ def _chi2_checks(entry, compare):
                 compare["error_scales"],
                 kind="estimated",
                 n=compare["n_independent"],
+                converged=compare.get("error_scale_converged", True),
             )
         )
     return checks

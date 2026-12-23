@@ -77,7 +77,9 @@ from .spectra import flux_at
 from ._noise_scale import (
     NoiseGroups,
     WhiteProblem,
+    _flat_basis,
     group_scales,
+    warn_flipped_phases,
     white_problem,
 )
 from .likelihood import _whitened_errors_and_log_norm, whitened_residuals
@@ -3367,12 +3369,11 @@ def _scale_columns(jac, n_data, n_z):
         dense = np.linalg.qr(dense.T, mode="r").T
     if not extra.shape[1]:
         return dense, None
-    u, sv, _ = np.linalg.svd(extra, full_matrices=False)
     # deliberate: a column the data do not constrain (the position of a lone
-    # image) is rounding noise of float32 inputs, not a parameter; cut against
-    # the whole Jacobian, not only the extra columns.
-    cut = onp.finfo(onp.float32).eps * max(np.linalg.norm(dense, 2), sv[0])
-    return dense, u[:, onp.asarray(sv > cut)]
+    # image) is rounding noise of float32 inputs, not a parameter; measure it
+    # against the latents' columns, which have no units.
+    eps = onp.finfo(onp.float32).eps
+    return dense, _flat_basis(extra, eps * np.linalg.norm(dense, 2), eps)
 
 
 def unscalable_nuisances(d):
@@ -3418,10 +3419,16 @@ def error_scale(
     [Error scale](../imaging_gp.md#are-the-error-bars-right). Fit, call this,
     rescale with [`OIData.with_error_scale`][virgil.oidata.OIData.with_error_scale]
     and refit, until ``s`` settles at 1: the latents are held at the fitted MAP,
-    so one call can be tens of percent from the evidence maximum. Do so before
-    choosing hyperparameters (bars that are too large make the evidence
+    so one call can be tens of percent from the evidence maximum. A call that
+    does not converge also returns 1, with a warning (``report["converged"]``
+    is then False). Refit before choosing hyperparameters (bars that are too large make the evidence
     over-regularize). ``s > 2`` means a failed model or calibration problem, not
     a noise fix, and warns.
+
+    With a line window, differential phases with the default flat prior count
+    only the line channels, but the continuum channels too with a finite
+    ``prior_width``, so the two give different scales; see
+    [differential phases](../spectro_observables.md#differential-phases).
 
     Gains, closure-phase offsets and the nuisances of extra blocks
     (experimental) are marginalized at their stated widths, which are not
@@ -3451,7 +3458,8 @@ def error_scale(
         Also return the report: raw ``chi2_total`` and ``n_total`` first, then
         ``groups`` (``"all"``, or one per kind): ``chi2``, ``n``, ``gamma``,
         ``n_minus_gamma``, ``s``, ``s_se``; then ``n_flat``, ``converged``,
-        ``iterations``, ``residual``.
+        ``iterations``, ``residual``. ``s_se`` ignores the coupling between
+        groups, so it can be about 20% too small.
 
     Returns
     -------
@@ -3467,6 +3475,12 @@ def error_scale(
     ------
     ValueError
         If a kind is fitted exactly or has no degrees of freedom left.
+
+    Warns
+    -----
+    UserWarning
+        Scales not converged, ``s > 2``, or closure phases far from the model
+        (as when 180° out, which the scales cannot show).
     """
     model = _single_model(model, "error_scale")
     latent_paths = _evidence_latents(model, path, "error_scale")
@@ -3498,6 +3512,9 @@ def error_scale(
             stacklevel=external_stacklevel(),
         )
         scales = dict.fromkeys(report["groups"], 1.0)
+    phi = scales.get("phi", 1.0) if by_observable else scales["all"]
+    for d in datasets:
+        warn_flipped_phases(model, d, phi, "error_scale", "the model")
     s = scales if by_observable else scales["all"]
     return (s, report) if full else s
 

@@ -14,11 +14,13 @@ import jax.numpy as np
 import numpy as onp
 
 from ._linear import arrow_problem, arrow_solve, arrow_split
-from ._precision import cast_tree
+from ._deprecate import external_stacklevel
+from ._precision import cast_tree, run_in
 from .likelihood import (
     _gain_inputs,
     _prediction_and_errors,
     _whiten_phases,
+    whitened_residuals,
 )
 from .observables import FluxSpectrum
 
@@ -245,6 +247,60 @@ def _orthogonal(problem):
     )
 
 
+def _flat_basis(columns, floor, tol):
+    """Orthonormal basis of the span of ``columns``, whatever their units.
+
+    A column of norm at most ``floor`` is rounding noise, not a parameter. The
+    others are normalized, so that one in small units (per metre) does not
+    decide, through the relative cut ``tol`` on the singular values, which of
+    the rest survive.
+    """
+    norms = np.linalg.norm(columns, axis=0)
+    keep = onp.asarray(norms > floor)
+    if not keep.any():
+        return columns[:, :0]
+    unit = columns[:, keep] / norms[keep]
+    u, sv, _ = np.linalg.svd(unit, full_matrices=False)
+    return u[:, onp.asarray(sv > tol * sv[0])]
+
+
+def warn_flipped_phases(model, data, scale, caller, reference):
+    """Warn if the closure phases are far from ``model``, as when 180° out.
+
+    Correlated closure phases add periodic-penalty rows after their
+    independent combinations. The noise groups leave these out, and the
+    independent rows see only the sine of the phase error, so the noise scale
+    ``scale`` cannot show a flip. ``model`` and ``data`` are float64.
+    """
+    if not (data._phases_wrap and data.cp_noise is not None):
+        return
+    # deliberate: at error σ a phase 180° out adds 4/σ² to the penalty rows
+    # and a good one about 3σ²/4, so 2 per phase tells them apart for σ up to
+    # about 1 rad. σ is the larger of the quoted and rescaled errors: errors
+    # quoted too small are what ŝ measures, not a flip, while ŝ < 1 also comes
+    # from sin Δ saturating at large σ. Closure-offset widths are stated, so
+    # they are not scaled, and count here even with ``scale_penalty=False``.
+    with run_in("float64"):
+        scaled = data.with_error_scale({"phi": max(scale, 1.0)})
+        start = scaled.vis.size + scaled.cp_noise.size
+        n_phi = scaled.phi.size
+        rows = whitened_residuals(model, scaled)[start : start + n_phi]
+        offsets = scaled.phase_offsets
+        if offsets is not None and not offsets.scale_penalty:
+            sigma = scaled.d_phi
+            rows = rows * sigma / np.hypot(sigma, offsets.marginal_std())
+    left_out = float(np.sum(rows**2))
+    if left_out > 2 * n_phi:
+        warnings.warn(
+            f"{caller}(): closure phases are far from {reference}, which the "
+            f"noise scales do not count (penalty χ² = {left_out:.3g} for "
+            f"{n_phi} phases at the larger of the quoted and rescaled errors). "
+            "Check for phases 180 degrees out; a very strong signal can also "
+            "do this.",
+            stacklevel=external_stacklevel(),
+        )
+
+
 def _group_scales(problem, groups, dense, flat, prior):
     x = np.asarray(problem.x, float)
     n, k = x.shape[0], len(groups.labels)
@@ -267,9 +323,12 @@ def _group_scales(problem, groups, dense, flat, prior):
     dense = zero if dense is None else np.asarray(dense, float)
     n_z = dense.shape[1]
     flat = np.asarray(zero if flat is None else flat, float)
-    if flat.size:  # orthonormal basis of the span, singular values < 1e-12 cut
-        u, sv, _ = np.linalg.svd(flat, False)
-        flat = u[:, sv > 1e-12 * sv[0] if sv[0] > 0 else sv > 0]
+    if flat.size:
+        # A column is invisible if a unit step of its parameter moves the
+        # residual by under 1e-12 of an error bar (or of the latents' columns,
+        # which have no units).
+        size = float(np.linalg.norm(dense, 2)) if n_z else 0.0
+        flat = _flat_basis(flat, 1e-12 * max(size, n**0.5), 1e-12)
     else:
         flat = flat.reshape(n, 0)
     cols = np.concatenate([dense, flat], axis=1)
