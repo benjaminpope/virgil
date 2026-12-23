@@ -2558,7 +2558,11 @@ class LinearImage(_BrightnessImage):
     Regularizers act on ``fluxes / reference_flux``, so their weights keep
     their meaning and TSV, TV and ``StarletL1`` stay convex in a linear
     image; the weight drifts by ``(F / reference_flux)**2`` if the fitted
-    flux ``F`` moves far from it. Source: SMILI's non-negative linear pixels,
+    flux ``F`` moves far from it. With ``regularize_unit_sum=True`` they act
+    on the unit-sum ``fluxes / total_flux`` instead, as on an ``Image``. Use it
+    for V² and closure phases when nothing else fixes the flux scale; not for
+    radio data, where the total flux is measured. TSV, TV and ``StarletL1``
+    are then not convex. Source: SMILI's non-negative linear pixels,
     [Akiyama et al. (2017)](../references.md#akiyama2017) (also AJ 153, 159); the ``"sqrt"`` form
     is experimental, with no published source found.
 
@@ -2579,6 +2583,9 @@ class LinearImage(_BrightnessImage):
     reference_flux : float, optional
         The fixed flux ``F0`` that regularizers divide by (default: the sum of
         the starting pixel fluxes).
+    regularize_unit_sum : bool, optional
+        Regularizers see the unit-sum image (default ``False``), and
+        ``reference_flux`` does not enter them.
 
     Examples
     --------
@@ -2595,6 +2602,7 @@ class LinearImage(_BrightnessImage):
     blur_fwhm_mas: float | None = eqx.field(static=True)
     parametrization: str = eqx.field(static=True)
     reference_flux: float = eqx.field(static=True)
+    regularize_unit_sum: bool = eqx.field(static=True)
 
     def __init__(
         self,
@@ -2608,6 +2616,7 @@ class LinearImage(_BrightnessImage):
         blur_fwhm_mas=None,
         parametrization="linear",
         reference_flux=None,
+        regularize_unit_sum=False,
     ):
         if parametrization not in ("linear", "sqrt"):
             raise ValueError(
@@ -2641,6 +2650,7 @@ class LinearImage(_BrightnessImage):
                 f"reference_flux must be finite and positive, not {reference_flux}."
             )
         self.reference_flux = float(reference_flux)
+        self.regularize_unit_sum = bool(regularize_unit_sum)
         self._place(1.0, dra, ddec)
 
     def _fluxes(self, pixels):
@@ -2672,8 +2682,14 @@ class LinearImage(_BrightnessImage):
 
     @property
     def regularized_pixels(self):
-        """``fluxes / reference_flux``, the pixels that regularizers penalize."""
-        return self.fluxes / self.reference_flux
+        """The pixels that regularizers penalize: ``fluxes / reference_flux``,
+        or ``fluxes / total_flux`` with ``regularize_unit_sum`` (left as they
+        are if the total is not positive, so that no NaN arises)."""
+        fluxes = self.fluxes
+        if not self.regularize_unit_sum:
+            return fluxes / self.reference_flux
+        total = np.sum(fluxes)
+        return fluxes / np.where(total > 0.0, total, 1.0)
 
     def _weight(self, wavel=None):
         return self.total_flux
