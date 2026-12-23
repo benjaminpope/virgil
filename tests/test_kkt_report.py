@@ -363,7 +363,10 @@ _RING_STALLS = pytest.mark.xfail(
         (_disc, 5.0),
         (_disc, 10.0),
         (_ring, 5.0),
-        pytest.param(_ring, 10.0, marks=_RING_STALLS),
+        # Nightly: it runs to the step limit, about two minutes on CI.
+        pytest.param(
+            _ring, 10.0, marks=[_RING_STALLS, pytest.mark.integration]
+        ),
     ],
 )
 def test_converged_gate_holds_across_morphology_and_resolution(shape, scale):
