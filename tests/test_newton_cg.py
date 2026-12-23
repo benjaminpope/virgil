@@ -196,6 +196,7 @@ def test_converges_and_certificate():
         flux=flux,
         rtol=1e-10,
         hessian_diag=np.diag(Tj),
+        dtol=1e-8,
     )
     assert (
         cert["converged"]
@@ -335,8 +336,10 @@ def test_certificate_honours_prior_level():
     q = 0.3 * flux / N
     res, vg, Tj = _run(T, r, flux, max_steps=80, dtol=1e-13, prior_level=q)
     kw = dict(weight=W, flux=flux, rtol=1e-10, hessian_diag=np.diag(Tj))
-    good = newton_certificate(vg, lambda v: Tj @ v, res.f, prior_level=q, **kw)
-    bad = newton_certificate(vg, lambda v: Tj @ v, res.f, **kw)
+    good = newton_certificate(
+        vg, lambda v: Tj @ v, res.f, prior_level=q, **kw, dtol=1e-8
+    )
+    bad = newton_certificate(vg, lambda v: Tj @ v, res.f, **kw, dtol=1e-8)
     assert good["grad_inf"] < 1e-6 and good["decrement"] < 1e-10
     assert bad["grad_inf"] > 1e-3
 
@@ -387,6 +390,7 @@ def test_certificate_matches_dense_formula_off_optimum():
         prior_level=q,
         rtol=1e-11,
         hessian_diag=np.diag(Tj),
+        dtol=1e-8,
     )
     g = T @ f - r + (W / flux) * onp.log(f / q)
     H = T + onp.diag((W / flux) / f)
@@ -470,7 +474,9 @@ def test_context_certificate_and_cg_solve():
         T, r, flux = _problem(seed)
         ctx = (np.asarray(T), np.asarray(r))
         f = onp.full(N, flux / N)
-        cert = newton_certificate(vg, hvp, f, weight=W, flux=flux, context=ctx)
+        cert = newton_certificate(
+            vg, hvp, f, weight=W, flux=flux, context=ctx, dtol=1e-8
+        )
         Tj, rj = ctx
         ref = newton_certificate(
             lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj),
@@ -478,6 +484,7 @@ def test_context_certificate_and_cg_solve():
             f,
             weight=W,
             flux=flux,
+            dtol=1e-8,
         )
         assert cert["decrement"] == pytest.approx(ref["decrement"], rel=1e-10)
     assert traces["vg"] == 1, traces
@@ -555,13 +562,14 @@ def test_context_cg_solve_and_certificate_share_kernels():
         f = onp.exp(onp.random.default_rng(seed).normal(size=N)) * flux / N
         q = 0.7 * flux / N
         kw = dict(weight=W, flux=flux, prior_level=q)
-        cert = newton_certificate(vg, hvp, f, context=ctx, **kw)
+        cert = newton_certificate(vg, hvp, f, context=ctx, **kw, dtol=1e-8)
         Tj, rj = ctx
         ref = newton_certificate(
             lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj),
             lambda v: Tj @ v,
             f,
             **kw,
+            dtol=1e-8,
         )
         assert cert["decrement"] == pytest.approx(ref["decrement"], rel=1e-10)
         g = onp.asarray(Tj @ f - rj) + (W / flux) * onp.log(f / q)
@@ -711,8 +719,10 @@ def test_2d_hessian_diag_in_certificate_and_cg_solve():
     hv = lambda v: Tj @ v  # noqa: E731
     f = onp.full(N, flux / N)
     kw = dict(weight=W, flux=flux)
-    c1 = newton_certificate(vg, hv, f, hessian_diag=d, **kw)
-    c2 = newton_certificate(vg, hv, f, hessian_diag=d.reshape(6, 8), **kw)
+    c1 = newton_certificate(vg, hv, f, hessian_diag=d, **kw, dtol=1e-8)
+    c2 = newton_certificate(
+        vg, hv, f, hessian_diag=d.reshape(6, 8), **kw, dtol=1e-8
+    )
     assert onp.isclose(c1["decrement"], c2["decrement"], rtol=1e-10)
     g = onp.asarray(vg(f)[1])
     s1 = cg_solve_scaled(hv, f, g, rtol=1e-8, maxit=200, hessian_diag=d, **kw)
@@ -779,6 +789,7 @@ def test_certificate_is_not_converged_with_a_faint_pixel():
         flux=flux,
         rtol=1e-10,
         hessian_diag=np.diag(Tj),
+        dtol=1e-8,
     )
     assert not c["converged"]
 
@@ -792,7 +803,9 @@ def test_scalar_hessian_diag_everywhere():
     f = onp.full(N, flux / N)
     kw = dict(weight=W, flux=flux)
     assert newton_cg(vg, hv, f, hessian_diag=1.0, max_steps=3, **kw).steps == 3
-    assert "decrement" in newton_certificate(vg, hv, f, hessian_diag=1.0, **kw)
+    assert "decrement" in newton_certificate(
+        vg, hv, f, hessian_diag=1.0, **kw, dtol=1e-8
+    )
     g = onp.asarray(vg(f)[1])
     assert cg_solve_scaled(
         hv, f, g, rtol=1e-6, maxit=100, hessian_diag=1.0, **kw

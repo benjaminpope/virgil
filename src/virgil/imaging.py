@@ -35,6 +35,7 @@ checks a fit for this and other common pitfalls.
 
 import dataclasses
 from functools import partial, reduce
+import time
 import types
 import warnings
 
@@ -56,7 +57,7 @@ from ._geometry import (
 from ._utils import FWHM_PER_SIGMA, _per_dataset, _reference, mas2rad
 from ._deprecate import external_stacklevel, keyword_only, renamed
 from ._precision import cast_tree, run_in
-from ._flat import _flat_coordinate
+from ._flat import _base, _flat_coordinate
 from .angles import is_angle_vector
 from .fitting import (
     _DIAG_PROBES,
@@ -73,6 +74,7 @@ from .fitting import (
     _scalar,
     fit,
 )
+from .newton_cg import cg_solve_scaled, decrement_bounds, newton_cg
 from .spectra import flux_at
 from .likelihood import _whitened_errors_and_log_norm, whitened_residuals
 from .models import (
@@ -95,6 +97,7 @@ __provisional__ = (
     "DofDiscrepancy",
     "evidence_weights",
     "kkt_report",
+    "newton_polish",
 )
 
 _HIGHEST = jax.lax.Precision.HIGHEST
@@ -4862,6 +4865,320 @@ def _certificate(problem, z):
     return verdict
 
 
+# Level 2: the gate on the upper bound of the Newton decrement, ½ Z_TOL² (the
+# decrement of one coordinate at Z_TOL), the budget of the CG that seeks it, and
+# the floor that keeps the polish's pixels differentiable (of the brightest).
+LEVEL2_NATS = 0.5 * Z_TOL**2
+_L2_CG_ITERS = 1500
+_POLISH_FLOOR = 1e-30
+
+
+def _entropy_block(problem, z, regularizers):
+    """The √ image that Level 2 and `newton_polish` work on (``key``, ``path``,
+    support indices ``idx``, ``weight``, ``flux`` = F0, default image ``q`` in
+    flux); or, as a string, why they cannot."""
+    import numpyro.distributions as dist
+
+    if len(regularizers) != 1 or not isinstance(regularizers[0], MaxEntropy):
+        return "needs a lone MaxEntropy regularizer"
+    reg = regularizers[0]
+    if reg.smoothed or not float(reg.weight) > 0:
+        return "needs MaxEntropy with a positive weight and smoothed=False"
+    if any(_scalar(t) for t in problem.likelihoods):
+        return (
+            "cannot use a scalar-χ² likelihood term, which has no "
+            "Gauss–Newton rows (for a radio term pass chi2='direct')"
+        )
+    kinds = _image_kinds(problem, problem.build(z))
+    found = [kind[:2] for kind in kinds.values()]
+    if found != [("sqrt", reg.path or "")]:
+        return (
+            "needs one LinearImage(parametrization='sqrt') with free flux, "
+            "its pixels fitted and penalized (not a softmax Image)"
+        )
+    ((key, (_, parent, image)),) = kinds.items()
+    if not isinstance(_base(problem.priors[key]), dist.ImproperUniform):
+        return "needs a flat prior on the pixels"
+    inside = onp.ones(image.pixels.shape, bool)
+    if image.support is not None:
+        inside = onp.asarray(image.support) != 0
+    x = onp.asarray(problem.constrain(z)[key], float)
+    fluxes = onp.asarray(image.fluxes, float)
+    if not onp.allclose(fluxes, onp.where(inside, x * x, 0.0), 1e-10, 0.0):
+        return "needs a model that passes the fitted pixels through unchanged"
+    ones = problem.build({**z, key: np.ones_like(z[key])})
+    q = reg._brightness_and_default(_reference(ones))[1]
+    q = onp.broadcast_to(onp.asarray(q, float), inside.shape)[inside]
+    if not onp.all(q > 0):
+        return "needs a default image that is positive on the support"
+    return types.SimpleNamespace(
+        key=key,
+        path=parent,
+        idx=onp.flatnonzero(inside),
+        weight=float(reg.weight),
+        flux=image.reference_flux,
+        q=q * image.reference_flux,
+    )
+
+
+@eqx.filter_jit
+def _face_loss(prob, z_of, v, idx, f):
+    """Loss and gradient in the fluxes ``f`` of the coordinates ``idx`` of ``v``."""
+    return jax.value_and_grad(lambda y: prob.loss(z_of(v.at[idx].set(y))))(f)
+
+
+def _face_product(prob, z_of, v, idx, y):
+    """The data Gauss–Newton product with ``y`` on the coordinates ``idx``."""
+    full = np.zeros(v.size, v.dtype).at[idx].set(y)
+    return _gn_product(prob, z_of, v, full)[idx]
+
+
+def _decrement_upper(problem, z, box, regularizers):
+    """``(upper, reason)``: the Level 2 bound at ``z``; ``inf`` with the reason
+    where it cannot be computed."""
+    blk = _entropy_block(problem, z, regularizers)
+    if isinstance(blk, str):
+        return float("inf"), f"Level 2 {blk}."
+    fs = _flux_space(problem, z, box)
+    idx = fs.blocks[blk.path or "."]["sl"].start + blk.idx
+    f = onp.asarray(fs.v, float)[idx] + float(fs.z_of.floor)
+    g = onp.asarray(_loss_gradient(fs.prob, fs.z_of, fs.v), float)[idx]
+    h = _data_diagonal(fs)[0][idx]
+    hv = partial(_face_product, fs.prob, fs.z_of, fs.v, idx)
+    kw = dict(weight=blk.weight, flux=blk.flux)
+    # CG to where the residual adds at most a tenth of the gate
+    norm = onp.linalg.norm(2 * onp.sqrt(f) * g)
+    slack = onp.sqrt(0.2 * LEVEL2_NATS * 4 * blk.weight / blk.flux)
+    rtol = min(0.5, slack / norm) if norm > 0 else 0.5
+    x = cg_solve_scaled(
+        hv, f, g, rtol=rtol, maxit=_L2_CG_ITERS, hessian_diag=h, **kw
+    )[0]
+    upper = decrement_bounds(hv, f, g, x, **kw)[1]
+    if not onp.isfinite(upper):
+        return float("inf"), "Level 2 met a non-finite gradient or product."
+    return upper, None
+
+
+def _polish_callables(prob, z_of, v, idx, f):
+    """``(value_and_grad, hvp, options)`` of the data term for `newton_cg`.
+
+    Where the data are quadratic in the fluxes (tested by the gradient at a
+    second point) the value is the difference ``g_ref·δ + ½ δᵀHδ`` about a
+    reference in the context, which does not cancel (Higham 2002).
+    """
+    idx = np.asarray(idx)
+
+    def product(at, y):
+        return _face_product(prob, z_of, v.at[idx].set(at), idx, y)
+
+    f = np.asarray(f)
+    step = (
+        0.5 * f * np.asarray(onp.random.default_rng(0).uniform(-1, 1, f.size))
+    )
+    g0, g1 = (_face_loss(prob, z_of, v, idx, a)[1] for a in (f, f + step))
+    change = product(f, step)
+    error = np.linalg.norm(g1 - g0 - change)
+    if not bool(error <= 1e-8 * np.linalg.norm(change)):
+        return (
+            lambda a, at: _face_loss(prob, z_of, v, idx, a),
+            lambda y, at: product(at, y),
+            dict(relinearize=True),
+        )
+
+    def value_and_grad(a, ref):
+        hd = product(ref[0], a - ref[0])
+        return np.vdot(a - ref[0], ref[1] + 0.5 * hd), ref[1] + hd
+
+    def context(a):
+        a = np.asarray(a)
+        return a, _face_loss(prob, z_of, v, idx, a)[1]
+
+    return (
+        value_and_grad,
+        lambda y, ref: product(ref[0], y),
+        dict(line_search="quadratic", context=context),
+    )
+
+
+def newton_polish(
+    result,
+    priors,
+    data,
+    regularizers,
+    *,
+    noise=None,
+    likelihoods=(),
+    level=2,
+    max_steps=100,
+    time_limit=None,
+):
+    """Polish a maximum-entropy image fit by truncated Newton-CG.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+
+    For a fit that L-BFGS-B leaves uncertified at weak regularization, or to
+    certify at Level 2. Only the pixels move, from those of ``result``; the
+    other fitted values are held at it. Needs a lone
+    [`MaxEntropy`][virgil.imaging.MaxEntropy] on a
+    ``LinearImage(parametrization="sqrt")`` (free flux) with a flat pixel
+    prior and no scalar-χ² likelihood term.
+
+    Parameters
+    ----------
+    result : FitResult
+        The fit to polish, left unchanged. For a function model pass
+        ``dataclasses.replace(result, model=<the function>)``.
+    priors, data, regularizers, noise, likelihoods
+        As given to [`fit`][virgil.fitting.fit] (``data=()`` if only
+        ``likelihoods``).
+    level : {2, 1}, optional
+        The certificate that ``converged`` needs (see `kkt_report`).
+    max_steps : int, optional
+        Newton steps allowed.
+    time_limit : float, optional
+        Stop between steps after this many seconds of solving.
+
+    Returns
+    -------
+    FitResult
+        In float64. ``info`` has ``converged``, ``stop`` (``None``,
+        ``"limit"``, ``"time"`` or ``"stalled"``), ``steps``, ``rounds``
+        (each restarts from a fresh reference point), ``loss`` and
+        ``certificate``, the ``kkt_report(level=level)`` of the result.
+
+    Raises
+    ------
+    ValueError
+        For a setup it cannot polish, with the reason.
+
+    Source: [Skilling & Bryan (1984)](../references.md#skillingbryan1984);
+    [Eisenstat & Walker (1996)](../references.md#eisenstatwalker1996);
+    [Boyd & Vandenberghe (2004)](../references.md#boyd2004), §9.5.1;
+    [Higham (2002)](../references.md#higham2002) (difference form).
+    """
+    if level not in (1, 2):
+        raise ValueError(f"level must be 1 or 2, not {level!r}.")
+    if result.info.get("function_model") and isinstance(
+        result.model, SourceModel
+    ):
+        raise ValueError(
+            "newton_polish needs the fitted function as the model: pass "
+            "dataclasses.replace(result, model=<the fitted function>)."
+        )
+    data = () if data is None else data
+    method = result.info.get("method", "lbfgsb")
+    began = time.perf_counter()
+    with run_in("float64"):
+        problem = cast_tree(
+            _Objective(
+                result.model,
+                priors,
+                data,
+                regularizers,
+                noise,
+                likelihoods,
+                boxed=method == "lbfgsb",
+            ),
+            "float64",
+        )
+        z = problem.init(result.values)
+        blk = _entropy_block(problem, z, problem.regularizers)
+        if isinstance(blk, str):
+            raise ValueError(f"newton_polish {blk}.")
+        fs = _flux_space(problem, z, _box_offsets(problem, z))
+        idx = fs.blocks[blk.path or "."]["sl"].start + blk.idx
+        v = np.asarray(fs.v)
+        peak = float(np.max(v[idx])) or blk.flux / idx.size
+        z_of = eqx.tree_at(
+            lambda m: m.floor, fs.z_of, np.asarray(_POLISH_FLOOR * peak)
+        )
+        data_only = eqx.tree_at(lambda q: q.regularizers, fs.prob, ())
+        f = onp.maximum(onp.asarray(v[idx], float), _FLOOR * peak)
+        vg, hvp, options = _polish_callables(data_only, z_of, v, idx, f)
+        context = options.pop("context", None)
+        # margins of one half: the report recomputes the bound and z itself
+        gate = 0.5 * (LEVEL2_NATS if level == 2 else GUARD_NATS)
+        steps = rounds = 0
+        while True:
+            here = {**vars(fs), "v": v.at[idx].set(f), "z_of": z_of}
+            h = _data_diagonal(types.SimpleNamespace(**here))[0][idx]
+            curve = onp.maximum(h, 1e-300)
+
+            def stop(a, g, upper):
+                pi = a - onp.maximum(a - g / curve, 0.0)
+                zmax = onp.max(onp.abs(pi) * onp.sqrt(curve))
+                return bool(upper <= gate and zmax <= 0.5 * Z_TOL)
+
+            left = None
+            if time_limit is not None:
+                left = max(time_limit - (time.perf_counter() - began), 0.0)
+            solved = newton_cg(
+                vg,
+                hvp,
+                f,
+                weight=blk.weight,
+                flux=blk.flux,
+                prior_level=blk.q,
+                hessian_diag=h,
+                stop=stop,
+                positivity="log",
+                max_steps=max_steps - steps,
+                time_budget_s=left,
+                **({"context": context(f)} if context else {}),
+                **options,
+            )
+            f, rounds, steps = solved.f, rounds + 1, steps + solved.steps
+            x = onp.array(problem.constrain(z)[blk.key], float)
+            x.ravel()[blk.idx] = onp.sqrt(f)
+            values = {
+                **cast_tree(result.values, "float64"),
+                blk.key: np.asarray(x),
+            }
+            new = problem.init(values)
+            polished = FitResult(
+                problem.build(new), values, {"method": method}
+            )
+            certificate = kkt_report(
+                dataclasses.replace(polished, model=result.model),
+                priors,
+                data,
+                regularizers,
+                noise=noise,
+                likelihoods=likelihoods,
+                level=level,
+            )
+            if certificate["converged"]:
+                reason = None
+            elif solved.reason == "budget":
+                reason = "time"
+            elif steps >= max_steps:
+                reason = "limit"
+            elif solved.steps == 0:
+                reason = "stalled"
+            else:
+                continue
+            break
+        loss = float(_forward_summary(problem, new)[0])
+    if reason is not None:
+        warnings.warn(
+            f"newton_polish did not converge ({reason}) after {steps} steps; "
+            "see info['certificate'].",
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
+    polished.info.update(
+        function_model=bool(result.info.get("function_model", False)),
+        converged=reason is None,
+        stop=reason,
+        steps=steps,
+        rounds=rounds,
+        loss=loss,
+        certificate=certificate,
+    )
+    return polished
+
+
 def kkt_report(
     result,
     priors,
@@ -4873,8 +5190,9 @@ def kkt_report(
     start=None,
     weight=None,
     band_tol=None,
+    level=1,
 ):
-    """The Level 1 convergence certificate of an image fit, not a loss plateau.
+    """The convergence certificate of an image fit, not a loss plateau.
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
@@ -4899,9 +5217,16 @@ def kkt_report(
     above ``GUARD_NATS`` = ½ nat the fit is rejected. Skipped for a non-convex
     penalty; ``guard_convex`` is ``False`` with a free flux. ``kappa_est`` > 100 warns.
 
+    **Level 2** (``level=2``). ``certified`` then also needs an upper bound on
+    the Newton decrement of the pixels, ``decrement_upper``, of at most
+    ``LEVEL2_NATS`` = ½ ``Z_TOL``² = 0.005 nats (Gauss–Newton for nonlinear
+    data). It is computed for a lone ``MaxEntropy`` on a
+    ``LinearImage(parametrization="sqrt")``; otherwise it is ``inf``, the fit
+    is not certified and ``level2_reason`` says why. `newton_polish` reaches it.
+
     **Not proved.** For nonlinear data or a non-convex penalty the certificate
     is local (a saddle can pass); check ``chi2_red_raw`` and start from more
-    than one image. ``decrement_upper`` is ``None`` (Level 2 is not computed).
+    than one image. At Level 1 ``decrement_upper`` is ``None``.
 
     The report holds ``"images"`` by path (``z_max``, ``z_rms``,
     ``dark_fraction``, ``dead_fraction``, ``support_pull``), ``"nuisances"``
@@ -4917,8 +5242,11 @@ def kkt_report(
 
     Source: [Nocedal & Wright (2006)](../references.md#nocedal2006), ch. 12 and §16.7;
     [Bertsekas (1982)](../references.md#bertsekas1982) (scaled projected step);
-    [Golub & Meurant (1997)](../references.md#golubmeurant1997) (the CG bound).
+    [Golub & Meurant (1997)](../references.md#golubmeurant1997) (the CG bound);
+    [Boyd & Vandenberghe (2004)](../references.md#boyd2004), §9.5.1 (Level 2).
     """
+    if level not in (1, 2):
+        raise ValueError(f"level must be 1 or 2, not {level!r}.")
     if start is not None:
         warnings.warn(
             "kkt_report(start=) is ignored: the certificate is in absolute "
@@ -5032,6 +5360,18 @@ def kkt_report(
             images[parent or "."] = out
         cert = _certify(problem, z, (lower, upper, offsets), regularizers)
         cert.pop("lift")  # fit's, not the report's
+        second = {"decrement_upper": None, "level": 1}
+        gated = True
+        if level == 2:
+            bound, why = _decrement_upper(
+                problem, z, (lower, upper, offsets), regularizers
+            )
+            gated = bool(bound <= LEVEL2_NATS)
+            second = {
+                "decrement_upper": bound,
+                "level": 2,
+                "level2_reason": why,
+            }
         built = problem.build(z)
         resid = [  # quoted σ, one model per dataset if the function gives them
             whitened_residuals(m, d)
@@ -5061,7 +5401,7 @@ def kkt_report(
         owner = images.get(key.rpartition(".")[0] or ".")
         if "z" not in entry and owner is not None:
             entry["z"] = owner["z_max"]
-    certified = _verdict(cert)
+    certified = _verdict(cert) and gated
     if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
         warnings.warn(
             f"kkt_report: kappa_est = {cert['kappa_est']:.3g} is above "
@@ -5079,8 +5419,7 @@ def kkt_report(
         "images": images,
         "nuisances": nuisances,
         **cert,
-        "decrement_upper": None,
-        "level": 1,
+        **second,
         "certified": certified,
         "converged": certified and gate,
         "chi2_red_raw": chi2,
