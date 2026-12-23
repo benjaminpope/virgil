@@ -49,8 +49,8 @@ not scored as a nuisance; `cal.flux`, where fitted, is a nuisance and is scored.
 = Σ b_j ∂J/∂b_j / F when the total flux F is fixed and μ = 0 when it is free. A **unit-sum** image (non-negative
 pixels whose penalties see b / Σb, on data that do not see the total: optical TSV and TV) has J independent of Σb:
 μ = 0, the penalty's gradient and Hessian are those of the normalized image (chain rule included), the box is
-[0, ∞), and the guard and every decrement are taken at fixed Σb, so that z_j and the decrement do not depend
-on which total the solver holds. H^d_jj is the data-only Gauss–Newton
+[0, ∞). z_j does not depend on which total the solver holds. The guard leaves Σb free, as for every image whose flux
+is not fixed, and reports `guard_convex=False`: with Gauss–Newton data curvature, H is then indefinite. H^d_jj is the data-only Gauss–Newton
 (Fisher) curvature along coordinate j's free direction: e_j − b/F where the flux of a softmax image is fixed, e_j
 otherwise. The scaled step is π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use
 the same form in the fit's coordinate, with the fit's box: the prior's bounds under `lbfgsb`, and none after `lm`,
@@ -128,7 +128,7 @@ Synthetic only; no named target.
     b / Σb. In radio data the pixels are in Jy, the regularizers see b / F₀ with F₀ the true total flux, and no
     calibration term is fitted (`fit_flux=False`).
   - The optical TSV and TV cells follow the same pass rules as every other cell: no exemption and no looser limit.
-    Their J does not depend on Σb, so their certificate and guard are those at fixed total (Level 1).
+    Their J does not depend on Σb; Level 1 says how their certificate and guard treat the total.
   - The polish arm and the H2 trials use `LinearImage` with free flux: `parametrization="sqrt"` for MEM, which refuses
     a linear one, and `"linear"` with the box [0, ∞) for TSV and TV.
 - **Convex cells** are radio data on a `LinearImage` with a fixed reference flux.
@@ -213,7 +213,9 @@ every rule.
 It shares no virgil internals.
 
 - A unit-sum image's gradient, curvature and box step from the check's own code; it has no reference optimum,
-  because optical cells are not convex.
+  because optical cells are not convex. A guard firing on it is confirmed with Σb free; the check's own exact
+  decrement of it, reported and not gated, is at fixed Σb, because with Σb free the quadratic model has no lower
+  limit.
 - A NumPy certificate and guard with a dense Jacobian and Hessian; z_max agrees to 1e-6 × max(1, z_max) on paths 1–2;
   an infinite or NaN value agrees only with the same.
 - The exact decrement: the largest decrease of the quadratic model (data Gauss–Newton + penalty Hessian) inside the
@@ -377,3 +379,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | A raised report on a 0.4.2 fit no longer needs `converged=False` to be excused, as that arm's `converged` is not judged. It excuses more, on that arm only; the checker's floor move above ½ nat is still required | No: no held-out seed has been run |
 | 2026-12-24 | The number of fits excused where both refuse is reported per arm and stratum beside H1a | No: a report only |
 | 2026-12-24 | Level 2 is said to need no `regularize_unit_sum`; no planned case reaches virgil's refusals of a softmax flux of zero or outside its prior; H2's trials are outside the 2,514 fits (was 2,496) | No: corrections, nothing computed changes |
+| 2026-12-24 | Correction: for unit-sum images the guard leaves Σb free. The draft of 2026-12-23 held it, on the coordinating session's line, and review of virgil's code showed that holding it lets wrong points certify where another component makes the total measurable. Stricter for virgil; the check confirms a firing with Σb free | Prompted by false certificates on virgil's test data at weak weights. No held-out seed has been run |
