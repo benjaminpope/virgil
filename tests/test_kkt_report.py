@@ -1347,10 +1347,14 @@ def test_an_image_only_fit_takes_no_overlong_first_step(x64):
         result = fit(
             start, priors, data, TSV_, method="lbfgsb", gtol=0.5, certify=False
         )
-        best = fit(start, priors, data, TSV_, method="lbfgsb", gtol=1e-6)
     assert result.info["converged"], result.info
-    assert best.info["converged"], best.info
-    assert result.info["loss"] - best.info["loss"] < 1.0
+    # The optimum loss of this problem, from a fit with gtol=1e-6 (identical at 1e-8).
+    optimum = 242.8299 if x64 else 216.2071
+    # limit: science: the overlong first step stops at least 53 above the
+    # optimum (1728 float64, 295.5 float32); a loosely converged correct fit
+    # stops within 0.12 of it, so 1.0 catches the bug with room to spare.
+    # Approved by Ben, PR #893.
+    assert result.info["loss"] - optimum < 1.0
 
 
 @pytest.mark.parametrize("steps", [5, 30])
