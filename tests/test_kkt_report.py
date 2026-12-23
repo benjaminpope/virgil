@@ -2204,7 +2204,10 @@ def test_the_null_rule_cuts_at_a_thousandth_of_the_largest_visibility(
     assert vis[0] / vis.max() == pytest.approx(factor * 1e-3, rel=0.01)
 
     def on_null(d):
-        return imaging_module._on_null(SimpleNamespace(data=[d]), model)
+        problem = SimpleNamespace(
+            data=[d], noise={}, constrain=lambda z: {}, build=lambda z: model
+        )
+        return imaging_module._on_null(problem, None)
 
     assert on_null(data) == refused
     # closure phases only: V² alone is never refused
@@ -2247,9 +2250,8 @@ def test_a_null_is_refused_where_no_certificate_can_be_formed(
     assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
 
 
-def test_a_fit_stuck_at_zero_visibility_is_not_certified():
-    # a fit that ended where V = 0 on a closure baseline: z = 0.02 at
-    # chi2/N = 600, certified without the null rule
+def _stuck_image():
+    """A stored image stuck where V = 0 on a closure baseline, and its data."""
     stored = onp.load(Path(__file__).parent / "data" / "closure_null_trap.npz")
     log_b = np.asarray(stored["log_b"])
     data = eqx.tree_at(
@@ -2257,6 +2259,12 @@ def test_a_fit_stuck_at_zero_visibility_is_not_certified():
         nrm_oidata(),
         (np.asarray(stored["vis"]), np.asarray(stored["phi"])),
     )
+    return log_b, data
+
+
+def test_a_fit_stuck_at_zero_visibility_is_not_certified():
+    # z = 0.02 at chi2/N = 600: certified without the null rule
+    log_b, data = _stuck_image()
     model = Image(log_b, 30.0)
     real = dist.ImproperUniform(dist.constraints.real, (), log_b.shape)
     priors, reg = {"log_brightness": real}, [MaxEntropy(10.0)]
@@ -2285,3 +2293,28 @@ def test_closure_phases_away_from_a_zero_of_visibility_still_certify():
     report = kkt_report(result, image_priors(start), data)
     assert data.cp_flag and report["certified"], report
     assert "reason" not in report
+
+
+@pytest.mark.parametrize(
+    "term", ["wavel_scale", "wavel_offset", "north_angle"]
+)
+def test_the_null_is_sought_where_the_fitted_terms_put_the_data(term):
+    # the stuck image again, on data that reach their null only through the term
+    log_b, data = _stuck_image()
+    shift = 0.02 * float(onp.ravel(data.wavel)[0])
+    value, moved = {
+        "wavel_scale": (1.02, data.with_wavelength_scale(1 / 1.02)),
+        "wavel_offset": (shift, data.with_wavelength_scale(offset=-shift)),
+        "north_angle": (5.0, data.with_north_angle(-5.0)),
+    }[term]
+    noise = {term: dist.Normal(value, 1e-7 * value)}  # as good as fixed
+    values = {"log_brightness": log_b, f"noise.{term}": np.asarray(value)}
+    stuck = FitResult(Image(log_b, 30.0), values, {"method": "lbfgs"})
+    real = dist.ImproperUniform(dist.constraints.real, (), log_b.shape)
+    priors = {"log_brightness": real}
+    with pytest.warns(UserWarning, match="almost zero"):
+        report = kkt_report(
+            stuck, priors, moved, [MaxEntropy(10.0)], noise=noise
+        )
+    assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
+    assert not report["certified"]

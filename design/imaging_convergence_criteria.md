@@ -36,7 +36,8 @@ its gradient in v_j. The exception is a prior fitted in its own flat coordinate 
 does for every method but `lbfgsb`), which J leaves out. Under `lbfgsb`, v_j is the value itself: a log-uniform adds
 ln x_j to J (up to a constant) and 1/x_j to d_j, and nothing to H_jj, that curvature being negative. Run 1 fits with
 `fit`'s default method (LM or L-BFGS), so its `cal.flux` is fitted in ln x and adds nothing to J, d_j or H_jj. An
-`AngleVector` prior adds its ring (and von Mises) density to J and d_j, and nothing to H_jj.
+`AngleVector` prior adds its ring (and von Mises) density to J and d_j; having least-squares rows, it also adds their
+Gauss–Newton curvature to H^d_jj and H_jj, as do the rows of a tied `noise` term that has them.
 b is the image in flux per pixel. The free coordinates
 are every pixel with lo_j < hi_j plus the fitted nuisances; pixels outside the support are fixed and excluded. On the
 support the pixel box is [0, ∞) for a softmax or sqrt image, and the fit's own box for a linear one. Softmax and sqrt
@@ -50,8 +51,8 @@ max(0, ∂²[−ln p_j(x_j(v_j))]/∂v_j²), the curvature of its own elementwis
 term), and π_j and z_j both use it. Of that second derivative, the part that is the bend of the map x_j(v_j),
 max(0, [−ln p_j]′(x_j)·x_j″(v_j)), is subtracted before the max with 0: it is no width of the prior.
 Nothing is added where the prior is flat in v_j (`Uniform`, `ImproperUniform`, a
-log-uniform fitted in its flat coordinate), for an angle vector or a prior that is not elementwise, or where the
-second derivative is negative or not finite. The held-out runs use none of: a softmax flux held on its prior bound
+log-uniform fitted in its flat coordinate), for an angle vector (its curvature is already in H^d_jj) or a prior that is not
+elementwise, or where the second derivative is negative or not finite. The held-out runs use none of: a softmax flux held on its prior bound
 (fixed like a bounded pixel), z = ∞ for a negative linear pixel, or the fitted coordinate of a model function's beam.
 
 **Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates,
@@ -260,3 +261,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-23 | Clarification: what J and d_j hold of each fitted parameter's prior, and that an angle vector's is in J. No change in what is computed | No: no held-out seed has been run |
 | 2026-12-23 | Ben's ruling ("Yes, refuse"): an image on a closure-phase null is not certified (Level 1 (c), added to the H1a verdict). A further condition for certifying; nothing is loosened | Prompted by a survey on pilot seed 101, in which fits on a null were certified. No held-out seed has been run |
 | 2026-12-23 | Correction to the clarification above: run 1 fits with `fit`'s default method, not `lbfgsb`, so its `cal.flux` adds nothing to J or d_j (the checker's z from pilot fits agrees). No change in what is computed | No: no held-out seed has been run |
+| 2026-12-23 | Correction: an angle vector's prior does add to H^d_jj and H_jj, through its least-squares rows (as do a tied noise term's rows); the text said it added nothing. The code is unchanged | No: no held-out run fits an angle vector, so nothing computed there changes |

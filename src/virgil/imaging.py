@@ -77,6 +77,7 @@ from .fitting import (
 )
 from .spectra import flux_at
 from .likelihood import (
+    noise_for,
     _whitened_errors_and_log_norm,
     build_model,
     whitened_residuals,
@@ -4871,17 +4872,30 @@ _STUCK = (
 )
 
 
-def _on_null(problem, model):
+def _on_null(problem, z):
     """Whether a baseline in a fitted closure phase has ``|V|`` below ``_NULL``
-    of the largest model ``|V|`` of its dataset."""
-    for m, d in zip(_per_dataset(model, len(problem.data)), problem.data):
+    of the largest model ``|V|`` of its dataset, at ``z``."""
+    values = problem.constrain(z)
+    models = _per_dataset(problem.build(z), len(problem.data))
+    for i, (m, d) in enumerate(zip(models, problem.data)):
         if not getattr(d, "cp_flag", False):
             continue
+        # sample where the likelihood does: fitted wavelength and North terms
+        terms = noise_for(problem.noise, values, i)
+        wavel = {
+            k.removeprefix("wavel_"): v
+            for k, v in terms.items()
+            if k.startswith("wavel_")
+        }
+        if wavel:
+            d = d.with_wavelength_scale(**wavel)
+        if "north_angle" in terms:
+            d = d.with_north_angle(terms["north_angle"])
         vis = onp.abs(onp.asarray(d._cvis(m)))
         legs = onp.concatenate(
             [onp.asarray(i) for i in (d.i_cps1, d.i_cps2, d.i_cps3)]
         )
-        if vis[legs].min() < _NULL * vis.max():
+        if vis[legs].min() < _NULL * onp.nanmax(vis):
             return True
     return False
 
@@ -4954,7 +4968,7 @@ def _certify(problem, z, box, regularizers):
         "path": path,
         "approximate": approximate,
         "negative_pixels": int(fs.negative.sum()),
-        "stuck": _on_null(problem, problem.build(z)),
+        "stuck": _on_null(problem, z),
         "decrement_lower": None,
         "kappa_est": None,
         "guard_convex": None,
@@ -4989,7 +5003,7 @@ def _refused():
     return {"certified": False, "reason": _STUCK, "final": True}
 
 
-def _unnamed_pixels(problem, built):
+def _unnamed_pixels(problem, z, built):
     """The verdict without a pixel site: ``None``, or ``certified=None`` with a
     warning where a regularized pixel array is there but fitted elsewhere."""
     for r in problem.regularizers:
@@ -5001,7 +5015,7 @@ def _unnamed_pixels(problem, built):
                     "no fitted parameter is the 'pixels' or 'log_brightness' "
                     "of a bare Image or LinearImage"
                 )
-                if _on_null(problem, built):
+                if _on_null(problem, z):
                     return _refused()
                 warnings.warn(
                     f"No convergence certificate: {reason}, so converged is "
@@ -5019,13 +5033,13 @@ def _certificate(problem, z):
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
         if not _image_kinds(problem, built := problem.build(z)):
-            return _unnamed_pixels(problem, built)
+            return _unnamed_pixels(problem, z, built)
         try:
             cert = _certify(
                 problem, z, _box_offsets(problem, z), problem.regularizers
             )
         except NotImplementedError as error:
-            if _on_null(problem, built):  # not left to the solver's verdict
+            if _on_null(problem, z):  # not left to the solver's verdict
                 return _refused()
             return {"certified": None, "reason": str(error)}
     verdict = {
