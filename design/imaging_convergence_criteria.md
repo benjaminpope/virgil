@@ -50,7 +50,8 @@ not scored as a nuisance; `cal.flux`, where fitted, is a nuisance and is scored.
 pixels whose penalties see b / Σb, on data that do not see the total: optical TSV and TV) has J independent of Σb:
 μ = 0, the penalty's gradient and Hessian are those of the normalized image (chain rule included), the box is
 [0, ∞). z_j does not depend on which total the solver holds. The guard leaves Σb free, as for every image whose flux
-is not fixed, and reports `guard_convex=False`: with Gauss–Newton data curvature, H is then indefinite. H^d_jj is the data-only Gauss–Newton
+is not fixed. On a unit-sum image it reports `guard_convex=False`: with Gauss–Newton data curvature, H is then
+indefinite. H^d_jj is the data-only Gauss–Newton
 (Fisher) curvature along coordinate j's free direction: e_j − b/F where the flux of a softmax image is fixed, e_j
 otherwise. The scaled step is π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use
 the same form in the fit's coordinate, with the fit's box: the prior's bounds under `lbfgsb`, and none after `lm`,
@@ -73,7 +74,8 @@ cannot be computed, and binds Level 2 and any polish as well. A correct fit of d
 disc, a near-equal binary) is refused too: (c) sees the model alone and cannot tell the two apart. (d) Evaluating J
 at b + 10⁻¹² max_k b_k moves it by no more than 10⁻⁶ max(1, |J|). Where it moves it further, by up to ½ nat and
 with the unfloored coordinates still reproducing J, z is reported at the floored point and the image is not
-certified. (d) binds Level 2 and any polish as well. (d) concerns softmax and square-root images, the only ones
+certified. Where virgil cannot form its certificate there and refuses, the fit returns `certified=False` and
+`converged=False` (`kkt_report` may raise instead; H1a names that error). (d) binds Level 2 and any polish as well. (d) concerns softmax and square-root images, the only ones
 with a floor: linear pixels (unit-sum ones included) have none, nothing is evaluated at a floored point, and (d)
 never fires on them.
 
@@ -213,9 +215,10 @@ every rule.
 It shares no virgil internals.
 
 - A unit-sum image's gradient, curvature and box step from the check's own code; it has no reference optimum,
-  because optical cells are not convex. A guard firing on it is confirmed with Σb free; the check's own exact
-  decrement of it, reported and not gated, is at fixed Σb, because with Σb free the quadratic model has no lower
-  limit.
+  because optical cells are not convex. A guard firing on it is confirmed with Σb free. With Σb free the
+  quadratic model has no lower limit, so the check confirms any firing, however large: a false one would show only as a
+  failure to converge (H3), never as a wrong `converged`. The check's own exact decrement of the image, reported and
+  not gated, is at fixed Σb.
 - A NumPy certificate and guard with a dense Jacobian and Hessian; z_max agrees to 1e-6 × max(1, z_max) on paths 1–2;
   an infinite or NaN value agrees only with the same.
 - The exact decrement: the largest decrease of the quadratic model (data Gauss–Newton + penalty Hessian) inside the
@@ -233,8 +236,9 @@ These supply H1 and H2.
 Every cell reports raw χ²/N.
 
 **Counting.** Denominators are fixed at the planned numbers. A fit counts as uncertified unless it returns
-`certified=True`: exceptions, non-finite results, `certified=None`, step caps, out-of-memory and a compiler abort (the
-process ended by `LLVM ERROR`) all count against H3, and every compiler abort is listed in the report. A task lost to
+`certified=True`: exceptions, non-finite results, `certified=None`, step caps, out-of-memory and a process ended by
+any signal other than the cluster's own stop (SIGTERM), a compiler abort (`LLVM ERROR`) among them, all count against
+H3, and every process so ended is listed in the report. A task lost to
 the cluster (node failure or the job's time limit) is rerun at the same commits and seeds, and the rerun counts; a fit
 that reaches the job's time limit twice counts as uncertified. No rule is scored until its run is complete. Flat-start
 fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, not gated by H3.
@@ -249,6 +253,8 @@ fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, no
     report, `decrement_upper` ≤ 0.005 nats. "No free pixel" means that every pixel
     sits on a bound with d_j pointing out of the box; the checker confirms it from its own b and d_j on every path, and
     it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
+    So does a `guard_convex` that is not `False` on a unit-sum image, `True` on any other, and null where the guard is
+    skipped.
     H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`. For every certified run 1 fit the
     checker also reports its own exact decrement; fits above ½ nat are listed for Ben, not gated.
     **Where both refuse** (2026-12-23; narrower than the rule Ben agreed, under which the numbers need match only
@@ -362,21 +368,23 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-23 | The 0.4.2 arm makes the nearest fit 0.4.2 can: optical TSV and TV on the softmax `Image`, read as unit-sum pixels for the new objective | No: no held-out seed has been run |
 | 2026-12-23 | The 0.4.2 baselines of optical data also start in two steps (squared visibilities, then all the data), so that the two versions differ only in the version | Yes, with the two-step row above. No held-out seed has been run |
 | 2026-12-23 | The rule was changed to match virgil: no box on a nuisance (the radio `cal.flux`) after `lm`, `lbfgs` or `adam`. virgil was already the stricter side, and the independent check follows | No: no held-out seed has been run |
-| 2026-12-23 | `newton_polish` in the polish arm runs with `max_steps=300`, not the 100 of the 2026-12-23 draft (and virgil's default at a2845b1a). More steps make run 2 easier to pass | No: no held-out seed has been run and `newton_polish` is not in virgil |
+| 2026-12-23 | `newton_polish` in the polish arm runs with `max_steps=300`, not the 100 of the 2026-12-23 draft (virgil's default at a2845b1a is already 300). More steps make run 2 easier to pass | No: no held-out seed has been run and `newton_polish` is not in virgil |
 | 2026-12-23 | Correction: the stop rule's account of `fit`'s rounds, out of date since the lifted restarts of virgil PR 889. No change in what is computed | No: no held-out seed has been run |
 | 2026-12-23 | (d) is said not to apply to linear pixels, which have no floor. virgil already does this | No: no held-out seed has been run |
 | 2026-12-23 | H1a's numbers need not match on a fit that both sides refuse and whose numbers are ill-defined by virgil-validation's own test ((c) or (d)). A loosening of H1a on those fits, narrower than the rule Ben agreed | Yes: z_max differences on nulls and raised reports were seen on pilot seed 101. No held-out seed has been run |
 | 2026-12-23 | A raised report is a refusal only for the documented reason named under H1a, on a fit that claims nothing and whose J the checker's own floor moves by more than ½ nat | As the row above. No held-out seed has been run |
 | 2026-12-23 | Bare shapes are fitted in one call, without the squared-visibility step, and a cell fitted at a flagged weight stays counted in H3 | Yes: pilot weight solves and one bare-ring smoke fit on seed 101 had been seen. No held-out seed has been run |
 | 2026-12-23 | The optical TSV and TV cells follow the normal pass rules; their certificate and guard are at fixed total. Nothing is loosened | Prompted by false certificates on virgil's test data at weak weights. No held-out seed has been run |
-| 2026-12-23 | The binary's compact source becomes a Gaussian of FWHM 0.5 λ/B_max. As a point it sat on a corner of four pixels, so no non-negative radio image got below χ²/N of 7.7 to 14.6 and every radio binary cell's weight solve ended at the bracket's lower end | Yes: pilot seed 101–103 weight solves. No held-out seed has been run |
+| 2026-12-23 | The binary's compact source becomes a Gaussian of FWHM 0.5 λ/B_max. As a point it sat on a corner of four pixels, so no non-negative radio image got below χ²/N of 7.7 to 14.6 and every radio binary cell's weight solve ended at the bracket's lower end. This makes the radio binary cells easier than before | Yes: pilot seed 101–103 weight solves. No held-out seed has been run |
 | 2026-12-23 | The pilot reports, per H3 stratum, how many fits run with almost no penalty and how many of them certify. A report only; no limit is moved | Yes: pilot weight solves on seed 101 had been seen. No held-out seed has been run |
 | 2026-12-23 | A correction to the runner, not to a rule: a saved image's J under H4 came from a fit of no steps, which SciPy's L-BFGS-B still moved by one step (one 0.4.2 image of a pilot TSV pair scored 610.31 instead of its own 617.00). The fit is now stopped at the start, the score is refused if the image moved, and it is compared with virgil-validation's own J | Yes: found on a pilot seed 101 pair. No held-out seed has been run |
-
 | 2026-12-24 | Stand-in cells that cannot reach χ²/N = 1 take the weight at which the stand-in's χ²/N is c0 + 1, in place of the bracket's low end; weak cells are listed, H3 is reported with and without them, and nobody counts how many of them certify before this file is merged. Replaces the pilot's report of that count. Recommended by the coordinating session after review; no limit is moved | Yes: pilot weight solves on seeds 101–103 had been seen, and no certification of such a cell was looked at to choose it. No held-out seed has been run |
-| 2026-12-24 | A compiler abort (`LLVM ERROR`) counts as uncertified, like out-of-memory, and is listed. The draft of 2026-12-23 reran it, which eased H3; that is removed | No: no held-out seed has been run |
+| 2026-12-24 | A process ended by any signal other than the cluster's own stop (SIGTERM), a compiler abort (`LLVM ERROR`) among them, counts as uncertified, like out-of-memory, and is listed. The draft of 2026-12-23 reran a compiler abort, which eased H3; that is removed | No: no held-out seed has been run |
 | 2026-12-24 | Bare shapes are judged on the fit's own `certified` and `converged`; a raised `kkt_report` alone does not fail them | No: no held-out seed has been run |
 | 2026-12-24 | A raised report on a 0.4.2 fit no longer needs `converged=False` to be excused, as that arm's `converged` is not judged. It excuses more, on that arm only; the checker's floor move above ½ nat is still required | No: no held-out seed has been run |
 | 2026-12-24 | The number of fits excused where both refuse is reported per arm and stratum beside H1a | No: a report only |
 | 2026-12-24 | Level 2 is said to need no `regularize_unit_sum`; no planned case reaches virgil's refusals of a softmax flux of zero or outside its prior; H2's trials are outside the 2,514 fits (was 2,496) | No: corrections, nothing computed changes |
 | 2026-12-24 | Correction: for unit-sum images the guard leaves Σb free. The draft of 2026-12-23 held it, on the coordinating session's line, and review of virgil's code showed that holding it lets wrong points certify where another component makes the total measurable. Stricter for virgil; the check confirms a firing with Σb free | Prompted by false certificates on virgil's test data at weak weights. No held-out seed has been run |
+| 2026-12-24 | virgil's own refusal on the pixel floor returns `certified=False` and `converged=False`, not `certified=None` (a change to virgil). H1a already asks this of a refusal | No: no held-out seed has been run |
+| 2026-12-24 | H1a also checks `guard_convex`. One more reported field must be right: stricter | No: no held-out seed has been run |
+| 2026-12-24 | Said plainly: the check confirms any firing of the guard on a unit-sum image, so a false one shows only under H3 | No: nothing computed changes |
