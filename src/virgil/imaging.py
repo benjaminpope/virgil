@@ -3475,7 +3475,10 @@ def error_scale(
     -----
     UserWarning
         Scales not converged, ``s > 2``, or closure phases far from the model
-        (as when 180° out, which the scales cannot show).
+        (as when 180° out, which the scales cannot show). A combination of
+        ``priors`` that the data barely see, or a free position beside a DISCO
+        or kernel-phase operator, which may make the scales miscount the
+        parameters.
     """
     model = _single_model(model, "error_scale")
     latent_paths = _evidence_latents(model, path, "error_scale")

@@ -318,7 +318,8 @@ def flat_basis(columns, floor, datasets, paths, caller):
         warnings.warn(
             f"{caller}: the data may barely see some combination of the free "
             "parameters, such as a common shift of all the sources, so the "
-            "scale may be miscounted. Fix one component's position.",
+            "scale may be miscounted. Fix one component's position, or "
+            "another degenerate parameter.",
             stacklevel=external_stacklevel(),
         )
     return u[:, counted]

@@ -523,6 +523,9 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     UserWarning
         Scales not converged, ``ŝ > 2``, or closure phases far from the null
         scene (as when 180° out) at the larger of quoted and rescaled errors.
+        A combination of ``priors`` that the data barely see, or a free
+        position beside a DISCO or kernel-phase operator, which may make the
+        scales miscount the parameters.
     """
     paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
     with run_in("float64"):
