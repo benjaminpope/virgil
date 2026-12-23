@@ -184,7 +184,8 @@ Case-table commit: not set.
   is flagged, its fits stay in every denominator, and the score lists the cell and each fit that used it. A radio
   dataset has no fallback: its failed solve is a fault to fix before the run. A flagged cell, one whose stand-in
   has no root either included, so that it is fitted with almost no penalty, stays counted in its H3 stratum under
-  the same limit.
+  the same limit. The pilot reports, for each H3 stratum, how many of its fits are in such a cell, how many of
+  those certify, and how many of all its fits there certify, before any held-out run.
 
 ## Runs
 
@@ -350,3 +351,5 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-23 | Bare shapes are fitted in one call, without the squared-visibility step, and a cell fitted at a flagged weight stays counted in H3 | Yes: pilot weight solves and one bare-ring smoke fit on seed 101 had been seen. No held-out seed has been run |
 | 2026-12-23 | The optical TSV and TV cells follow the normal pass rules; their certificate and guard are at fixed total. Nothing is loosened | Prompted by false certificates on virgil's test data at weak weights. No held-out seed has been run |
 | 2026-12-23 | The binary's compact source becomes a Gaussian of FWHM 0.5 λ/B_max. As a point it sat on a corner of four pixels, so no non-negative radio image got below χ²/N of 7.7 to 14.6 and every radio binary cell's weight solve ended at the bracket's lower end | Yes: pilot seed 101–103 weight solves. No held-out seed has been run |
+| 2026-12-23 | The pilot reports, per H3 stratum, how many fits run with almost no penalty and how many of them certify. A report only; no limit is moved | Yes: pilot weight solves on seed 101 had been seen. No held-out seed has been run |
+| 2026-12-23 | A correction to the runner, not to a rule: a saved image's J under H4 came from a fit of no steps, which SciPy's L-BFGS-B still moved by one step (one 0.4.2 image of a pilot TSV pair scored 610.31 instead of its own 617.00). The fit is now stopped at the start, the score is refused if the image moved, and it is compared with virgil-validation's own J | Yes: found on a pilot seed 101 pair. No held-out seed has been run |
