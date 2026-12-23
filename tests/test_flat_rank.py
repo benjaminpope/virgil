@@ -13,6 +13,7 @@ import jax.numpy as np
 import numpy as onp
 import pytest
 
+from virgil._precision import cast_tree
 from virgil.coverage import VLTI_UTS, ami_grid_record, vlti_oidata
 from virgil.detection import rescale_errors
 from virgil.fields import GaussianField
@@ -166,11 +167,13 @@ def test_a_shift_one_dataset_sees_is_counted():
 
 
 def test_an_operator_over_phases_warns_only_when_barely_seen():
-    # A DISCO operator has no triangles to close.
+    # A DISCO operator has no triangles to close. Stored in float32 it sees a
+    # shift faintly; in float64 the simulated one is exactly blind.
     model = _disk()
     data = OIData(ami_grid_record(pitch_m=0.5)).with_model(
         model, key=jax.random.PRNGKey(3)
     )
+    data = cast_tree(data, "float32")
     with pytest.warns(UserWarning, match="miscounted"):
         _count("rescale_errors", model, data, ALL)
     with warnings.catch_warnings():

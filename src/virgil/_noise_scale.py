@@ -253,7 +253,10 @@ def _orthogonal(problem):
 # Cuts on the singular values of the unit flat columns, relative to the
 # largest: below ``_FLAT_CUT`` a direction is not counted, and below ``_WEAK``
 # a counted one is reported as unsafe. Closing triangles removes the rounding
-# noise; a phase operator has none to close, and its noise can reach 3e-5.
+# noise. A phase operator has none to close: on the simulated AMI record in
+# float32 the unseen shift of a 1.3 mas disk stayed below 4e-4.
+# ``_WEAK_OPERATOR`` is an empirical limit, not a bound: a 0.3 mas disk
+# reaches 4e-3, with no warning.
 _FLAT_CUT, _WEAK, _WEAK_OPERATOR = 1e-9, 1e-6, 1e-3
 
 
@@ -288,6 +291,7 @@ def closed_triangles(data):
     visible. For the Jacobian of the flat columns only: the model, residuals
     and other columns keep the stored coordinates. Data without closure phases
     are returned as they are.
+    Source: virgil's own step (design/noise_scale_register.md).
     """
     if not data.cp_flag or data.i_cps1 is None:
         return data
