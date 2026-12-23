@@ -1147,10 +1147,12 @@ def _visphi_scale_by_hand(block, width):
 def test_error_scale_of_a_line_window_depends_on_the_differential_phase_prior():
     # The two likelihoods use different data when there is a line window: the
     # default counts the line rows, a finite prior the continuum too.
-    latent = jax.random.normal(jax.random.PRNGKey(4), (N, N))
-    env = Image(GaussianField(latent, 1.5, 2.0), H, flux=0.0)
-    model = System(star=PointSource(), env=env)  # a point source
-    base = _extras_data().with_model(model, key=jax.random.PRNGKey(5))
+    # One noise draw in both CI precisions: the last check depends on it.
+    with jax.enable_x64(False):
+        latent = jax.random.normal(jax.random.PRNGKey(4), (N, N))
+        env = Image(GaussianField(latent, 1.5, 2.0), H, flux=0.0)
+        model = System(star=PointSource(), env=env)  # a point source
+        base = _extras_data().with_model(model, key=jax.random.PRNGKey(5))
     got = {}
     for width in (None, 1e6):
         data = base.with_continuum(

@@ -36,8 +36,10 @@ AGENTS.md asks of each method beyond published practice.
 - **virgil-validation check.** To do: the corrected count against an independent one.
 - **Status.** Derived.
 - **Gaps.** DISCO and kernel-phase operators have no triangles to close. On the simulated AMI
-  record (`ami_grid_record`, float64, 2026-12-24) the unseen shift of a 1.3 mas disk had relative
+  record (`ami_grid_record` stored in float32, Jacobian in float64, 2026-12-24) the unseen shift of a 1.3 mas disk had relative
   singular values of 1.5e-4 to 3.7e-4 over grid pitches 0.2 to 1.2 m and 3.8 to 4.8 µm, under the
   warning limit of 1e-3. A 0.3 mas disk reached 4e-3 and is counted without a warning, as is a
   lone source with a free position. The limit is empirical, and no other operator has been tried.
-  Removing the shift from the operator would close this gap.
+  Stored in float64 the simulated operator is exactly blind (relative singular
+  values of 1e-11 to 4e-10) and the shift is rightly not counted. Removing the
+  shift from the operator would close this gap.

@@ -253,9 +253,10 @@ def _orthogonal(problem):
 # Cuts on the singular values of the unit flat columns, relative to the
 # largest: below ``_FLAT_CUT`` a direction is not counted, and below ``_WEAK``
 # a counted one is reported as unsafe. Closing triangles removes the rounding
-# noise. A phase operator has none to close: on the simulated AMI record the
-# unseen shift of a 1.3 mas disk stayed below 4e-4. ``_WEAK_OPERATOR`` is an
-# empirical limit, not a bound: a 0.3 mas disk reaches 4e-3, with no warning.
+# noise. A phase operator has none to close: on the simulated AMI record in
+# float32 the unseen shift of a 1.3 mas disk stayed below 4e-4.
+# ``_WEAK_OPERATOR`` is an empirical limit, not a bound: a 0.3 mas disk
+# reaches 4e-3, with no warning.
 _FLAT_CUT, _WEAK, _WEAK_OPERATOR = 1e-9, 1e-6, 1e-3
 
 
