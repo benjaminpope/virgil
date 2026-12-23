@@ -1990,7 +1990,8 @@ def test_a_model_functions_beam_is_judged_on_the_fitted_pixels(
         key, x = "env.log_brightness", onp.log(_disc(n) + 1e-3)
 
         def model(**p):
-            env = Image(p[key] + np.log(beam), scale, flux=0.6)
+            flux = p.get("env.flux", 0.6)
+            env = Image(p[key] + np.log(beam), scale, flux=flux)
             return System(star=PointSource(), env=env)
 
         wrong = x + onp.log(onp.asarray(beam))  # the beam applied twice
@@ -2009,6 +2010,11 @@ def test_a_model_functions_beam_is_judged_on_the_fitted_pixels(
     for point, certified in ((x, True), (wrong, False)):
         result = FitResult(model, {key: np.asarray(point)}, {})
         assert kkt_report(result, priors, data)["certified"] is certified
+    if parametrization == "softmax":  # with the flux fitted too: refused
+        priors = {**priors, "env.flux": dist.Uniform(0.1, 2.0)}
+        values = {key: np.asarray(x), "env.flux": np.asarray(0.6)}
+        with pytest.raises(NotImplementedError, match="flux is fitted"):
+            kkt_report(FitResult(model, values, {}), priors, data)
 
 
 @pytest.mark.parametrize("method", ["lbfgs", "lm"])

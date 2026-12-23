@@ -4326,6 +4326,15 @@ def _pixel_image(problem, z, key, kind, parent):
     if onp.allclose(
         getattr(other, name), move(built, r), rtol=1e-5, atol=atol
     ):
+        flux = f"{parent}.flux" if parent else "flux"
+        # moving a pixel moves the total too, but only part of it passes the
+        # beam, so z would be too small
+        if kind == "softmax" and flux in problem.priors:
+            if onp.ptp(built - x) > atol:
+                raise NotImplementedError(
+                    "the model function weights a softmax image whose flux "
+                    "is fitted."
+                )
         image = image.set(name, np.asarray(x))
     return image, built
 
@@ -4480,7 +4489,7 @@ def _flux_space(problem, z, box, held=()):
         else:
             image, built = _pixel_image(problem, z, key, kind, parent)
             if kind == "linear":
-                bad = (built.ravel() < 0) | (x.ravel() < 0)
+                bad = built.ravel() < 0
             if image.support is not None:
                 ok = onp.asarray(image.support).ravel() != 0
             if kind == "softmax":
@@ -4944,8 +4953,8 @@ def _unnamed_pixels(problem, built):
             field = getattr(image, "log_brightness", None)
             if not hasattr(field, "evaluate"):
                 reason = (
-                    "the fitted pixels are not a 'pixels' or 'log_brightness' "
-                    "site of a bare Image or LinearImage"
+                    "no fitted parameter is the 'pixels' or 'log_brightness' "
+                    "of a bare Image or LinearImage"
                 )
                 warnings.warn(
                     f"No convergence certificate: {reason}, so converged is "
