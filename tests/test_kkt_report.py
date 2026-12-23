@@ -2113,3 +2113,19 @@ def test_a_nuisance_only_its_prior_fixes_is_judged_on_the_priors_scale():
     report = kkt_report(moved, priors, data, reg)
     assert report["nuisances"]["dra"]["z"] == pytest.approx(1.0, rel=1e-5)
     assert not report["certified"]
+
+
+def test_the_pixel_floor_may_move_the_loss_by_less_than_the_guards_limit(
+    monkeypatch,
+):
+    # many pixels under the floor move the loss more than rounding does; a
+    # large floor stands in for the closure-phase fit where this happens
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(start, priors, data, reg, method="lbfgs", max_steps=30)
+    monkeypatch.setattr(imaging_module, "_FLOOR", 1e-6)
+    report = kkt_report(result, priors, data, reg)
+    assert onp.isfinite(report["z_max"])
+    monkeypatch.setattr(imaging_module, "_FLOOR", 1e-1)  # beyond ½ nat
+    with pytest.raises(NotImplementedError, match="do not reproduce"):
+        kkt_report(result, priors, data, reg)
