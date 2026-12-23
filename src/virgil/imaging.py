@@ -3427,7 +3427,8 @@ def error_scale(
     (experimental) are marginalized at their stated widths, which are not
     scaled; they are linearized at the fit. The quoted errors are used, so no
     ``noise=`` terms or per-dataset models.
-    Source: MacKay (1992), [references](../references.md#mackay1992).
+    Source: MacKay (1992), [references](../references.md#mackay1992); Harville
+    (1977), [references](../references.md#harville1977).
 
     Parameters
     ----------

@@ -4,11 +4,16 @@ import jax
 import jax.numpy as np
 import numpy as onp
 import pytest
+import scipy.linalg
+import scipy.optimize
 
-from virgil.coverage import vlti_oidata
+from virgil._noise_scale import white_problem
+from virgil._precision import cast_tree, run_in
+from virgil.coverage import VLTI_UTS, vlti_oidata
 from virgil.fields import GaussianField
 from virgil.fitting import FitResult, fit
 from virgil.imaging import (
+    Centroid,
     LCurve,
     MaxEntropy,
     error_scale,
@@ -22,6 +27,7 @@ from virgil.likelihood import whitened_residuals
 from virgil.models import GaussianDisk, Image, PointSource, System
 
 from ._compiles import count_compiles
+from .test_noise_scale import _dense_columns_of
 
 DATA = vlti_oidata(hour_angles_h=(-2.0, 0.0, 2.0), wavelengths_m=[3.5e-6])
 N, H = 16, 1.0
@@ -491,6 +497,14 @@ def test_laplace_samples_warn_only_when_the_draws_misfit():
     assert onp.median(out["chi2"]) > out["chi2_map"] + gamma
 
 
+def test_the_misfit_guard_is_not_silenced_by_one_outlying_draw():
+    from virgil.imaging import _warn_misfit
+
+    chi2 = onp.append(108.0 + onp.arange(9.0), 1e12)
+    with pytest.warns(UserWarning, match="not reliable"):
+        _warn_misfit(chi2, onp.full(10, 8.0), 10.0, 20)
+
+
 def test_the_misfit_guard_warns_on_a_non_finite_draw():
     from virgil.imaging import _warn_misfit
 
@@ -512,53 +526,91 @@ def _hat_gammas(jac, rows, beta):
     return {kind: hat[rows[kind]].sum() for kind in beta}
 
 
-@pytest.mark.parametrize("shape", [(30, 50), (60, 12)])
-def test_block_precisions_solve_the_coupled_fixed_point(shape):
-    # Both forms (fewer data than latents, and more) satisfy
-    # 1/β_b = χ²_b / (N_b − γ_b), with γ_b from the hat matrix's diagonal.
-    from virgil.imaging import _block_precisions
-
-    rng = onp.random.default_rng(0)
-    n_rows, n_latent = shape
-    jac = rng.normal(size=shape) * onp.geomspace(10.0, 0.01, n_latent)
-    r = rng.normal(size=n_rows) * onp.where(onp.arange(n_rows) < 20, 3, 0.5)
-    rows = {"vis": onp.arange(20), "phi": onp.arange(20, n_rows)}
-    # Penalty-like rows: the phase block has fewer data than rows.
-    counts = {"vis": 20, "phi": n_rows - 25}
-    beta = _block_precisions(r, jac, rows, counts)
-    gamma = _hat_gammas(jac, rows, beta)
-    for kind in rows:
-        chi2 = r[rows[kind]] @ r[rows[kind]]
-        assert 1.0 / beta[kind] == pytest.approx(
-            chi2 / (counts[kind] - gamma[kind]), rel=1e-8
-        )
-
-
-def test_block_error_scale_with_one_block_matches_the_scalar():
-    # One block holding every residual is the single-β problem, which
-    # error_scale solves by Newton's method.
-    from virgil.imaging import _block_precisions, _residual_jacobian
-
-    latent = jax.random.normal(jax.random.PRNGKey(6), (N, N))
-    noisy = DATA.with_model(
-        _gp_scene(latent, 1.5), key=jax.random.PRNGKey(7), noise_scale=0.5
+def _score(s, x, jac, rows, counts, u=None, f=None, prior=None):
+    """``(r2_g/s_g² + γ_g) / N_g − 1`` from dense matrices: zero at the
+    scales. ``u`` are the nuisance columns (unit prior), ``f`` the flat ones,
+    ``prior`` the Jacobian of the regularizers of the latents."""
+    n, n_z = jac.shape
+    u = onp.zeros((n, 0)) if u is None else u
+    f = onp.zeros((n, 0)) if f is None else f
+    b = onp.empty(n)
+    for k in rows:
+        b[rows[k]] = 1.0 / s[k] ** 2
+    nuis = onp.concatenate([u, f], axis=1)
+    prec = onp.diag([1.0] * u.shape[1] + [0.0] * f.shape[1])
+    coef = onp.linalg.solve(
+        prec + nuis.T @ (b[:, None] * nuis), nuis.T @ (b * x)
     )
-    start = _gp_scene(onp.zeros((N, N)), 1.5)
-    model = fit(start, image_priors(start), noisy).model
-    scale = error_scale(model, noisy)
-    r, jac = _residual_jacobian(model, noisy, "env.log_brightness.latent")
-    rows = {"all": onp.arange(r.size)}
-    counts = {"all": noisy.n_independent}
-    # The n x n form (39 rows, 256 latents) against error_scale, and the
-    # latent form (20 of the columns) against the single-β equation.
-    beta = _block_precisions(r, jac, rows, counts)["all"]
-    assert 1.0 / onp.sqrt(beta) == pytest.approx(scale, rel=1e-8)
-    lam = onp.linalg.svd(jac[:, :20], compute_uv=False) ** 2
-    beta = _block_precisions(r, jac[:, :20], rows, counts)["all"]
-    gamma = onp.sum(beta * lam / (1.0 + beta * lam))
-    assert 1.0 / beta == pytest.approx(
-        (r @ r) / (counts["all"] - gamma), rel=1e-8
+    resid = x - nuis @ coef
+    cols = onp.concatenate([jac, nuis], axis=1)
+    pi = scipy.linalg.block_diag(onp.eye(n_z), prec)
+    if prior is not None:
+        pi[:n_z, :n_z] += prior.T @ prior
+    a = pi + cols.T @ (b[:, None] * cols)
+    hat = b * onp.sum(cols * onp.linalg.solve(a, cols.T).T, axis=1)
+    return onp.array(
+        [
+            (b[rows[k]] @ resid[rows[k]] ** 2 + hat[rows[k]].sum()) / counts[k]
+            - 1.0
+            for k in rows
+        ]
     )
+
+
+@pytest.mark.parametrize("n_wavels", [1, 3])
+def test_error_scales_solve_the_coupled_fixed_point(n_wavels):
+    # One scale, and one per observable, against the hat matrix of an
+    # independent jacfwd: fewer data than latents (the QR-reduced form, one
+    # wavelength) and more (three). Three telescopes have no penalty rows.
+    three = vlti_oidata(
+        stations=VLTI_UTS[:3],
+        hour_angles_h=(-3.0, -1.5, 0.0, 1.5, 3.0),
+        wavelengths_m=[3.2e-6, 3.5e-6, 3.8e-6][:n_wavels],
+    )
+    model = _two_image_scene(*_two_image_latents())
+    paths = [f"{k}.log_brightness.latent" for k in ("compact", "extended")]
+    data = three.with_model(model, key=jax.random.PRNGKey(5), noise_scale=0.6)
+    x, jac, _ = _hand_jacobian(model, data, paths)
+    assert (jac.shape[0] < jac.shape[1]) == (n_wavels == 1)
+    one = error_scale(model, data, path=None)
+    score = _score({"all": one}, x, jac, {"all": slice(None)}, {"all": x.size})
+    onp.testing.assert_allclose(score, 0.0, atol=1e-8)
+    n_vis = data.vis.size
+    rows = {"vis": slice(0, n_vis), "phi": slice(n_vis, None)}
+    counts = {"vis": n_vis, "phi": x.size - n_vis}
+    by = error_scale(model, data, path=None, by_observable=True)
+    assert set(by) == {"vis", "phi"}
+    onp.testing.assert_allclose(
+        _score(by, x, jac, rows, counts), 0.0, atol=1e-8
+    )
+
+
+def _white(model, data, paths):
+    """The white residual, its Jacobian, the dense nuisance columns and the
+    data rows of each observable, without error_scale's own Jacobian."""
+    with run_in("float64"):
+        model, data = cast_tree((model, data), "float64")
+        x0 = [np.asarray(model.get(p)) for p in paths]
+        edges = onp.cumsum([0] + [v.size for v in x0])
+        leaf = np.concatenate([v.ravel() for v in x0])
+
+        def residuals(x):
+            changed = model
+            for p, v, a, b in zip(paths, x0, edges, edges[1:]):
+                changed = changed.set(p, x[a:b].reshape(v.shape))
+            return white_problem(changed, data).x
+
+        wp = white_problem(model, data)
+        jac = onp.asarray(jax.jacfwd(residuals)(leaf))
+    u = [onp.zeros((wp.x.shape[0], 0))]
+    for name, part in wp.nuisance.items():
+        dense = _dense_columns_of(part, part.x.shape[0])
+        cols = onp.zeros((wp.x.shape[0], dense.shape[1]))
+        cols[wp.rows[name]] = dense
+        u.append(cols)
+    rows = dict(zip(wp.groups.labels, wp.groups.rows))
+    counts = dict(zip(wp.groups.labels, wp.groups.n))
+    return onp.asarray(wp.x), jac, onp.concatenate(u, axis=1), rows, counts
 
 
 def test_block_error_scales_recover_different_miscalibrations():
@@ -605,29 +657,180 @@ def test_with_error_scale_takes_a_scale_per_observable():
         DATA.with_error_scale({"vis": -1.0})
 
 
-def test_block_error_scales_refuse_unscaled_nuisance_covariance():
-    # Gains and closure offsets add covariance (D + UΛUᵀ) that scaling the
-    # quoted errors leaves alone, so the block fixed point would not be the
-    # evidence optimum: refuse rather than return a wrong scale.
-    start = _gp_scene(onp.zeros((N, N)), 1.5)
-    for data, what in (
-        (DATA.with_gains(telescope=0.01), "calibration gains"),
-        (DATA.with_closure_offsets(triangle=0.01), "closure-phase offsets"),
-    ):
-        with pytest.raises(ValueError, match=what):
-            error_scale(start, data, by_observable=True)
+@pytest.mark.parametrize(
+    "widths", ["with_gains", "with_closure_offsets", "both"]
+)
+def test_error_scales_weight_the_nuisances_at_their_stated_widths(widths):
+    # Gains and closure offsets add covariance that no scale multiplies: they
+    # are refitted at each trial scale, and count towards γ.
+    model = _gp_scene(jax.random.normal(jax.random.PRNGKey(4), (N, N)), 1.5)
+    data = DATA.with_model(model, key=jax.random.PRNGKey(5), noise_scale=1.5)
+    if widths != "with_closure_offsets":
+        data = data.with_gains(telescope=0.05)
+    if widths != "with_gains":
+        data = data.with_closure_offsets(triangle=0.05)
+    x, jac, u, rows, counts = _white(
+        model, data, ["env.log_brightness.latent"]
+    )
+    assert u.shape[1]
+    by = error_scale(model, data, by_observable=True)
+    onp.testing.assert_allclose(
+        _score(by, x, jac, rows, counts, u), 0.0, atol=1e-8
+    )
+    one = error_scale(model, data)
+    everything = {"all": onp.arange(x.size)}
+    onp.testing.assert_allclose(
+        _score({"all": one}, x, jac, everything, {"all": x.size}, u),
+        0.0,
+        atol=1e-8,
+    )
+    # Errors multiplied by c give s / c (nuisance widths fixed), and so the
+    # rescaled data give 1.
+    doubled = error_scale(model, data.with_error_scale(2.0))
+    assert doubled == pytest.approx(one / 2.0, rel=1e-10)
+    again = error_scale(model, data.with_error_scale(by), by_observable=True)
+    assert again == pytest.approx({"vis": 1.0, "phi": 1.0}, rel=1e-10)
+    s, report = error_scale(model, data, full=True)
+    assert s == one == report["groups"]["all"]["s"]
+    assert list(report)[:2] == ["chi2_total", "n_total"]
+    assert report["converged"] and report["n_total"] == data.n_independent
+    _, report = error_scale(model, data, by_observable=True, full=True)
+    # The periodic penalty rows of four telescopes are not data.
+    assert report["groups"]["phi"]["n"] == data.cp_noise.size
 
 
-def test_the_scalar_error_scale_refuses_unscaled_nuisance_covariance():
-    # The same guard as for blocks: the scalar s² C(1) fixed point assumes
-    # the covariance scales with the quoted errors.
-    start = _gp_scene(onp.zeros((N, N)), 1.5)
-    for data, what in (
-        (DATA.with_gains(telescope=0.01), "calibration gains"),
-        (DATA.with_closure_offsets(triangle=0.01), "closure-phase offsets"),
-    ):
-        with pytest.raises(ValueError, match=what):
-            error_scale(start, data)
+def test_error_scales_that_did_not_converge_are_not_returned(monkeypatch):
+    from virgil import imaging
+
+    real = imaging.group_scales
+
+    def stuck(*args, **kwargs):
+        return real(*args, **kwargs) | {"converged": False}
+
+    monkeypatch.setattr(imaging, "group_scales", stuck)
+    model = _gp_scene(onp.zeros((N, N)), 1.5)
+    data = DATA.with_model(model, key=jax.random.PRNGKey(5), noise_scale=1.5)
+    with pytest.warns(UserWarning, match="did not converge"):
+        s, report = error_scale(model, data, full=True)
+    assert s == 1.0 and not report["converged"]
+    with pytest.warns(UserWarning, match="did not converge"):
+        by = error_scale(model, data, by_observable=True)
+    assert by == {"vis": 1.0, "phi": 1.0}
+
+
+def test_error_scale_ignores_parameters_the_data_cannot_see():
+    # Shifting the only source changes no V² or closure phase, so the rounding
+    # noise in those two columns is not two more fitted parameters.
+    latent = jax.random.normal(jax.random.PRNGKey(4), (N, N))
+    field = GaussianField(latent, 1.5, 2.0, mean=TEMPLATE)
+    model = System(env=Image(field, H, flux=1.0))
+    data = DATA.with_model(model, key=jax.random.PRNGKey(5), noise_scale=1.5)
+    plain = error_scale(model, data)
+    shifted = error_scale(model, data, priors=["env.dra", "env.ddec"])
+    assert shifted == pytest.approx(plain, rel=1e-8)
+
+
+def test_refitting_at_each_scale_reaches_the_dense_maximum(monkeypatch):
+    # A linear model d = A z + F θ + noise in two groups, so the MAP is exact.
+    # The caller's loop (refit at the returned scales, ask again) reaches the
+    # maximum of the dense restricted likelihood of S² + A P⁻¹ Aᵀ, where P is
+    # the latents' prior precision with a probabilistic regularizer's.
+    from virgil import imaging
+    from virgil._noise_scale import NoiseGroups, WhiteProblem
+
+    rng = onp.random.default_rng(3)
+    n, n_z = 50, 64
+    gidx = onp.repeat([0, 1], [30, 20])
+    a = rng.standard_normal((n, n_z)) * onp.geomspace(1.0, 0.05, n_z)
+    f = rng.standard_normal((n, 3))
+    j_reg = 0.5 * rng.standard_normal((2, n_z))
+    precision = onp.eye(n_z) + j_reg.T @ j_reg
+    noise = onp.array([0.7, 2.0])[gidx] * rng.standard_normal(n)
+    d = a @ rng.standard_normal(n_z) + f @ [1.0, -2.0, 0.5] + noise
+    total = onp.ones(2)  # the factors applied to the errors so far
+    groups = NoiseGroups(
+        ("a", "b"),
+        (onp.arange(30), onp.arange(30, n)),
+        (30, 20),
+    )
+
+    def white(model, datasets, by_observable):
+        cols = onp.concatenate([a, f], axis=1) / total[gidx][:, None]
+        pi = scipy.linalg.block_diag(precision, onp.zeros((3, 3)))
+        y = d / total[gidx]
+        best = onp.linalg.solve(pi + cols.T @ cols, cols.T @ y)
+        return WhiteProblem(np.asarray(cols @ best - y), {}, {}, groups)
+
+    def jacobian(model, datasets, paths, regularizers):
+        cols = onp.concatenate([a, f], axis=1) / total[gidx][:, None]
+        rows = onp.concatenate([j_reg, onp.zeros((2, 3))], axis=1)
+        return np.asarray(onp.concatenate([cols, rows]))
+
+    monkeypatch.setattr(imaging, "_pooled_white_problem", white)
+    monkeypatch.setattr(imaging, "_jitted_white_jacobian", jacobian)
+    model = _gp_scene(onp.zeros((8, 8)), 1.5)
+    for _ in range(100):
+        step = error_scale(
+            model,
+            DATA,
+            by_observable=True,
+            priors=["env.flux", "env.dra", "env.ddec"],
+            regularizers=[Centroid(1.0, path="env")],
+        )
+        step = onp.array([step["a"], step["b"]])
+        total = total * step
+        if onp.max(onp.abs(step - 1.0)) < 1e-11:
+            break
+
+    with jax.enable_x64(True):
+        q = np.asarray(scipy.linalg.null_space(f.T))
+        signal = np.asarray(a @ onp.linalg.solve(precision, a.T))
+
+        def nll(t):
+            c = q.T @ (np.diag(np.exp(2 * t)[gidx]) + signal) @ q
+            y = q.T @ np.asarray(d)
+            return 0.5 * (np.linalg.slogdet(c)[1] + y @ np.linalg.solve(c, y))
+
+        best = scipy.optimize.root(
+            jax.grad(nll),
+            onp.log(total) + 0.1,
+            jac=jax.hessian(nll),
+            tol=1e-13,
+        )
+    onp.testing.assert_allclose(total, onp.exp(best.x), rtol=1e-8)
+
+
+def test_error_scales_with_nuisances_priors_and_free_parameters():
+    # More latents than rows, with gains, a Centroid on the image and free
+    # fluxes, which are fitted out of the data with no prior.
+    model = _gp_scene(jax.random.normal(jax.random.PRNGKey(4), (N, N)), 1.5)
+    data = DATA.with_model(model, key=jax.random.PRNGKey(5), noise_scale=1.5)
+    data = data.with_gains(telescope=0.05)
+    path = "env.log_brightness.latent"
+    centroid = Centroid(1.0, path="env")
+    x, jac, u, rows, counts = _white(model, data, [path])
+    _, f, _, _, _ = _white(model, data, ["env.flux"])
+    with jax.enable_x64(True):
+        latent = np.asarray(model.get(path), float)
+        prior = onp.asarray(
+            jax.jacfwd(lambda z: centroid.residuals(model.set(path, z)))(
+                latent
+            )
+        ).reshape(-1, latent.size)
+    assert x.size < jac.shape[1]
+    by = error_scale(
+        model,
+        data,
+        by_observable=True,
+        priors=["env.flux"],
+        regularizers=[centroid],
+    )
+    onp.testing.assert_allclose(
+        _score(by, x, jac, rows, counts, u, f, prior), 0.0, atol=1e-8
+    )
+    # The prior and the free flux each matter.
+    loose = _score(by, x, jac, rows, counts, u)
+    assert onp.abs(loose).max() > 1e-4
 
 
 @pytest.mark.parametrize("n_telescopes", [3, 4])
@@ -675,11 +878,15 @@ def _two_image_scene(latent_c, latent_e, sigmas=(1.0, 1.0)):
     return System(star=PointSource(), compact=compact, extended=extended)
 
 
-def _two_image_problem():
-    latents = [
+def _two_image_latents():
+    return [
         0.5 * jax.random.normal(jax.random.PRNGKey(20), (_NC, _NC)),
         0.5 * jax.random.normal(jax.random.PRNGKey(21), (_NE, _NE)),
     ]
+
+
+def _two_image_problem():
+    latents = _two_image_latents()
     model = _two_image_scene(*latents)
     data = DATA.with_model(model, key=jax.random.PRNGKey(22))
     return model, data

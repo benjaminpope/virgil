@@ -1740,7 +1740,7 @@ def test_auto_error_scale_falls_back_to_quoted_with_gains(data, tmp_path):
         assert pipeline.error_mode == "quoted"
     plain = DiskPipeline(data, "gp", output=tmp_path / "plain", **_TINY)
     assert plain.error_mode == "rescale"
-    # An explicit request is not overridden: error_scale() then raises.
+    # An explicit request is not overridden.
     explicit = DiskPipeline(
         gained,
         "gp",
