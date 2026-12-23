@@ -1801,8 +1801,10 @@ def test_the_certificate_is_given_only_where_the_flux_map_reproduces_the_loss():
     )
     assert given["certified"] is not None and "z_max" in given
 
+    ramp = onp.linspace(0.0, 0.02, n * n).reshape(n, n)
+
     def offset(pixels):  # not a scale of the fitted pixels
-        return LinearImage(pixels + 0.001, scale, reference_flux=0.5)
+        return LinearImage(pixels + ramp, scale, reference_flux=0.5)
 
     refused = _flux_map_certificate(
         offset,
@@ -2124,7 +2126,8 @@ def test_the_pixel_floor_may_move_the_loss_by_less_than_the_guards_limit(
     start, priors, data = _free_flux_problem()
     reg = [TSV(10.0, beam_mas=60.0, path="env")]
     result = fit(start, priors, data, reg, method="lbfgs", max_steps=30)
-    monkeypatch.setattr(imaging_module, "_FLOOR", 1e-6)
+    # 0.003 nats here, 1e-5 of the loss: more than rounding, under ½ nat
+    monkeypatch.setattr(imaging_module, "_FLOOR", 1e-4)
     report = kkt_report(result, priors, data, reg)
     assert onp.isfinite(report["z_max"])
     monkeypatch.setattr(imaging_module, "_FLOOR", 1e-1)  # beyond ½ nat

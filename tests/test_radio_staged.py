@@ -410,7 +410,12 @@ def test_a_flux_scales_z_is_the_datas_alone():
     # V = s·V(image), z of ln s is |Σ w Re[V*(d - sV)]| / (Σ w |sV|²)^½
     data = _data([1.0, 1.0, 1.0])
     nuis = CalibrationNuisance(
-        data, gains=False, offsets=False, alpha=False, sigmas=False
+        data,
+        fit_flux=True,
+        gains=False,
+        offsets=False,
+        alpha=False,
+        sigmas=False,
     )
 
     def scene(values):
