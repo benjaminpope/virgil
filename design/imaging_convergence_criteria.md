@@ -273,8 +273,10 @@ fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, no
     No planned case reaches virgil's other refusals of a softmax image flux, of exactly zero or outside its prior:
     no run fits such a flux.
   - **H1b**, the polish arm's radio cells (60 fits, run 2), at 64²; this replaces the design's 32² (Ben, 2026-12-22):
-    every Level-2-certified fit has max_j |b_j − b*_j|/σ_j ≤ 0.2. This is an empirical criterion: 0.1 by Cauchy–Schwarz
-    for quadratic J, with a 2× margin because the entropy is not quadratic.
+    every Level-2-certified fit has J(b) − J(b*) ≤ 0.01 nats (2ε), both by virgil-validation's own J, and
+    max_j |b_j − b*_j|/σ_j ≤ 0.2, with σ_j the larger of its marginal widths at b* and at the fitted image. The larger
+    width is used because entropy makes a nearly black pixel's width at b* almost zero. These are empirical limits: for
+    quadratic J, Cauchy–Schwarz gives 0.1 and J(b) − J(b*) ≤ ε, each doubled because the entropy is not quadratic.
   - **H1c**, the same 60 fits, before the polish: Level 1's distance to b* and κ_s are reported per cell, not gated,
     because Level 1 makes no distance claim. κ_s is the condition number of D^-½ H D^-½ on the free pixels, D =
     diag(H^d).
@@ -292,6 +294,9 @@ fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, no
   - zeroing 1% of lit pixels fails, with `dead_fraction` > 0;
   - a displacement along the softest mode, and (MEM) along an out-of-band ln b mode, each to an exact decrement of 2
     nats, fails Level 1 through the guard, and fails Level 2.
+  - On the MEM trials of the softest-mode and ln b types, each worth 2 nats, the Level 2 bound itself must exceed
+    0.005 nats (an infinite bound does). The other types and sizes are listed, not gated on the bound, because a
+    displaced pixel can be worth less than that limit.
   - One pixel: drawn uniformly from all pixels, and raised until the checker's own z_j is 0.5.
   - Zeroed pixels: 1% (rounded up) of the lit pixels, drawn at random. Lit means b*_j·(H^d_jj)^½ ≥ 1. An optimum with no
     lit pixel is not eligible.
@@ -395,3 +400,5 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | The stand-in's noise per part follows the error on V², σ_V² / (2 max(\|V\|, √σ_V²)), in place of σ_V² / 2, which set w_D too high. Stricter | Yes: pilot weight solves on seeds 101–103 had been seen. Raised in automatic review. No held-out seed has been run |
 | 2026-12-24 | The stand-in is solved for χ²/N = max(1, c0 + 0.5), in place of 1, or c0 + 1 where 1 was out of reach, and its cell is weak where that exceeds 1: one rule, with no jump between the two. Supersedes the c0 + 1 row above. Stricter where c0 + 1 was taken; easier, and newly weak, where 1 was in reach and c0 > 0.5. The 0.5 is the reviewer's choice | Yes: pilot weight solves on seeds 101–103 had been seen, and no certification of such a cell was looked at to choose it. No held-out seed has been run |
 | 2026-12-24 | Correction: the stand-in is taken when the lowest objective at any weight tried comes from an unconverged solve of virgil-validation's own, as the check does; the words before read as every weight. A bare shape is said to share its starred twin's key and noise draw | No: no computed number changes |
+| 2026-12-24 | H1b's σ_j is the larger of the marginal widths at b* and at the fitted image, in place of the width at b*, and J(b) − J(b*) ≤ 0.01 nats is added. **A loosening** of the distance, with a new limit on the loss | Yes: made-up toy scenes only, where the old rule failed 70 of 92 correct fits. No pilot fit had been scored under H1b, and no held-out seed has been run |
+| 2026-12-24 | H2 at Level 2: on the MEM softest-mode and ln b trials the Level 2 bound itself must exceed 0.005 nats. Stricter: a refusal through Level 1 alone no longer passes them | No: no held-out seed has been run |
