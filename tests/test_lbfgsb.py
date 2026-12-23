@@ -427,6 +427,8 @@ def test_a_stall_reported_as_success_above_tolerance_restarts(
 def test_a_stall_that_gains_less_than_the_floor_does_not_restart(monkeypatch):
     import virgil.fitting as fitting
 
+    # one lift is tried even so, and would carry this fit to its optimum
+    monkeypatch.setattr("virgil.imaging._lift", lambda *args: None)
     _stalling_minimize(monkeypatch, rounds=1)
     monkeypatch.setattr(fitting, "_RESTART_GAIN", 1e9)
     result = fit(*_stall_problem(), method="lbfgsb", max_steps=3000)

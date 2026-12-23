@@ -34,7 +34,7 @@ checks a fit for this and other common pitfalls.
 """
 
 import dataclasses
-from functools import reduce
+from functools import partial, reduce
 import types
 import warnings
 
@@ -64,6 +64,7 @@ from .fitting import (
     _forward_summary,
     FitResult,
     _box,
+    _float32_warned_once,
     _gn_diagonal,
     _gn_params_diagonal,
     _hessian_diagonal,
@@ -3548,30 +3549,47 @@ def l_curve(
         )
     results, chi2, chi2_red, penalty = [], [], [], []
     start = init = fit_options.pop("init", None)
-    for weight in weights:
-        weighted = eqx.tree_at(
-            lambda r: r.weight, regularizer, np.asarray(weight, dtype=float)
-        )
-        result = fit(
-            model, priors, data, [weighted, *others], init=init, **fit_options
-        )
-        init = result.values if warm_start else start
-        results.append(result)
-        chi2.append(sum(result.info["chi2"]))
-        chi2_red.append(
-            [c / n for c, n in zip(result.info["chi2"], result.info["ndata"])]
-        )
-        penalty.append(
-            float(weighted.value(_reference(result.model))) / weight
-        )
+    with _float32_warned_once() as said:
+        for weight in weights:
+            weighted = eqx.tree_at(
+                lambda r: r.weight,
+                regularizer,
+                np.asarray(weight, dtype=float),
+            )
+            result = fit(
+                model,
+                priors,
+                data,
+                [weighted, *others],
+                init=init,
+                **fit_options,
+            )
+            init = result.values if warm_start else start
+            results.append(result)
+            chi2.append(sum(result.info["chi2"]))
+            chi2_red.append(
+                [
+                    c / n
+                    for c, n in zip(result.info["chi2"], result.info["ndata"])
+                ]
+            )
+            penalty.append(
+                float(weighted.value(_reference(result.model))) / weight
+            )
 
     def refit(weight, init):
         weighted = eqx.tree_at(
             lambda r: r.weight, regularizer, np.asarray(weight, dtype=float)
         )
-        return fit(
-            model, priors, data, [weighted, *others], init=init, **fit_options
-        )
+        with _float32_warned_once(said):
+            return fit(
+                model,
+                priors,
+                data,
+                [weighted, *others],
+                init=init,
+                **fit_options,
+            )
 
     return LCurve(
         np.asarray(weights),
@@ -4699,8 +4717,46 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
     }
 
 
+def _lift(fs, d, h, box, z, loss):
+    """``z`` after the certificate's projected diagonal-Newton step of the pixels
+    in flux, halved until ``loss`` falls within ``box``; ``None`` if not."""
+    # Pixels only: a nuisance has no vanishing gradient to escape, and a diagonal
+    # data-only step would ignore its prior and its coupling to the image. A
+    # softmax renormalizes, so a fixed flux stays fixed and a free one moves.
+    v = onp.asarray(fs.v, float)
+    moving = fs.free & (h > 0)
+    for sl in fs.nuis.values():
+        moving[sl] = False
+    step = d / onp.where(moving, h, 1.0)
+    x = onp.where(moving, onp.clip(v - step, fs.lo, fs.hi) - v, 0.0)
+    start, slope, t = loss(z), d @ x, 1.0
+    lower, upper, offsets = box
+    # until the predicted decrease is below the rounding of the loss
+    floor = onp.finfo(next(iter(z.values())).dtype).eps * max(abs(start), 1.0)
+    while -t * slope > floor:
+        with run_in("float64"):
+            new = fs.z_of(np.asarray(v + t * x))
+        new = {k: np.asarray(onp.asarray(new[k]), z[k].dtype) for k in z}
+        # L-BFGS-B clips a start outside its box, which the loss does not see:
+        # only a point it would start from as it is may be compared
+        parts = ((offsets[k], onp.ravel(new[k])) for k in new)
+        inside = all(
+            onp.all(
+                onp.isfinite(a)
+                & (a >= lower[i : i + a.size])
+                & (a <= upper[i : i + a.size])
+            )
+            for i, a in parts
+        )
+        if inside and loss(new) < start:
+            return new
+        t *= 0.5
+    return None
+
+
 def _certify(problem, z, box, regularizers):
-    """The Level 1 certificate at ``z``: per-image and nuisance ``z`` and the guard."""
+    """The Level 1 certificate at ``z``: per-image and nuisance ``z``, the guard and
+    ``"lift"``, the step from here (see ``_lift``)."""
     fs = _flux_space(problem, z, box)
     here, there = (
         float(_forward_summary(problem, x)[0]) for x in (z, fs.z_of(fs.v))
@@ -4743,6 +4799,7 @@ def _certify(problem, z, box, regularizers):
     live = zs[fs.free]
     held = ((x <= fs.lo) & (d >= 0)) | ((x >= fs.hi) & (d <= 0))
     return {
+        "lift": partial(_lift, fs, d, h, box),
         "images": images,
         "nuisances": {
             k: float(onp.max(onp.abs(zs[sl]), initial=0.0))
@@ -4779,7 +4836,7 @@ def _verdict(cert):
 
 def _certificate(problem, z):
     """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard``, ``z_tol``;
-    ``None`` without an image, ``certified=None`` where ``kkt_report`` cannot say."""
+    ``None`` without an image, ``certified=None`` if unsure; ``lift`` if rejected."""
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
         if not _image_kinds(problem, problem.build(z)):
@@ -4790,7 +4847,7 @@ def _certificate(problem, z):
             )
         except NotImplementedError as error:
             return {"certified": None, "reason": str(error)}
-    return {
+    verdict = {
         "certified": _verdict(cert),
         "z_max": cert["z_max"],
         "guard": cert["guard"],
@@ -4800,6 +4857,9 @@ def _certificate(problem, z):
         ),
         **{k: cert[k] for k in ("decrement_lower", "path", "approximate")},
     }
+    if not verdict["certified"]:
+        verdict["lift"] = cert["lift"]
+    return verdict
 
 
 def kkt_report(
@@ -4971,6 +5031,7 @@ def kkt_report(
                     )
             images[parent or "."] = out
         cert = _certify(problem, z, (lower, upper, offsets), regularizers)
+        cert.pop("lift")  # fit's, not the report's
         built = problem.build(z)
         resid = [  # quoted σ, one model per dataset if the function gives them
             whitened_residuals(m, d)

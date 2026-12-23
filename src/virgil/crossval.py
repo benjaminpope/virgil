@@ -49,7 +49,7 @@ import numpy as onp
 
 from ._geometry import set_ft_defaults
 from ._precision import run_in
-from .fitting import fit
+from .fitting import _float32_warned_once, fit
 
 __all__ = [
     "aggregate",
@@ -328,17 +328,18 @@ def cross_validate(settings, n_folds, fold, **task_kwargs):
     """
     options = task_kwargs.pop("aggregate_options", {})
     init = task_kwargs.pop("init", None)
-    records = [
-        cv_task(
-            s,
-            k,
-            fold,
-            init=init(s) if callable(init) else init,
-            **task_kwargs,
-        )
-        for s in settings
-        for k in range(n_folds)
-    ]
+    with _float32_warned_once():
+        records = [
+            cv_task(
+                s,
+                k,
+                fold,
+                init=init(s) if callable(init) else init,
+                **task_kwargs,
+            )
+            for s in settings
+            for k in range(n_folds)
+        ]
     return {**aggregate(records, **options), "records": records}
 
 

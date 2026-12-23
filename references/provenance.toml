@@ -2712,8 +2712,8 @@ title = "Projected Newton Methods for Optimization Problems with Simple Constrai
 doi = "10.1137/0320018"
 verified = true
 verified_via = "crossref"
-used_in = ["virgil.imaging:kkt_report"]
-note = "SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate."
+used_in = ["virgil.imaging:kkt_report", "virgil.fitting:fit"]
+note = "SIAM J. Control Optim. 20, 221; the projected diagonal-Newton step b - clip(b - d/H), here in units of each coordinate's data-only sigma, is the z of the Level 1 certificate; fit takes that step, halved until the loss falls, before each restart of a rejected image fit."
 
 [ref.gill1981]
 authors = "Gill, Murray & Wright"
