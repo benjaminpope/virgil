@@ -386,6 +386,17 @@ def test_load_overview_star_and_hyperparameter_stages(pipe):
 
 
 @pytest.mark.integration
+def test_the_hyperparameter_stage_runs_on_data_with_gains(data, tmp_path):
+    # The gains are weighted at their widths, not refused (error_scale).
+    gained = data.with_gains(telescope=0.02)
+    pipeline = ImagingPipeline(gained, output=tmp_path / "run", **SMALL)
+    pipeline.run(through="hyperparameters")
+    scales = pipeline._report("hyperparameters")["scale_by_observable"]
+    assert set(scales) == {"vis", "phi"}
+    assert all(0.0 < v < 10.0 for v in scales.values())
+
+
+@pytest.mark.integration
 def test_combine_reports_raw_chi2_by_observable(pipe, data):
     res = pipe.run(through="combine")
     summary = res.summary

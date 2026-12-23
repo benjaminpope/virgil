@@ -981,7 +981,11 @@ def test_evidence_and_laplace_account_for_non_pixel_priors():
             )
         )
     )
-    assert beta * float(r0 @ r0) + gamma_beta == pytest.approx(
+    # The flat env.flux is re-solved with the scale (REML): the residual along
+    # its column goes, which is not zero as the fit stopped short of the MAP.
+    column = jac[:, n * n]
+    r_flat = r0 - column * (column @ r0) / (column @ column)
+    assert beta * float(r_flat @ r_flat) + gamma_beta == pytest.approx(
         float(data.n_independent), rel=1e-10
     )
     # Unit-rescaling invariance: scaling both star.flux and env.flux by 10

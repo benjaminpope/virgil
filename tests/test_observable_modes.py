@@ -11,10 +11,11 @@ from scipy.linalg import block_diag
 from scipy.stats import multivariate_normal
 
 from tests._shared import PAIRS, TRIANGLES  # noqa: E402
+from tests.test_evidence import _score, _white
 from virgil._precision import cast_tree
 from virgil.epochs import _Surface, _blocks, marginal_loglike
 from virgil.gains import gain_modes
-from virgil.imaging import error_scale
+from virgil.imaging import error_scale, unscalable_nuisances
 from virgil.likelihood import (
     flux_scale_posterior,
     model_loglike,
@@ -523,7 +524,8 @@ def test_diffphase_modes_tangent_space_no_unwrap_and_guards():
     kept = d_loc.with_continuum(prior_width=(0.2, 0.1))
     assert kept.extras[0].modes is not None
 
-    # imaging.error_scale(..., by_observable=True) rejects DifferentialPhase modes.
+    # imaging.error_scale weights DifferentialPhase modes, and a finite
+    # prior_width, at their stated widths.
     from virgil.fields import GaussianField
     from virgil.models import Image
 
@@ -534,16 +536,25 @@ def test_diffphase_modes_tangent_space_no_unwrap_and_guards():
     full = _two_epoch_oidata(("visphi",)).with_continuum(
         lines=[LINE], modes=onp.full((1, n_u), 0.05)
     )
-    with pytest.raises(ValueError, match="nuisance modes"):
-        error_scale(gp_model, full, by_observable=True)
-    # ... and so does the scalar path, here and for a finite prior_width.
-    with pytest.raises(ValueError, match="nuisance modes"):
-        error_scale(gp_model, full)
     wide = _two_epoch_oidata(("visphi",)).with_continuum(
         lines=[LINE], prior_width=(0.3, 0.5)
     )
-    with pytest.raises(ValueError, match="finite prior_width"):
-        error_scale(gp_model, wide)
+    for data in (full, wide):
+        x, jac, u, rows, counts = _white(
+            gp_model, data, ["env.log_brightness.latent"]
+        )
+        assert u.shape[1] and "visphi" in rows
+        scales = error_scale(gp_model, data, by_observable=True)
+        onp.testing.assert_allclose(
+            _score(scales, x, jac, rows, counts, u), 0.0, atol=1e-8
+        )
+    # A block left with no data has no nuisance to keep from rescaling.
+    assert unscalable_nuisances(wide)
+    empty = eqx.tree_at(
+        lambda d: d.extras[0].keep, wide, wide.extras[0].keep[:0]
+    )
+    assert empty.extras[0].data().size == 0
+    assert unscalable_nuisances(empty) == []
 
     # split_by_epoch succeeds for frame-local modes and refuses spanning modes.
     with jax.enable_x64(True):

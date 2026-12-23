@@ -424,8 +424,12 @@ def _hyperparameters(p):  # deliberate: stage callable
             for name in sorted(grid.log_evidence)
         },
     )
-    scales = error_scale(
-        best.result, data, "env" if star else None, by_observable=True
+    scales, scale_report = error_scale(
+        best.result,
+        data,
+        "env" if star else None,
+        by_observable=True,
+        full=True,
     )
     return {
         "sigma": float(best.sigma),
@@ -444,6 +448,7 @@ def _hyperparameters(p):  # deliberate: stage callable
             if at == end
         ],
         "scale_by_observable": {k: float(v) for k, v in scales.items()},
+        "scale_converged": bool(scale_report["converged"]),
         # MacKay's well-determined parameters; a star-free model is a bare
         # Image, so it is wrapped to give chi2_by_observable a path.
         "gamma": float(
@@ -615,6 +620,7 @@ def _run_checks(settings, reports):
                 hyper["scale_by_observable"],
                 kind="estimated",
                 n=fit["n_by_observable"] if fit else None,
+                converged=hyper.get("scale_converged", True),
             )
         )
     if fit and load:

@@ -983,3 +983,18 @@ def test_a_problem_built_in_float32_gives_the_float64_answer():
         wp = _plain(x, groups, {"gains": nuis}, {"gains": onp.arange(x.size)})
         s64 = _s(group_scales(wp))
     onp.testing.assert_allclose(s32, s64, rtol=1e-5)
+
+
+def test_flat_columns_in_very_different_units_are_all_counted():
+    rng = onp.random.default_rng(0)
+    x, a, b, noise = rng.normal(size=(4, 20))
+    groups = NoiseGroups(("all",), (onp.arange(20),), (20,))
+    problem = WhiteProblem(x, {}, {}, groups)
+    # The third column is rounding noise: a parameter the data cannot see.
+    flat = onp.stack([1e13 * a, b, 1e-16 * noise], axis=1)
+    report = group_scales(problem, flat=flat)
+    columns = onp.stack([a, b], axis=1)
+    rest = x - columns @ onp.linalg.lstsq(columns, x, rcond=None)[0]
+    assert report["n_flat"] == 2
+    s = report["groups"]["all"]["s"]
+    assert s == pytest.approx(onp.sqrt(rest @ rest / 18), rel=1e-10)

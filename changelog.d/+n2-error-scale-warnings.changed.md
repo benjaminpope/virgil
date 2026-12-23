@@ -1,0 +1,1 @@
+`error_scale` warns when its scale is above 2, and when closure phases are far from the model (as when 180 degrees out), which the rescaled error bars alone cannot show. The pipelines' error-scale check now warns, not passes, when the estimate did not converge

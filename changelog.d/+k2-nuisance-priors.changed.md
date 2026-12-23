@@ -1,0 +1,1 @@
+An image fit now measures how well a nuisance parameter (a position, a companion's flux, a calibration term) is fitted against its error from the data and its prior together, not from the data alone. Any fit with a prior that constrains such a parameter, a Gaussian one for example, can change its `converged` verdict: a parameter that only the prior fixes no longer blocks it
