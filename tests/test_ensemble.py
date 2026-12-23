@@ -585,14 +585,22 @@ def test_oriented_template_renders_back_onto_the_sky_template():
 
 
 def test_rotated_member_is_rendered_onto_the_common_grid_without_cropping():
+    # A blob 2 mas from the centre along the image's diagonal, turned by 45
+    # degrees, sits 2 sqrt 2 mas East on the sky. The normalization hides lost
+    # flux, so the test reads the position: a rendering that is cropped, or
+    # that ignores the rotation, moves the centroid.
     n = 16
-    blob = gaussian_blob(n, 1.0, 2.0, dra=5.0, ddec=5.0)
+    blob = gaussian_blob(n, 1.0, 2.0, dra=2.0, ddec=2.0)
     image = Image.from_brightness(blob, 1.0, rotation_deg=45.0)
     pixels = _on_common_grid(image, n, 1.0)
-    sky = onp.asarray(image.render(n, float(n)), dtype=float)
-    # The member keeps its unit flux, and is the rendering up to that.
-    assert abs(pixels.sum() - 1.0) < 1e-9
-    onp.testing.assert_allclose(pixels / pixels.sum(), sky / sky.sum())
+    offset = (n - 1) / 2 - onp.arange(n)  # mas, column 0 is East, row 0 North
+    dra = (pixels.sum(axis=0) * offset).sum()
+    ddec = (pixels.sum(axis=1) * offset).sum()
+    # limit: rounding: the member's 256 float64 pixels sum to one, n eps = 6e-14
+    assert abs(pixels.sum() - 1.0) < 1e-12
+    # limit: science: the member sits at its rotated position to a tenth of a
+    # pixel (the bilinear rendering is 0.04 off); a crop or no rotation: >= 0.8
+    assert abs(dra - 2 * onp.sqrt(2.0)) < 0.1 and abs(ddec) < 0.1
 
 
 def test_gp_draw_has_no_regulariser_weights():
