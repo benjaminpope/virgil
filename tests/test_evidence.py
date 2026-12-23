@@ -188,7 +188,9 @@ def _assert_recovers_noise_scale(scale, truth, jac, n_data):
 def _assert_mackay_fixed_point(scale, r, jac, n_data):
     # s² = χ² / (N − γ) with γ = Σ βλ / (1 + βλ) at β = 1/s² itself
     # (MacKay 1992, eqs. 4.9-4.10), not at β = 1; r and jac are from an
-    # independent jacfwd.
+    # independent jacfwd. Only the data rows: the periodic penalty rows,
+    # last, are not data.
+    r, jac = r[:n_data], jac[:n_data]
     lam = onp.linalg.svd(jac, compute_uv=False) ** 2
     beta = 1.0 / scale**2
     gamma = onp.sum(beta * lam / (1.0 + beta * lam))
@@ -259,6 +261,7 @@ def test_the_evidence_jacobian_compiles_once():
     with count_compiles() as compiles:
         log_evidence(first, DATA)
     assert len(compiles) < 20
+    error_scale(first, DATA)  # its own programs, compiled once
     with count_compiles() as compiles:
         log_evidence(second, DATA)
         error_scale(second, DATA)
@@ -954,11 +957,14 @@ def test_single_image_helpers_are_unchanged():
     evidence = log_evidence(model, data)
     assert evidence == pytest.approx(old_evidence, rel=1e-12)
     # error_scale: s² = χ²/(N − γ) with γ from the same Jacobian.
+    # (The data rows only: the periodic penalty rows, last, are not data.)
     scale = error_scale(model, data)
     beta = 1.0 / scale**2
-    gamma = onp.sum(beta * singular**2 / (1.0 + beta * singular**2))
+    rows = data.n_independent
+    lam = onp.linalg.svd(jac[:rows], compute_uv=False) ** 2
+    gamma = onp.sum(beta * lam / (1.0 + beta * lam))
     assert scale**2 == pytest.approx(
-        (r @ r) / (data.n_independent - gamma), rel=1e-6
+        (r[:rows] @ r[:rows]) / (rows - gamma), rel=1e-6
     )
     key = jax.random.PRNGKey(5)
     out = laplace_samples(model, data, 3, key, npix=8, fov_mas=8.0)
@@ -1068,7 +1074,7 @@ def test_error_scale_of_two_images_counts_every_latent():
 
     paths = ("compact.log_brightness.latent", "extended.log_brightness.latent")
     r, jac, _ = _hand_jacobian(model, data, paths)
-    lam = onp.linalg.svd(jac, compute_uv=False) ** 2
+    lam = onp.linalg.svd(jac[: data.n_independent], compute_uv=False) ** 2
     beta = 1.0 / scale**2
     gamma = onp.sum(beta * lam / (1.0 + beta * lam))
     assert gamma <= n_latent
@@ -1142,6 +1148,7 @@ def test_the_two_image_jacobian_compiles_once():
     with count_compiles() as compiles:
         log_evidence(first, DATA, path=None)
     assert len(compiles) < 20
+    error_scale(first, DATA, path=None)  # its own programs, compiled once
     with count_compiles() as compiles:
         log_evidence(second, DATA, path=None)
         error_scale(second, DATA, path=None)
