@@ -133,6 +133,7 @@ Synthetic only; no named target.
     Their J does not depend on Σb; Level 1 says how their certificate and guard treat the total.
   - The polish arm and the H2 trials use `LinearImage` with free flux: `parametrization="sqrt"` for MEM, which refuses
     a linear one, and `"linear"` with the box [0, ∞) for TSV and TV.
+    The polish arm's first fit passes `method="lbfgsb"`, not `fit`'s default for a `MaxEntropy`.
 - **Convex cells** are radio data on a `LinearImage` with a fixed reference flux.
 - **Pixel scale:** Δx = (λ/B_max)/n for n px per λ/B_max, with λ/B_max the smallest over the unflagged samples.
   `nyquist_pixel_scale` is λ/(2 B_max) and `starting_image` uses that divided by `oversample`, so n = 2 × `oversample`:
@@ -387,3 +388,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | Level 1 (d) says that beyond ½ nat the image is refused without z, as virgil's fix does. Such an image was not certified before either | No: no held-out seed has been run |
 | 2026-12-24 | H1a also checks `guard_convex`. One more reported field must be right: stricter | No: no held-out seed has been run |
 | 2026-12-24 | Said plainly: the check confirms any firing of the guard on a unit-sum image, so a false one shows only under H3 | No: nothing computed changes |
+| 2026-12-24 | The polish arm's first fit is said to pass `method="lbfgsb"`, the L-BFGS-B already named under Fits (virgil's default for a `MaxEntropy` is `lbfgs`) | No: a correction, no rule or limit changes |
