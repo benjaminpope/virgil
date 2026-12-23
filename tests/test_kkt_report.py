@@ -1333,12 +1333,17 @@ def test_a_fit_the_solver_calls_converged_but_the_certificate_rejects_has_failed
 @pytest.mark.parametrize("x64", [True, False])
 def test_an_image_only_fit_takes_no_overlong_first_step(x64):
     # The same fit without the position. At full length scipy's first step
-    # left it uncertified, at a loss of 1728 in float64 and 295.5 in float32;
-    # it now reaches 243 and 216.
+    # left the solver at a loss of 1728 in float64 and 295.5 in float32,
+    # calling itself converged; it now reaches 243 and 216. The solver is
+    # judged alone: the certificate's lift would rescue the old fit.
     with jax.enable_x64(x64):
         start, priors, data = _problem(10, 24.0)
-        result = fit(start, priors, data, TSV_, method="lbfgsb", gtol=0.5)
+        result = fit(
+            start, priors, data, TSV_, method="lbfgsb", gtol=0.5, certify=False
+        )
+        report = kkt_report(result, priors, data, TSV_)
     assert result.info["converged"], result.info
+    assert report["certified"], report
 
 
 @pytest.mark.parametrize("steps", [5, 30])

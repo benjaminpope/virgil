@@ -12,6 +12,7 @@ from virgil.fitting import (
     _Objective,
     _value_and_gradient,
     fit,
+    kkt_report,
 )
 from virgil.imaging import TSV, MaxEntropy, image_priors
 from virgil.models import (
@@ -457,7 +458,8 @@ def test_outer_rounds_end_at_the_step_limit_uncertified(monkeypatch):
 
 
 # scipy's first trial step, of length about 1, took every pixel to 0 and the
-# fit stalled. Which problem does so depends on the data's precision.
+# fit stalled. Which problem does so depends on the data's precision. The
+# solver is judged alone: the certificate's lift would rescue the old fit.
 @pytest.mark.parametrize("x64, n, scale", [(True, 6, 16.0), (False, 7, 14.0)])
 def test_the_first_step_does_not_empty_a_linear_image(x64, n, scale):
     from .test_kkt_report import TSV_, _disc, _scene
@@ -469,5 +471,8 @@ def test_the_first_step_does_not_empty_a_linear_image(x64, n, scale):
             noise_scale=3.0,
         )
         start = _scene(onp.full((n, n), 0.5 / n**2), scale)
-        result = fit(start, image_priors(start), data, TSV_, method="lbfgsb")
+        priors = image_priors(start)
+        result = fit(start, priors, data, TSV_, method="lbfgsb", certify=False)
+        report = kkt_report(result, priors, data, TSV_)
     assert result.info["converged"], result.info
+    assert report["certified"], report
