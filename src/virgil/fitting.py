@@ -176,11 +176,8 @@ def _nudge_inside(prior, start):
 
 
 def _off_the_ends(problem, prior, z):
-    """``z`` no nearer than ``_NUDGE`` of the range to an interval's ends.
-
-    A start a rounding step inside a bound has an infinite coordinate. A boxed
-    problem's ``z`` are the values themselves and are left alone.
-    """
+    """``z`` at least ``_NUDGE`` of the range inside an interval's ends, and so
+    finite; a boxed problem's ``z`` are the values, and are left alone."""
     if problem.boxed or not _interval(prior, problem.flat):
         return z
     end = math.log((1.0 - _NUDGE) / _NUDGE)
