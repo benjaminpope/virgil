@@ -74,6 +74,12 @@ from .fitting import (
     fit,
 )
 from .spectra import flux_at
+from ._noise_scale import (
+    NoiseGroups,
+    WhiteProblem,
+    group_scales,
+    white_problem,
+)
 from .likelihood import _whitened_errors_and_log_norm, whitened_residuals
 from .models import (
     _scene_images,
@@ -3063,7 +3069,10 @@ def _warn_misfit(chi2, chi2_map, expected, n_data):
     chi2 = onp.where(onp.isfinite(chi2), chi2, onp.inf)
     excess = chi2 - expected
     n = excess.size
-    se = 1.2533 * onp.std(excess, ddof=1) / onp.sqrt(n) if n > 1 else onp.inf
+    # deliberate: the MAD, not the standard deviation, which one outlying draw
+    # inflates until the warning never fires
+    mad = 1.4826 * onp.median(onp.abs(excess - onp.median(excess)))
+    se = 1.2533 * mad / onp.sqrt(n) if n > 1 else onp.inf
     if not onp.all(onp.isfinite(chi2)) or (
         onp.median(excess) - _MISFIT_SIGMAS * se
         > _MISFIT_SIGMAS * onp.sqrt(2.0 * n_data)
@@ -3284,80 +3293,95 @@ def _observable_blocks(datasets):
     return {k: onp.concatenate(v) for k, v in rows.items()}, counts
 
 
-def _block_precisions(r, jac, rows, counts, max_iter=1000, rtol=1e-10):
-    """MacKay's noise precision β_b of each block of residual rows, by iterating
-    ``β_b ← N_b / (χ²_b + γ_b / β_b)`` (monotone, so it does not oscillate) from
-    ``N_b / χ²_b``; see [Error scale](imaging.md#error-scale). ``A``'s factor
-    comes from a QR of the stacked, row-scaled Jacobian, never the Gram matrix.
-    """
-    from scipy.linalg import solve_triangular
+@eqx.filter_jit
+def _jitted_white_jacobian(model, datasets, paths, regularizers):
+    """The Jacobian of the white residual of ``datasets`` (``white_problem``'s
+    ``x``), then of the regularizers' residuals, with respect to the raveled
+    leaves at ``paths``."""
+    leaves = [np.asarray(model.get(p), dtype=float) for p in paths]
+    edges = onp.cumsum([0] + [v.size for v in leaves])
+    leaf = np.concatenate([v.ravel() for v in leaves])
 
-    kinds = list(rows)
-    n_rows, n_latent = jac.shape
-    chi2 = onp.array([float(r[rows[k]] @ r[rows[k]]) for k in kinds])
-    n = onp.array([counts[k] for k in kinds], dtype=float)
-    if n_rows <= n_latent:
-        # The n x n form: with Jᵀ = Q R, K = B½ J Jᵀ B½ = (R B½)ᵀ (R B½),
-        # and the hat matrix's diagonal is h = 1 − diag((K + I)⁻¹).
-        reduced = onp.linalg.qr(jac.T, mode="r")
-        eye = onp.eye(n_rows)
+    def residuals(x):
+        values = [
+            x[a:b].reshape(v.shape)
+            for a, b, v in zip(edges, edges[1:], leaves)
+        ]
+        changed = _set_each(model, paths, values)
+        parts = [white_problem(changed, d).x for d in datasets]
+        parts += [np.ravel(reg.residuals(changed)) for reg in regularizers]
+        return np.concatenate(parts)
 
-        def traces(beta):
-            per_row = onp.zeros(n_rows)
-            for k, b in zip(kinds, beta):
-                per_row[rows[k]] = b
-            scaled = reduced * onp.sqrt(per_row)
-            factor = onp.linalg.qr(onp.vstack([scaled, eye]), mode="r")
-            inverse = solve_triangular(factor, eye)
-            hat = 1.0 - onp.sum(inverse**2, axis=1)
-            return onp.array(
-                [onp.sum(hat[rows[k]]) / b for k, b in zip(kinds, beta)]
-            )
+    r, pullback = jax.vjp(residuals, leaf)
 
-    else:
-        # The latent form: G_b = R_bᵀ R_b with J_b = Q_b R_b, so A is
-        # factored from the stacked √β_b R_b, and t_b = |R_A⁻ᵀ R_bᵀ|².
-        reduced = [onp.linalg.qr(jac[rows[k]], mode="r") for k in kinds]
-        eye = onp.eye(n_latent)
+    def row(i):
+        return pullback(np.zeros_like(r).at[i].set(1.0))[0]
 
-        def traces(beta):
-            stacked = [onp.sqrt(b) * rb for b, rb in zip(beta, reduced)]
-            factor = onp.linalg.qr(onp.vstack(stacked + [eye]), mode="r")
-            return onp.array(
-                [
-                    onp.sum(solve_triangular(factor.T, rb.T, lower=True) ** 2)
-                    for rb in reduced
-                ]
-            )
+    def column(j):
+        tangent = np.zeros_like(leaf).at[j].set(1.0)
+        return jax.jvp(residuals, (leaf,), (tangent,))[1]
 
-    if not onp.all(chi2 > 0.0):
-        raise ValueError(
-            "error_scale: a block of observables is fitted exactly (χ² = 0), "
-            "so its noise scale is undefined."
-        )
-    beta = n / chi2
-    for _ in range(max_iter):
-        new = n / (chi2 + traces(beta))
-        change = onp.max(onp.abs(new - beta) / new)
-        beta = new
-        if change < rtol:
-            break
-    else:
-        warnings.warn(
-            f"error_scale: the block noise scales did not converge in "
-            f"{max_iter} iterations (relative change {change:.1e}).",
-            RuntimeWarning,
-            stacklevel=external_stacklevel(),
-        )
-    return dict(zip(kinds, beta))
+    # Rows (reverse mode) or columns (forward), whichever are fewer.
+    if r.size < leaf.size:
+        return jax.lax.map(row, np.arange(r.size), batch_size=_JACOBIAN_BATCH)
+    return jax.lax.map(
+        column, np.arange(leaf.size), batch_size=_JACOBIAN_BATCH
+    ).T
+
+
+def _pooled_white_problem(model, datasets, by_observable):
+    """One ``WhiteProblem`` over ``datasets``, its groups per kind of observable
+    or (``by_observable=False``) the single group ``"all"``."""
+    problems = [white_problem(model, d) for d in datasets]
+    nuisance, rows, start = {}, {}, 0
+    for i, p in enumerate(problems):
+        for name, part in p.nuisance.items():
+            nuisance[f"{i}:{name}"] = part
+            rows[f"{i}:{name}"] = p.rows[name] + start
+        start += p.x.shape[0]
+    groups = NoiseGroups.pooled(
+        [
+            p.groups if by_observable else d.noise_groups(None)
+            for p, d in zip(problems, datasets)
+        ]
+    )
+    x = np.concatenate([p.x for p in problems])
+    return WhiteProblem(x, nuisance, rows, groups)
+
+
+def _scale_columns(jac, n_data, n_z):
+    """``(dense, flat)`` for ``group_scales``, from the Jacobian of the white
+    residual (``n_data`` rows, then the regularizers') in the ``n_z`` latents
+    and then the other free parameters."""
+    dense, extra = jac[:n_data, :n_z], jac[:n_data, n_z:]
+    reg = jac[n_data:, :n_z]
+    if reg.shape[0]:
+        # A probabilistic regularizer (e.g. Centroid) adds prior precision
+        # J_regᵀJ_reg to the latents, which does not scale with the errors;
+        # whiten the latent columns by (I + J_regᵀJ_reg)^(-1/2).
+        s_reg, vt_reg = _svd(reg)
+        shrink = 1.0 / onp.sqrt(1.0 + s_reg**2) - 1.0
+        dense = dense + ((dense @ vt_reg.T) * shrink) @ vt_reg
+    if n_z > n_data:
+        # Only J Jᵀ enters, so Rᵀ from Jᵀ = QR replaces J: n_data columns.
+        dense = np.linalg.qr(dense.T, mode="r").T
+    if not extra.shape[1]:
+        return dense, None
+    u, sv, _ = np.linalg.svd(extra, full_matrices=False)
+    # deliberate: a column the data do not constrain (the position of a lone
+    # image) is rounding noise of float32 inputs, not a parameter; cut against
+    # the whole Jacobian, not only the extra columns.
+    cut = onp.finfo(onp.float32).eps * max(np.linalg.norm(dense, 2), sv[0])
+    return dense, u[:, onp.asarray(sv > cut)]
 
 
 def unscalable_nuisances(d):
     """What in dataset ``d`` has a covariance that does not scale with its errors.
 
-    Calibration gains, closure-phase offsets and extra blocks that are
-    marginalized, have a finite ``prior_width`` or have nuisance modes: a
-    list of phrases, empty if the errors can be rescaled.
+    Calibration gains, closure-phase offsets and extra blocks with data that
+    are marginalized, have a finite ``prior_width`` or have nuisance modes: a
+    list of phrases. Used only by ``DiskPipeline``'s ``error_scale="auto"``;
+    [`error_scale`][virgil.imaging.error_scale] weights all of these.
     """
     reasons = []
     if d.gains is not None:
@@ -3365,6 +3389,8 @@ def unscalable_nuisances(d):
     if d.phase_offsets is not None:
         reasons.append("closure-phase offsets (with_closure_offsets)")
     for b in d.extras:
+        if not onp.size(b.data()):
+            continue
         if b.model_dependent_covariance:
             reasons.append(f"a marginalized {b.kind} block")
         elif getattr(b, "prior_width", None) is not None:
@@ -3382,20 +3408,25 @@ def error_scale(
     by_observable=False,
     priors=None,
     regularizers=(),
+    full=False,
 ):
     r"""Re-estimate the scale of the error bars from a Gaussian-field fit.
 
     Returns the factor ``s`` to multiply every error bar by for consistency with
-    the fit (``s < 1``: bars too large), solving ``s² = χ² / (N − γ)`` with ``γ`` the effective number of
-    parameters the data measure; see
+    the fit (``s < 1``: bars too large), solving ``s² = χ² / (N − γ)`` with
+    ``γ`` the effective number of parameters the data measure; see
     [Error scale](../imaging_gp.md#are-the-error-bars-right). Fit, call this,
-    rescale with [`OIData.with_error_scale`][virgil.oidata.OIData.with_error_scale],
-    refit, and do so before choosing hyperparameters (bars that are too large
-    make the evidence over-regularize). ``s`` much greater than 1 means a failed
-    or inadequate model, not a noise fix: unmodelled structure is absorbed into
-    ``s``. It uses the quoted errors, so no ``noise=`` terms or per-dataset
-    models. Data with gains, closure-phase offsets or other covariance that
-    does not scale with the errors raise ``ValueError``.
+    rescale with [`OIData.with_error_scale`][virgil.oidata.OIData.with_error_scale]
+    and refit, until ``s`` settles at 1: the latents are held at the fitted MAP,
+    so one call can be tens of percent from the evidence maximum. Do so before
+    choosing hyperparameters (bars that are too large make the evidence
+    over-regularize). ``s > 2`` means a failed model or calibration problem, not
+    a noise fix, and warns.
+
+    Gains, closure-phase offsets and the nuisances of extra blocks
+    (experimental) are marginalized at their stated widths, which are not
+    scaled; they are linearized at the fit. The quoted errors are used, so no
+    ``noise=`` terms or per-dataset models.
     Source: MacKay (1992), [references](../references.md#mackay1992).
 
     Parameters
@@ -3410,18 +3441,31 @@ def error_scale(
     by_observable : bool, optional
         One scale per kind of observable instead of one for all.
     priors : dict or sequence of str, optional
-        Free parameters (priors or paths) besides the latents; they enter
-        through their ``JᵀJ`` block, with no unit-Gaussian prior.
+        Free parameters (priors or paths) besides the latents. They count as
+        fitted out of the data, with no prior.
     regularizers : sequence, optional
-        Fit regularizers; probabilistic ones (``Centroid``) enter ``J``.
+        Fit regularizers; probabilistic ones (``Centroid``) add to the prior
+        precision of the latents.
+    full : bool, optional
+        Also return the report: raw ``chi2_total`` and ``n_total`` first, then
+        ``groups`` (``"all"``, or one per kind): ``chi2``, ``n``, ``gamma``,
+        ``n_minus_gamma``, ``s``, ``s_se``; then ``n_flat``, ``converged``,
+        ``iterations``, ``residual``.
 
     Returns
     -------
     float or dict
         The scale ``s``, or with ``by_observable=True`` a dict from each
         observable kind (``"vis"``, ``"phi"``, ...) to its scale, ready for
-        ``OIData.with_error_scale``. A warning is issued if the block scales do
-        not converge.
+        ``OIData.with_error_scale``. All 1, with a warning, if the estimator
+        did not converge.
+    report : dict
+        Only with ``full=True``, as ``(s, report)``.
+
+    Raises
+    ------
+    ValueError
+        If a kind is fitted exactly or has no degrees of freedom left.
     """
     model = _single_model(model, "error_scale")
     latent_paths = _evidence_latents(model, path, "error_scale")
@@ -3430,70 +3474,31 @@ def error_scale(
         for p in (priors or ())
         if p not in latent_paths and not p.endswith("_vec")
     )
-    all_paths = latent_paths + extra_paths
-    datasets = _as_list(data)
-    # Refuse data whose covariance is not s² D: their nuisance widths do not
-    # scale with the quoted errors.
-    for i, d in enumerate(datasets):
-        reasons = unscalable_nuisances(d)
-        if reasons:
-            raise ValueError(
-                f"error_scale(by_observable={by_observable}) cannot rescale "
-                f"dataset {i}: it has {', '.join(reasons)}, whose nuisance "
-                "widths do not scale with the quoted errors. Estimate the "
-                "scales without them, or fit the nuisance widths as noise "
-                "terms."
-            )
-    r, jac = _residual_jacobian(
-        model, data, all_paths, on_device=True, regularizers=regularizers
+    probs = tuple(
+        r for r in (regularizers or ()) if getattr(r, "probabilistic", False)
     )
-    n_data_rows = sum(d.n_residuals for d in datasets)
-    r_data = r[:n_data_rows]
-    if not extra_paths and jac.shape[0] == n_data_rows:
-        jac_z = jac
-        r_extra = 0
-    else:
-        jac = onp.asarray(jac, dtype=float)
-        jac_data = jac[:n_data_rows]
-        jac_reg = jac[n_data_rows:]
+    with run_in("float64"):
+        model, datasets, probs = cast_tree(
+            (model, tuple(_as_list(data)), probs), "float64"
+        )
+        problem = _pooled_white_problem(model, datasets, by_observable)
+        jac = _jitted_white_jacobian(
+            model, datasets, latent_paths + extra_paths, probs
+        )
         n_z = sum(int(onp.size(model.get(p))) for p in latent_paths)
-        jac_z = jac_data[:, :n_z]
-        if jac_reg.shape[0]:
-            # Probabilistic regularizers (e.g. Centroid) add prior precision
-            # J_reg^T J_reg on the latents, which does not scale with β; whiten
-            # the latent columns by (I + J_reg^T J_reg)^(-1/2).
-            s_reg, vt_reg = _svd(jac_reg[:, :n_z])
-            scale_reg = 1.0 / onp.sqrt(1.0 + s_reg**2) - 1.0
-            jac_z = jac_z + ((jac_z @ vt_reg.T) * scale_reg) @ vt_reg
-        if extra_paths:
-            u_extra, s_extra, _ = onp.linalg.svd(
-                jac_data[:, n_z:], full_matrices=False
-            )
-            keep = s_extra > (1e-12 * s_extra[0] if s_extra.size else 0.0)
-            q = u_extra[:, keep]
-            r_extra = int(q.shape[1])
-            jac_z = jac_z - q @ (q.T @ jac_z)
-        else:
-            r_extra = 0
-    if by_observable:
-        rows, counts = _observable_blocks(datasets)
-        # The block fixed point factors on the host (NumPy QR).
-        beta = _block_precisions(r_data, onp.asarray(jac_z), rows, counts)
-        return {k: float(1.0 / onp.sqrt(b)) for k, b in beta.items()}
-    chi2 = float(r_data @ r_data)
-    # Independent data, not residuals: penalty rows are not observations.
-    n_data = sum(d.n_independent for d in datasets) - r_extra
-    lam = _singular_values(jac_z) ** 2
-    # Newton on g(β) = β χ² + γ(β) − N, increasing and concave: monotone from 0.
-    beta = 0.0
-    for _ in range(100):
-        g = beta * chi2 + onp.sum(beta * lam / (1.0 + beta * lam))
-        slope = chi2 + onp.sum(lam / (1.0 + beta * lam) ** 2)
-        step = (g - n_data) / slope
-        beta -= step
-        if abs(step) <= 1e-12 * beta:
-            break
-    return float(1.0 / onp.sqrt(beta))
+        dense, flat = _scale_columns(jac, problem.x.shape[0], n_z)
+        report = group_scales(problem, dense=dense, flat=flat)
+    if report["converged"]:
+        scales = {k: g["s"] for k, g in report["groups"].items()}
+    else:
+        warnings.warn(
+            "error_scale: the noise scales did not converge, so 1 is returned: "
+            "leave the errors as they are.",
+            stacklevel=external_stacklevel(),
+        )
+        scales = dict.fromkeys(report["groups"], 1.0)
+    s = scales if by_observable else scales["all"]
+    return (s, report) if full else s
 
 
 @renamed()
