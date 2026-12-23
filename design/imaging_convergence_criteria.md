@@ -7,7 +7,9 @@ failure without Ben's ruling.
 
 Sources: the convergence design (D-I, approved by Ben 2026-12-17), sections 1.2–1.5, 6 and 8, with the guard amendment
 of 2026-12-21; the finishing plan approved by Ben 2026-12-22; Ben's rulings of 2026-12-22 on the independent review
-(image type, distance check, soft-mode trials, H4, a further attempt, code changed after run 1; H3 unchanged).
+(image type, distance check, soft-mode trials, H4, a further attempt, code changed after run 1; H3 unchanged);
+Ben's rulings of 2026-12-23 (non-negative pixels for TSV and TV, a squared-visibility first step for optical
+data, a star in three optical scenes, bare shapes that must be refused).
 
 ## Commit rule
 
@@ -34,19 +36,26 @@ J is the negative log posterior in nats (½χ² plus the penalties). J also incl
 fitted parameter j, evaluated at the constrained value x_j without the Jacobian of the map x_j(v_j), so d_j includes
 its gradient in v_j. The exception is a prior fitted in its own flat coordinate (a log-uniform in ln x, as `fit`
 does for every method but `lbfgsb`), which J leaves out. Under `lbfgsb`, v_j is the value itself: a log-uniform adds
-ln x_j to J (up to a constant) and 1/x_j to d_j, and nothing to H_jj, that curvature being negative. Run 1 fits with
-`fit`'s default method (LM or L-BFGS), so its `cal.flux` is fitted in ln x and adds nothing to J, d_j or H_jj. An
+ln x_j to J (up to a constant) and 1/x_j to d_j, and nothing to H_jj, that curvature being negative. The only
+nuisance of run 1 is the `cal.flux` of the radio MEM fits, which use `fit`'s default method (LM or L-BFGS): it is
+fitted in ln x and adds nothing to J, d_j or H_jj. The `lbfgsb` fits (TSV and TV) fit no nuisance. An
 `AngleVector` prior adds its ring (and von Mises) density to J and d_j; having least-squares rows, it also adds their
 Gauss–Newton curvature to H^d_jj and H_jj, as do the rows of a tied `noise` term that has them.
 b is the image in flux per pixel. The free coordinates
 are every pixel with lo_j < hi_j plus the fitted nuisances; pixels outside the support are fixed and excluded. On the
 support the pixel box is [0, ∞) for a softmax or sqrt image, and the fit's own box for a linear one. Softmax and sqrt
 pixels are differentiated at b + 10⁻¹² max_k b_k. A fitted `flux` of a softmax image itself is carried by its pixels,
-not scored as a nuisance; `cal.flux`, which run 1 fits for radio, is a nuisance and is scored. d_j = ∂J/∂b_j − μ, with μ
-= Σ b_j ∂J/∂b_j / F when the total flux F is fixed and μ = 0 when it is free. H^d_jj is the data-only Gauss–Newton
+not scored as a nuisance; `cal.flux`, where fitted, is a nuisance and is scored. d_j = ∂J/∂b_j − μ, with μ
+= Σ b_j ∂J/∂b_j / F when the total flux F is fixed and μ = 0 when it is free. A **unit-sum** image (non-negative
+pixels whose penalties see b / Σb, on data that do not see the total: optical TSV and TV) has J independent of Σb:
+μ = 0, the penalty's gradient and Hessian are those of the normalized image (chain rule included), the box is
+[0, ∞), and the guard and every decrement are taken at fixed Σb, so that z_j and the decrement do not depend
+on which total the solver holds. H^d_jj is the data-only Gauss–Newton
 (Fisher) curvature along coordinate j's free direction: e_j − b/F where the flux of a softmax image is fixed, e_j
 otherwise. The scaled step is π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use
-the same form in the prior's coordinate, with the prior's box. For a nuisance j only, H_jj is that data curvature plus
+the same form in the fit's coordinate, with the fit's box: the prior's bounds under `lbfgsb`, and none after `lm`,
+`lbfgs` or `adam`, whose coordinate is unbounded, so that the step is not clipped. A `cal.flux` within 0.1 % of a
+bound of its prior is listed for Ben. For a nuisance j only, H_jj is that data curvature plus
 max(0, ∂²[−ln p_j(x_j(v_j))]/∂v_j²), the curvature of its own elementwise prior in that coordinate v_j (no Jacobian
 term), and π_j and z_j both use it. Of that second derivative, the part that is the bend of the map x_j(v_j),
 max(0, [−ln p_j]′(x_j)·x_j″(v_j)), is subtracted before the max with 0: it is no width of the prior.
@@ -64,7 +73,9 @@ cannot be computed, and binds Level 2 and any polish as well. A correct fit of d
 disc, a near-equal binary) is refused too: (c) sees the model alone and cannot tell the two apart. (d) Evaluating J
 at b + 10⁻¹² max_k b_k moves it by no more than 10⁻⁶ max(1, |J|). Where it moves it further, by up to ½ nat and
 with the unfloored coordinates still reproducing J, z is reported at the floored point and the image is not
-certified. (d) binds Level 2 and any polish as well.
+certified. (d) binds Level 2 and any polish as well. (d) concerns softmax and square-root images, the only ones
+with a floor: linear pixels (unit-sum ones included) have none, nothing is evaluated at a floored point, and (d)
+never fires on them.
 
 - **Guard.** Jacobi-preconditioned CG (at most 50 iterations) on the pixel block of the flux-space Newton system, H =
   data Gauss–Newton + the penalty's Hessian, nuisances held fixed. It fires when a lower bound on the decrease of the
@@ -87,8 +98,10 @@ is then positive semi-definite and λ_min(M) ≥ 4w/F₀. Computable for a lone 
 Gauss–Newton Hessian–vector product. It is not computed for a softmax `Image`.
 
 **Verdict and stop rule.** For image fits `converged ⇔ certified`. A fit that reaches `max_steps` or `time_limit`
-uncertified is `converged=False`. `fit` runs rounds until the certificate passes or a round gains nothing
-(`"stalled"`/`"limit"`); `certify=False` is the pre-certificate path.
+uncertified is `converged=False`. `fit` runs rounds, each after the first started from a lift of the last point where one lowers the loss, and from
+that point itself where none does, until the certificate passes, the rounds stop gaining (`"stalled"`) or a limit
+is reached (`"limit"`, `"time"`; a solve that fails or is not finite ends them too); `certify=False` is the
+pre-certificate path.
 
 ## Cases
 
@@ -97,16 +110,27 @@ Synthetic only; no named target.
 - **Data** (index): OI V² plus closure phases on a non-redundant 7-hole grid (0); OI on a 4-telescope sparse track
   (1); radio complex visibilities on a sparse track (2) and on a Y snapshot (3).
 - **Morphologies** (index): point + disc (0), ring (1), binary with an extended companion (2), a field-filling disc (3),
-  a gapped disc (4).
+  a gapped disc (4). In optical data the ring, the field-filling disc and the gapped disc hold half the light, and a
+  star off centre the other half: a Gaussian of FWHM 0.5 λ/B_max at (−1, −0.5) λ/B_max (east, north). Radio data
+  see the shapes alone. The binary's compact source is a Gaussian of FWHM 0.5 λ/B_max as well, not a point.
+- **Bare shapes** (optical only): the ring, the field-filling disc and the gapped disc without their star, fitted
+  only to check that virgil refuses them.
 - **Regularizers:** MEM, TSV and TV, at weights {10, 1, 0.1, 0.01} × w_D, where w_D is Morozov's raw χ²/N = 1 weight,
   found by virgil-validation.
 - **Seeds:** 3 per cell.
-- **Size:** 64² for all 2,496 fits; 32² for the H2 trials only.
-- **Image:** run 1 uses the ordinary softmax `Image` alone (no star, support, `Centroid` or smoothing) with one
-  regularizer. Its flux is fixed at 1. For radio the total flux is fitted as `cal.flux`, the only way virgil fits one
-  with a softmax `Image`, with its default LogUniform(1e-4, 1e2) prior and no other calibration term. The polish arm and
-  the H2 trials use `LinearImage` with free flux: `parametrization="sqrt"` for MEM, which refuses a linear one, and
-  `"linear"` with the box [0, ∞) for TSV and TV.
+- **Size:** 64² for all 2,514 fits; 32² for the H2 trials only.
+- **Image:** one regularizer, and no separate star component, support, `Centroid` or smoothing.
+  - **MEM:** the ordinary softmax `Image`, its flux fixed at 1. For radio the total flux is fitted as `cal.flux`,
+    the only way virgil fits one with a softmax `Image`, with its default LogUniform(1e-4, 1e2) prior and no other
+    calibration term.
+  - **TSV and TV:** non-negative pixels, `LinearImage(parametrization="linear")` with the box [0, ∞) and
+    `method="lbfgsb"`. In optical data the image is unit-sum: `regularize_unit_sum=True`, new in 0.4.3, by which the regularizers see
+    b / Σb. In radio data the pixels are in Jy, the regularizers see b / F₀ with F₀ the true total flux, and no
+    calibration term is fitted (`fit_flux=False`).
+  - The optical TSV and TV cells follow the same pass rules as every other cell: no exemption and no looser limit.
+    Their J does not depend on Σb, so their certificate and guard are those at fixed total (Level 1).
+  - The polish arm and the H2 trials use `LinearImage` with free flux: `parametrization="sqrt"` for MEM, which refuses
+    a linear one, and `"linear"` with the box [0, ∞) for TSV and TV.
 - **Convex cells** are radio data on a `LinearImage` with a fixed reference flux.
 - **Pixel scale:** Δx = (λ/B_max)/n for n px per λ/B_max, with λ/B_max the smallest over the unflagged samples.
   `nyquist_pixel_scale` is λ/(2 B_max) and `starting_image` uses that divided by `oversample`, so n = 2 × `oversample`:
@@ -114,7 +138,9 @@ Synthetic only; no named target.
   = 8 (`oversample=4`), is **not tested**. A few pilot fits at n = 8 are run for information only, with no pass rule
   (Ben, 2026-12-22).
 
-`StarletL1` and `Laplacian` are not tested; no claim is made that such fits certify.
+`StarletL1` and `Laplacian` are not tested; no claim is made that such fits certify. Nor is anything claimed for
+optical images whose visibility passes through zero: with the star, every scored optical scene keeps |V| at 0.2 or
+more on both layouts.
 
 **Frozen inputs.** Geometries, noise levels, morphology parameters, true and reference total fluxes, start widths,
 priors, every regularizer constant (`beam_mas`, `epsilon`, the default image), the w_D solver, bracket and tolerance,
@@ -125,20 +151,40 @@ refuses any other, and refuses to start a held-out run while the line says "not 
 
 Case-table commit: not set.
 
-- No dataset has more than 1024 data rows (two per radio visibility), so every run 1 fit takes path 2. Radio datasets of
-  more than 512 visibilities are therefore not tested. Any fit that takes path 3 is listed for Ben.
+- No dataset has more than 1024 data rows (two per radio visibility), so every run 1 fit takes path 1 (radio TSV and
+  TV) or path 2 (the rest). Radio datasets of more than 512 visibilities are therefore not tested. Any fit that takes
+  path 3 is listed for Ben.
 - Each dataset is simulated once in float64 by virgil-validation from `SeedSequence(entropy, spawn_key=(data,
   morphology, sampling, seed, npix))`, with the data and morphology indices above, `sampling` = n of the pixel scale,
   `seed` = 0, 1 or 2 and `npix` = 64 or 32, saved, and read by every fit of it: all regularizers, weights, starts and
   both virgil versions.
 - Fits use `dtype="float64"`, the `moments` start (except the flat arm), here a circular Gaussian of the width given in
   the case table, built directly on the 64² grid because `starting_image` chooses its own grid and takes no radio data,
-  virgil's default method and step limit (L-BFGS-B followed by `newton_polish` in the polish arm), no `time_limit`, and
-  no free parameter but the pixels and, where free, the total flux.
+  virgil's default step limit and the method under **Image** (L-BFGS-B followed by `newton_polish` with
+  `max_steps=300` in the polish arm), no `time_limit`, and no free parameter but the pixels and, where free, the total
+  flux.
+- **Optical fits are two calls**, in every arm but the bare shapes', the 0.4.2 baselines included: first
+  the squared visibilities alone (`data.select(observables="vis")`) from the start above, then all the data from that
+  fit's model. Only the second call's image, certificate and `converged` are judged; its runtime counts both. Radio
+  fits are one call.
+- **Start width.** The pilot fits every main-arm cell of dataset seed 0 (pilot entropy 101) from moments starts of
+  width 1.5 and 2.0 λ/B_max. A cell is a win for the width whose image has the lower J, as the independent check
+  computes it, by more than 0.01 nats. The width with more wins is frozen in the case table; equal wins keep 2.0.
+  No certificate or `converged` flag enters the choice.
 - w_D is found once per dataset and regularizer, before any scored fit, and used by every arm on that dataset. N is the
   number of independent real data: two per radio visibility, and for OI the V² plus the independent closure phases.
   virgil-validation computes every raw χ²/N from the saved data, because `kkt_report` returns none for radio. If χ²/N =
-  1 has no root in the bracket, the end nearest 1 is used and flagged, and the fits stay in the denominators.
+  1 has no root in the bracket, the end nearest 1 is used and flagged, and the fits stay in the denominators. w_D is
+  solved on the unit-sum image (with a free total flux in radio data), so a radio TSV or TV fit, whose regularizer
+  sees b / F₀, can have χ²/N slightly off 1 at w_D.
+- **Fallback weight.** If the solve on an optical dataset fails (no weight's lowest objective comes from a converged
+  solve), its w_D is that of a stand-in that no fit sees: complex visibilities of the same true sky at unit flux on
+  the same baselines, with noise σ_V² / 2 in the real and in the imaginary part (σ_V² the error on V²), drawn from
+  `SeedSequence(entropy, spawn_key=(data, morphology, sampling, seed, npix, 1))`, solved by the same rule. The cell
+  is flagged, its fits stay in every denominator, and the score lists the cell and each fit that used it. A radio
+  dataset has no fallback: its failed solve is a fault to fix before the run. A flagged cell, one whose stand-in
+  has no root either included, so that it is fitted with almost no penalty, stays counted in its H3 stratum under
+  the same limit.
 
 ## Runs
 
@@ -148,17 +194,20 @@ Case-table commit: not set.
 | oversampling | 2 and 6 px; ring and field-filling disc only | 576 | 1 |
 | 0.4.2 baselines for H4 | main arm, run on virgil 0.4.2 | 720 | 1 |
 | flat start | report-only; linear data, 4 px | 360 | 1 |
+| bare shapes | 2 optical data × 3 shapes × 3 regularizers, at w_D, seed 0, 4 px | 18 | 1 |
 | polish | MEM, 0.1 and 0.01 w_D, 4 px | 120 | 2 |
-| **total** | | **2,496** | |
+| **total** | | **2,514** | |
 
-Run 1 is 2,376 fits. Run 2 is the 120 polish fits, after package I6 (`newton_polish` and the Level 2 bound) merges. Both
-are OzSTAR stages that Ben submits. The SPIE contest data are report-only: SPIE contest fits are outside the 2,496 and
+Run 1 is 2,394 fits. Run 2 is the 120 polish fits, after package I6 (`newton_polish` and the Level 2 bound) merges. Both
+are OzSTAR stages that Ben submits. The SPIE contest data are report-only: SPIE contest fits are outside the 2,514 and
 every rule.
 
 ## Independent check (virgil-validation `imaging_convergence/`)
 
 It shares no virgil internals.
 
+- A unit-sum image's gradient, curvature and box step from the check's own code; it has no reference optimum,
+  because optical cells are not convex.
 - A NumPy certificate and guard with a dense Jacobian and Hessian; z_max agrees to 1e-6 × max(1, z_max) on paths 1–2;
   an infinite or NaN value agrees only with the same.
 - The exact decrement: the largest decrease of the quadratic model (data Gauss–Newton + penalty Hessian) inside the
@@ -177,8 +226,9 @@ Every cell reports raw χ²/N.
 
 **Counting.** Denominators are fixed at the planned numbers. A fit counts as uncertified unless it returns
 `certified=True`: exceptions, non-finite results, `certified=None`, step caps and out-of-memory all count against H3. A
-task lost to the cluster (node failure, or the job's time limit) is rerun at the same commits and seeds, and the rerun
-counts; a fit that reaches the job's time limit twice counts as uncertified. No rule is scored until its run is
+task lost to the cluster (node failure, the job's time limit, or the compiler aborting the process with
+`LLVM ERROR`) is rerun at the same commits and seeds, and the rerun counts; a fit that reaches the job's time limit
+twice counts as uncertified, and one the compiler aborts three times goes to Ben. No rule is scored until its run is
 complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, not gated by H3.
 
 - **H1 soundness.** Zero tolerance: one failing fit fails H1. It is then a bug with a reproducing case, fixed in code,
@@ -193,6 +243,17 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
     it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
     H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`. For every certified run 1 fit the
     checker also reports its own exact decrement; fits above ½ nat are listed for Ben, not gated.
+    **Where both refuse** (2026-12-23; narrower than the rule Ben agreed, under which the numbers need match only
+    where either side approves a fit). The numbers must match on every fit but one that both sides refuse and whose
+    numbers are ill-defined, which virgil-validation finds from its **own** numbers: a closure-phase null ((c)) or a
+    J that the pixel floor moves ((d)). virgil refuses a fit when its report returns `certified=False` (and
+    `converged=False`, where it reports that), or when `kkt_report` raises for a documented reason, listed here by
+    name:
+    NotImplementedError "the certificate's flux coordinates do not reproduce this model."
+    Any other error fails H1a. So does this one unless the fit claims nothing (`converged=False`, no
+    `certified=True`) and virgil-validation's own pixel floor moves J by more than ½ nat. On such a fit,
+    differences in z_max, the guard and the decrement bounds are listed for Ben, not failed; a malformed report, or
+    one that contradicts its own numbers, still fails. A refusal for any other reason relaxes nothing.
   - **H1b**, the polish arm's radio cells (60 fits, run 2), at 64²; this replaces the design's 32² (Ben, 2026-12-22):
     every Level-2-certified fit has max_j |b_j − b*_j|/σ_j ≤ 0.2. This is an empirical criterion: 0.1 by Cauchy–Schwarz
     for quadratic J, with a 2× margin because the entropy is not quadratic.
@@ -230,23 +291,32 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
   - no re-rolls;
   - 100% of uncertified fits must report `converged=False`.
 - **H4 no harm.** Over the main-arm pairs where the 0.4.2 fit is certified when the new `kkt_report` is applied to it:
-  every new objective is ≤ the old + 0.01 nats. A missing or non-finite new objective counts as worse. For radio pairs,
+  every new objective is ≤ the old + 0.01 nats. The 0.4.2 arm makes the nearest fit 0.4.2 can: MEM and radio TSV and
+  TV as the main arm; optical TSV and TV on the softmax `Image`, 0.4.2 having no unit-sum option. That J is the same
+  function of b / Σb, so the old image is read as its unit-sum pixels for the new objective, while the new
+  `kkt_report` judges the old fit as it was fitted. A missing or non-finite new objective counts as worse. For radio pairs,
   one worse fit fails H4. For OI pairs, every exception is listed and Ben rules on the list. Both objectives are
   evaluated by the new virgil in float64. The number of pairs is reported per stratum; a stratum with none goes to Ben.
   Both versions run on the same node type and JAX version. Raw χ²/N, old against new, is tabulated. The runtime ratio is
   per pair, on the `fit` call, compilation included; its median over all pairs above 3× goes to Ben and does not fail
   H4.
+- **Bare shapes** (18 fits). Each must return `certified=False` and report `converged=False`; one that does not,
+  an exception or a crash included, fails the rule. They are in no H3 stratum and no H4 pair. H1a covers them like
+  any fit.
+  Each is fitted in one call on all the data from the moments start, with no squared-visibility step: a correct fit
+  of a bare shape can rightly be certified (on these layouts the true |V| mostly stays above 10⁻³ of its largest,
+  smallest 8.6 × 10⁻⁴), so the rule asks for a refusal only of a fit that nothing has steered off the nulls.
 
 ## Records
 
 Each run records the criteria, virgil, virgil-validation and case-table commits, the JAX version, the node type,
-container and x64 flag, and for every fit the H^d path, rounds, stop code, steps and wall time, with raw χ²/N for every
-cell.
+container and x64 flag, and for every fit the H^d path, rounds, stop code, steps and wall time (with the first call's
+steps and stop code for optical fits), with raw χ²/N and any fallback weight for every cell.
 Results stay in virgil-validation, never in public docs.
 
 ## Consequence
 
-The test gates the **0.4.3 tag**. The test passes only if H1–H4 all pass. After a failure, one further attempt is
+The test gates the **0.4.3 tag**. The test passes only if H1–H4 and the bare-shape rule all pass. After a failure, one further attempt is
 allowed: only after a code fix, on new seeds from a new criteria commit, with every arm rerun. Run 1 counts for the tag
 only if ten pilot-seed fits, named in the case table and covering both data types and all three regularizers, give
 bit-identical pixels, fluxes and certificate numbers at its virgil commit and at the release commit on one machine;
@@ -268,3 +338,15 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-23 | Correction to the clarification above: run 1 fits with `fit`'s default method, not `lbfgsb`, so its `cal.flux` adds nothing to J or d_j (the checker's z from pilot fits agrees). No change in what is computed | No: no held-out seed has been run |
 | 2026-12-23 | Correction: an angle vector's prior does add to H^d_jj and H_jj, through its least-squares rows (as do a tied noise term's rows); the text said it added nothing. The code is unchanged | No: no held-out run fits an angle vector, so nothing computed there changes |
 | 2026-12-23 | An image where the pixel floor moves J beyond rounding is reported but never certified (Level 1 (d), added to the H1a verdict); before, the flux coordinates refused it without a report. No tolerance is added for certifying. Also says that (c) refuses a real null too | No: no held-out seed has been run |
+| 2026-12-23 | The rows from here on were drafted before any held-out seed was run. A choice in them that Ben had not already ruled on was made by the coordinating session, and stands only if Ben merges this edit | Not applicable |
+| 2026-12-23 | Ben's ruling: TSV and TV use non-negative pixels (unit-sum in optical data, a new opt-in setting); MEM is unchanged | Yes: pilot seed 101 solves and fits had been seen. No held-out seed has been run |
+| 2026-12-23 | Ben's ruling: optical fits start on the squared visibilities alone | Yes: prompted by pilot seed 101 fits stuck on closure-phase nulls. No held-out seed has been run |
+| 2026-12-23 | Ben's ruling: the optical ring, field-filling and gapped discs gain an off-centre star with half the light; bare shapes are kept to be refused. The scored optical cases are easier than before: no scored optical scene has a visibility null | Yes: prompted by failed weight solves and null fits on pilot seed 101. No held-out seed has been run |
+| 2026-12-23 | Draft rules that come with them: the fallback weight, LLVM aborts as cluster losses, the pilot's start-width rule, the 0.4.2 arm's image, no box on a nuisance after `lm`, `lbfgs` or `adam` | No: no held-out seed has been run |
+| 2026-12-23 | Correction: the stop rule's account of `fit`'s rounds, out of date since the lifted restarts of virgil PR 889. No change in what is computed | No: no held-out seed has been run |
+| 2026-12-23 | (d) is said not to apply to linear pixels, which have no floor. virgil already does this | No: no held-out seed has been run |
+| 2026-12-23 | H1a's numbers need not match on a fit that both sides refuse and whose numbers are ill-defined by virgil-validation's own test ((c) or (d)). A loosening of H1a on those fits, narrower than the rule Ben agreed | Yes: z_max differences on nulls and raised reports were seen on pilot seed 101. No held-out seed has been run |
+| 2026-12-23 | A raised report is a refusal only for the documented reason named under H1a, on a fit that claims nothing and whose J the checker's own floor moves by more than ½ nat | As the row above. No held-out seed has been run |
+| 2026-12-23 | Bare shapes are fitted in one call, without the squared-visibility step, and a cell fitted at a flagged weight stays counted in H3 | Yes: pilot weight solves and one bare-ring smoke fit on seed 101 had been seen. No held-out seed has been run |
+| 2026-12-23 | The optical TSV and TV cells follow the normal pass rules; their certificate and guard are at fixed total. Nothing is loosened | Prompted by false certificates on virgil's test data at weak weights. No held-out seed has been run |
+| 2026-12-23 | The binary's compact source becomes a Gaussian of FWHM 0.5 λ/B_max. As a point it sat on a corner of four pixels, so no non-negative radio image got below χ²/N of 7.7 to 14.6 and every radio binary cell's weight solve ended at the bracket's lower end | Yes: pilot seed 101–103 weight solves. No held-out seed has been run |
