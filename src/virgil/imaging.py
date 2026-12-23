@@ -4570,7 +4570,7 @@ def _held_fluxes(fs):
             continue
         total = v[b["sl"]].sum()
         for bound, inward in zip(interval[1:], (1.0, -1.0)):
-            if bound is not None and onp.isclose(total, bound, 1e-6, 0.0):
+            if bound and onp.isclose(total, bound, 1e-6, 0.0):
                 # the flux's coordinate is infinite at the bound: look inside
                 inside = bound + inward * 1e-6 * abs(bound)
                 scale[b["sl"]] = inside / total
@@ -4584,21 +4584,46 @@ def _held_fluxes(fs):
     )
 
 
+_DARK = (
+    "the fitted flux is 0, so the image cannot be judged; check the starting "
+    "flux and the prior's lower bound"
+)
+
+
+def _dark(problem, kinds, values):
+    """Whether a fitted softmax flux is 0 in ``values``: its image is not in the
+    model."""
+    return any(
+        onp.all(onp.asarray(values[key]) < onp.finfo(onp.float32).tiny)
+        for kind, parent, _ in kinds.values()
+        if kind == "softmax"
+        and (key := f"{parent}.flux".lstrip(".")) in problem.priors
+    )
+
+
 def _on_bounds(problem, z, values):
-    """``z`` with each softmax flux that ``values`` puts on a prior bound left
-    there: ``init`` moves it inside, where it would not count as held."""
+    """``z`` with each softmax flux that ``values`` puts on a prior bound just inside it.
+
+    The flux's coordinate is infinite on the bound, and ``init`` would move it by
+    1e-5 of the prior's range. ``_held_fluxes`` still holds a flux this close.
+    """
     if problem.boxed:
         return z
+    moved = {}
     for kind, parent, _ in _image_kinds(problem, problem.build(z)).values():
         key = f"{parent}.flux".lstrip(".")
         if kind != "softmax" or key not in problem.priors or key not in values:
             continue
+        flux = onp.asarray(values[key], float)
         interval = _interval(problem.priors[key], flat=False)
-        for bound, end in zip(interval[1:] if interval else (), (-1, 1)):
-            if bound is not None and onp.all(values[key] == bound):
-                # far enough out that the bounded map returns the bound
-                z = {**z, key: np.full_like(z[key], 800.0 * end)}
-    return z
+        for bound, inward in zip(interval[1:] if interval else (), (1, -1)):
+            near = bound * (1 + inward * 5e-7)  # fluxes are never negative
+            if onp.any(inward * (flux - bound) < -1e-6 * abs(bound)):
+                raise ValueError(f"{key} = {flux:g} is outside its prior.")
+            if onp.all(inward * (flux - near) < 0):
+                moved[key] = onp.full(flux.shape, near)
+    inside = problem.init({**values, **moved}) if moved else z
+    return {**z, **{key: inside[key] for key in moved}}
 
 
 def _data_diagonal(fs):
@@ -5059,9 +5084,12 @@ def _certificate(problem, z):
     ``None`` without an image, ``certified=None`` if unsure; ``lift`` if rejected."""
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
-        if not _image_kinds(problem, built := problem.build(z)):
+        if not (kinds := _image_kinds(problem, built := problem.build(z))):
             return _unnamed_pixels(problem, z, built)
+        if _dark(problem, kinds, values := problem.constrain(z)):
+            return {"certified": False, "reason": _DARK, "final": True}
         try:
+            z = _on_bounds(problem, z, values)
             cert = _certify(
                 problem, z, _box_offsets(problem, z), problem.regularizers
             )
@@ -5200,7 +5228,18 @@ def kkt_report(
                 "dataclasses.replace(result, model=<the fitted function>); "
                 f"a prior has no site in the model ({error.args[0]})."
             ) from error
-        z = _on_bounds(problem, problem.init(result.values), result.values)
+        z = problem.init(result.values)
+        kinds = _image_kinds(problem, problem.build(z))
+        if _dark(problem, kinds, result.values):  # as `fit` does
+            warnings.warn(
+                f"kkt_report: {_DARK}.",
+                UserWarning,
+                stacklevel=external_stacklevel(),
+            )
+            nan = float("nan")
+            verdict = {"certified": False, "converged": False, "reason": _DARK}
+            return {"images": {}, "nuisances": {}, "z_max": nan, **verdict}
+        z = _on_bounds(problem, z, result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
         lower, upper, offsets = _box_offsets(problem, z)

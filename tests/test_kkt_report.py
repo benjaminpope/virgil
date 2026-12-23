@@ -1975,35 +1975,86 @@ def test_a_point_whose_loss_is_nan_is_not_certified():
     assert onp.isnan(report["z_max"]) and not report["certified"]
 
 
+@pytest.mark.parametrize("x64", [True, False])
 @pytest.mark.parametrize("method", ["lbfgsb", "lbfgs"])
-def test_a_flux_on_its_prior_bound_is_held_and_certified(method):
-    # the data want less flux than the lower bound allows: a KKT point
-    start, priors, data = _free_flux_problem()
-    priors = {**priors, "env.flux": dist.Uniform(0.9, 2.0)}
-    start = start.set("env.flux", 1.0)
-    reg = [TSV(10.0, beam_mas=60.0, path="env")]
-    result = fit(start, priors, data, reg, method=method, gtol=1e-9)
-    assert float(result.values["env.flux"]) == pytest.approx(0.9, abs=1e-6)
-    assert result.info["certificate"]["certified"] is True
-    assert kkt_report(result, priors, data, reg)["certified"]
-    # exactly on the bound, as the solver leaves it on some machines
-    on = FitResult(
-        result.model,
-        {**result.values, "env.flux": np.asarray(0.9)},
-        result.info,
-    )
-    assert kkt_report(on, priors, data, reg)["certified"]
-    low = {**priors, "env.flux": dist.Uniform(0.01, 0.05)}
-    top = fit(
-        start.set("env.flux", 0.03), low, data, reg, method=method, gtol=1e-9
-    )
-    top = FitResult(
-        top.model, {**top.values, "env.flux": np.asarray(0.05)}, top.info
-    )
-    assert kkt_report(top, low, data, reg)["certified"]
-    # the same point with the bound on the other side, which the data pull off
-    upper = {**priors, "env.flux": dist.Uniform(0.01, 0.9)}
-    assert not kkt_report(on, upper, data, reg)["certified"]
+def test_a_flux_on_its_prior_bound_is_held_and_certified(method, x64):
+    with jax.enable_x64(x64):
+        # the data want less flux than the lower bound allows: a KKT point
+        start, priors, data = _free_flux_problem()
+        priors = {**priors, "env.flux": dist.Uniform(0.9, 2.0)}
+        start = start.set("env.flux", 1.0)
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        result = fit(start, priors, data, reg, method=method, gtol=1e-9)
+        assert float(result.values["env.flux"]) == pytest.approx(0.9, abs=1e-6)
+        assert result.info["certificate"]["certified"] is True
+        assert kkt_report(result, priors, data, reg)["certified"]
+        # exactly on the bound, as the solver leaves it on some machines
+        on = FitResult(
+            result.model,
+            {**result.values, "env.flux": np.asarray(0.9)},
+            result.info,
+        )
+        assert kkt_report(on, priors, data, reg)["certified"]
+        low = {**priors, "env.flux": dist.Uniform(0.01, 0.05)}
+        top = fit(
+            start.set("env.flux", 0.03),
+            low,
+            data,
+            reg,
+            method=method,
+            gtol=1e-9,
+        )
+        top = FitResult(
+            top.model, {**top.values, "env.flux": np.asarray(0.05)}, top.info
+        )
+        assert kkt_report(top, low, data, reg)["certified"]
+        # the same point with the bound on the other side, which the data pull off
+        upper = {**priors, "env.flux": dist.Uniform(0.01, 0.9)}
+        assert not kkt_report(on, upper, data, reg)["certified"]
+
+
+@pytest.mark.parametrize("x64", [True, False])
+@pytest.mark.parametrize("excess", [0.03, -0.04])
+def test_a_flux_next_to_a_bound_the_data_pull_it_off_is_refused(excess, x64):
+    with jax.enable_x64(x64):
+        start, priors, data = _free_flux_problem()
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        best = fit(start, priors, data, reg, method="lbfgs", gtol=1e-9)
+        dtype = onp.float64 if x64 else onp.float32
+        flux = dtype(float(best.values["env.flux"]) * (1 + excess))
+        image = {"env.log_brightness": priors["env.log_brightness"]}
+        start = best.model.set("env.flux", float(flux))
+        result = fit(start, image, data, reg, method="lbfgs", gtol=1e-9)
+        # the bound at the flux, on the side the data pull it away from
+        # (the wide one so wide that 1e-5 of its range reaches the best flux)
+        wide = float(flux) * (1 - 1e5 * excess)
+        ends = (0.001, float(flux)) if excess > 0 else (float(flux), wide)
+        bounded = {**priors, "env.flux": dist.Uniform(*ends)}
+        step = onp.nextafter(flux, dtype(flux - onp.sign(excess)))
+        for value in (flux, step):  # on the bound, one float step inside
+            values = {**result.values, "env.flux": np.asarray(value)}
+            point = FitResult(result.model, values, result.info)
+            report = kkt_report(point, bounded, data, reg)
+            assert not report["certified"] and report["z_max"] > Z_TOL
+        # `fit` judges the solver's coordinate, which may have saturated
+        problem = _Objective(result.model, bounded, data, reg)
+        z = problem.init(values)
+        z = {**z, "env.flux": np.asarray(40.0 if excess > 0 else -40.0)}
+        assert not imaging_module._certificate(problem, z)["certified"]
+
+
+@pytest.mark.parametrize("x64", [True, False])
+@pytest.mark.parametrize("flux", [0.8999, 2.0002])  # just past each bound
+def test_a_flux_just_outside_either_bound_is_an_error(flux, x64):
+    with jax.enable_x64(x64):
+        start, priors, data = _free_flux_problem()
+        priors = {**priors, "env.flux": dist.Uniform(0.9, 2.0)}
+        values = {path: start.get(path) for path in priors}
+        values["env.flux"] = np.asarray(flux)
+        point = FitResult(start, values, {"method": "lbfgs"})
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        with pytest.raises(ValueError, match="outside its prior"):
+            kkt_report(point, priors, data, reg)
 
 
 @pytest.mark.parametrize("parametrization", ["linear", "sqrt", "softmax"])
@@ -2345,3 +2396,40 @@ def test_the_null_is_sought_where_the_fitted_terms_put_the_data(term):
         )
     assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
     assert not report["certified"]
+
+
+@pytest.mark.parametrize("x64", [True, False])
+def test_a_fit_whose_flux_ends_at_zero_is_not_converged(x64):
+    with jax.enable_x64(x64):
+        start, priors, _ = _free_flux_problem()
+        priors = {**priors, "env.flux": dist.Uniform(0.0, 5.0)}
+        star = System(star=PointSource())  # no image: its best flux is 0
+        data = DATA.with_model(
+            star, noise_scale=0.0, key=jax.random.PRNGKey(1)
+        )
+        reg = [TSV(10.0, beam_mas=60.0, path="env")]
+        with pytest.warns(RuntimeWarning, match="the fitted flux is 0"):
+            result = fit(start, priors, data, reg, method="lbfgsb")
+        assert float(result.values["env.flux"]) == 0
+        assert not result.info["converged"]
+        verdict = result.info["certificate"]
+        assert verdict["certified"] is False
+        for method in ("lbfgsb", "lbfgs"):  # with and without a box
+            point = FitResult(result.model, result.values, {"method": method})
+            with pytest.warns(UserWarning, match="the fitted flux is 0"):
+                report = kkt_report(point, priors, data, reg)
+            assert report["certified"] is report["converged"] is False
+            assert report["reason"] == verdict["reason"]
+
+
+def test_a_flux_outside_its_prior_is_an_error():
+    # else it is judged at the bound it passed, which may be the optimum
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    best = fit(start, priors, data, reg, method="lbfgs", gtol=1e-9)
+    flux = float(best.values["env.flux"])
+    bounded = {**priors, "env.flux": dist.Uniform(0.001, flux)}
+    values = {**best.values, "env.flux": np.asarray(1.5 * flux)}
+    point = FitResult(best.model, values, best.info)
+    with pytest.raises(ValueError, match="outside its prior"):
+        kkt_report(point, bounded, data, reg)
