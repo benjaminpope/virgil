@@ -5100,8 +5100,10 @@ def _refusal(reason, level, unbounded=None):
     )
     verdict = {"certified": False, "converged": False, "reason": reason}
     if level == 2:
-        skipped = {"guard": "skipped: the point is refused"}
-        return {**_no_report(unbounded or reason), **skipped, **verdict}
+        report = _no_report(unbounded or reason)
+        if unbounded is None:  # the loss has a value, but the point is refused
+            report["guard"] = "skipped: the point is refused"
+        return {**report, **verdict}
     return {"images": {}, "nuisances": {}, "z_max": float("nan"), **verdict}
 
 
