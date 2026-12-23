@@ -4556,8 +4556,8 @@ def _flux_space(problem, z, box, held=()):
                 free=ok,
                 kind=kind,
                 flux=flux and flux[0],
-                fixed=(kind == "softmax" and flux is None)
-                or getattr(image, "regularize_unit_sum", False),
+                fixed=kind == "softmax" and flux is None,
+                unit_sum=getattr(image, "regularize_unit_sum", False),
             )
         spec.append((key, kind, x.shape, sl, flux))
         parts.append(onp.asarray(f, float))
@@ -4867,15 +4867,17 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
             "kappa_est": None,
         }
     blocks = (fs.blocks.get(r.path or ".") for r in regularizers)
-    softmax_free = any(
-        b is not None and b["kind"] == "softmax" and not b["fixed"]
+    # a penalty on b/Σb with a free total is not convex
+    nonconvex = any(
+        b is not None
+        and (b["unit_sum"] or b["kind"] == "softmax" and not b["fixed"])
         for b in blocks
     )
     return {
         "guard": "fired" if fired else "passed",
         "decrement_lower": lower,
         "kappa_est": kappa,
-        "guard_convex": not softmax_free,
+        "guard_convex": not nonconvex,
     }
 
 
@@ -5611,7 +5613,7 @@ def kkt_report(
     **Guard.** CG on the pixel Newton system (at most 61 products), clipped to
     pixels ≥ 0, bounds the remaining model decrease below by ``decrement_lower``;
     above ``GUARD_NATS`` = ½ nat the fit is rejected. Skipped for a non-convex
-    penalty; ``guard_convex`` is ``False`` with a free flux. ``kappa_est`` > 100 warns.
+    penalty; ``guard_convex`` is ``False`` with a free flux or a unit-sum image. ``kappa_est`` > 100 warns.
 
     **Level 2** (``level=2``). ``certified`` then also needs an upper bound on
     the Newton decrement of the pixels, ``decrement_upper``, of at most
