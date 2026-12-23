@@ -1,3 +1,6 @@
+import dataclasses
+import types
+
 import equinox as eqx
 import jax
 import jax.numpy as np
@@ -1475,13 +1478,39 @@ def test_newton_polish_reaches_level_2(radio_mem):
     assert out.info["loss"] == pytest.approx(loss[1], rel=1e-9)
 
 
-def test_newton_polish_stops_at_its_step_limit(radio_mem):
+@pytest.mark.parametrize(
+    "stop, limits",
+    [
+        ("limit", {"max_steps": 1}),
+        ("time", {"time_limit": 0.0}),
+        ("stalled", {}),
+    ],
+)
+def test_newton_polish_returns_what_it_could_not_converge(
+    radio_mem, monkeypatch, stop, limits
+):
     image, priors, kw, regs, _ = radio_mem
+    if stop == "stalled":  # a solver that can take no step
+
+        def stuck(value_and_grad, hvp, f, **unused):
+            return types.SimpleNamespace(f=f, steps=0, reason="stalled")
+
+        monkeypatch.setattr("virgil.imaging.newton_cg", stuck)
     flat = FitResult(image, {"pixels": image.pixels}, {})
-    with pytest.warns(UserWarning, match="did not converge \\(limit\\)"):
-        out = newton_polish(flat, priors, (), regs, max_steps=1, **kw)
-    assert not out.info["converged"] and out.info["stop"] == "limit"
-    assert out.info["steps"] == 1 and not out.info["certificate"]["certified"]
+    with pytest.warns(UserWarning, match=f"did not converge \\({stop}\\)"):
+        out = newton_polish(flat, priors, (), regs, **limits, **kw)
+    assert not out.info["converged"] and out.info["stop"] == stop
+    assert out.info["steps"] == (1 if stop == "limit" else 0)
+    assert not out.info["certificate"]["certified"]
+
+
+@pytest.mark.parametrize("value", [onp.nan, 0.0, 1e200])
+def test_level_2_reports_a_point_with_no_loss(radio_mem, value):
+    image, priors, kw, regs, _ = radio_mem
+    hand = FitResult(image, {"pixels": np.full((_NR, _NR), value)}, {})
+    report = kkt_report(hand, priors, (), regs, level=2, **kw)
+    assert report["decrement_upper"] == onp.inf and not report["converged"]
+    assert report["level2_reason"] and report["level"] == 2
 
 
 @pytest.mark.parametrize(
@@ -1530,3 +1559,102 @@ def test_polish_difference_form_matches_the_loss(radio_mem):
         )
         # limit: rounding: the direct difference loses eps |loss| / |change|
         assert change == pytest.approx(data_term(b) - data_term(a), rel=1e-12)
+
+
+def _disc(n):
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    disc = (xx**2 + yy**2 < (n / 5) ** 2).astype(float)
+    return disc / disc.sum()
+
+
+def _weak_optical(n=32):
+    """A disc round a star, AMI-like data: ``(model, priors, data, kw, regs)``."""
+
+    def scene(pixels):
+        env = LinearImage(
+            pixels, 120.0 / n, parametrization="sqrt", reference_flux=0.5
+        )
+        return System(star=PointSource(), env=env)
+
+    start = scene(onp.full((n, n), onp.sqrt(0.5) / n))
+    data = OIData(ami_grid_record(pitch_m=1.0)).with_model(
+        scene(onp.sqrt(0.5 * _disc(n))),
+        key=jax.random.PRNGKey(101),
+        noise_scale=1.0,
+    )
+    return start, image_priors(start), data, {}, [MaxEntropy(1e-4, path="env")]
+
+
+def _weak_radio(n=32):
+    """A disc seen by 600 baselines, with a `CalibrationNuisance` term."""
+
+    def image(pixels):
+        return LinearImage(
+            pixels, 24.0 / n, parametrization="sqrt", reference_flux=1.0
+        )
+
+    rng = onp.random.default_rng(101)
+    u, v = rng.uniform(-3e7, 3e7, (2, 600))
+    wavel = 299792458.0 / _FREQ
+    clean = image(onp.sqrt(_disc(n))).model(
+        np.asarray(u * wavel), np.asarray(v * wavel), wavel
+    )
+    noise = rng.standard_normal(600) + 1j * rng.standard_normal(600)
+    data = radio.ComplexVisData.from_arrays(
+        u,
+        v,
+        onp.asarray(clean) + 0.005 * noise,
+        onp.full(600, 0.005**-2),
+        onp.full(600, _FREQ),
+    )
+    nuisance = radio.CalibrationNuisance(
+        data,
+        gains=False,
+        offsets=False,
+        sigmas=False,
+        alpha=False,
+        fit_flux=False,
+    )
+    start = image(onp.full((n, n), 1.0 / n))
+
+    def model(**values):
+        return start.set("pixels", values["pixels"])
+
+    term = data.term(lambda values: model(**values), nuisance)
+    priors = {**image_priors(start), **nuisance.priors()}
+    init = {"pixels": onp.asarray(start.pixels), **nuisance.defaults()}
+    kw = {"likelihoods": [term], "init": init}
+    return model, priors, (), kw, [MaxEntropy(0.1)]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("make", [_weak_optical, _weak_radio])
+def test_newton_polish_certifies_what_lbfgsb_left(make):
+    """MEM on 32² pixels, weak enough that L-BFGS-B ends uncertified."""
+    with jax.enable_x64(True):
+        model, priors, data, kw, regs = make()
+        result = fit(
+            model,
+            priors,
+            data,
+            regs,
+            method="lbfgsb",
+            max_steps=20000,
+            certify=False,
+            **kw,
+        )
+        kw.pop("init", None)
+        if result.info["function_model"]:
+            result = dataclasses.replace(result, model=model)
+        before = kkt_report(result, priors, data, regs, level=2, **kw)
+        assert not before["certified"]
+        out = newton_polish(result, priors, data, regs, max_steps=2000, **kw)
+        cert = out.info["certificate"]
+        assert out.info["converged"], (out.info["stop"], cert)
+        # limit: measured: the polish lowers the loss by 3e-2 (optical), 4e-4 (radio)
+        assert out.info["loss"] < result.info["loss"]
+        chi2 = cert["chi2_red_raw"]
+        if chi2 is None:  # the data are in the likelihood term
+            term = kw["likelihoods"][0]
+            chi2 = float(onp.mean(onp.asarray(term(out.values)) ** 2))
+        print(f"{out.info['steps']} steps, raw chi2/N {chi2:.3f}")

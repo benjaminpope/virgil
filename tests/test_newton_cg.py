@@ -666,6 +666,30 @@ def test_faint_pixel_is_not_reported_converged():
     assert _run(T, r, flux, max_steps=60, dtol=1e-13)[0].reason == "converged"
 
 
+@pytest.mark.parametrize("positivity", ["boundary", "log"])
+@pytest.mark.parametrize("tiny", [1e-200, 1e-60])
+def test_faint_pixels_never_give_a_false_converged(tiny, positivity):
+    """ "converged" means the optimum, faint pixels or not, under either step rule."""
+    T, r, flux = _problem()
+    best = _run(T, r, flux, max_steps=60, dtol=1e-13)[0]
+    Tj, rj = np.asarray(T), np.asarray(r)
+    f0 = onp.array(best.f)
+    f0[onp.argsort(best.f)[-3:]] = tiny  # the three brightest
+    res = newton_cg(
+        lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj),
+        lambda v: Tj @ v,
+        f0,
+        weight=W,
+        flux=flux,
+        hessian_diag=np.diag(Tj),
+        max_steps=60,
+        dtol=1e-13,
+        positivity=positivity,
+    )
+    # limit: rounding, J is about 20 nats
+    assert res.reason != "converged" or res.value - best.value < 1e-9
+
+
 def test_hessian_diag_may_be_an_image():
     """A 2-D diagonal is flattened like `f0`, in the solver and the direction."""
     T, r, flux = _problem()

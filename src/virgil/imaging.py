@@ -4959,6 +4959,42 @@ def _decrement_upper(problem, z, box, regularizers):
     return upper, None
 
 
+def _unevaluable(problem, values):
+    """Why the loss has no value at the fitted ``values``, or ``None``."""
+    if not all(onp.all(onp.isfinite(v)) for v in values.values()):
+        return "a fitted value is not finite"
+    built = problem.build(problem.init(values))
+    for kind, _, image in _image_kinds(problem, built).values():
+        if kind == "softmax":
+            continue
+        if not 0.0 < float(onp.sum(onp.asarray(image.fluxes))) < onp.inf:
+            return "an image's total flux is zero or not finite"
+    return None
+
+
+def _no_report(why):
+    """The Level 2 report of a point at which the loss has no value."""
+    nan = float("nan")
+    return {
+        "images": {},
+        "nuisances": {},
+        "z_max": nan,
+        "z_rms": nan,
+        "path": None,
+        "approximate": False,
+        "decrement_lower": None,
+        "kappa_est": None,
+        "guard": "skipped: the loss has no value here",
+        "guard_convex": None,
+        "decrement_upper": float("inf"),
+        "level": 2,
+        "level2_reason": f"Level 2 cannot bound: {why}.",
+        "certified": False,
+        "converged": False,
+        "chi2_red_raw": None,
+    }
+
+
 def _polish_callables(prob, z_of, v, idx, f):
     """``(value_and_grad, hvp, options)`` of the data term for `newton_cg`.
 
@@ -5250,6 +5286,8 @@ def kkt_report(
     data). It is computed for a lone ``MaxEntropy`` on a
     ``LinearImage(parametrization="sqrt")``; otherwise it is ``inf``, the fit
     is not certified and ``level2_reason`` says why. `newton_polish` reaches it.
+    Where the loss itself has no value (a fitted value not finite, a total flux
+    of zero) the report is uncertified, with empty ``"images"``.
 
     **Not proved.** For nonlinear data or a non-convex penalty the certificate
     is local (a saddle can pass); check ``chi2_red_raw`` and start from more
@@ -5307,6 +5345,8 @@ def kkt_report(
                 "dataclasses.replace(result, model=<the fitted function>); "
                 f"a prior has no site in the model ({error.args[0]})."
             ) from error
+        if level == 2 and (why := _unevaluable(problem, result.values)):
+            return _no_report(why)
         z = problem.init(result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
