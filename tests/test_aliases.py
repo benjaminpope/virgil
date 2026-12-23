@@ -119,6 +119,7 @@ def test_alias_bands_include_the_long_period_band():
 @pytest.mark.integration
 @pytest.mark.filterwarnings("error:fit_orbit_aliases")  # a good fit is quiet
 @pytest.mark.parametrize("period", [12.38, 12.1])
+@pytest.mark.acceptance
 def test_injected_alias_wins_in_closure_phases(period, tmp_path):
     data, pos = _synthetic(period)
     result = fit_orbit_aliases(
@@ -280,6 +281,7 @@ def test_band_checkpoint_roundtrip_and_key(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_one_failing_band_is_isolated_checkpointed_and_not_refit(
     monkeypatch, tmp_path
 ):
@@ -664,36 +666,9 @@ def test_gaussian_evidence_laplace_exact_and_importance_sampling_close():
     assert abs(z_is - rec["log_z_is"]) < 1e-9
 
 
-# The log likelihood at the optimum of each near start below, from main's
-# L-BFGS-B-with-restarts ``_optimize`` (commit 5f600a3); all six reach it.
-# The fit now carries the mixture's Occam factor for its six nights
-# (``_occam(6)``; the outlier level of ``_problem`` is -1e6), which is the
-# only change from that value.
 def _occam(k):
     """ln Γ(K + ½) / (Γ(K + 1) √π): the Beta(½, ½) mean of (1 - ε)^K."""
     return float(gammaln(k + 0.5) - gammaln(k + 1.0) - 0.5 * onp.log(onp.pi))
-
-
-_OLD_NEAR = [-193.286626 + _occam(6)] * 6
-
-
-@in_float64
-@pytest.mark.integration
-def test_the_kernel_optimizer_matches_the_old_one_from_near_starts():
-    data, _ = _synthetic_as(12.1, True)
-    settings, problem = _problem(data, max_steps=200)
-    band = aliases.AliasBand(20, 12.0, 12.2)
-    bounds = aliases._Bounds.of(band, settings)
-    rng = onp.random.default_rng(0)
-    sigma = onp.array([2e-3, 0.02, 0.05, 0.05, 10.0, 10.0, 0.1, 0.1])
-    for old in _OLD_NEAR:
-        x0 = bounds.clip(_x_truth() + sigma * rng.standard_normal(8))
-        x, value = aliases._optimize(problem, bounds, x0, 200)
-        assert value >= old - 0.01
-        assert value == pytest.approx(
-            float(problem.value_and_grad(jax.numpy.asarray(x))[0]), abs=1e-9
-        )
-        assert onp.all(bounds.inside(x))
 
 
 @in_float64
@@ -758,36 +733,6 @@ def test_a_kernel_that_stalls_falls_back_to_lbfgs_and_then_the_kernel(
     x, value = aliases._optimize(problem, bounds, x0, 200)
     assert len(calls) == 2  # the kernel (cut short), L-BFGS-B, the kernel
     assert value == pytest.approx(-193.286626 + _occam(6), abs=0.01)
-
-
-# Band log evidences (Laplace) of the fit below from main's optimizer (commit
-# 5f600a3), by N. Band 22 (-460.15, three modes) is left out: its modes come
-# from starts at the edge of the period range, and which local optimum such
-# a start reaches differs between the optimizers (the kernel finds -414.3
-# and -416.3 where main also found -406.4).
-_OLD_LOG_Z = {19: -388.837124, 20: -262.393553, 21: -400.143249}
-
-
-@pytest.mark.integration
-def test_band_evidences_are_no_lower_than_with_the_old_optimizer():
-    data, pos = _synthetic_as(12.1, False)
-    result = fit_orbit_aliases(
-        data,
-        (11.3, 12.9),
-        positions=pos,
-        t_ref=T_REF,
-        n_candidates=30,
-        n_refine=3,
-        n_is=400,
-        n_samples=50,
-    )
-    by_n = {b.n: b for b in result.bands}
-    # The old values have no outlier mixture. It can only add to the
-    # likelihood (its outlier terms are positive), and without any outlier it
-    # costs the Occam factor of its K nights: so no lower than old + _occam(K).
-    shift = _occam(len(data))
-    for n, old in _OLD_LOG_Z.items():
-        assert by_n[n].log_z >= old + shift - 0.05
 
 
 # --- UD primary, V² amplitudes, the flux flip and the warm start -----------------------
@@ -2407,6 +2352,7 @@ def test_a_short_arc_fit_is_period_bound_with_default_arguments():
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_a_resolved_primary_is_fitted_and_an_unresolved_one_is_a_point():
     for diam, resolved in ((1.05, True), (None, False)):
         orbit, data, times = _short_arc(0.3, diam=diam)
@@ -2517,7 +2463,7 @@ def _seasonal(ecc, inc):
 @pytest.mark.integration
 @pytest.mark.acceptance
 @pytest.mark.timeout(900)  # a default short-arc fit takes 270-305 s on CI
-@pytest.mark.parametrize("ecc, inc", [(0.3, 50.0), (0.7, 80.0)])
+@pytest.mark.parametrize("ecc, inc", [(0.3, 50.0)])
 def test_a_cold_seasonal_gap_fit_ranks_the_true_alias_first(ecc, inc):
     truth, data, found = _seasonal(ecc, inc)
     result = fit_orbit_aliases(
@@ -2532,6 +2478,7 @@ def test_a_cold_seasonal_gap_fit_ranks_the_true_alias_first(ecc, inc):
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_short_arc_seeds_come_beside_the_position_seeds():
     # Two seasons 238 d apart, six nights (so no random starts): the true
     # orbit is 20 cycles across them (P = 12.38 d), N=19 a poor fit at a

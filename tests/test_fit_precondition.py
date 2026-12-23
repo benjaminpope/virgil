@@ -595,6 +595,7 @@ def _l_curve_steps(dtype, npix=41):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.acceptance
 def test_the_l_curve_converges_at_every_weight(dtype):
     """Stage 7: flat-prior MaxEntropy, w = 0.1 ... 1e4, default step limit."""
     # A float32 case builds its noise draws, scenes and starting image in

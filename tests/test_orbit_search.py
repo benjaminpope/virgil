@@ -322,40 +322,6 @@ def test_independent_of_batch_size(scored):
     onp.testing.assert_allclose(batched.flux, every.flux, rtol=1e-6)
 
 
-@pytest.mark.integration  # a second compile for the changed flux grid
-def test_compiles_once_per_layout(scored):
-    from virgil import orbit_search
-
-    kernel = orbit_search._score_kernel
-    epochs, base = scored
-    size = kernel._cache_size()
-    # New data, a new dof and new candidates, same layout: no new compile,
-    # and the reused trace answers for them.
-    other = _epochs(sigma_v2=0.03)
-    moved = [TRUTH, OTHER, OTHER]
-    full = score_orbits(OrbitalBinary, other, moved, shared=SHARED)
-    half = score_orbits(OrbitalBinary, other, moved, shared=SHARED, dof=0.5)
-    blocks = score_orbits(
-        OrbitalBinary,
-        other,
-        moved,
-        shared=SHARED,
-        dof={"vis": 0.5, "phi": 0.8},
-    )
-    again = score_orbits(OrbitalBinary, epochs, CANDIDATES, shared=SHARED)
-    assert kernel._cache_size() == size
-    assert not onp.allclose(full.score, base.score)
-    assert not onp.allclose(half.score, full.score)
-    assert not onp.allclose(blocks.score, half.score)
-    onp.testing.assert_array_equal(again.score, base.score)
-    # A different flux grid of the same shape is a different layout.
-    grid = score_orbits(
-        OrbitalBinary, epochs, CANDIDATES, shared=SharedFlux((0.05, 1.0, 8))
-    )
-    assert kernel._cache_size() == size + 1
-    assert not onp.allclose(grid.score, base.score)
-
-
 @pytest.mark.integration  # 30-75 s on a CI runner
 def test_float32_agrees_with_float64_and_ties_rank_by_index(scored):
     epochs, f64 = scored

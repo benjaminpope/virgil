@@ -1,1 +1,1 @@
-CI: `tests/known_issues.toml` is the one registry of known test failures (issue, sign-off, expiry; non-strict xfail, linted). The nightly report keeps a per-test failure ledger and lists new failures before known ones, and Linux CI prints a native stack before a test hits its own timeout. No user-visible change.
+CI: `tests/known_issues.toml` is the one registry of known test failures (issue, sign-off, expiry; non-strict xfail, linted). No user-visible change.

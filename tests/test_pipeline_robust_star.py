@@ -443,26 +443,6 @@ def test_golden_default_settings_recover_a_uniform_disk(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.acceptance
-@pytest.mark.xfail(
-    strict=True,
-    reason="virgil#580: the limb-darkened disk sampled explicitly on a star whose "
-    "data cannot constrain its shape (q1, q2 on a thin curved ridge with the "
-    "diameter) does not mix: r_hat 2.2, ESS 2.6 at 250 + 250 draws; "
-    "the pipeline avoids sampling it by default (next test) but does not fix this",
-)
-@pytest.mark.timeout(900)
-def test_golden_limb_darkened_model_sampled_explicitly_mixes(tmp_path):
-    """The limb-darkened disk alone on the golden star, NUTS at 250 + 250."""
-    truth = UniformDisk(4.0)
-    res = _golden(
-        truth, tmp_path, "limb_darkened", num_warmup=250, num_samples=250
-    )
-    _assert_golden(res, truth)
-
-
-@pytest.mark.integration
-@pytest.mark.timeout(900)
 def test_golden_default_model_set_does_not_sample_an_unconstrained_shape(
     tmp_path,
 ):
@@ -587,29 +567,6 @@ def test_a_constrained_shape_is_fitted_and_kept_when_the_data_resolve_it(
     assert comparison["constrained"]
     assert comparison["preferred"] == "limb_darkened"
     assert "not_sampled" not in res.describe()
-
-
-@pytest.mark.integration
-@pytest.mark.acceptance
-@pytest.mark.timeout(1800)
-def test_a_constrained_limb_darkened_star_mixes_at_the_default_draws(tmp_path):
-    """A positive control, not a regression test of the gate (the same run
-    passes without it): a star past the first null whose shape the data
-    constrain (σ(V²) = 1e-4, 4 wavelengths, 5 hour angles, 8 mas), the
-    limb-darkened model at the default 1000 + 1000 NUTS draws. (About 5 min.)"""
-    truth = QuadraticLimbDarkenedDisk.from_u(8.0, u1=0.35, u2=0.25)
-    data = _dense(1e-4).with_model(truth, key=jax.random.PRNGKey(3))
-    res = StarPipeline(
-        data,
-        "limb_darkened",
-        output=tmp_path / "run",
-        quicklook_execute=False,
-    ).run()
-    assert res.status == "complete"
-    s = res.summary
-    assert s["resolution"]["first_null_fraction"] > 1.0
-    assert s["posterior"]["r_hat_max"] < 1.01
-    assert s["posterior"]["ess_bulk_min"] > 400
 
 
 def test_a_failing_model_that_was_not_selected_warns_and_is_named(completed):

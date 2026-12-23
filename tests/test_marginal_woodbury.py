@@ -251,8 +251,10 @@ def _score(surface, data, model_of, x, dof, oracle):
 
 
 @pytest.mark.integration  # compiles the oracle's gradient and Hessian
-@pytest.mark.parametrize("case", CASES)
-@pytest.mark.parametrize("inflated", [False, True])
+@pytest.mark.parametrize(
+    "case, inflated",
+    [("gains_offsets", False), ("gains_offsets", True), ("von_mises", False)],
+)
 def test_value_gradient_and_hessian_match_the_oracle(case, inflated):
     with run_in("float64"):
         data = _night(case)

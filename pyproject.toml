@@ -218,8 +218,7 @@ python_files = ["test_*.py"]
 addopts = "-q"
 # A test that runs past 5 minutes has hung: pytest-timeout fails it (and
 # dumps every thread's traceback) instead of holding the runner until the
-# job times out. The duration budget for ordinary tests is much tighter
-# (tests/conftest.py).
+# job times out. CI sets a tier's own limit (.github/scripts/ci_matrix.py).
 timeout = 300
 # The 0.4 argument-order shims (virgil._deprecate) warn on the 0.3 order and
 # the old argument names. No virgil code, test or tutorial may use them; the

@@ -502,6 +502,7 @@ def test_v2_only_combine_registers_point_inverted_members():
 
 
 @pytest.mark.integration
+@pytest.mark.acceptance
 def test_ensemble_recovers_two_blobs():
     npix, scale = 24, 19.0
     blobs = gaussian_blob(npix, scale, 25.0, dra=60.0) + 0.6 * gaussian_blob(

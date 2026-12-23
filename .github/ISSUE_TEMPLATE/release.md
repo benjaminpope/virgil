@@ -7,7 +7,7 @@ title: "Release vX.Y.Z"
 **Release vX.Y.Z.** This issue is the only list of what blocks the tag. (CI) marks items `publish.yml` refuses to pass if false.
 
 Scope (pasted from the release plan; 0.4.3 shown):
-- [ ] [S1] Main green, and the last nightly before the cut green or every failure a `known_issues.toml` entry.
+- [ ] [S1] Main green, and the last nightly and weekly runs before the cut green or every failure a `known_issues.toml` entry.
 - [ ] [S2] CI and release gates rebuilt: C1–C5, C8 (written rules) and C9b merged. C6, C7, C9a, C10 and C11 moved to 0.4.4 (Ben, 2026-12-22).
 - [ ] [S3] Python 3.11 dropped: `requires-python >= 3.12`.
 - [ ] [S4] Radio CLEAN seeding fixed (R1).
@@ -32,6 +32,5 @@ Mechanics (every release):
 - [ ] [M9] `release-gate` green on that head. (CI)
 - [ ] [M10] Tag that head, publish, check PyPI, merge the branch forward into main.
 
-The lint jobs that run only on pull requests (helper gate, carbon stamp, changelog) are outside the `release-gate` job.
 
 Signed: Ben, <date>. These items, and nothing written elsewhere, gate the tag.

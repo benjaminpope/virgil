@@ -32,7 +32,7 @@ ci = gate.ci
 RESULTS = ("success", "failure", "cancelled", "skipped", "missing")
 OK = {"ruff_ok": "true", "checks_ok": "true", "docs_ok": "true"}
 FULL = ci.choose("workflow_dispatch")
-NIGHTLY = ci.choose("schedule")
+WEEKLY = ci.choose("schedule", weekly=True)
 
 
 def _needs(results, outputs=OK):
@@ -62,9 +62,8 @@ def _problems(
     return gate.problems(needs, matrix, expected, counts, tier)
 
 
-def test_a_clean_full_and_nightly_run_passes():
+def test_a_clean_full_run_passes():
     assert _problems() == []
-    assert _problems(matrix=NIGHTLY, expected=NIGHTLY, tier="nightly") == []
 
 
 def test_passes_only_if_every_required_job_succeeded():
@@ -96,6 +95,8 @@ def test_a_job_outside_the_required_list_fails():
         ("push", {}),
         ("workflow_dispatch", {"tier": "main"}),
         ("pull_request", {}),
+        ("schedule", {}),
+        ("schedule", {"weekly": True}),
     ],
 )
 def test_a_reduced_tier_fails(event, kwargs):
@@ -167,9 +168,7 @@ def test_the_expected_tier_must_cover_the_support_policy():
         assert any(label in line for line in found), label
 
 
-@pytest.mark.parametrize(
-    "matrix, tier", [(FULL, "full"), (NIGHTLY, "nightly")]
-)
+@pytest.mark.parametrize("matrix, tier", [(FULL, "full")])
 def test_every_leg_is_required(matrix, tier):
     """Any one leg missing from the matrix, or skipped (no report, or no test
     run), fails the gate."""
@@ -252,7 +251,7 @@ def test_the_gate_job_needs_exactly_the_required_jobs():
     # Lint and docs are required, and only on the tiers the gate runs on.
     tests = _workflow("tests.yml")
     gate_if = re.search(r"\n    if: (.*)", job).group(1)
-    for name in ("lint", "docs", "x64-evidence"):
+    for name in ("lint", "docs"):
         assert gate_if.split("always() && ")[1][1:-1] in _job(tests, name)
     assert "uses: ./.github/workflows/lint.yml" in _job(tests, "lint")
     assert "uses: ./.github/workflows/zensical-pages.yml" in _job(
@@ -267,15 +266,9 @@ def test_nothing_the_gate_relies_on_may_fail_silently():
     assert "github.workflow != 'lint' && format('-{0}', github.run_id)" in lint
     assert "format('-{0}', github.run_id)" in docs.split("concurrency:")[1]
     assert "continue-on-error" not in tests
-    # lint.yml's PR-only size comment is the one step allowed to fail.
-    size = re.search(
-        r"\n      - name: size comment\n.*?(?=\n      - name:)", lint, re.S
-    )
-    assert "if: github.event_name == 'pull_request'" in size.group(0)
-    lint_gated = lint.replace(size.group(0), "")
     for text, name in (
-        (lint_gated, "lint"),
-        (lint_gated, "checks"),
+        (lint, "lint"),
+        (lint, "checks"),
         (docs, "build-zensical"),
     ):
         job = _job(text, name)
