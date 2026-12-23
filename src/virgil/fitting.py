@@ -1113,10 +1113,9 @@ def fit(
         )
         _warn_verdict(
             converged,
-            lambda: _not_converged(
-                method, stop, steps, limit, dtype, time_limit
-            )
-            + _certificate_note(certificate),
+            lambda: _unconverged(
+                certificate, method, stop, steps, limit, dtype, time_limit
+            ),
             softmax32,
         )
         chi2 = [float(c) for c in chi2]
@@ -1398,6 +1397,10 @@ def _certified(problems, solve, first, limits):
             "certified"
         ]:  # even where a cap or a stall ended the solver
             return z, steps, True, None, grad_norm, verdict
+        if verdict.pop("final", False):  # no lift or restart mends this
+            if stop not in ("time", "non-finite", "failed"):
+                stop = "limit" if steps >= limit else "stalled"
+            return z, steps, False, stop, grad_norm, verdict
         after = loss(z)
         gain = ((loss(z0) if before is None else before) - after) / float(
             scale
@@ -2764,6 +2767,14 @@ def _warn_verdict(converged, failure, softmax32):
 
 
 # deliberate: message for an unconverged fit saying why; test_unconverged_lm_message_says_why calls it with raw stop codes
+def _unconverged(certificate, method, stop, *run):
+    """The warning text: a refusal's own reason, else why the solver stopped."""
+    refused = bool(certificate) and certificate["certified"] is False
+    if refused and "reason" in certificate:
+        return f"fit(method={method!r}) did not converge: {certificate['reason']}."
+    return _not_converged(method, stop, *run) + _certificate_note(certificate)
+
+
 def _certificate_note(certificate):
     """What a failed certificate adds to the unconverged warning: its numbers,
     the pixels stuck near zero, and what to try."""

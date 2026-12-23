@@ -1,6 +1,8 @@
 """kkt_report: convergence certificates of image fits (not a loss plateau)."""
 
 import warnings
+from pathlib import Path
+from types import SimpleNamespace
 
 import equinox as eqx
 import jax
@@ -12,7 +14,7 @@ import pytest
 from virgil import PowerLaw
 from virgil import fitting as fitting_module
 from virgil import imaging as imaging_module
-from virgil.coverage import ami_grid_record
+from virgil.coverage import ami_grid_record, nrm_oidata
 from virgil._precision import cast_tree
 from virgil.fields import LatentField
 from virgil.fitting import _EXACT_DIAG, FitResult, _Objective, fit
@@ -1913,6 +1915,7 @@ def test_kkt_report_reports_a_softmax_image_fitted_through_a_function():
     )
     for key in ("certified", "guard", "path"):
         assert report[key] == given[key], key
+    assert "reason" not in report  # radio data: no closure phase, no null rule
     for key in ("z_max", "decrement_lower"):
         assert report[key] == pytest.approx(given[key], rel=1e-6), key
     assert report["approximate"] is given["approximate"]
@@ -2178,3 +2181,107 @@ def test_a_sloping_priors_edge_does_not_certify_a_wrong_flux():
     )
     assert report["nuisances"]["comp.flux"]["z"] > 1
     assert not report["certified"]
+
+
+@pytest.mark.parametrize("factor,refused", [(0.5, True), (2.0, False)])
+def test_the_null_rule_cuts_at_a_thousandth_of_the_largest_visibility(
+    factor, refused
+):
+    # a binary whose flux ratio sets |V| on baseline 0, at its first null
+    data = nrm_oidata()
+    u, v = (
+        float(x[0]) / float(onp.ravel(data.wavel)[0]) for x in (data.u, data.v)
+    )
+    dra, ddec = (0.5 * s / (u**2 + v**2) / MAS for s in (u, v))
+
+    def binary(q):
+        comp = PointSource(flux=(1 - q) / (1 + q), dra=dra, ddec=ddec)
+        model = System(star=PointSource(), comp=comp)
+        return model, onp.abs(onp.asarray(data._cvis(model)))
+
+    largest = binary(0.0)[1].max()
+    model, vis = binary(factor * 1e-3 * largest)
+    assert vis[0] / vis.max() == pytest.approx(factor * 1e-3, rel=0.01)
+
+    def on_null(d):
+        return imaging_module._on_null(SimpleNamespace(data=[d]), model)
+
+    assert on_null(data) == refused
+    # closure phases only: V² alone is never refused
+    assert not on_null(data.select(observables="vis"))
+
+
+@pytest.mark.parametrize("name", ["env.pixels", "px"])
+def test_a_null_is_refused_where_no_certificate_can_be_formed(
+    name, monkeypatch
+):
+    # certified=None would leave converged to the solver's own test
+    start, priors, data = _problem(8, 24.0)
+
+    def broken(*args):
+        raise NotImplementedError("no flux coordinates")
+
+    monkeypatch.setattr(imaging_module, "_on_null", lambda *args: True)
+    monkeypatch.setattr(imaging_module, "_certify", broken)
+    model, options = start, {}
+    if name == "px":  # pixels under another name: no pixel site
+
+        def model(**p):
+            return start.set("env.pixels", p["px"])
+
+        priors = {"px": priors["env.pixels"]}
+        options = {"init": {"px": start.env.pixels}}
+    with pytest.warns(RuntimeWarning, match="almost zero"):
+        result = fit(
+            model,
+            priors,
+            data,
+            [TSV(10.0, beam_mas=60.0, path="env")],
+            method="lbfgsb",
+            max_steps=3,
+            **options,
+        )
+    verdict = result.info["certificate"]
+    assert verdict["certified"] is False and "almost zero" in verdict["reason"]
+    assert not result.info["converged"]
+    assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
+
+
+def test_a_fit_stuck_at_zero_visibility_is_not_certified():
+    # a fit that ended where V = 0 on a closure baseline: z = 0.02 at
+    # chi2/N = 600, certified without the null rule
+    stored = onp.load(Path(__file__).parent / "data" / "closure_null_trap.npz")
+    log_b = np.asarray(stored["log_b"])
+    data = eqx.tree_at(
+        lambda d: (d.vis, d.phi),
+        nrm_oidata(),
+        (np.asarray(stored["vis"]), np.asarray(stored["phi"])),
+    )
+    model = Image(log_b, 30.0)
+    real = dist.ImproperUniform(dist.constraints.real, (), log_b.shape)
+    priors, reg = {"log_brightness": real}, [MaxEntropy(10.0)]
+    stuck = FitResult(model, {"log_brightness": log_b}, {"method": "lbfgs"})
+    with pytest.warns(UserWarning, match="almost zero"):
+        report = kkt_report(stuck, priors, data, reg)
+    assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
+    assert report["chi2_red_raw"] > 100
+    assert not report["certified"] and not report["converged"]
+    with pytest.warns(RuntimeWarning, match="almost zero"):
+        result = fit(model, priors, data, reg, method="lbfgs")
+    verdict = result.info["certificate"]
+    assert verdict["certified"] is False and not result.info["converged"]
+    assert verdict["reason"] == report["reason"]
+    # neither lifted nor restarted for this
+    assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
+
+
+def test_closure_phases_away_from_a_zero_of_visibility_still_certify():
+    # the noise-free optimum of V² and closure phases, as in the test above
+    n, scale = 10, 24.0
+    disc = _disc(n, 0.5)
+    start = _scene(onp.full((n, n), 0.5 / n**2), scale)
+    data = nrm_oidata().with_model(_scene(disc, scale), noise_scale=0.0)
+    result = FitResult(start, {"env.pixels": disc}, {})
+    report = kkt_report(result, image_priors(start), data)
+    assert data.cp_flag and report["certified"], report
+    assert "reason" not in report

@@ -1,6 +1,10 @@
 # Test data
 
 - `candid_injection_null.npz`: see `tests/test_injection_limits.py`.
+- `closure_null_trap.npz`: a 12×12 image (`log_b`, 30 mas pixels) stuck where a
+  visibility is zero, and the simulated V² (`vis`) and closure phases (`phi`) of
+  `nrm_oidata()` it was fitted to with `MaxEntropy(10)`. See
+  `tests/test_kkt_report.py`.
 - `gaia_dr4_epoch_fixture.vot`: seven transits of the Gaia DR4 `epoch_astrometry`
   table of Gaia DR4 1386158505321789696 (HIP 79101), retrieved from the ESA Gaia
   archive on 2026-12-02 with the single-source DataLink service

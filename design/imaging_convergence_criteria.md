@@ -33,10 +33,10 @@ of 2026-12-21; the finishing plan approved by Ben 2026-12-22; Ben's rulings of 2
 J is the negative log posterior in nats (½χ² plus the penalties). J also includes −ln p_j of the prior of each
 fitted parameter j, evaluated at the constrained value x_j without the Jacobian of the map x_j(v_j), so d_j includes
 its gradient in v_j. The exception is a prior fitted in its own flat coordinate (a log-uniform in ln x, as `fit`
-does for every method but `lbfgsb`), which J leaves out. Under `lbfgsb`, run 1's method, v_j is the value itself: a
-log-uniform adds ln x_j to J (up to a constant) and 1/x_j to d_j, and nothing to H_jj, that curvature being
-negative. `cal.flux` in run 1 is such a parameter. An `AngleVector` prior adds its ring (and von Mises) density to
-J and d_j, and nothing to H_jj.
+does for every method but `lbfgsb`), which J leaves out. Under `lbfgsb`, v_j is the value itself: a log-uniform adds
+ln x_j to J (up to a constant) and 1/x_j to d_j, and nothing to H_jj, that curvature being negative. Run 1 fits with
+`fit`'s default method (LM or L-BFGS), so its `cal.flux` is fitted in ln x and adds nothing to J, d_j or H_jj. An
+`AngleVector` prior adds its ring (and von Mises) density to J and d_j, and nothing to H_jj.
 b is the image in flux per pixel. The free coordinates
 are every pixel with lo_j < hi_j plus the fitted nuisances; pixels outside the support are fixed and excluded. On the
 support the pixel box is [0, ∞) for a softmax or sqrt image, and the fit's own box for a linear one. Softmax and sqrt
@@ -54,8 +54,12 @@ log-uniform fitted in its flat coordinate), for an angle vector or a prior that 
 second derivative is negative or not finite. The held-out runs use none of: a softmax flux held on its prior bound
 (fixed like a bounded pixel), z = ∞ for a negative linear pixel, or the fitted coordinate of a model function's beam.
 
-**Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates, and
-(b) the soft-mode guard neither fires nor reports a non-finite bound.
+**Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates,
+(b) the soft-mode guard neither fires nor reports a non-finite bound, and (c) the image is not on a closure-phase null:
+every baseline sample that enters a fitted (unflagged) closure phase has model |V| ≥ **10⁻³** of the largest model |V|
+among its dataset's samples. A closure phase is undefined at V = 0, where a fit can stick. (c) concerns closure phases
+only, not V², complex visibilities or radio data. It alone starts no lift or restart, holds even where (a) and (b)
+cannot be computed, and binds Level 2 and any polish as well.
 
 - **Guard.** Jacobi-preconditioned CG (at most 50 iterations) on the pixel block of the flux-space Newton system, H =
   data Gauss–Newton + the penalty's Hessian, nuisances held fixed. It fires when a lower bound on the decrease of the
@@ -177,7 +181,8 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
   - **H1a**, all cells: virgil-validation reproduces every reported z_max (paths 1–2, to the tolerance above), and every
     guard firing is correct (as defined above). The checker recomputes the verdict of every fit from the reported
     numbers: certified ⇔ all of: z_max ≤ 0.1; `decrement_lower` ≤ ½ nat, or the guard skipped with no free pixel; no
-    non-finite bound; and, in a Level 2 report, `decrement_upper` ≤ 0.005 nats. "No free pixel" means that every pixel
+    non-finite bound; no closure-phase null (Level 1 (c), from the checker's own model visibilities); and, in a Level 2
+    report, `decrement_upper` ≤ 0.005 nats. "No free pixel" means that every pixel
     sits on a bound with d_j pointing out of the box; the checker confirms it from its own b and d_j on every path, and
     it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
     H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`. For every certified run 1 fit the
@@ -253,3 +258,5 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-23 | Ben's ruling: a nuisance's curvature includes its own elementwise prior's (pixels, τ, the guard and Level 2 unchanged) | No: no held-out seed has been run (solves on pilot seed 101 and a 12-fit pilot ran on 2026-12-23) |
 | 2026-12-23 | Ben's ruling: only the prior's own width counts, so a nuisance's added curvature is that of its prior in the fitted coordinate, less the part that comes only from the bend of the log or logit map. Replaces the whole curvature in that coordinate (row above), which could certify a parameter at the edge of a sloping prior (found by the independent review of the code) | No: no held-out seed has been run |
 | 2026-12-23 | Clarification: what J and d_j hold of each fitted parameter's prior, and that an angle vector's is in J. No change in what is computed | No: no held-out seed has been run |
+| 2026-12-23 | Ben's ruling ("Yes, refuse"): an image on a closure-phase null is not certified (Level 1 (c), added to the H1a verdict). A further condition for certifying; nothing is loosened | Prompted by a survey on pilot seed 101, in which fits on a null were certified. No held-out seed has been run |
+| 2026-12-23 | Correction to the clarification above: run 1 fits with `fit`'s default method, not `lbfgsb`, so its `cal.flux` adds nothing to J or d_j (the checker's z from pilot fits agrees). No change in what is computed | No: no held-out seed has been run |

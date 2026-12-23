@@ -4862,6 +4862,30 @@ def _prior_curvature(problem, key, zk):
     return onp.where(onp.isfinite(c) & (c > 0), c, 0.0)
 
 
+# deliberate: the null-trap rule of design/imaging_convergence_criteria.md H1a
+_NULL = 1e-3  # |V| below this fraction of the largest: no closure phase there
+_STUCK = (
+    "the model visibility is almost zero on a baseline used in a closure phase, "
+    "where the phase is undefined, so the fit may be stuck; fit V² first and add "
+    "closure phases after, or start from a point plus a halo"
+)
+
+
+def _on_null(problem, model):
+    """Whether a baseline in a fitted closure phase has ``|V|`` below ``_NULL``
+    of the largest model ``|V|`` of its dataset."""
+    for m, d in zip(_per_dataset(model, len(problem.data)), problem.data):
+        if not getattr(d, "cp_flag", False):
+            continue
+        vis = onp.abs(onp.asarray(d._cvis(m)))
+        legs = onp.concatenate(
+            [onp.asarray(i) for i in (d.i_cps1, d.i_cps2, d.i_cps3)]
+        )
+        if vis[legs].min() < _NULL * vis.max():
+            return True
+    return False
+
+
 def _certify(problem, z, box, regularizers):
     """The Level 1 certificate at ``z``: per-image and nuisance ``z``, the guard and
     ``"lift"``, the step from here (see ``_lift``)."""
@@ -4930,6 +4954,7 @@ def _certify(problem, z, box, regularizers):
         "path": path,
         "approximate": approximate,
         "negative_pixels": int(fs.negative.sum()),
+        "stuck": _on_null(problem, problem.build(z)),
         "decrement_lower": None,
         "kappa_est": None,
         "guard_convex": None,
@@ -4946,11 +4971,22 @@ def _box_offsets(problem, z):
     return lower, upper, dict(zip(keys, sizes))
 
 
-def _verdict(cert):
-    """Whether ``cert`` (from ``_certify``) certifies: ``z_max`` within ``Z_TOL``
-    and a soft-mode guard that neither fired nor met a non-finite product."""
+def _level1(cert):
+    """Whether ``z_max`` of ``cert`` (from ``_certify``) is within ``Z_TOL`` and
+    its soft-mode guard neither fired nor met a non-finite product."""
     unsure = cert["guard"] == "fired" or "non-finite" in cert["guard"]
     return bool(cert["z_max"] <= Z_TOL) and not unsure
+
+
+def _verdict(cert):
+    """Whether ``cert`` certifies: ``_level1``, and no closure-phase null."""
+    return _level1(cert) and not cert["stuck"]
+
+
+def _refused():
+    """The verdict on a closure-phase null alone: ``final``, so that ``fit``
+    neither lifts nor restarts it."""
+    return {"certified": False, "reason": _STUCK, "final": True}
 
 
 def _unnamed_pixels(problem, built):
@@ -4965,6 +5001,8 @@ def _unnamed_pixels(problem, built):
                     "no fitted parameter is the 'pixels' or 'log_brightness' "
                     "of a bare Image or LinearImage"
                 )
+                if _on_null(problem, built):
+                    return _refused()
                 warnings.warn(
                     f"No convergence certificate: {reason}, so converged is "
                     "the solver's verdict.",
@@ -4987,6 +5025,8 @@ def _certificate(problem, z):
                 problem, z, _box_offsets(problem, z), problem.regularizers
             )
         except NotImplementedError as error:
+            if _on_null(problem, built):  # not left to the solver's verdict
+                return _refused()
             return {"certified": None, "reason": str(error)}
     verdict = {
         "certified": _verdict(cert),
@@ -4999,7 +5039,10 @@ def _certificate(problem, z):
         **{k: cert[k] for k in ("decrement_lower", "path", "approximate")},
         "negative_pixels": cert["negative_pixels"],
     }
-    if not verdict["certified"]:
+    if cert["stuck"]:
+        verdict["reason"] = _STUCK
+        verdict["final"] = _level1(cert)  # the null is all that is wrong
+    if not (verdict["certified"] or verdict.get("final")):
         verdict["lift"] = cert["lift"]
     return verdict
 
@@ -5025,6 +5068,12 @@ def kkt_report(
     was fitted with. ``"certified"`` (and ``"converged"``) holds when ``z_max`` ≤
     ``Z_TOL`` = 0.1 and the soft-mode guard has neither fired nor met a
     non-finite Hessian-vector product (it then reports why it was skipped).
+
+    **Zero visibility.** A closure phase is undefined where ``V = 0``, and a fit
+    can stick there. It is not certified, and ``"reason"`` says so, if a baseline
+    of a fitted closure phase has model ``|V|`` below 10⁻³ of the largest
+    ``|V|`` of its dataset. To get out, try ``data.select(observables="vis")``
+    first, then all the data from that fit's ``model``.
 
     **z.** Each free coordinate has ``z_j = π_j (H_jj)^½``: ``π_j`` is the
     projected diagonal-Newton step and ``H`` the data-only Gauss–Newton
@@ -5220,6 +5269,13 @@ def kkt_report(
                 "the pixels' z; the total flux is not tested separately"
             )
     certified = _verdict(cert)
+    if cert.pop("stuck"):
+        cert["reason"] = _STUCK
+        warnings.warn(
+            f"kkt_report: {_STUCK}.",
+            UserWarning,
+            stacklevel=external_stacklevel(),
+        )
     if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
         warnings.warn(
             f"kkt_report: kappa_est = {cert['kappa_est']:.3g} is above "
