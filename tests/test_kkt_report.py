@@ -1960,3 +1960,129 @@ def test_a_point_whose_loss_is_nan_is_not_certified():
     result = FitResult(start, {"env.pixels": onp.zeros((8, 8))}, {})
     report = kkt_report(result, priors, data, TSV_)
     assert onp.isnan(report["z_max"]) and not report["certified"]
+
+
+@pytest.mark.parametrize("method", ["lbfgsb", "lbfgs"])
+def test_a_flux_on_its_prior_bound_is_held_and_certified(method):
+    # the data want less flux than the lower bound allows: a KKT point
+    start, priors, data = _free_flux_problem()
+    priors = {**priors, "env.flux": dist.Uniform(0.9, 2.0)}
+    start = start.set("env.flux", 1.0)
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(start, priors, data, reg, method=method, gtol=1e-9)
+    assert float(result.values["env.flux"]) == pytest.approx(0.9, abs=1e-6)
+    assert result.info["certificate"]["certified"] is True
+    assert kkt_report(result, priors, data, reg)["certified"]
+    if method == "lbfgsb":  # the same point, the bound now on the other side
+        upper = {**priors, "env.flux": dist.Uniform(0.01, 0.9)}
+        assert not kkt_report(result, upper, data, reg)["certified"]
+
+
+@pytest.mark.parametrize("parametrization", ["linear", "sqrt", "softmax"])
+def test_a_model_functions_beam_is_judged_on_the_fitted_pixels(
+    parametrization,
+):
+    n, scale = 8, 24.0
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    beam = np.asarray(onp.exp(-(xx**2 + yy**2) / (n / 2.5) ** 2))
+    if parametrization == "softmax":
+        key, x = "env.log_brightness", onp.log(_disc(n) + 1e-3)
+
+        def model(**p):
+            env = Image(p[key] + np.log(beam), scale, flux=0.6)
+            return System(star=PointSource(), env=env)
+
+        wrong = x + onp.log(onp.asarray(beam))  # the beam applied twice
+    else:
+        key, x = "env.pixels", _disc(n, 0.5)
+        x = onp.sqrt(x) if parametrization == "sqrt" else x
+        gain = np.sqrt(beam) if parametrization == "sqrt" else beam
+
+        def model(**p):
+            start = _scene(np.full((n, n), 0.1), scale, parametrization)
+            return start.set(key, gain * p[key])
+
+        wrong = x / onp.asarray(gain)  # the beam taken as already applied
+    priors = {key: dist.ImproperUniform(dist.constraints.real, (), (n, n))}
+    data = DATA.with_model(model(**{key: np.asarray(x)}), noise_scale=0.0)
+    for point, certified in ((x, True), (wrong, False)):
+        result = FitResult(model, {key: np.asarray(point)}, {})
+        assert kkt_report(result, priors, data)["certified"] is certified
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "lm"])
+def test_a_model_function_with_negative_pixels_is_not_certified(method):
+    data = DATA.with_model(
+        _scene(_disc(10, 0.5), 24.0),
+        noise_scale=1.0,
+        key=jax.random.PRNGKey(1),
+    )
+    flat = np.full((10, 10), 0.005)
+
+    def model(**p):
+        return _scene(flat, 24.0).set("env.pixels", p["env.pixels"])
+
+    real = dist.ImproperUniform(dist.constraints.real, (), (10, 10))
+    with pytest.warns(UserWarning, match="pixels are negative"):
+        result = fit(
+            model,
+            {"env.pixels": real},
+            data,
+            [TSV(1.0, beam_mas=60.0, path="env")],
+            init={"env.pixels": flat},
+            method=method,
+            max_steps=2000,
+            gtol=1e-9,
+        )
+    assert float(result.values["env.pixels"].min()) < 0
+    assert result.info["certificate"]["certified"] is False
+    assert not result.info["converged"]
+
+
+def test_kkt_report_refuses_the_model_built_from_a_function():
+    start, priors, data = _problem(8, 24.0)
+
+    def model(**p):
+        return start.set("env.pixels", p["env.pixels"])
+
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(
+        model,
+        priors,
+        data,
+        reg,
+        init={"env.pixels": start.env.pixels},
+        method="lbfgsb",
+        max_steps=3,
+        certify=False,
+    )
+    with pytest.raises(ValueError, match="function as the model"):
+        kkt_report(result, priors, data, reg)
+
+
+def test_pixels_fitted_under_another_name_say_so():
+    start, priors, data = _problem(8, 24.0)
+
+    def model(**p):
+        return start.set("env.pixels", p["px"])
+
+    with pytest.warns(UserWarning, match="No convergence certificate"):
+        result = fit(
+            model,
+            {"px": priors["env.pixels"]},
+            data,
+            [TSV(10.0, beam_mas=60.0, path="env")],
+            init={"px": start.env.pixels},
+            method="lbfgsb",
+            max_steps=3,
+        )
+    assert result.info["certificate"]["certified"] is None
+
+
+def test_the_report_says_the_total_flux_is_not_tested_separately():
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(start, priors, data, reg, method="lbfgs", max_steps=30)
+    report = kkt_report(result, priors, data, reg)
+    note = report["nuisances"]["env.flux"]["note"]
+    assert "total flux is not tested separately" in note

@@ -2775,6 +2775,12 @@ def _certificate_note(certificate):
         f"{certificate['z_tol']:g}), soft-mode guard {certificate['guard']}; "
         "see kkt_report."
     )
+    if certificate.get("negative_pixels"):
+        note += (
+            f" {certificate['negative_pixels']} pixels are negative, which is "
+            "not a sky: fit a log or square-root parametrization, or pass the "
+            "pixels through the model function unchanged."
+        )
     dead = certificate.get("dead_fraction", 0.0)
     if dead > 0:
         note += (

@@ -505,6 +505,7 @@ class _ToeplitzTerm(_TermBase):
     max_shift_pix: float = eqx.field(static=True)
     kp: object = eqx.field(static=True)
     n_data: int = eqx.field(static=True)
+    uv_max: jax.Array  # longest used baseline, in wavelengths (band limit)
 
     def __init__(self, tdata, scene, nuisance, sigma=None):
         self.sigma_fixed = _checked_sigma(sigma, nuisance)
@@ -517,6 +518,8 @@ class _ToeplitzTerm(_TermBase):
         self.free_offsets = tdata.free_offsets
         self.max_shift_pix = tdata.max_shift_pix
         self.kp = tdata.kp
+        u, v = (onp.asarray(t) for t in (tdata.data.u, tdata.data.v))
+        self.uv_max = np.asarray(onp.hypot(u, v)[onp.asarray(tdata.mask)].max())
         # As ComplexVisData.term: two numbers per unmasked point.
         self.n_data = 2 * int(tdata.mask.sum())
 

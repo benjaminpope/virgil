@@ -68,6 +68,7 @@ from .fitting import (
     _gn_diagonal,
     _gn_params_diagonal,
     _hessian_diagonal,
+    _interval,
     _Objective,
     _projected_norm,
     _scalar,
@@ -4133,15 +4134,13 @@ def _peak(grad, start, key, pen):
     return float(top) or 1.0
 
 
-def _pixel_gradient(problem, z, grads, key, parent):
+def _pixel_gradient(problem, z, grads, key, parent, image):
     """``(d, dp, mu, b, live, scale)`` at ``z`` for a softmax or √I image.
 
     ``d`` and ``dp`` are the total and penalty gradients per pixel flux, ``mu``
     the multiplier, ``b`` the pixel fluxes, ``live`` the pixels whose gradient is
     defined and ``scale`` the rms gradient over the active pixels.
     """
-    image = problem.build(z)
-    image = image.get(parent) if parent else image
     g, gp = (onp.asarray(t[key], float).ravel() for t in grads)
     if isinstance(image, Image):
         b = onp.asarray(image.brightness, float).ravel()
@@ -4240,6 +4239,8 @@ def _data_band_limit(data, image, b, terms=()):
     # a radio term holds its own (padded, wavelength) u, v
     sets += [
         types.SimpleNamespace(u=t.arrays["u"], v=t.arrays["v"])
+        if "u" in t.arrays
+        else types.SimpleNamespace(u=t.uv_max, v=0.0)  # a Toeplitz term
         for t in terms
         if hasattr(t, "arrays")
     ]
@@ -4290,6 +4291,33 @@ def _image_kinds(problem, built):
         elif isinstance(image, LinearImage) and name == "pixels":
             out[key] = (image.parametrization, parent, image)
     return out
+
+
+def _pixel_image(problem, z, key, kind, parent):
+    """``(image, built)``: the image at ``key``. A function model's holds the
+    fitted coordinate, before any beam or taper of the function's own;
+    ``built`` is the array the function made of it."""
+    model = problem.build(z)
+    image = model.get(parent) if parent else model
+    name = key.rpartition(".")[2]
+    built = onp.asarray(getattr(image, name))
+    if isinstance(problem.model, SourceModel):
+        return image, built
+    x = onp.asarray(z[key])
+    if built.shape != x.shape:
+        raise NotImplementedError(f"the model function reshapes {key!r}.")
+    # pixels the function only scales or masks keep their signs and zeros;
+    # anything else (exp, an offset) is not the pixel flux
+    if (
+        kind != "softmax"
+        and not (built < 0).any()
+        and not onp.all(
+            ((built == 0) | (onp.sign(built) == onp.sign(x)))
+            & ((x != 0) | (built == 0))
+        )
+    ):
+        raise NotImplementedError(f"{key!r} is not the pixel flux itself.")
+    return image.set(name, np.asarray(x)), built
 
 
 def _lift_support(problem, kinds):
@@ -4403,16 +4431,18 @@ def _penalty_diagonal(prob, z_of, v, key):
     return _hessian_diagonal(penalty, v, _DIAG_PROBES, key)
 
 
-def _flux_space(problem, z, box):
+def _flux_space(problem, z, box, held=()):
     """Namespace of ``problem`` at ``z`` with images in absolute flux per pixel
-    (``prob``, ``v``, ``z_of``, ``lo``, ``hi``, ``free``, ``blocks``, ``nuis``)."""
+    (``prob``, ``v``, ``z_of``, ``lo``, ``hi``, ``free``, ``blocks``, ``nuis``,
+    ``negative``). The softmax fluxes in ``held`` stay fixed."""
     lower, upper, offsets = box
     kinds = _image_kinds(problem, problem.build(z))
     fkeys = {
         f"{p}.flux" if p else "flux"
         for kind, p, _ in kinds.values()
         if kind == "softmax"
-    } & set(problem.priors)
+    } & set(problem.priors) - set(held)
+    negative = []
     spec, parts, lo, hi, free, blocks, nuis, start = (
         [],
         [],
@@ -4425,7 +4455,7 @@ def _flux_space(problem, z, box):
     )
     peak = 0.0
     for key in problem.coordinate_keys:
-        if key in fkeys:
+        if key in fkeys or key in held:
             continue
         x, off = onp.asarray(z[key], float), offsets[key]
         sl, flux = slice(start, start + x.size), None
@@ -4433,10 +4463,14 @@ def _flux_space(problem, z, box):
         box_lo, box_hi = lower[off : off + x.size], upper[off : off + x.size]
         kind, parent, image = kinds.get(key, (None, "", None))
         ok = onp.ones(x.size, bool)
+        bad = onp.zeros(x.size, bool)
         f = x.ravel()
         if kind is None:
             nuis[key] = sl
         else:
+            image, built = _pixel_image(problem, z, key, kind, parent)
+            if kind == "linear":
+                bad = (built.ravel() < 0) | (x.ravel() < 0)
             if image.support is not None:
                 ok = onp.asarray(image.support).ravel() != 0
             if kind == "softmax":
@@ -4466,6 +4500,7 @@ def _flux_space(problem, z, box):
                 shape=x.shape,
                 free=ok,
                 kind=kind,
+                flux=flux and flux[0],
                 fixed=kind == "softmax" and flux is None,
             )
         spec.append((key, kind, x.shape, sl, flux))
@@ -4473,6 +4508,7 @@ def _flux_space(problem, z, box):
         lo.append(box_lo)
         hi.append(box_hi)
         free.append(ok)
+        negative.append(bad)
 
     floor = _FLOOR * (peak if peak > 0 else 1.0)
 
@@ -4497,6 +4533,34 @@ def _flux_space(problem, z, box):
         free=cat(free),
         blocks=blocks,
         nuis=nuis,
+        negative=cat(negative),
+    )
+
+
+def _held_fluxes(fs):
+    """The fitted softmax fluxes on a prior bound with the loss still falling
+    outward: fixed there, as a pixel on its bound is."""
+    v = onp.asarray(fs.v, float)
+    scale, ends = onp.ones(v.size), {}
+    for b in fs.blocks.values():
+        interval = b.get("flux") and _interval(
+            fs.prob.priors[b["flux"]], flat=False
+        )
+        if not interval:
+            continue
+        total = v[b["sl"]].sum()
+        for bound, inward in zip(interval[1:], (1.0, -1.0)):
+            if bound is not None and onp.isclose(total, bound, 1e-6, 0.0):
+                # the flux's coordinate is infinite at the bound: look inside
+                inside = bound + inward * 1e-6 * abs(bound)
+                scale[b["sl"]] = inside / total
+                ends[b["flux"]] = (b["sl"], inward)
+    if not ends:
+        return ()
+    w = np.asarray(v * scale)
+    g = onp.asarray(_loss_gradient(fs.prob, fs.z_of, w), float)
+    return tuple(
+        p for p, (sl, inward) in ends.items() if inward * (v[sl] @ g[sl]) >= 0
     )
 
 
@@ -4758,15 +4822,19 @@ def _certify(problem, z, box, regularizers):
     """The Level 1 certificate at ``z``: per-image and nuisance ``z``, the guard and
     ``"lift"``, the step from here (see ``_lift``)."""
     fs = _flux_space(problem, z, box)
-    here, there = (
-        float(_forward_summary(problem, x)[0]) for x in (z, fs.z_of(fs.v))
-    )
-    if onp.isfinite(here) and not abs(there - here) <= 1e-6 * max(
-        1.0, abs(here)
-    ):
-        raise NotImplementedError(
-            "the certificate's flux coordinates do not reproduce this model."
-        )
+    if held := _held_fluxes(fs):
+        fs = _flux_space(problem, z, box, held)
+    loss = lambda x: float(_forward_summary(problem, x)[0])  # noqa: E731
+    here, there = loss(z), loss(fs.z_of(fs.v))
+    close = 1e-6 * max(1.0, abs(here))
+    if onp.isfinite(here) and not abs(there - here) <= close:
+        # the pixel floor alone may move the loss; the coordinates must not
+        unfloored = eqx.tree_at(lambda m: m.floor, fs.z_of, np.zeros(()))
+        exact = loss(unfloored(fs.v))
+        if not (abs(exact - here) <= close and abs(there - here) <= GUARD_NATS):
+            raise NotImplementedError(
+                "the certificate's flux coordinates do not reproduce this model."
+            )
     d = onp.asarray(_loss_gradient(fs.prob, fs.z_of, fs.v), float)
     data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
     dd = onp.asarray(_loss_gradient(data_only, fs.z_of, fs.v), float)
@@ -4778,6 +4846,7 @@ def _certify(problem, z, box, regularizers):
         step = onp.where(h > 0, d / onp.where(h > 0, h, 1.0), inf(d))
         pi = x - onp.clip(x - step, fs.lo, fs.hi)
         zs = onp.where(h > 0, pi * onp.sqrt(h), inf(pi))
+    zs = onp.where(fs.negative, onp.inf, zs)  # not a sky: never certified
     images, pixel = {}, onp.zeros(x.size, bool)
     for name, b in fs.blocks.items():
         sl, ok = b["sl"], b["free"]
@@ -4811,6 +4880,7 @@ def _certify(problem, z, box, regularizers):
         "z_rms": float(onp.sqrt(onp.mean(live**2))) if live.size else 0.0,
         "path": path,
         "approximate": approximate,
+        "negative_pixels": int(fs.negative.sum()),
         "decrement_lower": None,
         "kappa_est": None,
         "guard_convex": None,
@@ -4834,13 +4904,35 @@ def _verdict(cert):
     return bool(cert["z_max"] <= Z_TOL) and not unsure
 
 
+def _unnamed_pixels(problem, built):
+    """The verdict without a pixel site: ``None``, or ``certified=None`` with a
+    warning where a regularized pixel array is there but fitted elsewhere."""
+    for r in problem.regularizers:
+        if isinstance(r, _ImageRegulariser):
+            image = r.image(built)
+            field = getattr(image, "log_brightness", None)
+            if not hasattr(field, "evaluate"):
+                reason = (
+                    "the fitted pixels are not a 'pixels' or 'log_brightness' "
+                    "site of a bare Image or LinearImage"
+                )
+                warnings.warn(
+                    f"No convergence certificate: {reason}, so converged is "
+                    "the solver's verdict.",
+                    UserWarning,
+                    stacklevel=external_stacklevel(),
+                )
+                return {"certified": None, "reason": reason}
+    return None
+
+
 def _certificate(problem, z):
     """The verdict ``fit`` reads at ``z``: ``certified``, ``z_max``, ``guard``, ``z_tol``;
     ``None`` without an image, ``certified=None`` if unsure; ``lift`` if rejected."""
     with run_in("float64"):
         problem, z = cast_tree((problem, z), "float64")
-        if not _image_kinds(problem, problem.build(z)):
-            return None
+        if not _image_kinds(problem, built := problem.build(z)):
+            return _unnamed_pixels(problem, built)
         try:
             cert = _certify(
                 problem, z, _box_offsets(problem, z), problem.regularizers
@@ -4856,6 +4948,7 @@ def _certificate(problem, z):
             (i["dead_fraction"] for i in cert["images"].values()), default=0.0
         ),
         **{k: cert[k] for k in ("decrement_lower", "path", "approximate")},
+        "negative_pixels": cert["negative_pixels"],
     }
     if not verdict["certified"]:
         verdict["lift"] = cert["lift"]
@@ -4927,6 +5020,14 @@ def kkt_report(
             FutureWarning,
             stacklevel=external_stacklevel(),
         )
+    if result.info.get("function_model") and isinstance(
+        result.model, SourceModel
+    ):
+        raise ValueError(
+            "kkt_report needs the fitted function as the model, not the model "
+            "built from it: pass dataclasses.replace(result, "
+            "model=<the fitted function>)."
+        )
     with run_in("float64"):
         try:
             problem = cast_tree(
@@ -4982,6 +5083,8 @@ def kkt_report(
                 continue
             out = {}
             top = _peak(grad, None, key, pen)
+            kind = "softmax" if softmax else image.parametrization
+            image = _pixel_image(problem, z, key, kind, parent)[0]
             if softmax and not isinstance(problem.model, SourceModel):
                 if f"{parent}.flux".lstrip(".") not in problem.priors:
                     # a function model with a fixed flux: no template to differentiate
@@ -4995,7 +5098,7 @@ def kkt_report(
                 out = _linear_certificate(x, g, image, top, w)[0]
             else:
                 d, dp, mu, b, live, scale = _pixel_gradient(
-                    problem, z, (grad, pen), key, parent
+                    problem, z, (grad, pen), key, parent, image
                 )
                 inside = (
                     onp.ones(b.shape, bool)
@@ -5061,6 +5164,9 @@ def kkt_report(
         owner = images.get(key.rpartition(".")[0] or ".")
         if "z" not in entry and owner is not None:
             entry["z"] = owner["z_max"]
+            entry["note"] = (
+                "the pixels' z; the total flux is not tested separately"
+            )
     certified = _verdict(cert)
     if cert["kappa_est"] is not None and cert["kappa_est"] > 1 / Z_TOL**2:
         warnings.warn(

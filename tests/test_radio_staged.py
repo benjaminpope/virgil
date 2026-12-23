@@ -8,7 +8,8 @@ import pytest
 
 from virgil import ComplexVisData, LinearImage
 from virgil._utils import mas2rad
-from virgil.imaging import TSV, Z_TOL, MaxEntropy, image_priors
+from virgil.fitting import FitResult
+from virgil.imaging import TSV, Z_TOL, MaxEntropy, image_priors, kkt_report
 from virgil.radio import fit_staged_nuisances
 
 PIXEL = 2.0  # mas
@@ -377,3 +378,28 @@ def test_linear_pixels_keep_their_bound_at_zero():
     gains = onp.array([1.0, 0.9]) / 1.1
     assert onp.allclose(result.values["cal.gain"], gains, atol=0.02)
     assert float(np.min(result.values["pixels"])) >= 0.0
+
+
+def test_the_certificate_takes_a_toeplitz_term_with_maxentropy():
+    data = _data([1.0, 1.0, 1.0])
+    start = np.full((NPIX, NPIX), 1.0 / NPIX)
+    term = data.toeplitz(_scene({"pixels": start}), _nuis(data)).term(
+        _scene, _nuis(data)
+    )
+
+    def model(**values):
+        return _scene(values)
+
+    priors = {
+        "pixels": dist.ImproperUniform(
+            dist.constraints.real, (), event_shape=(NPIX, NPIX)
+        )
+    }
+    report = kkt_report(
+        FitResult(model, {"pixels": start}, {}),
+        priors,
+        (),
+        [MaxEntropy(10.0)],
+        likelihoods=[term],
+    )
+    assert onp.isfinite(report["images"]["."]["z_max"])
