@@ -5000,6 +5000,53 @@ def _polish_callables(prob, z_of, v, idx, f):
     )
 
 
+def _polish_setup(result, priors, data, regularizers, noise, likelihoods):
+    """What the polish keeps fixed: the objective at ``result``, its pixel block,
+    the start ``f`` and the data term's callables; raises where unsupported."""
+    boxed = result.info.get("method", "lbfgsb") == "lbfgsb"
+    problem = cast_tree(
+        _Objective(
+            result.model,
+            priors,
+            data,
+            regularizers,
+            noise,
+            likelihoods,
+            boxed=boxed,
+        ),
+        "float64",
+    )
+    z = problem.init(result.values)
+    blk = _entropy_block(problem, z, problem.regularizers)
+    if isinstance(blk, str):
+        raise ValueError(f"newton_polish {blk}.")
+
+    fs = _flux_space(problem, z, _box_offsets(problem, z))
+    idx = fs.blocks[blk.path or "."]["sl"].start + blk.idx
+    v = np.asarray(fs.v)
+    peak = float(np.max(v[idx])) or blk.flux / idx.size
+    z_of = eqx.tree_at(
+        lambda m: m.floor, fs.z_of, np.asarray(_POLISH_FLOOR * peak)
+    )
+    data_only = eqx.tree_at(lambda q: q.regularizers, fs.prob, ())
+    f = onp.maximum(onp.asarray(v[idx], float), _FLOOR * peak)
+    vg, hvp, options = _polish_callables(data_only, z_of, v, idx, f)
+    return types.SimpleNamespace(
+        problem=problem,
+        z=z,
+        blk=blk,
+        fs=fs,
+        idx=idx,
+        v=v,
+        z_of=z_of,
+        f=f,
+        value_and_grad=vg,
+        hvp=hvp,
+        context=options.pop("context", None),
+        options=options,
+    )
+
+
 def newton_polish(
     result,
     priors,
@@ -5067,41 +5114,20 @@ def newton_polish(
             "dataclasses.replace(result, model=<the fitted function>)."
         )
     data = () if data is None else data
-    method = result.info.get("method", "lbfgsb")
     began = time.perf_counter()
     with run_in("float64"):
-        problem = cast_tree(
-            _Objective(
-                result.model,
-                priors,
-                data,
-                regularizers,
-                noise,
-                likelihoods,
-                boxed=method == "lbfgsb",
-            ),
-            "float64",
+        setup = _polish_setup(
+            result, priors, data, regularizers, noise, likelihoods
         )
-        z = problem.init(result.values)
-        blk = _entropy_block(problem, z, problem.regularizers)
-        if isinstance(blk, str):
-            raise ValueError(f"newton_polish {blk}.")
-        fs = _flux_space(problem, z, _box_offsets(problem, z))
-        idx = fs.blocks[blk.path or "."]["sl"].start + blk.idx
-        v = np.asarray(fs.v)
-        peak = float(np.max(v[idx])) or blk.flux / idx.size
-        z_of = eqx.tree_at(
-            lambda m: m.floor, fs.z_of, np.asarray(_POLISH_FLOOR * peak)
-        )
-        data_only = eqx.tree_at(lambda q: q.regularizers, fs.prob, ())
-        f = onp.maximum(onp.asarray(v[idx], float), _FLOOR * peak)
-        vg, hvp, options = _polish_callables(data_only, z_of, v, idx, f)
-        context = options.pop("context", None)
+        problem, z, blk, fs = setup.problem, setup.z, setup.blk, setup.fs
+        idx, v, f = setup.idx, setup.v, setup.f
+        method = result.info.get("method", "lbfgsb")
         # margins of one half: the report recomputes the bound and z itself
         gate = 0.5 * (LEVEL2_NATS if level == 2 else GUARD_NATS)
+        options = dict(setup.options)
         steps = rounds = 0
         while True:
-            here = {**vars(fs), "v": v.at[idx].set(f), "z_of": z_of}
+            here = {**vars(fs), "v": v.at[idx].set(f), "z_of": setup.z_of}
             h = _data_diagonal(types.SimpleNamespace(**here))[0][idx]
             curve = onp.maximum(h, 1e-300)
 
@@ -5113,9 +5139,11 @@ def newton_polish(
             left = None
             if time_limit is not None:
                 left = max(time_limit - (time.perf_counter() - began), 0.0)
+            if setup.context is not None:  # a new reference each round
+                options["context"] = setup.context(f)
             solved = newton_cg(
-                vg,
-                hvp,
+                setup.value_and_grad,
+                setup.hvp,
                 f,
                 weight=blk.weight,
                 flux=blk.flux,
@@ -5125,7 +5153,6 @@ def newton_polish(
                 positivity="log",
                 max_steps=max_steps - steps,
                 time_budget_s=left,
-                **({"context": context(f)} if context else {}),
                 **options,
             )
             f, rounds, steps = solved.f, rounds + 1, steps + solved.steps

@@ -4,9 +4,11 @@ import jax.numpy as np
 import numpy as onp
 import pytest
 
+from virgil import radio
 from virgil.coverage import ami_grid_record
-from virgil.fitting import fit
+from virgil.fitting import FitResult, fit
 from virgil.imaging import (
+    _polish_setup,
     TSV,
     Beam,
     beam,
@@ -20,11 +22,19 @@ from virgil.imaging import (
     MaxEntropy,
     StarletL1,
     image_priors,
+    kkt_report,
     l_curve,
+    newton_polish,
     nyquist_pixel_scale,
     starting_image,
 )
-from virgil.models import GaussianDisk, Image, PointSource, System
+from virgil.models import (
+    GaussianDisk,
+    Image,
+    LinearImage,
+    PointSource,
+    System,
+)
 from virgil.oidata import OIData
 from virgil.plotting import plot_model
 from virgil.scenes import gaussian_blob
@@ -1343,3 +1353,180 @@ def test_the_flat_start_is_flat_and_needs_complex_visibilities():
         starting_image(nrm_oidata(), start="flat")
     with pytest.raises(ValueError, match="'moments', 'dirty' or 'flat'"):
         starting_image(data, start="nope")
+
+
+# Level 2 and newton_polish. A radio √ image with fixed calibration is data
+# linear in the pixel fluxes, so the loss, its gradient and its Hessian can be
+# written out here from the visibilities of single pixels.
+
+_NR, _WR = 8, 0.3  # pixels a side; entropy weight
+_FREQ, _SIG = 22e9, 0.01
+
+
+def _sqrt_image(fluxes, flux=1.0):
+    return LinearImage(
+        np.sqrt(fluxes), 3.0, parametrization="sqrt", reference_flux=flux
+    )
+
+
+@pytest.fixture
+def radio_mem():
+    """``(image, priors, kw, regs, dense)``: a disc seen by 80 baselines, and
+    ``dense(f) -> (loss, gradient, Hessian)`` in the pixel fluxes ``f``."""
+    with jax.enable_x64(True):
+        rng = onp.random.default_rng(101)
+        u, v = rng.uniform(-2e7, 2e7, (2, 80))
+        wavel = 299792458.0 / _FREQ
+        yy, xx = onp.mgrid[:_NR, :_NR] - (_NR - 1) / 2
+        disc = (xx**2 + yy**2 < 7.0).astype(float)
+        image = _sqrt_image(onp.full((_NR, _NR), 1.0 / _NR**2))
+        # model() takes baselines in metres, the data in wavelengths
+        uv = np.asarray(u * wavel), np.asarray(v * wavel), wavel
+        noise = rng.standard_normal(80) + 1j * rng.standard_normal(80)
+        vis = onp.asarray(_sqrt_image(disc / disc.sum()).model(*uv))
+        data = radio.ComplexVisData.from_arrays(
+            u,
+            v,
+            vis + _SIG * noise,
+            onp.full(80, _SIG**-2),
+            onp.full(80, _FREQ),
+        )
+        nuisance = radio.CalibrationNuisance(
+            data,
+            gains=False,
+            offsets=False,
+            sigmas=False,
+            alpha=False,
+            fit_flux=False,
+        )
+        term = data.term(
+            lambda values: image.set("pixels", values["pixels"]), nuisance
+        )
+        A = onp.stack(
+            [
+                onp.asarray(_sqrt_image(e.reshape(_NR, _NR)).model(*uv))
+                for e in onp.eye(_NR**2)
+            ],
+            axis=1,
+        )
+        y = vis + _SIG * noise
+        q = 1.0 / _NR**2
+
+        def dense(f):
+            r = (A @ f - y) / _SIG
+            entropy = onp.sum(f * onp.log(f / q) - f + q)
+            loss = 0.5 * onp.vdot(r, r).real + _WR * entropy
+            grad = (A.conj().T @ r).real / _SIG + _WR * onp.log(f / q)
+            hess = (A.conj().T @ A).real / _SIG**2 + onp.diag(_WR / f)
+            return loss, grad, hess
+
+        kw = dict(likelihoods=[term])
+        yield image, image_priors(image), kw, [MaxEntropy(_WR)], dense
+
+
+def _dense_decrement(dense, pixels):
+    f = onp.asarray(pixels, float).ravel() ** 2
+    _, g, H = dense(f)
+    return 0.5 * g @ onp.linalg.solve(H, g)
+
+
+def test_level_2_bounds_the_dense_newton_decrement(radio_mem):
+    image, priors, kw, regs, dense = radio_mem
+    for seed, spread in [(1, 0.3), (2, 3.0)]:
+        jitter = onp.random.default_rng(seed).normal(0.0, spread, (_NR, _NR))
+        pixels = np.asarray(onp.exp(0.5 * jitter) / _NR)
+        hand = FitResult(image, {"pixels": pixels}, {})
+        report = kkt_report(hand, priors, (), regs, level=2, **kw)
+        exact = _dense_decrement(dense, pixels)
+        assert report["level"] == 2 and report["level2_reason"] is None
+        # rigorous above; CG stops with the residual's share below 0.1 eps.
+        # limit: rounding: n eps cond(M), cond < 1e6
+        assert exact * (1 - 1e-8) <= report["decrement_upper"]
+        assert report["decrement_upper"] <= exact * (1 + 1e-8) + 5e-4
+        assert not report["certified"]  # far from the optimum
+
+
+def test_newton_polish_reaches_level_2(radio_mem):
+    image, priors, kw, regs, dense = radio_mem
+    with pytest.warns(RuntimeWarning, match="certificate failed"):
+        rough = fit(
+            image, priors, (), regs, method="lbfgsb", max_steps=3, **kw
+        )
+    start = onp.array(rough.values["pixels"])
+    info = dict(rough.info)
+    before = kkt_report(rough, priors, (), regs, level=2, **kw)
+    assert not before["certified"]
+
+    out = newton_polish(rough, priors, (), regs, **kw)
+
+    pixels = out.values["pixels"]
+    cert = out.info["certificate"]
+    assert out.info["converged"] and out.info["stop"] is None
+    assert cert["certified"] and cert["level"] == 2
+    # limit: science: the pre-registered Level 2 gate, in nats
+    assert _dense_decrement(dense, pixels) <= 0.005
+    assert pixels.dtype == onp.float64 and out.info["steps"] > 0
+    # the input is left as it was
+    onp.testing.assert_array_equal(rough.values["pixels"], start)
+    assert rough.info.keys() == info.keys()
+    loss = [dense(onp.ravel(p).astype(float) ** 2)[0] for p in (start, pixels)]
+    assert loss[1] < loss[0]
+    # limit: rounding: the same sum over 80 visibilities and 64 pixels
+    assert out.info["loss"] == pytest.approx(loss[1], rel=1e-9)
+
+
+def test_newton_polish_stops_at_its_step_limit(radio_mem):
+    image, priors, kw, regs, _ = radio_mem
+    flat = FitResult(image, {"pixels": image.pixels}, {})
+    with pytest.warns(UserWarning, match="did not converge \\(limit\\)"):
+        out = newton_polish(flat, priors, (), regs, max_steps=1, **kw)
+    assert not out.info["converged"] and out.info["stop"] == "limit"
+    assert out.info["steps"] == 1 and not out.info["certificate"]["certified"]
+
+
+@pytest.mark.parametrize(
+    "regularizers, match",
+    [
+        ([TSV(1.0, beam_mas=10.0)], "lone MaxEntropy"),
+        ([MaxEntropy(1.0), TSV(1.0, beam_mas=10.0)], "lone MaxEntropy"),
+        ([MaxEntropy(1.0, smoothed=True)], "smoothed"),
+    ],
+)
+def test_level_2_says_why_it_cannot_bound(radio_mem, regularizers, match):
+    """A report is never refused or left without a number; the polish raises."""
+    image, priors, kw, _, _ = radio_mem
+    hand = FitResult(image, {"pixels": image.pixels}, {})
+    report = kkt_report(hand, priors, (), regularizers, level=2, **kw)
+    assert report["decrement_upper"] == onp.inf and not report["certified"]
+    assert match in report["level2_reason"]
+    with pytest.raises(ValueError, match=match):
+        newton_polish(hand, priors, (), regularizers, **kw)
+
+
+def test_level_2_needs_a_sqrt_image():
+    start = Image(np.zeros((6, 6)), pixel_scale_mas=SCALE)
+    hand = FitResult(start, {"log_brightness": start.log_brightness}, {})
+    priors, regs = image_priors(start), [MaxEntropy(1.0)]
+    report = kkt_report(hand, priors, DATA, regs, level=2)
+    assert report["decrement_upper"] == onp.inf and not report["certified"]
+    assert "sqrt" in report["level2_reason"]
+    with pytest.raises(ValueError, match="sqrt"):
+        newton_polish(hand, priors, DATA, regs)
+
+
+def test_polish_difference_form_matches_the_loss(radio_mem):
+    """For quadratic data the polish sums ``g_ref·δ + ½ δᵀHδ``; it equals the
+    change of the loss written out from the visibilities."""
+    image, priors, kw, regs, dense = radio_mem
+    hand = FitResult(image, {"pixels": image.pixels}, {})
+    rng = onp.random.default_rng(5)
+    with jax.enable_x64(True):
+        a, b = rng.uniform(0.2, 2.0, (2, _NR**2)) / _NR**2
+        setup = _polish_setup(hand, priors, (), regs, None, kw["likelihoods"])
+        assert setup.options == {"line_search": "quadratic"}
+        change = float(setup.value_and_grad(b, setup.context(a))[0])
+        data_term = lambda f: dense(f)[0] - _WR * onp.sum(  # noqa: E731
+            f * onp.log(f * _NR**2) - f + 1.0 / _NR**2
+        )
+        # limit: rounding: the direct difference loses eps |loss| / |change|
+        assert change == pytest.approx(data_term(b) - data_term(a), rel=1e-12)

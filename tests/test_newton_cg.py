@@ -14,6 +14,7 @@ from virgil.newton_cg import (
     _direction,
     _make_solver,
     cg_solve_scaled,
+    decrement_bounds,
     newton_cg,
     newton_certificate,
 )
@@ -810,3 +811,187 @@ def test_scalar_hessian_diag_everywhere():
     assert cg_solve_scaled(
         hv, f, g, rtol=1e-6, maxit=100, hessian_diag=1.0, **kw
     )[3]
+
+
+def _system(seed=0):
+    """A random positive image, its full gradient, a data Hessian and the
+    exact decrement ``½ gᵀH⁻¹g`` of ``H = T + (W/F)/f``, solved densely."""
+    T, r, flux = _problem(seed)
+    f = onp.random.default_rng(seed + 100).uniform(0.2, 2.0, N) * flux / N
+    g = T @ f - r + W / flux * onp.log(f * N / flux)
+    H = T + onp.diag(W / flux / f)
+    return T, f, g, flux, 0.5 * float(g @ onp.linalg.solve(H, g))
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_decrement_bounds_bracket_the_dense_value_at_every_cg_iterate(seed):
+    T, f, g, flux, exact = _system(seed)
+    hv = lambda v: np.asarray(T) @ v  # noqa: E731
+    kw = dict(weight=W, flux=flux)
+    for k in (1, 2, 4, 8, 16, 2 * N):
+        x = cg_solve_scaled(hv, f, g, rtol=0.0, maxit=k, **kw)[0]
+        lower, upper = decrement_bounds(hv, f, g, x, **kw)
+        # limit: rounding: n eps cond(M) ~ 48 * 2e-16 * 1e3 = 1e-11 relative
+        assert lower <= exact * (1 + 1e-10)
+        assert upper >= exact * (1 - 1e-10)
+    # limit: rounding: as above, with CG converged the two bounds meet
+    assert lower == pytest.approx(exact, rel=1e-9)
+    assert upper == pytest.approx(exact, rel=1e-9)
+
+
+def test_decrement_bounds_refuse_a_float32_product():
+    T, f, g, flux, _ = _system()
+    low = lambda v: (np.asarray(T) @ v).astype(np.float32)  # noqa: E731
+    with pytest.raises(TypeError, match="float64"):
+        decrement_bounds(low, f, g, 0.0 * f, weight=W, flux=flux)
+
+
+def _soft_mode(dtol):
+    """A uniform gradient along the one direction the data do not see, at
+    ``f = q`` uniform: the decrement is ``10 dtol`` while every pixel's own
+    term, which includes the large data curvature, is far below ``dtol``."""
+    flux, a = float(N), W / N
+    K = 1e4 * a
+    T = K * (onp.eye(N) - onp.full((N, N), 1.0 / N))
+    f = onp.full(N, flux / N)
+    c = onp.sqrt(2 * 10 * dtol * a / N)  # ½ c² N / a = 10 dtol
+    r = T @ f - c
+    return np.asarray(T), np.asarray(r), f, flux
+
+
+def test_certificate_needs_the_decrement_itself_below_dtol():
+    dtol = 1e-3
+    T, r, f, flux = _soft_mode(dtol)
+    vg = lambda x: (0.5 * x @ T @ x - r @ x, T @ x - r)  # noqa: E731
+    out = newton_certificate(
+        vg,
+        lambda v: T @ v,
+        f,
+        weight=W,
+        flux=flux,
+        rtol=1e-10,
+        hessian_diag=np.diag(T),
+        dtol=dtol,
+    )
+    # limit: rounding: two CG steps on two eigenvalues
+    assert out["decrement"] == pytest.approx(10 * dtol, rel=1e-8)
+    assert not out["converged"]
+
+
+@pytest.mark.parametrize("diag", [True, False])
+def test_gap_threshold_is_dtol_itself(diag):
+    """A faint pixel barely moves the decrement; its own term
+    ``½ g²/(a/q + H_ii)`` is 3 dtol, so a gate ten times looser would certify
+    it. Without ``hessian_diag`` the certificate finds ``H_ii`` itself."""
+    dtol, flux, a = 1e-6, float(N), W / N
+    f = onp.full(N, flux / N)
+    f[0] = 1e-30
+    T = np.eye(N) * 4 * a
+    g = onp.zeros(N)
+    g[0] = onp.sqrt(2 * 3 * dtol * (a + 4 * a))
+    r = T @ f - g + a * onp.log(f * N / flux)
+    vg = lambda x: (0.5 * x @ T @ x - r @ x, T @ x - r)  # noqa: E731
+    hv = lambda v: T @ v  # noqa: E731
+    kw = dict(weight=W, flux=flux)
+    cert = dict(kw, rtol=1e-10, hessian_diag=np.diag(T) if diag else None)
+    out = newton_certificate(vg, hv, f, dtol=dtol, **cert)
+    # limit: science: the decrement must be negligible beside dtol
+    assert out["decrement"] < 1e-3 * dtol and not out["converged"]
+    assert newton_certificate(vg, hv, f, dtol=4 * dtol, **cert)["converged"]
+
+    run = dict(kw, hessian_diag=np.diag(T), cg_forcing="fixed", max_steps=1)
+    assert newton_cg(vg, hv, f, dtol=dtol, **run).steps == 1
+    loose = newton_cg(vg, hv, f, dtol=4 * dtol, **run)
+    assert loose.steps == 0 and loose.reason == "converged"
+
+
+def test_gap_counts_a_negative_curvature_as_zero():
+    """``H_ii < -a/q`` must not turn a pixel's term negative (and hide it)."""
+    g, diag = onp.array([2.0]), onp.array([-3.0])
+    # limit: rounding: one division
+    assert _gap(g, 0.5, 2.0, diag) == pytest.approx(0.5 * 4.0 / 0.25)
+
+
+@pytest.mark.parametrize("line_search", ["exact", "quadratic"])
+def test_log_positivity_lands_on_the_entropy_optimum_in_one_step(line_search):
+    """With data linear in ``f`` the optimum is ``q exp(−c/a)``; a Newton step
+    taken in ``ln f`` is that, exactly, down to the 100-fold shrink that one
+    step is allowed. The boundary cut cannot reach it."""
+    flux = float(N)
+    a = W / flux
+    c = a * onp.linspace(1.0, 20.0, N)
+    cj = np.asarray(c)
+    vg = lambda f: (cj @ f, cj)  # noqa: E731
+    kw = dict(weight=W, flux=flux, max_steps=1, line_search=line_search)
+    res = newton_cg(vg, lambda v: 0 * v, onp.ones(N), positivity="log", **kw)
+    want = onp.maximum(onp.exp(-c / a), 0.01)
+    # limit: rounding: one exp of a number of order 20
+    onp.testing.assert_allclose(res.f, want, rtol=1e-12)
+    cut = newton_cg(vg, lambda v: 0 * v, onp.ones(N), **kw)
+    # limit: science: one cut step stops a nat or more short of the optimum
+    assert cut.value > res.value + 1.0
+
+
+@pytest.mark.parametrize("line_search", ["exact", "quadratic"])
+def test_stop_ends_on_a_true_upper_bound_of_the_decrement(line_search):
+    T, r, flux = _problem()
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda f: (0.5 * f @ Tj @ f - rj @ f, Tj @ f - rj)  # noqa: E731
+    seen = []
+
+    def stop(f, g, upper):
+        seen.append(upper)
+        return upper <= 1e-6
+
+    res = newton_cg(
+        vg,
+        lambda v: Tj @ v,
+        onp.full(N, flux / N),
+        weight=W,
+        flux=flux,
+        hessian_diag=np.diag(Tj),
+        positivity="log",
+        line_search=line_search,
+        stop=stop,
+        max_steps=200,
+    )
+    f = res.f
+    g = T @ f - r + W / flux * onp.log(f * N / flux)
+    H = T + onp.diag(W / flux / f)
+    # limit: science: the threshold this test's stop asks for
+    assert res.reason == "converged" and seen[-1] <= 1e-6
+    # limit: rounding: the bound is rigorous, so only float64 error remains
+    assert 0.5 * g @ onp.linalg.solve(H, g) <= seen[-1] * (1 + 1e-8)
+
+
+def test_relinearize_passes_the_iterate_to_the_hessian():
+    """Data ``Σ exp(Af) − yᵀAf`` (convex, not quadratic): the Hessian product
+    needs the current ``f``, and the run ends at a zero gradient."""
+    rng = onp.random.default_rng(4)
+    A = rng.uniform(0.0, 1.0, (30, N)) / N
+    y = onp.exp(A @ rng.uniform(0.5, 2.0, N))
+    Aj, yj = np.asarray(A), np.asarray(y)
+
+    def vg(f, at):
+        m = np.exp(Aj @ f)
+        return np.sum(m) - yj @ (Aj @ f), Aj.T @ (m - yj)
+
+    def hvp(v, at):
+        return Aj.T @ (np.exp(Aj @ at) * (Aj @ v))
+
+    res = newton_cg(
+        vg,
+        hvp,
+        onp.full(N, 1.0),
+        weight=W,
+        flux=float(N),
+        relinearize=True,
+        positivity="log",
+        gtol=1e-9,
+        max_steps=50,
+    )
+    f = res.f
+    g = A.T @ (onp.exp(A @ f) - y) + W / N * onp.log(f)
+    assert res.reason == "converged"
+    # limit: rounding: the gtol asked of newton_cg
+    assert onp.max(onp.abs(g)) < 1e-9

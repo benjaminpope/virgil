@@ -1120,7 +1120,7 @@ note = "Maximum Entropy and Bayesian Methods, Cambridge 1988; the un-normalised 
 authors = "Skilling & Bryan"
 year = 1984
 title = "Maximum entropy image reconstruction: general algorithm"
-used_in = ["virgil.imaging:MaxEntropy", "virgil.fitting:gauss_newton_diag", "virgil.fitting:fit", "virgil.newton_cg:newton_cg"]
+used_in = ["virgil.imaging:MaxEntropy", "virgil.fitting:gauss_newton_diag", "virgil.fitting:fit", "virgil.newton_cg:newton_cg", "virgil.imaging:newton_polish"]
 note = "MNRAS 211, 111; bibcode 1984MNRAS.211..111S; precondition=\"diag\" generalizes its entropy metric to the local curvature of data and regularizers"
 bibcode = "1984MNRAS.211..111S"
 verified = true
@@ -2290,8 +2290,7 @@ title = "Convex Optimization"
 doi = "10.1017/CBO9780511804441"
 verified = true
 verified_via = "crossref"
-used_in = []
-role = "bibliography"
+used_in = ["virgil.imaging:kkt_report", "virgil.imaging:newton_polish", "virgil.newton_cg:decrement_bounds"]
 note = "Cambridge University Press; 9.5.1: the Newton decrement as a stopping rule; planned stop of the orbit-cells set step and C-steps"
 
 [ref.benisrael1966]
@@ -2423,7 +2422,7 @@ title = "Accuracy and Stability of Numerical Algorithms"
 doi = "10.1137/1.9780898718027"
 verified = true
 verified_via = "crossref"
-used_in = ["virgil._gauss_newton:rounding_dtol", "virgil.grid_fit:_flux_converged"]
+used_in = ["virgil._gauss_newton:rounding_dtol", "virgil.grid_fit:_flux_converged", "virgil.imaging:newton_polish"]
 note = "SIAM, 2nd ed., section 4.2: the rounding error of a sum of n terms is at most about log2(n) eps sum|x_i| for tree-wise summation; the bound used by rounding_dtol where the terms share a sign"
 
 [ref.morozov1966]
@@ -2588,7 +2587,7 @@ authors = "Eisenstat & Walker"
 year = 1996
 title = "Choosing the forcing terms in an inexact Newton method"
 doi = "10.1137/0917003"
-used_in = ["virgil.newton_cg:ForcingTerm"]
+used_in = ["virgil.newton_cg:ForcingTerm", "virgil.imaging:newton_polish"]
 note = "SIAM J. Sci. Comput. 17, 16; choice 2 with their safeguard; the CG tolerance of each Newton step"
 verified = false
 
@@ -2731,7 +2730,7 @@ title = "Matrices, moments and quadrature II; How to compute the norm of the err
 doi = "10.1007/BF02510247"
 verified = true
 verified_via = "crossref"
-used_in = ["virgil.imaging:kkt_report"]
+used_in = ["virgil.imaging:kkt_report", "virgil.newton_cg:decrement_bounds"]
 note = "BIT 37, 687; every conjugate-gradient iterate gives a lower bound on g'H^-1 g (the soft-mode guard of the Level 1 certificate: a rigorous rejection test, valid at any iteration)"
 
 [ref.hestenes1952]

@@ -78,6 +78,9 @@ __all__ = [
 ]
 
 _TINY = 1e-300
+# positivity="log": the most a pixel shrinks in one step. An overshoot to nearly
+# zero is slow to undo, because growth is linear.
+_LOG_SHRINK = float(onp.log(100.0))
 
 
 @dataclasses.dataclass
@@ -625,8 +628,8 @@ def newton_cg(
         How ``f > 0`` is kept. ``"boundary"`` cuts the whole step back to 0.9 of
         the way to the first zero, so one dim pixel shortens every step.
         ``"log"`` moves each shrinking pixel in ``ln f``, ``f exp(α df/f)``,
-        exact for a pixel that only the entropy holds (one more ``hvp`` per
-        trial step with ``"quadratic"``).
+        at most 100-fold a step: exact within that for a pixel that only the
+        entropy holds (one more ``hvp`` per trial step with ``"quadratic"``).
 
     Returns
     -------
@@ -728,7 +731,8 @@ def newton_cg(
         def trial(al):
             fn = f + al * df
             if positivity == "log":  # same slope g·df at al = 0
-                down = f * onp.exp(al * onp.minimum(df, 0.0) / f)
+                log_step = al * onp.minimum(df, 0.0) / f
+                down = f * onp.exp(onp.maximum(log_step, -_LOG_SHRINK))
                 fn = onp.maximum(onp.where(df < 0, down, fn), _TINY)
             if line_search == "exact":
                 dn, gdn = data_vg(fn)

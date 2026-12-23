@@ -1,0 +1,1 @@
+`virgil.imaging.newton_polish` takes a maximum-entropy `sqrt` image from where L-BFGS-B left it to the optimum by truncated Newton-CG, and `kkt_report(level=2)` bounds the Newton decrement of the pixels from above (`decrement_upper`). Both are provisional. `virgil.newton_cg` gains `decrement_bounds` and, on `newton_cg`, `stop=`, `relinearize=` and `positivity="log"`.
