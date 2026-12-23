@@ -30,7 +30,14 @@ of 2026-12-21; the finishing plan approved by Ben 2026-12-22; Ben's rulings of 2
 
 ## The certificate under test
 
-J is the negative log posterior in nats (½χ² plus the penalties). b is the image in flux per pixel. The free coordinates
+J is the negative log posterior in nats (½χ² plus the penalties). J also includes −ln p_j of the prior of each
+fitted parameter j, evaluated at the constrained value x_j without the Jacobian of the map x_j(v_j), so d_j includes
+its gradient in v_j. The exception is a prior fitted in its own flat coordinate (a log-uniform in ln x, as `fit`
+does for every method but `lbfgsb`), which J leaves out. Under `lbfgsb`, run 1's method, v_j is the value itself: a
+log-uniform adds ln x_j to J (up to a constant) and 1/x_j to d_j, and nothing to H_jj, that curvature being
+negative. `cal.flux` in run 1 is such a parameter. An `AngleVector` prior adds its ring (and von Mises) density to
+J and d_j, and nothing to H_jj.
+b is the image in flux per pixel. The free coordinates
 are every pixel with lo_j < hi_j plus the fitted nuisances; pixels outside the support are fixed and excluded. On the
 support the pixel box is [0, ∞) for a softmax or sqrt image, and the fit's own box for a linear one. Softmax and sqrt
 pixels are differentiated at b + 10⁻¹² max_k b_k. A fitted `flux` of a softmax image itself is carried by its pixels,
@@ -43,9 +50,9 @@ max(0, ∂²[−ln p_j(x_j(v_j))]/∂v_j²), the curvature of its own elementwis
 term), and π_j and z_j both use it. Of that second derivative, the part that is the bend of the map x_j(v_j),
 max(0, [−ln p_j]′(x_j)·x_j″(v_j)), is subtracted before the max with 0: it is no width of the prior.
 Nothing is added where the prior is flat in v_j (`Uniform`, `ImproperUniform`, a
-log-uniform fitted in its flat coordinate, an angle vector) or not elementwise, or where the second derivative is
-negative or not finite. The held-out runs use none of: a softmax flux held on its prior bound (fixed like a
-bounded pixel), z = ∞ for a negative linear pixel, or the fitted coordinate of a model function's beam.
+log-uniform fitted in its flat coordinate), for an angle vector or a prior that is not elementwise, or where the
+second derivative is negative or not finite. The held-out runs use none of: a softmax flux held on its prior bound
+(fixed like a bounded pixel), z = ∞ for a negative linear pixel, or the fitted coordinate of a model function's beam.
 
 **Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates, and
 (b) the soft-mode guard neither fires nor reports a non-finite bound.
@@ -245,3 +252,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-22 | Independent review fixes. Ben's rulings: n = 8 not tested (information-only pilot fits); the ten-fit bit-identity check covers run 2 as well as run 1; H1b at 64², replacing the design's 32²; fewer than 100 H2 trials where no more are eligible, with the count reported | No: no held-out run or pilot exists |
 | 2026-12-23 | Ben's ruling: a nuisance's curvature includes its own elementwise prior's (pixels, τ, the guard and Level 2 unchanged) | No: no held-out seed has been run (solves on pilot seed 101 and a 12-fit pilot ran on 2026-12-23) |
 | 2026-12-23 | Ben's ruling: only the prior's own width counts, so a nuisance's added curvature is that of its prior in the fitted coordinate, less the part that comes only from the bend of the log or logit map. Replaces the whole curvature in that coordinate (row above), which could certify a parameter at the edge of a sloping prior (found by the independent review of the code) | No: no held-out seed has been run |
+| 2026-12-23 | Clarification: what J and d_j hold of each fitted parameter's prior, and that an angle vector's is in J. No change in what is computed | No: no held-out seed has been run |
