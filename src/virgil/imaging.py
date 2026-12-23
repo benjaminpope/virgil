@@ -4619,7 +4619,7 @@ def _on_bounds(problem, z, values):
         for bound, inward in zip(interval[1:] if interval else (), (1, -1)):
             near = bound * (1 + inward * 5e-7)  # fluxes are never negative
             if onp.any(inward * (flux - bound) < -1e-6 * abs(bound)):
-                raise ValueError(f"{key} = {flux:g} is outside its prior.")
+                raise ValueError(f"{key} = {flux} is outside its prior.")
             if not problem.boxed and onp.all(inward * (flux - near) < 0):
                 moved[key] = onp.full(flux.shape, near)
     inside = problem.init({**values, **moved}) if moved else z
