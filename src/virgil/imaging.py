@@ -4556,7 +4556,8 @@ def _flux_space(problem, z, box, held=()):
                 free=ok,
                 kind=kind,
                 flux=flux and flux[0],
-                fixed=kind == "softmax" and flux is None,
+                fixed=(kind == "softmax" and flux is None)
+                or getattr(image, "regularize_unit_sum", False),
             )
         spec.append((key, kind, x.shape, sl, flux))
         parts.append(onp.asarray(f, float))
@@ -5185,6 +5186,13 @@ def _entropy_block(problem, z, regularizers):
             "its pixels fitted and penalized (not a softmax Image)"
         )
     ((key, (_, parent, image)),) = kinds.items()
+    if getattr(image, "regularize_unit_sum", False):
+        return (
+            "cannot take regularize_unit_sum=True: the penalty is then not "
+            "convex in the total flux, which the Level 2 bound assumes; "
+            "kkt_report(level=1) still applies, or give the total flux a "
+            "measurement and leave regularize_unit_sum off"
+        )
     if not isinstance(_base(problem.priors[key]), dist.ImproperUniform):
         return "needs a flat prior on the pixels"
     inside = onp.ones(image.pixels.shape, bool)
@@ -5398,7 +5406,7 @@ def newton_polish(
     other fitted values are held at it. Needs a lone
     [`MaxEntropy`][virgil.imaging.MaxEntropy] on a
     ``LinearImage(parametrization="sqrt")`` (free flux) with a flat pixel
-    prior and no scalar-χ² likelihood term.
+    prior, no scalar-χ² likelihood term and no ``regularize_unit_sum``.
 
     Parameters
     ----------
@@ -5424,6 +5432,8 @@ def newton_polish(
         ``"limit"``, ``"time"`` or ``"stalled"``), ``steps``, ``rounds``
         (each restarts from a fresh reference point), ``loss`` and
         ``certificate``, the ``kkt_report(level=level)`` of the result.
+        It stops at a zero of visibility in a closure phase, and
+        ``certificate["reason"]`` then says so (see `kkt_report`).
         If another fitted parameter fails its check, refit with
         ``init=polished.values``. Very weak weights may stall.
 
@@ -5459,12 +5469,25 @@ def newton_polish(
         gate = 0.5 * (LEVEL2_NATS if level == 2 else GUARD_NATS)
         options = dict(setup.options)
         steps = rounds = 0
+
+        def point(a):  # the fitted values and coordinates with pixel fluxes a
+            x = onp.array(problem.constrain(z)[blk.key], float)
+            x.ravel()[blk.idx] = onp.sqrt(a)
+            values = {
+                **cast_tree(result.values, "float64"),
+                blk.key: np.asarray(x),
+            }
+            return values, problem.init(values)
+
+        closes = any(getattr(d, "cp_flag", False) for d in problem.data)
         while True:
             here = {**vars(fs), "v": v.at[idx].set(f), "z_of": setup.z_of}
             h = _data_diagonal(types.SimpleNamespace(**here))[0][idx]
             curve = onp.maximum(h, 1e-300)
 
             def stop(a, g, upper):
+                if closes and _on_null(problem, point(a)[1]):
+                    return True  # further steps only go deeper into the zero
                 pi = a - onp.maximum(a - g / curve, 0.0)
                 zmax = onp.max(onp.abs(pi) * onp.sqrt(curve))
                 return bool(upper <= gate and zmax <= 0.5 * Z_TOL)
@@ -5489,13 +5512,7 @@ def newton_polish(
                 **options,
             )
             f, rounds, steps = solved.f, rounds + 1, steps + solved.steps
-            x = onp.array(problem.constrain(z)[blk.key], float)
-            x.ravel()[blk.idx] = onp.sqrt(f)
-            values = {
-                **cast_tree(result.values, "float64"),
-                blk.key: np.asarray(x),
-            }
-            new = problem.init(values)
+            values, new = point(f)
             polished = FitResult(
                 problem.build(new), values, {"method": method}
             )
@@ -5526,9 +5543,10 @@ def newton_polish(
             if reason == "limit"
             else ""
         )
+        why = certificate.get("reason")  # a refusal, such as a zero of V
         warnings.warn(
             f"newton_polish did not converge ({reason}) after {steps} steps; "
-            f"{more}see info['certificate'].",
+            f"{more}{why + '; ' if why else ''}see info['certificate'].",
             UserWarning,
             stacklevel=external_stacklevel(),
         )
@@ -5599,7 +5617,8 @@ def kkt_report(
     the Newton decrement of the pixels, ``decrement_upper``, of at most
     ``LEVEL2_NATS`` = ½ ``Z_TOL``² = 0.005 nats (Gauss–Newton for nonlinear
     data). It is computed for a lone ``MaxEntropy`` on a
-    ``LinearImage(parametrization="sqrt")``; otherwise it is ``inf``, the fit
+    ``LinearImage(parametrization="sqrt")`` without ``regularize_unit_sum``;
+    otherwise it is ``inf``, the fit
     is not certified and ``level2_reason`` says why; a bound left loose by CG at
     its iteration limit keeps its value and says so. `newton_polish` aims for it.
     Where the loss itself has no value (a fitted value not finite, a total flux
@@ -5681,6 +5700,9 @@ def kkt_report(
             )
             nan = float("nan")
             verdict = {"certified": False, "converged": False, "reason": _DARK}
+            if level == 2:
+                dark = _no_report("a fitted softmax flux is 0")
+                return {**dark, **verdict}
             return {"images": {}, "nuisances": {}, "z_max": nan, **verdict}
         z = _on_bounds(problem, z, result.values)
         grad = jax.grad(problem.loss)(z)

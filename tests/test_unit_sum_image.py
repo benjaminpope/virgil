@@ -5,8 +5,9 @@ import jax.numpy as np
 import numpy as onp
 import pytest
 
-from virgil.fitting import fit
-from virgil.imaging import TSV, TV, image_priors
+from virgil import imaging
+from virgil.fitting import FitResult, fit
+from virgil.imaging import TSV, TV, MaxEntropy, image_priors, kkt_report
 from virgil.models import Image, LinearImage
 
 from tests._shared import tol, vlti_night
@@ -112,3 +113,40 @@ def test_the_total_stays_at_its_start_and_the_fit_does_not_stop_early():
     again = fit(result.model, priors, data, [reg], gtol=1e-10, **kwargs)
     assert float(result.model.total_flux) == pytest.approx(0.01, rel=0.01)
     assert float(result.info["loss"] - again.info["loss"]) < 0.01
+
+
+@pytest.mark.parametrize("reg", [*REGS, MaxEntropy(1.0)])
+def test_unconverged_tv_and_tsv_softmax_fits_name_the_setting(reg):
+    data = vlti_night(60000.0, frames=4)
+    start = Image(np.zeros((N, N)), SCALE)
+    with pytest.warns(RuntimeWarning, match="did not converge") as warned:
+        fit(
+            start,
+            image_priors(start),
+            data,
+            [reg],
+            method="lbfgsb",
+            max_steps=1,
+            certify=False,
+        )
+    said = " ".join(str(w.message) for w in warned)
+    assert ("regularize_unit_sum=True" in said) == isinstance(reg, (TV, TSV))
+
+
+def test_the_guard_holds_the_total_of_a_unit_sum_image(monkeypatch):
+    # its penalty is convex only at fixed total, so the guard keeps to that
+    seen, guard = [], imaging._guard
+
+    def spy(hv, g, diag, groups, room):
+        seen.append([len(group) for group in groups])
+        return guard(hv, g, diag, groups, room)
+
+    monkeypatch.setattr(imaging, "_guard", spy)
+    data = vlti_night(60000.0, frames=4)
+    for held in (False, True):
+        start = LinearImage(
+            np.full((N, N), 1.0 / N**2), SCALE, regularize_unit_sum=held
+        )
+        result = FitResult(start, {"pixels": start.pixels}, {})
+        report = kkt_report(result, image_priors(start), data, REGS[:1])
+    assert seen == [[], [N * N]] and report["guard_convex"]

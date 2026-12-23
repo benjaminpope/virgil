@@ -33,6 +33,7 @@ from virgil.imaging import (
     image_priors,
     kkt_report,
     l_curve,
+    newton_polish,
 )
 from virgil.models import (
     Image,
@@ -2341,6 +2342,37 @@ def _stuck_image():
     return log_b, data
 
 
+def test_newton_polish_reports_a_stuck_image_and_never_certifies_it():
+    # that image as a sqrt LinearImage, stationary at the same sky: pixel
+    # fluxes exp(-K) p and the weight times exp(K), K = sum(p ln(p N))
+    log_b, data = _stuck_image()
+    p = onp.exp(onp.asarray(log_b, float))
+    p /= p.sum()
+    k = float(onp.sum(p * onp.log(p * p.size)))
+    image = LinearImage(
+        np.asarray(onp.sqrt(onp.exp(-k) * p)),
+        30.0,
+        parametrization="sqrt",
+        reference_flux=1.0,
+    )
+    priors, regs = image_priors(image), [MaxEntropy(10.0 * onp.exp(k))]
+    hand = FitResult(image, {"pixels": image.pixels}, {})
+    with pytest.warns(UserWarning, match="almost zero"):
+        report = kkt_report(hand, priors, data, regs, level=2)
+    assert report["z_max"] <= Z_TOL  # the zero of V is what refuses it
+    assert "almost zero" in report["reason"] and not report["certified"]
+    with pytest.warns(UserWarning) as warned:
+        out = newton_polish(hand, priors, data, regs)
+    said = [
+        str(w.message) for w in warned if "newton_polish" in str(w.message)
+    ]
+    assert len(said) == 1 and "almost zero" in said[0]
+    assert not out.info["converged"] and out.info["stop"] == "stalled"
+    assert out.info["steps"] == 0  # a step would only go deeper into the zero
+    cert = out.info["certificate"]
+    assert not cert["certified"] and cert["reason"] == report["reason"]
+
+
 def test_a_fit_stuck_at_zero_visibility_is_not_certified():
     # z = 0.02 at chi2/N = 600: certified without the null rule
     log_b, data = _stuck_image()
@@ -2421,6 +2453,10 @@ def test_a_fit_whose_flux_ends_at_zero_is_not_converged(x64):
                 report = kkt_report(point, priors, data, reg)
             assert report["certified"] is report["converged"] is False
             assert report["reason"] == verdict["reason"]
+            with pytest.warns(UserWarning, match="the fitted flux is 0"):
+                two = kkt_report(point, priors, data, reg, level=2)
+            assert two["decrement_upper"] == onp.inf and not two["certified"]
+            assert two["level"] == 2 and two["level2_reason"]
 
 
 def test_a_flux_outside_its_prior_is_an_error():

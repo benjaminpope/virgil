@@ -1702,3 +1702,20 @@ def test_newton_polish_certifies_what_lbfgsb_left(make):
             term = kw["likelihoods"][0]
             chi2 = float(onp.mean(onp.asarray(term(out.values)) ** 2))
         print(f"{out.info['steps']} steps, raw chi2/N {chi2:.3f}")
+
+
+def test_level_2_refuses_a_unit_sum_image():
+    """The penalty is not convex in the total flux, so neither can bound."""
+    start = LinearImage(
+        np.full((6, 6), 1.0 / 6),
+        SCALE,
+        parametrization="sqrt",
+        regularize_unit_sum=True,
+    )
+    priors, regs = image_priors(start), [MaxEntropy(1.0)]
+    hand = FitResult(start, {"pixels": start.pixels}, {})
+    report = kkt_report(hand, priors, DATA, regs, level=2)
+    assert report["decrement_upper"] == onp.inf and not report["certified"]
+    assert "regularize_unit_sum" in report["level2_reason"]
+    with pytest.raises(ValueError, match="regularize_unit_sum"):
+        newton_polish(hand, priors, DATA, regs)
