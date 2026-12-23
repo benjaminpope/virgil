@@ -70,7 +70,7 @@ print(f"MAP: converged {result.info['converged']} in {result.info['steps']} step
 ```
 
 ```text
-MAP: converged True in 45 steps; chi2 per point 0.95; flux 0.0507 (truth 0.05); σ = 4.0, ℓ = 131 mas
+MAP: converged True in 52 steps; chi2 per point 0.96; flux 0.0502 (truth 0.05); σ = 4.0, ℓ = 131 mas
 ```
 
 ## Why plain NUTS is slow, and the mass matrix that fixes it
@@ -111,7 +111,7 @@ print(f"flux {mid:.4f} (90%: {low:.4f}–{high:.4f}; truth 0.05), ESS {float(eff
 ```
 
 ```text
-flux 0.0507 (90%: 0.0503–0.0512; truth 0.05), ESS 247; latent ESS: 5th percentile 240, median 346 of 300
+flux 0.0502 (90%: 0.0499–0.0506; truth 0.05), ESS 428; latent ESS: 5th percentile 484, median 743 of 300
 ```
 
 ## The posterior mean and standard deviation
@@ -120,7 +120,7 @@ Each draw is a complete image: a brightness distribution and its flux. Rendering
 
 The third panel is new compared with parts 2–4. With a standard deviation, the difference between the mean and the truth can be shown as a **z-score**, the difference in units of the uncertainty. If the uncertainties are honest, it should look like noise of order one with no structure. Pixels where the posterior has almost no flux, outside the ring and under the star, have almost no spread and are left blank.
 
-The standard-deviation map looks like the mean because the field is in log-brightness. Its uncertainty is fractional, so the absolute spread follows the brightness, and the bright knots on the ring are the most uncertain in absolute terms. The z-scores are mostly within ±1 and show no structure following the ring, which is what honest uncertainties look like. A few pixels at the faint south-western edge reach about −2.5, where the mean is slightly fainter than the truth.
+The standard-deviation map looks like the mean because the field is in log-brightness. Its uncertainty is fractional, so the absolute spread follows the brightness, and the bright knots on the ring are the most uncertain in absolute terms. The z-scores are mostly within ±1 and show no structure following the ring, which is what honest uncertainties look like. A few pixels at the faint south-western edge reach about −2, where the mean is slightly fainter than the truth.
 
 ```python
 # render() gives a unit-sum image, so scale each draw by its sampled flux.
