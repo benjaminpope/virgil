@@ -2001,9 +2001,9 @@ def test_a_flux_on_its_prior_bound_is_held_and_certified(method):
         top.model, {**top.values, "env.flux": np.asarray(0.05)}, top.info
     )
     assert kkt_report(top, low, data, reg)["certified"]
-    if method == "lbfgsb":  # the same point, the bound now on the other side
-        upper = {**priors, "env.flux": dist.Uniform(0.01, 0.9)}
-        assert not kkt_report(result, upper, data, reg)["certified"]
+    # the same point with the bound on the other side, which the data pull off
+    upper = {**priors, "env.flux": dist.Uniform(0.01, 0.9)}
+    assert not kkt_report(on, upper, data, reg)["certified"]
 
 
 @pytest.mark.parametrize("parametrization", ["linear", "sqrt", "softmax"])
