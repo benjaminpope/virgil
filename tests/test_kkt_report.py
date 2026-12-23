@@ -2168,7 +2168,10 @@ def test_a_point_where_the_pixel_floor_moves_the_loss_is_never_certified(
     assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
     assert not report["certified"] and not report["converged"]
     with pytest.warns(RuntimeWarning, match="pixel floor"):
-        again = fit(start, priors, data, reg, method="lbfgs", max_steps=2000)
+        # from the certified point, so that only the floor is in the way
+        again = fit(
+            result.model, priors, data, reg, method="lbfgs", max_steps=2000
+        )
     verdict = again.info["certificate"]
     assert verdict["certified"] is False and not again.info["converged"]
     assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
