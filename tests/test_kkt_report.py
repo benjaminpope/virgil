@@ -1339,10 +1339,19 @@ def test_an_image_only_fit_takes_no_overlong_first_step(x64):
     # left the solver at a loss of 1728 in float64 and 295.5 in float32,
     # calling itself converged; it now reaches 243 and 216. The solver is
     # judged alone: the certificate's lift would rescue the old fit.
+    # gtol: at 0.5 the solver stops where z is 0.03 to 0.24, so rounding
+    # decides the verdict. Looser than 0.1 in float32 for the old fit to fail.
+    gtol = 0.1 if x64 else 0.2
     with jax.enable_x64(x64):
         start, priors, data = _problem(10, 24.0)
         result = fit(
-            start, priors, data, TSV_, method="lbfgsb", gtol=0.5, certify=False
+            start,
+            priors,
+            data,
+            TSV_,
+            method="lbfgsb",
+            gtol=gtol,
+            certify=False,
         )
         report = kkt_report(result, priors, data, TSV_)
     assert result.info["converged"], result.info
