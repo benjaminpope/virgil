@@ -6,9 +6,17 @@ import numpy as onp
 import numpyro.distributions as dist
 import pytest
 
-from virgil import ComplexVisData, LinearImage
+from virgil import CalibrationNuisance, ComplexVisData, Image, LinearImage
 from virgil._utils import mas2rad
-from virgil.imaging import TSV, Z_TOL, MaxEntropy, image_priors
+from virgil.fitting import FitResult
+from virgil.imaging import (
+    TSV,
+    Z_TOL,
+    MaxEntropy,
+    _band_limit,
+    image_priors,
+    kkt_report,
+)
 from virgil.radio import fit_staged_nuisances
 
 PIXEL = 2.0  # mas
@@ -377,3 +385,83 @@ def test_linear_pixels_keep_their_bound_at_zero():
     gains = onp.array([1.0, 0.9]) / 1.1
     assert onp.allclose(result.values["cal.gain"], gains, atol=0.02)
     assert float(np.min(result.values["pixels"])) >= 0.0
+
+
+def test_the_certificate_takes_a_toeplitz_term_with_maxentropy():
+    data = _data([1.0, 1.0, 1.0])
+    # an image with power at every frequency, so that the band limit is not 0
+    rough = onp.random.default_rng(3).uniform(size=(NPIX, NPIX))
+    start = np.asarray(rough / rough.sum())
+    radius = onp.hypot(*(onp.asarray(x) for x in (data.u, data.v)))
+    mask = radius < 0.9 * radius.max()  # the longest baselines are left out
+    term = data.toeplitz(
+        _scene({"pixels": start}), _nuis(data), mask=mask
+    ).term(_scene, _nuis(data))
+    # the band limit's cut: the longest used baseline, in wavelengths
+    assert float(term.uv_max) == pytest.approx(radius[mask].max(), rel=1e-6)
+
+    def model(**values):
+        return _scene(values)
+
+    priors = {
+        "pixels": dist.ImproperUniform(
+            dist.constraints.real, (), event_shape=(NPIX, NPIX)
+        )
+    }
+    report = kkt_report(
+        FitResult(model, {"pixels": start}, {}),
+        priors,
+        (),
+        [MaxEntropy(10.0)],
+        likelihoods=[term],
+    )
+    assert onp.isfinite(report["images"]["."]["z_max"])
+    assert report["images"]["."]["band_limit"] == pytest.approx(
+        _band_limit(onp.asarray(start), PIXEL, radius[mask].max()), rel=1e-6
+    )
+
+
+def test_a_flux_scales_z_is_the_datas_alone():
+    # the default LogUniform is flat in ln s, so it adds no curvature: for
+    # V = s·V(image), z of ln s is |Σ w Re[V*(d - sV)]| / (Σ w |sV|²)^½
+    data = _data([1.0, 1.0, 1.0])
+    nuis = CalibrationNuisance(
+        data,
+        fit_flux=True,
+        gains=False,
+        offsets=False,
+        alpha=False,
+        sigmas=False,
+    )
+
+    def scene(values):
+        return Image(values["log_brightness"], PIXEL, ft="dft")
+
+    def model(**values):
+        return scene(values)
+
+    term = data.term(scene, nuis)
+    scale = 1.001
+    priors = {
+        "log_brightness": dist.ImproperUniform(
+            dist.constraints.real, (), event_shape=(NPIX, NPIX)
+        ),
+        **nuis.priors(),
+    }
+    values = {
+        "log_brightness": 2 * np.log(_truth()),
+        "cal.flux": np.asarray(scale),
+    }
+    report = kkt_report(
+        FitResult(model, values, {"method": "lbfgs"}),
+        priors,
+        (),
+        [TSV(1e-6, beam_mas=1.0)],
+        likelihoods=[term],
+    )
+    v = onp.asarray(data.model(scene(values), values, nuis))  # s V
+    d, w = onp.asarray(data.vis), onp.asarray(data.weight)
+    z = abs(onp.sum(w * onp.real(onp.conj(v) * (d - v)))) / onp.sqrt(
+        onp.sum(w * onp.abs(v) ** 2)
+    )
+    assert report["nuisances"]["cal.flux"]["z"] == pytest.approx(z, rel=1e-6)

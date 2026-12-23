@@ -216,6 +216,7 @@ to maximum entropy (`LCurve.classic_maxent`).
         - residual_image
         - diagnose
         - kkt_report
+        - newton_polish
         - Diagnosis
 
 ::: virgil._geometry

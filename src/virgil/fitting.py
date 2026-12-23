@@ -1102,22 +1102,24 @@ def fit(
                 grad_norm,
             ),
         )
-        # a softmax Image's pixels are being fitted, in single precision
-        softmax32 = (
-            dtype == "float32"
-            and isinstance(model, SourceModel)
-            and any(
-                prefix + "log_brightness" in problem.coordinate_keys
-                for prefix, _ in _scene_images(model)
-            )
+        # a softmax Image's pixels are being fitted
+        softmax = isinstance(model, SourceModel) and any(
+            prefix + "log_brightness" in problem.coordinate_keys
+            for prefix, _ in _scene_images(model)
         )
+        from .imaging import TSV, TV  # imaging imports this module
+
+        tv = any(isinstance(r, (TV, TSV)) for r in problem.regularizers)
+        hint = _UNIT_SUM_HINT if softmax and tv else ""
         _warn_verdict(
             converged,
-            lambda: _not_converged(
-                method, stop, steps, limit, dtype, time_limit
-            )
-            + _certificate_note(certificate),
-            softmax32,
+            lambda: (
+                _unconverged(
+                    certificate, method, stop, steps, limit, dtype, time_limit
+                )
+                + hint
+            ),
+            softmax and dtype == "float32",
         )
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
@@ -1398,6 +1400,10 @@ def _certified(problems, solve, first, limits):
             "certified"
         ]:  # even where a cap or a stall ended the solver
             return z, steps, True, None, grad_norm, verdict
+        if verdict.pop("final", False):  # no lift or restart mends this
+            if stop not in ("time", "non-finite", "failed"):
+                stop = "limit" if steps >= limit else "stalled"
+            return z, steps, False, stop, grad_norm, verdict
         after = loss(z)
         gain = ((loss(z0) if before is None else before) - after) / float(
             scale
@@ -2763,7 +2769,22 @@ def _warn_verdict(converged, failure, softmax32):
             said.append(True)
 
 
+_UNIT_SUM_HINT = (
+    " For V² and closure phases with nothing else to fix the flux, TV and TSV "
+    "fits certify more often on `LinearImage(..., regularize_unit_sum=True)` "
+    'with `fit(method="lbfgsb")`.'
+)
+
+
 # deliberate: message for an unconverged fit saying why; test_unconverged_lm_message_says_why calls it with raw stop codes
+def _unconverged(certificate, method, stop, *run):
+    """The warning text: a refusal's own reason, else why the solver stopped."""
+    refused = bool(certificate) and certificate["certified"] is False
+    if refused and "reason" in certificate:
+        return f"fit(method={method!r}) did not converge: {certificate['reason']}."
+    return _not_converged(method, stop, *run) + _certificate_note(certificate)
+
+
 def _certificate_note(certificate):
     """What a failed certificate adds to the unconverged warning: its numbers,
     the pixels stuck near zero, and what to try."""
@@ -2775,6 +2796,12 @@ def _certificate_note(certificate):
         f"{certificate['z_tol']:g}), soft-mode guard {certificate['guard']}; "
         "see kkt_report."
     )
+    if certificate.get("negative_pixels"):
+        note += (
+            f" {certificate['negative_pixels']} pixels are negative, which is "
+            "not a sky: fit a log or square-root parametrization, or pass the "
+            "pixels through the model function unchanged."
+        )
     dead = certificate.get("dead_fraction", 0.0)
     if dead > 0:
         note += (
@@ -2945,6 +2972,47 @@ def _value_and_gradient(problem, template, scale, x):
     return jax.value_and_grad(lambda x: problem.loss(unravel(x)) / scale)(x)
 
 
+def _unit_sum_slices(problem, z):
+    """Where the pixels of each linear ``regularize_unit_sum`` image sit in the
+    flat coordinates, which are in ``coordinate_keys`` order."""
+    model, out, start = problem.build(z), [], 0
+    for key in problem.coordinate_keys:
+        size = onp.size(z[key])
+        parent, _, name = key.rpartition(".")
+        if name == "pixels" and isinstance(model, SourceModel):
+            image = model.get(parent) if parent else model
+            # ``"sqrt"`` pixels are left alone: their fluxes are not ``x``
+            if (
+                getattr(image, "regularize_unit_sum", False)
+                and image.parametrization == "linear"
+            ):
+                out.append(slice(start, start + size))
+        start += size
+    return out
+
+
+def _hold_total(x, value, grad, total, slices, evaluate, box):
+    """``(x, value, grad, held)`` with the unit-sum pixels rescaled, by one common
+    factor, to ``total`` where the loss does not see it (V² and closure phases
+    alone). The penalties never do, so each step raises the total, which shrinks
+    the gradient until it passes the tolerance by itself."""
+    now = sum(x[s].sum() for s in slices)
+    if not (total > 0 and now > 0):
+        return x, value, grad, False
+    held = x.copy()
+    for s in slices:
+        held[s] *= total / now
+    held = onp.clip(held, *box)
+    there, slope = evaluate(held)
+    # An invariant loss still moves by the round-off of its sum, at most n eps
+    # for n terms (Higham 2002, ch. 4); 4096 covers the terms here. lbfgsb is
+    # float64 whatever the global precision, so this is 9e-13 of the loss.
+    noise = 4096 * onp.finfo(float).eps
+    if not abs(there - value) <= noise * max(1.0, abs(value)):
+        return x, value, grad, False
+    return held, there, slope, True
+
+
 # deliberate: the L-BFGS-B host loop, kept apart from fit
 def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
     """Box-constrained fit by scipy's L-BFGS-B (Byrd et al. 1995; Zhu et al. 1997).
@@ -3014,6 +3082,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             raise StopIteration
 
     undefined = []  # a trial point where the model is NaN (e.g. 0/0)
+    slices = _unit_sum_slices(problem, z0)
+    total = sum(x0[s].sum() for s in slices)
     nit = nfev = restarts = 0
     reasons = []
     stalls = 0
@@ -3041,6 +3111,11 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             first_message = res.message
         x = onp.clip(unit * res.x, lower, upper)
         value, grad = evaluate(x)
+        held = False
+        if slices:  # judge the round at the starting total
+            x, value, grad, held = _hold_total(
+                x, value, grad, total, slices, evaluate, (lower, upper)
+            )
         # A line search that meets a NaN, or stalls, ends the round early with
         # stale curvature pairs: scipy says "ABNORMAL", or (ftol=0) reports
         # success even above gtol. Either way restart from the last accepted
@@ -3057,7 +3132,9 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             or not projected(x, grad) > tolerance
             or nit >= max_steps
             or nfev >= 3 * max_steps
-            or (not undefined and stalls >= _RESTART_MAX)
+            # a held total ends rounds early by design: there the gain floor
+            # and the budgets alone bound the restarts
+            or (not (undefined or held) and stalls >= _RESTART_MAX)
         ):
             break
         reasons.append(reason)

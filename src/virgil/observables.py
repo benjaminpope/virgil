@@ -752,10 +752,11 @@ class DifferentialPhase(_Block):
     of the telescope-differenced phases (closure-free, with closure phases in
     the data) or the identity. The covariance is whitened by its Cholesky
     factor per frame. With ``prior_width``, the offsets and slopes are
-    instead marginalized under a finite Gaussian prior (the projection is its
-    flat limit), using the low-rank blocks of [`virgil.gains`][virgil.gains].
-    Residuals are treated as linear, which holds while the phases are well
-    below π. See
+    instead marginalized under a finite Gaussian prior, using the low-rank blocks of [`virgil.gains`][virgil.gains].
+    The projection is the flat limit of that prior only without a line window:
+    with one, the projection counts the line channels alone, and
+    ``prior_width`` the continuum channels too. Residuals are treated as
+    linear, which holds while the phases are well below π. See
     [differential phases](../spectro_observables.md#differential-phases).
     Build with :meth:`build`, or change the windows with
     [`OIData.with_continuum`][virgil.oidata.OIData.with_continuum].

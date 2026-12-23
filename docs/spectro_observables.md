@@ -218,7 +218,17 @@ whether or not the pipeline has already normalized the data, since that
 subtraction only shifts the marginalized offset and slope, and it reuses the
 low-rank whitening of the 6d gains. As the widths grow, its χ² tends to the
 projection's when every channel is used (tested). The projection stays the
-default because it matches what the pipeline did. Either branch also accepts
+default because it matches what the pipeline did.
+
+**With a line window the two do not count the same data.** The projection
+(`prior_width=None`, the default: a flat prior on the offset and delay) fits
+them on the continuum channels and counts only the line channels. A finite
+`prior_width` counts the continuum channels too, so their scatter enters χ².
+[`error_scale`][virgil.imaging.error_scale] therefore gives different `visphi`
+scales for the two, and however wide the prior it does not tend to the
+default's.
+
+Either branch also accepts
 tangent-space nuisance `modes` of shape `(n_mode, data.u.size)` in radians per
 1σ on `with_continuum`.
 

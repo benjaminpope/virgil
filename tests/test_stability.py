@@ -99,6 +99,7 @@ EXPECTED = {
         "DofDiscrepancy",
         "evidence_weights",
         "kkt_report",
+        "newton_polish",
     },
     "virgil.fitting": {"gauss_newton_diag"},
     "virgil.plotting": {"plot_field_draws"},

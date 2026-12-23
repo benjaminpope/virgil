@@ -30,7 +30,15 @@ of 2026-12-21; the finishing plan approved by Ben 2026-12-22; Ben's rulings of 2
 
 ## The certificate under test
 
-J is the negative log posterior in nats (½χ² plus the penalties). b is the image in flux per pixel. The free coordinates
+J is the negative log posterior in nats (½χ² plus the penalties). J also includes −ln p_j of the prior of each
+fitted parameter j, evaluated at the constrained value x_j without the Jacobian of the map x_j(v_j), so d_j includes
+its gradient in v_j. The exception is a prior fitted in its own flat coordinate (a log-uniform in ln x, as `fit`
+does for every method but `lbfgsb`), which J leaves out. Under `lbfgsb`, v_j is the value itself: a log-uniform adds
+ln x_j to J (up to a constant) and 1/x_j to d_j, and nothing to H_jj, that curvature being negative. Run 1 fits with
+`fit`'s default method (LM or L-BFGS), so its `cal.flux` is fitted in ln x and adds nothing to J, d_j or H_jj. An
+`AngleVector` prior adds its ring (and von Mises) density to J and d_j; having least-squares rows, it also adds their
+Gauss–Newton curvature to H^d_jj and H_jj, as do the rows of a tied `noise` term that has them.
+b is the image in flux per pixel. The free coordinates
 are every pixel with lo_j < hi_j plus the fitted nuisances; pixels outside the support are fixed and excluded. On the
 support the pixel box is [0, ∞) for a softmax or sqrt image, and the fit's own box for a linear one. Softmax and sqrt
 pixels are differentiated at b + 10⁻¹² max_k b_k. A fitted `flux` of a softmax image itself is carried by its pixels,
@@ -38,10 +46,25 @@ not scored as a nuisance; `cal.flux`, which run 1 fits for radio, is a nuisance 
 = Σ b_j ∂J/∂b_j / F when the total flux F is fixed and μ = 0 when it is free. H^d_jj is the data-only Gauss–Newton
 (Fisher) curvature along coordinate j's free direction: e_j − b/F where the flux of a softmax image is fixed, e_j
 otherwise. The scaled step is π_j = b_j − clip(b_j − d_j/H^d_jj, lo_j, hi_j), and z_j = π_j·(H^d_jj)^½; nuisances use
-the same form in the prior's coordinate, with the prior's box.
+the same form in the prior's coordinate, with the prior's box. For a nuisance j only, H_jj is that data curvature plus
+max(0, ∂²[−ln p_j(x_j(v_j))]/∂v_j²), the curvature of its own elementwise prior in that coordinate v_j (no Jacobian
+term), and π_j and z_j both use it. Of that second derivative, the part that is the bend of the map x_j(v_j),
+max(0, [−ln p_j]′(x_j)·x_j″(v_j)), is subtracted before the max with 0: it is no width of the prior.
+Nothing is added where the prior is flat in v_j (`Uniform`, `ImproperUniform`, a
+log-uniform fitted in its flat coordinate), for an angle vector (its curvature is already in H^d_jj) or a prior that is not
+elementwise, or where the second derivative is negative or not finite. The held-out runs use none of: a softmax flux held on its prior bound
+(fixed like a bounded pixel), z = ∞ for a negative linear pixel, or the fitted coordinate of a model function's beam.
 
-**Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates, and
-(b) the soft-mode guard neither fires nor reports a non-finite bound.
+**Level 1** (default verdict, every image fit). Certified ⇔ (a) max |z_j| ≤ **τ = 0.1** over all free coordinates,
+(b) the soft-mode guard neither fires nor reports a non-finite bound, and (c) the image is not on a closure-phase null:
+every baseline sample that enters a fitted (unflagged) closure phase has model |V| ≥ **10⁻³** of the largest model |V|
+among its dataset's samples. A closure phase is undefined at V = 0, where a fit can stick. (c) concerns closure phases
+only, not V², complex visibilities or radio data. It alone starts no lift or restart, holds even where (a) and (b)
+cannot be computed, and binds Level 2 and any polish as well. A correct fit of data that really sample a null (a
+disc, a near-equal binary) is refused too: (c) sees the model alone and cannot tell the two apart. (d) Evaluating J
+at b + 10⁻¹² max_k b_k moves it by no more than 10⁻⁶ max(1, |J|). Where it moves it further, by up to ½ nat and
+with the unfloored coordinates still reproducing J, z is reported at the floored point and the image is not
+certified. (d) binds Level 2 and any polish as well.
 
 - **Guard.** Jacobi-preconditioned CG (at most 50 iterations) on the pixel block of the flux-space Newton system, H =
   data Gauss–Newton + the penalty's Hessian, nuisances held fixed. It fires when a lower bound on the decrease of the
@@ -163,7 +186,9 @@ complete. Flat-start fits count for H1a only. Main and oversampling fits at 0.01
   - **H1a**, all cells: virgil-validation reproduces every reported z_max (paths 1–2, to the tolerance above), and every
     guard firing is correct (as defined above). The checker recomputes the verdict of every fit from the reported
     numbers: certified ⇔ all of: z_max ≤ 0.1; `decrement_lower` ≤ ½ nat, or the guard skipped with no free pixel; no
-    non-finite bound; and, in a Level 2 report, `decrement_upper` ≤ 0.005 nats. "No free pixel" means that every pixel
+    non-finite bound; no closure-phase null (Level 1 (c), from the checker's own model visibilities); J unmoved by the pixel
+    floor (Level 1 (d), from the checker's own J with and without it); and, in a Level 2
+    report, `decrement_upper` ≤ 0.005 nats. "No free pixel" means that every pixel
     sits on a bound with d_j pointing out of the box; the checker confirms it from its own b and d_j on every path, and
     it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
     H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`. For every certified run 1 fit the
@@ -236,3 +261,10 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 |---|---|---|
 | 2026-12-22 | First version | No: no held-out run or pilot exists |
 | 2026-12-22 | Independent review fixes. Ben's rulings: n = 8 not tested (information-only pilot fits); the ten-fit bit-identity check covers run 2 as well as run 1; H1b at 64², replacing the design's 32²; fewer than 100 H2 trials where no more are eligible, with the count reported | No: no held-out run or pilot exists |
+| 2026-12-23 | Ben's ruling: a nuisance's curvature includes its own elementwise prior's (pixels, τ, the guard and Level 2 unchanged) | No: no held-out seed has been run (solves on pilot seed 101 and a 12-fit pilot ran on 2026-12-23) |
+| 2026-12-23 | Ben's ruling: only the prior's own width counts, so a nuisance's added curvature is that of its prior in the fitted coordinate, less the part that comes only from the bend of the log or logit map. Replaces the whole curvature in that coordinate (row above), which could certify a parameter at the edge of a sloping prior (found by the independent review of the code) | No: no held-out seed has been run |
+| 2026-12-23 | Clarification: what J and d_j hold of each fitted parameter's prior, and that an angle vector's is in J. No change in what is computed | No: no held-out seed has been run |
+| 2026-12-23 | Ben's ruling ("Yes, refuse"): an image on a closure-phase null is not certified (Level 1 (c), added to the H1a verdict). A further condition for certifying; nothing is loosened | Prompted by a survey on pilot seed 101, in which fits on a null were certified. No held-out seed has been run |
+| 2026-12-23 | Correction to the clarification above: run 1 fits with `fit`'s default method, not `lbfgsb`, so its `cal.flux` adds nothing to J or d_j (the checker's z from pilot fits agrees). No change in what is computed | No: no held-out seed has been run |
+| 2026-12-23 | Correction: an angle vector's prior does add to H^d_jj and H_jj, through its least-squares rows (as do a tied noise term's rows); the text said it added nothing. The code is unchanged | No: no held-out run fits an angle vector, so nothing computed there changes |
+| 2026-12-23 | An image where the pixel floor moves J beyond rounding is reported but never certified (Level 1 (d), added to the H1a verdict); before, the flux coordinates refused it without a report. No tolerance is added for certifying. Also says that (c) refuses a real null too | No: no held-out seed has been run |

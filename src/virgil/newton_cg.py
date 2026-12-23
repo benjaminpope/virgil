@@ -74,9 +74,13 @@ __all__ = [
     "cg_solve_scaled",
     "newton_cg",
     "newton_certificate",
+    "decrement_bounds",
 ]
 
 _TINY = 1e-300
+# positivity="log": the most a pixel shrinks in one step. An overshoot to nearly
+# zero is slow to undo, because growth is linear.
+_LOG_SHRINK = float(onp.log(100.0))
 
 
 @dataclasses.dataclass
@@ -406,8 +410,45 @@ def _diag_like(h, f):
 
 
 def _gap(g, a, q, diag):
-    """``max_i ½ g_i² / (a/q + H_ii)``: the largest per-pixel decrement, which unlike the Newton decrement sees faint pixels (unit-free)."""
-    return float(onp.max(0.5 * g * g / (a / q + onp.asarray(diag))))
+    """``max_i ½ g_i² / (a/q + H_ii)``: the largest per-pixel decrement, which unlike the Newton decrement sees faint pixels (unit-free).
+
+    A negative ``H_ii`` counts as 0, so that it cannot turn a pixel's term negative.
+    """
+    return float(
+        onp.max(0.5 * g * g / (a / q + onp.maximum(onp.asarray(diag), 0.0)))
+    )
+
+
+def _bounds(f, g, x, hx, shift):
+    """``(lower, upper)`` of the decrement from ``x`` and ``hx = H_d √f x``."""
+    hx = onp.asarray(hx)
+    if hx.dtype != onp.float64:
+        raise TypeError(f"the bound needs a float64 product, not {hx.dtype}.")
+    X = onp.sqrt(f)
+    q = -2.0 * X * g
+    r = q - (4.0 * X * hx + shift * x)  # the true residual, not CG's
+    lower = 0.5 * float(onp.vdot(q, x) + onp.vdot(x, r))
+    return lower, lower + 0.5 * float(onp.vdot(r, r)) / shift
+
+
+@in_float64
+def decrement_bounds(
+    hvp: Callable, f, g, x, *, weight: float, flux: float
+) -> tuple[float, float]:
+    """Lower and upper bounds on the Newton decrement ``½ gᵀH⁻¹g`` from any ``x``.
+
+    ``H = H_d + (w/F)/f``. With ``M = 4 X H_d X + (4w/F) I``, ``X = diag √f``,
+    ``q = −2 X g`` and the true residual ``r = q − M x``,
+    ``qᵀM⁻¹q = (2qᵀx − xᵀMx) + rᵀM⁻¹r`` and ``M ⪰ (4w/F) I``. ``x`` is the
+    scaled step of `cg_solve_scaled`, at any stage. ``H_d`` must be positive
+    semi-definite and ``hvp`` float64.
+
+    Source: [Boyd & Vandenberghe (2004)](../references.md#boyd2004), §9.5.1;
+    [Golub & Meurant (1997)](../references.md#golubmeurant1997).
+    """
+    f, g, x = (onp.asarray(a, float) for a in (f, g, x))
+    hx = hvp(np.asarray(onp.sqrt(f) * x))
+    return _bounds(f, g, x, hx, 4.0 * weight / flux)
 
 
 def _armijo(J, gdf, alpha, trial):
@@ -438,13 +479,13 @@ def newton_certificate(
     maxit: int = 1500,
     hessian_diag=None,
     context=None,
-    dtol: float = 1e-8,
+    dtol: float,
 ) -> dict:
     """Stationarity measures of an iterate ``f``: gradient inf-norm and Newton decrement.
 
-    ``decrement`` is ``½ ∇Jᵀ H⁻¹ ∇J`` by device CG to ``rtol``; ``H`` is the Hessian of ``J`` (data plus ``(w/F)/f`` on the diagonal). A decrement from
-    an unconverged solve is not trustworthy, and the decrement is blind to faint pixels, so ``converged`` reports whether CG reached ``rtol`` and
-    ``max_i ½ g_i² / (w/(F q) + H_ii) < dtol`` (pass ``hessian_diag`` for a fair test of bright pixels). Runs in float64.
+    ``decrement`` is ``½ ∇Jᵀ H⁻¹ ∇J`` by device CG to ``rtol``; ``H`` is the Hessian of ``J`` (data plus ``(w/F)/f`` on the diagonal). ``converged``
+    needs CG at ``rtol``, ``decrement < dtol`` (which sees correlated errors) and ``max_i ½ g_i² / (w/(F q) + max(H_ii, 0)) < dtol`` (which sees
+    faint pixels). Without ``hessian_diag``, ``H_ii`` is found by one product per pixel that needs it. Runs in float64.
 
     Parameters
     ----------
@@ -454,7 +495,7 @@ def newton_certificate(
         The image to certify.
     weight, flux : float
         Entropy weight and total flux.
-    prior_level : float, optional
+    prior_level : float or array, optional
         Entropy prior ``q`` (default ``F / n``); use the value the fit used.
     rtol, maxit : float, int
         CG tolerance and iteration cap.
@@ -463,7 +504,7 @@ def newton_certificate(
     context : pytree, optional
         Traced data passed as the second argument of ``value_and_grad`` and ``hvp``; this and ``cg_solve_scaled`` cache their kernels only with a context.
     dtol : float
-        Threshold of the per-pixel test.
+        Threshold of both tests, in nats (required).
 
     Returns
     -------
@@ -471,9 +512,14 @@ def newton_certificate(
         ``grad_inf``, ``decrement``, ``converged`` and ``rel_residual``.
     """
     f = _check_inputs(f, weight, flux)
-    d, gd = _kernels(value_and_grad, hvp, None, context is not None)[0](
-        np.asarray(f), context
+    vg, _, hv = _kernels(
+        value_and_grad,
+        hvp,
+        None,
+        context is not None,
+        need_hv=hessian_diag is None,
     )
+    d, gd = vg(np.asarray(f), context)
     a, q = weight / flux, flux / f.size if prior_level is None else prior_level
     g = onp.asarray(gd, float) + _entropy_grad(f, a, q)
     delta, _, rel, ok = cg_solve_scaled(
@@ -488,11 +534,21 @@ def newton_certificate(
         context=context,
     )
     b = -2.0 * onp.sqrt(onp.maximum(f, 0.0)) * g
+    decrement = 0.5 * float(b @ delta)
+    converged = bool(ok) and decrement < dtol
+    if converged:
+        diag = onp.array(_diag_like(hessian_diag, f), float)
+        if hessian_diag is None:  # only where the entropy alone does not pass
+            unit = onp.zeros(f.size)
+            for j in onp.flatnonzero(0.5 * g * g * q / a >= dtol):
+                unit[j] = 1.0
+                diag[j] = onp.asarray(hv(np.asarray(unit), context))[j]
+                unit[j] = 0.0
+        converged = _gap(g, a, q, diag) < dtol
     return dict(
         grad_inf=float(onp.max(onp.abs(g))),
-        decrement=0.5 * float(b @ delta),
-        converged=bool(ok)
-        and _gap(g, a, q, _diag_like(hessian_diag, f)) < dtol,
+        decrement=decrement,
+        converged=converged,
         rel_residual=rel,
     )
 
@@ -521,6 +577,9 @@ def newton_cg(
     callback: Callable | None = None,
     context=None,
     forcing_state: tuple | None = None,
+    stop: Callable | None = None,
+    relinearize: bool = False,
+    positivity: str = "boundary",
 ) -> NewtonCGResult:
     """Minimize ``data(f) + (w/F) Σ [f ln(f/q) − f + q]`` over ``f > 0`` by truncated Newton-CG.
 
@@ -538,7 +597,7 @@ def newton_cg(
         Positive starting image (flattened; the result is a flat vector).
     weight, flux : float
         Entropy weight ``w`` and total flux ``F``.
-    prior_level : float, optional
+    prior_level : float or array, optional
         Entropy prior ``q`` (default ``F / n``).
     hessian_diag : array-like, optional
         Diagonal of ``H_d`` for the preconditioner (default zero: the entropy shift alone).
@@ -559,6 +618,18 @@ def newton_cg(
         Traced data given to ``value_and_grad``, ``hvp`` and ``hvp_lowprec`` as a second argument (fixed shapes and dtypes reuse the compiled kernels; only with a context are kernels cached, on callable identity, so the callables must not read changing global state). ``hvp_lowprec`` gets a float32 copy of the context.
     forcing_state : tuple, optional
         The ``forcing_state`` of an earlier result, to continue its Eisenstat–Walker history instead of restarting at ``eta_max`` (default: restart). Experimental: the residual ratio then spans two objectives (new nuisances), so it is a heuristic, safe through the ``[floor, eta_max]`` clip.
+    stop : callable, optional
+        ``stop(f, g, upper) -> bool`` at each iterate, with the gradient ``g`` and the upper bound of `decrement_bounds` for its Newton
+        system (one more ``hvp`` per step for ``"exact"``); ``True`` ends the run as ``"converged"``.
+    relinearize : bool, optional
+        For a Hessian that depends on the image (Gauss–Newton of nonlinear data): the callables' context is the current iterate, so they are
+        ``value_and_grad(f, f)`` and ``hvp(v, f)``; ``context`` must be ``None``.
+    positivity : {"boundary", "log"}, optional
+        How ``f > 0`` is kept. ``"boundary"`` cuts the whole step back to 0.9 of
+        the way to the first zero, so one dim pixel shortens every step.
+        ``"log"`` moves each shrinking pixel in ``ln f``, ``f exp(α df/f)``,
+        at most 100-fold a step: exact within that for a pixel that only the
+        entropy holds (one more ``hvp`` per trial step with ``"quadratic"``).
 
     Returns
     -------
@@ -568,18 +639,24 @@ def newton_cg(
     Raises
     ------
     ValueError
-        For an unknown ``line_search`` or ``cg_precision``, ``cg_precision="float32"`` without ``hvp_lowprec``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
+        For an unknown ``line_search``, ``cg_precision`` or ``positivity``, ``cg_precision="float32"`` without ``hvp_lowprec``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
     """
     if line_search not in ("exact", "quadratic"):
         raise ValueError(f"bad line_search {line_search!r}")
     if cg_precision not in ("float64", "float32"):
         raise ValueError(f"bad cg_precision {cg_precision!r}")
+    if positivity not in ("boundary", "log"):
+        raise ValueError(f"bad positivity {positivity!r}")
     if cg_precision == "float32" and hvp_lowprec is None:
         raise ValueError("cg_precision='float32' needs hvp_lowprec")
     f = _check_inputs(f0, weight, flux)
     n = f.size
     a = weight / flux
-    q = flux / n if prior_level is None else float(prior_level)
+    q = flux / n if prior_level is None else onp.asarray(prior_level, float)
+    if relinearize:
+        if context is not None:
+            raise ValueError("relinearize=True takes no context")
+        context = np.asarray(f)
     diag = _diag_like(hessian_diag, f)
     shift = 4.0 * a
     vg, solver, hv = _kernels(  # compiled here, outside the clock
@@ -588,7 +665,7 @@ def newton_cg(
         hvp_lowprec if cg_precision == "float32" else None,
         context is not None,
         (np.asarray(f), diag, shift, context),
-        line_search == "quadratic",
+        line_search == "quadratic" or stop is not None,
     )
     counts = dict(hvps=0, vgs=0)
 
@@ -605,12 +682,14 @@ def newton_cg(
     steps, strikes, accepted, eta, fstate = 0, 0, 0, None, forcing.state()
     reason, decrement = "max_steps", float("nan")
     while True:
+        if relinearize:
+            context = np.asarray(f)
         g = gd + _entropy_grad(f, a, q)
         gmax = float(onp.max(onp.abs(g)))
         if gtol is not None and gmax < gtol:
             reason = "converged"
             break
-        if steps >= max_steps:
+        if steps >= max_steps and stop is None:
             break
         if (
             time_budget_s is not None
@@ -637,20 +716,38 @@ def newton_cg(
             reason = "converged"
             break
         gdf = float(g @ df)
-        if line_search == "quadratic":
-            Td = onp.asarray(hv(np.asarray(df), context), float)
+        if line_search == "quadratic" or stop is not None:
+            Td = onp.asarray(hv(np.asarray(df), context))
             counts["hvps"] += 1
             curv, gd_df = float(df @ Td), float(gd @ df)
+        if stop is not None:  # df = 2 √f x, so H_d √f x = H_d df / 2
+            x = 0.5 * df / onp.sqrt(f)
+            if stop(f, g, _bounds(f, g, x, 0.5 * Td, shift)[1]):
+                reason = "converged"
+                break
+            if steps >= max_steps:
+                break
 
         def trial(al):
             fn = f + al * df
-            if line_search == "quadratic":
-                dn, gdn = d + al * gd_df + 0.5 * al * al * curv, None
-            else:
+            if positivity == "log":  # same slope g·df at al = 0
+                log_step = al * onp.minimum(df, 0.0) / f
+                down = f * onp.exp(onp.maximum(log_step, -_LOG_SHRINK))
+                fn = onp.maximum(onp.where(df < 0, down, fn), _TINY)
+            if line_search == "exact":
                 dn, gdn = data_vg(fn)
+            elif positivity == "log":  # not along df: one more product
+                step = fn - f
+                Hs = onp.asarray(hv(np.asarray(step), context))
+                counts["hvps"] += 1
+                dn, gdn = d + float((gd + 0.5 * Hs) @ step), gd + Hs
+            else:
+                dn = d + al * gd_df + 0.5 * al * al * curv
+                gdn = gd + al * Td
             return dn + _entropy(fn, a, q), (fn, dn, gdn)
 
-        found = _armijo(J, gdf, _boundary_step(f, df), trial)
+        first = 1.0 if positivity == "log" else _boundary_step(f, df)
+        found = _armijo(J, gdf, first, trial)
         if found is None:
             strikes += 1
             if strikes >= 2:
@@ -664,8 +761,6 @@ def newton_cg(
             if accepted % max(int(refresh), 1) == 0:
                 dn, gdn = data_vg(fn)
                 Jn = dn + _entropy(fn, a, q)
-            else:
-                gdn = gd + alpha * Td
         f, d, gd, J = fn, dn, gdn, Jn
         steps += 1
         trace.append((steps, time.perf_counter() - t0, J))
