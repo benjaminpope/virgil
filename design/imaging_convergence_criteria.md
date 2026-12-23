@@ -75,9 +75,9 @@ disc, a near-equal binary) is refused too: (c) sees the model alone and cannot t
 at b + 10⁻¹² max_k b_k moves it by no more than 10⁻⁶ max(1, |J|). Where it moves it further, by up to ½ nat and
 with the unfloored coordinates still reproducing J, z is reported at the floored point and the image is not
 certified. Where virgil cannot form its certificate there and refuses, the fit returns `certified=False` and
-`converged=False` (`kkt_report` may raise instead; H1a names that error). (d) binds Level 2 and any polish as well. (d) concerns softmax and square-root images, the only ones
-with a floor: linear pixels (unit-sum ones included) have none, nothing is evaluated at a floored point, and (d)
-never fires on them.
+`converged=False`, and `kkt_report` returns the same with its reason and no numbers. (d) binds Level 2 and any polish
+as well. (d) concerns softmax and square-root images, the only ones with a floor: linear pixels (unit-sum ones
+included) have none, nothing is evaluated at a floored point, and (d) never fires on them.
 
 - **Guard.** Jacobi-preconditioned CG (at most 50 iterations) on the pixel block of the flux-space Newton system, H =
   data Gauss–Newton + the penalty's Hessian, nuisances held fixed. It fires when a lower bound on the decrease of the
@@ -261,16 +261,13 @@ fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, no
     where either side approves a fit). The numbers must match on every fit but one that both sides refuse and whose
     numbers are ill-defined, which virgil-validation finds from its **own** numbers: a closure-phase null ((c)) or a
     J that the pixel floor moves ((d)). virgil refuses a fit when its report returns `certified=False` (and
-    `converged=False`, where it reports that), or when `kkt_report` raises for a documented reason, listed here by
-    name:
-    NotImplementedError "the certificate's flux coordinates do not reproduce this model."
-    Any other error fails H1a. So does this one unless the fit claims nothing (`converged=False`, no
-    `certified=True`) and virgil-validation's own pixel floor moves J by more than ½ nat. For a 0.4.2 fit, whose
-    `converged` is not judged, `converged=False` is not asked: the raised reason and the checker's floor move above
-    ½ nat suffice. On such a fit,
-    differences in z_max, the guard and the decrement bounds are listed for Ben, not failed; a malformed report, or
-    one that contradicts its own numbers, still fails. A refusal for any other reason relaxes nothing. The number of
-    fits excused in this way is reported beside H1a's result, for each arm and stratum (data type × regularizer).
+    `converged=False`, where it reports that). An error raised by `kkt_report` is not a refusal and fails H1a, in
+    every arm (2026-12-24). On such a fit, differences in z_max, the guard and the decrement bounds are listed for
+    Ben, not failed; a malformed report, or one that contradicts its own numbers, still fails. Where the pixel floor
+    moves J by more than ½ nat, virgil gives no numbers at all (z_max is NaN, with no guard and no bounds): that
+    report is accepted only where virgil-validation's own floor moves J by more than ½ nat, and is listed. A refusal
+    for any other reason relaxes nothing. The number of fits excused in this way is reported beside H1a's result, for
+    each arm and stratum (data type × regularizer).
     No planned case reaches virgil's other refusals of a softmax image flux, of exactly zero or outside its prior:
     no run fits such a flux.
   - **H1b**, the polish arm's radio cells (60 fits, run 2), at 64²; this replaces the design's 32² (Ben, 2026-12-22):
@@ -320,9 +317,9 @@ fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, no
   Both versions run on the same node type and JAX version. Raw χ²/N, old against new, is tabulated. The runtime ratio is
   per pair, on the `fit` call, compilation included; its median over all pairs above 3× goes to Ben and does not fail
   H4.
-- **Bare shapes** (18 fits). Each must return `certified=False` and report `converged=False`; one that does not,
-  an exception or a crash included, fails the rule. Both are read from the fit's own result: a `kkt_report` that
-  raises on the fitted image does not fail this rule, while an exception from the fit does. They are in no H3 stratum
+- **Bare shapes** (18 fits). Each must return `certified=False` and report `converged=False`; one that does not, an
+  exception or a crash included, fails the rule. Both are read from the fit's own result: a `kkt_report` that raises on
+  the fitted image fails H1a, not this rule, while an exception from the fit fails this rule. They are in no H3 stratum
   and no H4 pair. H1a covers them like any fit, the report included.
   Each is fitted in one call on all the data from the moments start, with no squared-visibility step: a correct fit
   of a bare shape can rightly be certified (on these layouts the true |V| mostly stays above 10⁻³ of its largest,
@@ -386,5 +383,6 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | Level 2 is said to need no `regularize_unit_sum`; no planned case reaches virgil's refusals of a softmax flux of zero or outside its prior; H2's trials are outside the 2,514 fits (was 2,496) | No: corrections, nothing computed changes |
 | 2026-12-24 | Correction: for unit-sum images the guard leaves Σb free. The draft of 2026-12-23 held it, on the coordinating session's line, and review of virgil's code showed that holding it lets wrong points certify where another component makes the total measurable. Stricter for virgil; the check confirms a firing with Σb free | Prompted by false certificates on virgil's test data at weak weights. No held-out seed has been run |
 | 2026-12-24 | virgil's own refusal on the pixel floor returns `certified=False` and `converged=False`, not `certified=None` (a change to virgil). H1a already asks this of a refusal | No: no held-out seed has been run |
+| 2026-12-24 | No raised `kkt_report` is a refusal any more, superseding the two rows above that excused one: virgil's pixel-floor refusal now returns `certified=False` with no numbers, accepted only where virgil-validation's own floor moves J by more than ½ nat. Any raised report fails H1a, in every arm, the coordinate-reproduction error included. Stricter | No: no held-out seed has been run |
 | 2026-12-24 | H1a also checks `guard_convex`. One more reported field must be right: stricter | No: no held-out seed has been run |
 | 2026-12-24 | Said plainly: the check confirms any firing of the guard on a unit-sum image, so a false one shows only under H3 | No: nothing computed changes |
