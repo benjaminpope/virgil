@@ -51,7 +51,9 @@ Before committing:
 
 1. `bash scripts/lint_local.sh --fix`
 2. `.venv/bin/python -m pytest` on the relevant test files or tests only. Do not
-   run the full suite locally: heavy JAX work overloads the laptop, and CI runs the full suite.
+   run the full suite locally: heavy JAX work overloads the laptop, and CI runs the rest.
+   Pull requests run no `integration` test, so run those of the files you touched
+   (`-m "integration and not acceptance"`; see CONTRIBUTING.md).
 3. If you touched a tutorial notebook: rerun `scripts/sync_tutorial_docs.py` and
    `pytest tests/lint/test_tutorial_docs_sync.py`.
 4. If you touched docstrings or `docs/`: `.venv/bin/python -m zensical build --clean`.

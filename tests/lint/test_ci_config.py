@@ -51,36 +51,7 @@ def _is_macos(job):
 def test_pull_request_runs_only_the_gate():
     jobs = _jobs("pull_request")
     assert _ids(jobs) == GATE
-    assert not any(j["integration"] or j["orbit_integration"] for j in jobs)
-
-
-def test_pull_request_touching_orbit_modules_adds_their_integration_tests():
-    assert "test_pipeline_robust_disk.py" in ci.ORBIT_INTEGRATION_FILES.split()
-    jobs = _jobs("pull_request", orbit_integration=True)
-    assert _ids(jobs) == GATE
-    assert all(
-        not j["integration"]
-        and "test_aliases.py" in j["orbit_integration"]
-        and "test_pipeline_robust_disk.py" in j["orbit_integration"]
-        for j in jobs
-    )
-
-
-def test_pull_request_touching_test_file_adds_only_its_integration_tests():
-    jobs = _jobs("pull_request", extra_integration=["test_sampling.py"])
-    assert _ids(jobs) == GATE
-    assert all(
-        not j["integration"] and j["orbit_integration"] == "test_sampling.py"
-        for j in jobs
-    )
-    # Combining orbit_integration with extra_integration preserves order without duplicates.
-    combined = _jobs(
-        "pull_request",
-        orbit_integration=True,
-        extra_integration=["test_pipeline_disk.py", "test_sampling.py"],
-    )
-    expected = f"{ci.ORBIT_INTEGRATION_FILES} test_sampling.py"
-    assert all(j["orbit_integration"] == expected for j in combined)
+    assert not any(j["integration"] for j in jobs)
 
 
 def test_pyproject_pull_request_adds_the_floors_only():
@@ -92,7 +63,7 @@ def test_pyproject_pull_request_adds_the_floors_only():
 def test_main_push_and_the_lock_upgrade_run_the_fast_tests_only():
     jobs = _jobs("push")
     assert _ids(jobs) == GATE
-    assert not any(j["integration"] or j["orbit_integration"] for j in jobs)
+    assert not any(j["integration"] for j in jobs)
     assert jobs == _jobs("workflow_dispatch", tier="main")
     # An empty or unknown tier stays full.
     for tier in ("", "full"):
@@ -176,64 +147,15 @@ def test_changed_flags():
         "tests/test_tempering_calibration.py",
         "tests/test_pipeline_orbit_gap.py",
         "tests/test_orbit_positions.py",
-        "src/virgil/pipeline/disk.py",
-        "tests/test_pipeline_disk.py",
-        "tests/test_pipeline_robust_disk.py",
-        "src/virgil/pipeline/image.py",
-        "tests/test_pipeline_image.py",
     ):
         assert ci.changed_flags([path]) == (False, True), path
-    # Subpackages, and tests that merely mention an orbit, do not count.
-    assert ci.changed_flags(["src/virgil/pipeline/orbits.py"]) == (
-        False,
-        False,
-    )
-    assert ci.changed_flags(["tests/test_pipeline_binary.py"]) == (
-        False,
-        False,
-    )
-
-
-def test_changed_test_files():
-    files = [
-        "README.md",
-        "tests/lint/test_ci_config.py",
-        "tests/_shared.py",
-        "tests/test_durations.json",
-        "tests/test_sampling.py",
+    # Subpackages, and other pipelines, do not count.
+    for path in (
+        "src/virgil/pipeline/orbits.py",
+        "src/virgil/pipeline/disk.py",
         "tests/test_pipeline_binary.py",
-        "tests/test_sampling.py",
-    ]
-    assert ci.changed_test_files(files) == [
-        "test_pipeline_binary.py",
-        "test_sampling.py",
-    ]
-
-
-def test_changed_source_globs():
-    assert ci.changed_source_globs(["README.md", "tests/test_x.py"]) == []
-    assert ci.changed_source_globs(["src/virgil/__init__.py"]) == []
-    assert ci.changed_source_globs(["src/virgil/_orbit_coordinates.py"]) == [
-        "test_orbit_coordinates*.py"
-    ]
-    assert ci.changed_source_globs(["src/virgil/fitting.py"]) == [
-        "test_fit*.py",
-        "test_fitting*.py",
-    ]
-    assert ci.changed_source_globs(["src/virgil/pipeline/_common.py"]) == [
-        "test_pipeline_*.py"
-    ]
-    assert ci.changed_source_globs(["src/virgil/_sampling.py"]) == [
-        "test_orbit_posterior_mass.py",
-        "test_pipeline_*.py",
-        "test_sampling*.py",
-    ]
-    assert ci.changed_source_globs(["tests/_orbit_toy.py"]) == [
-        "test_pipeline_orbit*.py"
-    ]
-    assert "test_night_*.py" in ci.changed_source_globs(
-        ["src/virgil/night_summaries.py"]
-    )
+    ):
+        assert ci.changed_flags([path]) == (False, False), path
 
 
 def _test_marks():
@@ -270,17 +192,6 @@ def _test_marks():
     return out
 
 
-def _integration_test_files():
-    """{file name: has an integration test that is not `acceptance`}."""
-    return {
-        name: any(
-            "mark.integration" in m and "mark.acceptance" not in m
-            for m in marks
-        )
-        for name, marks in _test_marks().items()
-    }
-
-
 def test_acceptance_tests_are_also_integration():
     """Every tier selects `acceptance` tests by their `integration` mark.
 
@@ -294,41 +205,6 @@ def test_acceptance_tests_are_also_integration():
         if "mark.acceptance" in m and "mark.integration" not in m
     ]
     assert not bare, f"acceptance without integration in {sorted(set(bare))}"
-
-
-def test_integration_file_globs_match_runnable_integration_tests():
-    """Each ORBIT_INTEGRATION_FILES glob selects an integration test the PR gate would run.
-
-    A glob that matches only `acceptance` tests (which VIRGIL_INTEGRATION_FILES
-    drops) or no file at all gates nothing.
-    """
-    import fnmatch
-
-    integration = {
-        name for name, ok in _integration_test_files().items() if ok
-    }
-    for glob in ci.ORBIT_INTEGRATION_FILES.split():
-        assert any(fnmatch.fnmatch(n, glob) for n in integration), glob
-
-
-def test_integration_tests_follow_their_module():
-    """A change to src/virgil/<m>.py reaches the integration tests named for <m>."""
-    import fnmatch
-
-    integration = {
-        name for name, ok in _integration_test_files().items() if ok
-    }
-    for path in (ROOT / "src" / "virgil").glob("*.py"):
-        if path.stem == "__init__":
-            continue
-        globs = ci.changed_source_globs([f"src/virgil/{path.name}"])
-        named = f"test_{path.stem.lstrip('_')}"
-        for name in integration:
-            if name == f"{named}.py" or name.startswith(named + "_"):
-                assert any(fnmatch.fnmatch(name, g) for g in globs), (
-                    path.name,
-                    name,
-                )
 
 
 def test_dtype_independent_list_is_safe():
@@ -373,15 +249,13 @@ def test_main_reads_the_environment(monkeypatch, capsys):
         lambda *a, **kw: type(
             "R",
             (),
-            {"stdout": "src/virgil/fitting.py\ntests/test_sampling.py\n"},
+            {"stdout": "pyproject.toml\nsrc/virgil/orbits.py\n"},
         )(),
     )
     ci.main()
     pr_out = capsys.readouterr().out
-    assert (
-        '"orbit_integration": "test_sampling.py test_fit*.py test_fitting*.py"'
-        in pr_out
-    )
+    assert '"lowest": true' in pr_out
+    assert '"census": true' in pr_out
 
 
 def _script(name):
@@ -405,23 +279,6 @@ def test_comment_triggered_review_never_runs_on_fork_prs():
     assert (
         "if: steps.head.outputs.same == 'true'" in job[step:].split("uses:")[0]
     )
-
-
-def test_only_the_gate_adds_the_changed_file_integration_tests():
-    """The other tiers run every integration test they are going to."""
-    for event, kw in (
-        ("push", {}),
-        ("schedule", {}),
-        ("workflow_dispatch", {}),
-        ("pull_request", {"full_label": True}),
-    ):
-        jobs = _jobs(
-            event,
-            orbit_integration=True,
-            extra_integration=["test_sampling.py"],
-            **kw,
-        )
-        assert not any(j.get("orbit_integration") for j in jobs), event
 
 
 def test_census_tests_follow_the_census_flag_on_a_pull_request():

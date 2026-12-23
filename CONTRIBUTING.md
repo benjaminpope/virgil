@@ -92,7 +92,7 @@ Locally, run the lint checks plus the tests relevant to your change, for example
 .venv/bin/python -m pytest tests/test_file.py
 ```
 
-Do not run the full suite locally: the JAX tests are heavy, and GitHub Actions runs the full suite on every pull request. Call the venv interpreter directly rather than `uv run`, which resyncs the venv to the lock.
+Do not run the full suite locally: the JAX tests are heavy, and GitHub Actions runs the rest. Call the venv interpreter directly rather than `uv run`, which resyncs the venv to the lock.
 
 Note that passing locally does not guarantee cross-platform compatibility. GitHub Actions
 (`.github/workflows/tests.yml`, with the tiers tabulated in `.github/scripts/ci_matrix.py`)
@@ -100,11 +100,8 @@ runs the suite in tiers. Every pull request runs the tests not marked `integrati
 Python 3.12, in float32 (split across four jobs) and in float64 (three jobs, about 0.57 times the float32 suite because they skip the
 files listed in `DTYPE_INDEPENDENT` in `tests/conftest.py`, whose results cannot depend on
 the float width), with the versions in `uv.lock`; a pull request that edits `pyproject.toml`
-also runs once with every dependency at the oldest version it allows. A pull request that edits a top-level `tests/test_*.py` file also runs that file's
-non-`acceptance` `integration` tests in those jobs, as does one that edits `src/virgil/<module>.py` (the integration tests of `test_<module>*.py`, and of the files `SRC_TEST_GLOBS` in `.github/scripts/ci_matrix.py` names; any `pipeline/` module runs `test_pipeline_*.py`), and a pull request touching the orbit, tempering,
-marginal, precision, likelihood or pipeline (`_checks`, `_core`, `disk`, `image`, `orbit`)
-modules runs their `integration` test files (`ORBIT_INTEGRATION_FILES` in `.github/scripts/ci_matrix.py`). Pushes to main run
-the same jobs as a pull request, without the changed files' `integration` tests. A nightly run
+also runs once with every dependency at the oldest version it allows. Pushes to main run
+the same jobs as a pull request. A nightly run
 (Monday to Saturday) runs those jobs with every `integration` test not marked `acceptance`, with a
 limit of 300 s a test (120 s on pull requests and `main`). A weekly run (Sunday) runs everything:
 the `acceptance` tests (studies and other tests over about a minute, on Python 3.12 in float32 only),
@@ -121,6 +118,18 @@ builds the wheel and sdist, checks them with `twine check --strict`, and imports
 a clean environment. Runner images are pinned, and each job that installs the package prints the
 Python and JAX versions it got and fails if they are not the ones it asked for
 (`.github/scripts/check_versions.py`).
+
+**Slow tests are not run before merging.** Pull requests and `main` run no `integration` test, so
+a change that breaks one shows up after it has merged, in the nightly run. Before you push a change
+to `src/virgil/<module>.py` or to a test file, run that file's slow tests:
+
+```bash
+.venv/bin/python -m pytest tests/test_<module>.py -m "integration and not acceptance"
+```
+
+A module's tests can be spread over several files (`tests/test_<module>*.py`; a change under
+`pipeline/`, or to the orbit code, reaches the `test_pipeline_*.py` or `test_orbit*.py` files).
+The `full-ci` label runs every slow test on a pull request.
 
 `pytest-timeout` ends any test that runs past the limit of its tier. Mark a test that compiles or
 runs for a long time `integration`, and one over about a minute `acceptance` as well. The jobs pack

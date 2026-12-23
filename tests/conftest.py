@@ -55,9 +55,9 @@ def pytest_configure(config):
     # The tiers that run each mark are tabled in .github/scripts/ci_matrix.py.
     config.addinivalue_line(
         "markers",
-        "integration: heaviest, compile-dominated tests; skipped on pull "
-        "requests and pushes to main, except those of the files a pull "
-        "request touches",
+        "integration: heaviest, compile-dominated tests; run nightly, weekly, "
+        "with the full-ci label and on dispatch, not on pull requests or "
+        "pushes to main",
     )
     config.addinivalue_line(
         "markers",
@@ -199,21 +199,6 @@ def _apply_known_issues(items):
 # trylast: after -m has deselected, so --shard packs only what will run.
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    # VIRGIL_INTEGRATION_FILES (space-separated file-name globs): run only the integration
-    # tests of those files, in place of `-m "not integration"` (see tests.yml).
-    globs = os.environ.get("VIRGIL_INTEGRATION_FILES", "").split()
-    if globs:
-        drop = [
-            item
-            for item in items
-            if item.get_closest_marker("integration")
-            and (
-                item.get_closest_marker("acceptance")
-                or not any(item.path.match(g) for g in globs)
-            )
-        ]
-        items[:] = [item for item in items if item not in drop]
-        config.hook.pytest_deselected(items=drop)
     if os.environ.get("VIRGIL_SKIP_DTYPE_INDEPENDENT") == "1":
         drop = [i for i in items if i.path.name in DTYPE_INDEPENDENT]
         items[:] = [i for i in items if i not in drop]
