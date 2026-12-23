@@ -1,0 +1,1 @@
+You can now make TV and TSV images from V² and closure phases with `LinearImage(..., regularize_unit_sum=True)`, which makes the regularizers act on the unit-sum image. It is opt-in and the defaults are unchanged. A penalized `LinearImage` pickled with 0.4.2 has to be rebuilt

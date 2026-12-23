@@ -243,6 +243,26 @@ The parametrization changes how the optimizer moves, not the problem: both minim
 
 Put a `LinearImage` in a `System` with a fixed-flux component (a star), or use maximum entropy: otherwise nothing stops TSV, TV or L1 from shrinking the flux to zero.
 
+## TV and TSV images from V² and closure phases
+
+You can make TV and TSV images from V² and closure phases alone, with [`LinearImage(..., regularize_unit_sum=True)`][virgil.models.LinearImage]. It is opt-in; the defaults are unchanged.
+
+**When to turn it on:** when nothing else fixes the flux scale (no star or other component, and no complex visibilities such as radio data). These data do not change when the image is multiplied by a constant, but a penalty on the pixel fluxes does, so the fit can lower it by shrinking the whole image. With the setting, the regularizers act on the unit-sum image, `fluxes / total_flux`.
+
+```python
+image = LinearImage(start_pixels, scale_mas, regularize_unit_sum=True)
+penalty = [TV(w, beam_mas=beam_mas)]
+first = fit(image, image_priors(image), data.select(observables="vis"), penalty, method="lbfgsb")
+result = fit(first.model, image_priors(first.model), data, penalty, method="lbfgsb")
+```
+
+This fits V² first, then adds the closure phases from where that fit ended. Use the same two steps when virgil refuses an image for sitting where a visibility is zero. It does not always work, so check `result.info["converged"]` again.
+
+Limits:
+- **The fitted total flux means nothing** for V² and closure phases alone. `method="lbfgsb"` leaves it at its starting value.
+- **Try more than one start,** above all for TV on V² alone. A certified fit is the bottom of one valley, not necessarily the lowest, with closure phases too.
+- **A fit with two TV images may not be certified.**
+
 ## A small worked example
 
 A small simulated image on a coarse AMI grid (0.7 m pitch): a smooth Gaussian truth, with noise at the quoted error bars. The folded cell below is setup.
