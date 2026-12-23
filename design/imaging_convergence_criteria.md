@@ -180,13 +180,13 @@ Case-table commit: not set.
   1 has no root in the bracket, the end nearest 1 is used and flagged, and the fits stay in the denominators. w_D is
   solved on the unit-sum image (with a free total flux in radio data), so a radio TSV or TV fit, whose regularizer
   sees b / F₀, can have χ²/N slightly off 1 at w_D.
-- **Fallback weight.** If at any weight tried the lowest objective comes from an unconverged solve (virgil-validation's
-  own SciPy solve; virgil's `converged` plays no part), the solve on an optical dataset has failed, and its w_D is that
-  of a stand-in that no fit sees: complex visibilities of the same true sky at unit flux on the same baselines, with
-  noise σ_V² / (2 max(|V|, √σ_V²)) per part, V the true visibility and σ_V² the error on V². The reason is that
-  σ(V²) ≈ 2|V|σ_V for an error σ_V per part of V. The noise is drawn from
-  `SeedSequence(entropy, spawn_key=(data, morphology, sampling, seed, npix, 1))`. The stand-in is solved by the same
-  rule for χ²/N = max(1, c0 + 0.5), with c0 the lowest χ²/N that non-negative pixels of unit sum reach on the
+- **Fallback weight.** If at any weight tried the lowest objective comes from an unconverged solve (by more than 0.01
+  nats, where another start converged; virgil-validation's own SciPy solve; virgil's `converged` plays no part), the
+  solve on an optical dataset has failed, and its w_D is that of a stand-in that no fit sees: complex visibilities of
+  the same true sky at unit flux on the same baselines, with noise σ_V² / (2 max(|V|, √σ_V²)) per part, V the true
+  visibility and σ_V² the error on V². The reason is that σ(V²) ≈ 2|V|σ_V for an error σ_V per part of V. The noise is
+  drawn from `SeedSequence(entropy, spawn_key=(data, morphology, sampling, seed, npix, 1))`. The stand-in is solved by
+  the same rule for χ²/N = max(1, c0 + 0.5), with c0 the lowest χ²/N that non-negative pixels of unit sum reach on the
   stand-in, a convex problem that virgil-validation solves alone; its cell is weak where that exceeds 1. The cell is
   flagged, its fits stay in every denominator, and the score lists the cell and each fit that used it. A radio dataset
   has no fallback: its failed solve is a fault to fix before the run.
@@ -256,7 +256,8 @@ fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, no
     sits on a bound with d_j pointing out of the box; the checker confirms it from its own b and d_j on every path, and
     it is never true of a softmax image. A reported `certified` or `converged` that differs from this verdict fails H1a.
     So does a `guard_convex` that is not `False` on a unit-sum image, `True` on any other, and null where the guard is
-    skipped.
+    skipped. A reported `decrement_upper` fails H1a if it is below (to 1e-6 relative) a decrease above 0.005 nats that
+    virgil-validation finds: a feasible point's or, for MEM at Level 2, ½gᵀH⁻¹g.
     H1a also covers the new `kkt_report` of the 0.4.2 fits, except their `converged`. For every certified run 1 fit the
     checker also reports its own exact decrement; fits above ½ nat are listed for Ben, not gated.
     **Where both refuse** (2026-12-23; narrower than the rule Ben agreed, under which the numbers need match only
@@ -402,3 +403,5 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | Correction: the stand-in is taken when the lowest objective at any weight tried comes from an unconverged solve of virgil-validation's own, as the check does; the words before read as every weight. A bare shape is said to share its starred twin's key and noise draw | No: no computed number changes |
 | 2026-12-24 | H1b's σ_j is the larger of the marginal widths at b* and at the fitted image, in place of the width at b*, and J(b) − J(b*) ≤ 0.01 nats is added. **A loosening** of the distance, with a new limit on the loss | Yes: made-up toy scenes only, where the old rule failed 70 of 92 correct fits. No pilot fit had been scored under H1b, and no held-out seed has been run |
 | 2026-12-24 | H2 at Level 2: on the MEM softest-mode and ln b trials the Level 2 bound itself must exceed 0.005 nats. Stricter: a refusal through Level 1 alone no longer passes them | No: no held-out seed has been run |
+| 2026-12-24 | H1a also fails a reported `decrement_upper` below a decrease above 0.005 nats that virgil-validation finds (a feasible point's or, for MEM at Level 2, ½gᵀH⁻¹g). Stricter | No: no held-out seed has been run |
+| 2026-12-24 | Fallback weight: the unconverged solve must undercut by more than 0.01 nats where another start converged. This is what virgil-validation's check already does; the words before did not say so | No: no computed number changes |
