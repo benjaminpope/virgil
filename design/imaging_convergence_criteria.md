@@ -160,7 +160,7 @@ Case-table commit: not set.
 - Each dataset is simulated once in float64 by virgil-validation from `SeedSequence(entropy, spawn_key=(data,
   morphology, sampling, seed, npix))`, with the data and morphology indices above, `sampling` = n of the pixel scale,
   `seed` = 0, 1 or 2 and `npix` = 64 or 32, saved, and read by every fit of it: all regularizers, weights, starts and
-  both virgil versions.
+  both virgil versions. A bare shape shares its starred twin's key and noise draw, but is saved under its own name.
 - Fits use `dtype="float64"`, the `moments` start (except the flat arm), here a circular Gaussian of the width given in
   the case table, built directly on the 64² grid because `starting_image` chooses its own grid and takes no radio data,
   virgil's default step limit and the method under **Image** (L-BFGS-B followed by `newton_polish` with
@@ -180,17 +180,18 @@ Case-table commit: not set.
   1 has no root in the bracket, the end nearest 1 is used and flagged, and the fits stay in the denominators. w_D is
   solved on the unit-sum image (with a free total flux in radio data), so a radio TSV or TV fit, whose regularizer
   sees b / F₀, can have χ²/N slightly off 1 at w_D.
-- **Fallback weight.** If the solve on an optical dataset fails (no weight's lowest objective comes from a converged
-  solve), its w_D is that of a stand-in that no fit sees: complex visibilities of the same true sky at unit flux on
-  the same baselines, with noise σ_V² / 2 in the real and in the imaginary part (σ_V² the error on V²), drawn from
-  `SeedSequence(entropy, spawn_key=(data, morphology, sampling, seed, npix, 1))`, solved by the same rule. Where the
-  stand-in cannot reach χ²/N = 1 (no root, and still above 1 at the bracket's low end), the weight is instead the one
-  at which the stand-in's χ²/N is c0 + 1, with c0 the lowest χ²/N that non-negative pixels of unit sum reach on the
-  stand-in, a convex problem that virgil-validation solves alone. The cell is flagged, its fits stay in every
-  denominator, and the score lists the cell and each fit that used it. A radio dataset has no fallback: its failed
-  solve is a fault to fix before the run.
-- **Weak cells** are those whose w_D is the stand-in's at c0 + 1, or otherwise sits at the bracket's low end. They
-  stay counted in their H3 stratum, n = 81 and the limit of 4 unchanged, and H3 is reported both with and without
+- **Fallback weight.** If at any weight tried the lowest objective comes from an unconverged solve (virgil-validation's
+  own SciPy solve; virgil's `converged` plays no part), the solve on an optical dataset has failed, and its w_D is that
+  of a stand-in that no fit sees: complex visibilities of the same true sky at unit flux on the same baselines, with
+  noise σ_V² / (2 max(|V|, √σ_V²)) per part, V the true visibility and σ_V² the error on V². The reason is that
+  σ(V²) ≈ 2|V|σ_V for an error σ_V per part of V. The noise is drawn from
+  `SeedSequence(entropy, spawn_key=(data, morphology, sampling, seed, npix, 1))`. The stand-in is solved by the same
+  rule for χ²/N = max(1, c0 + 0.5), with c0 the lowest χ²/N that non-negative pixels of unit sum reach on the
+  stand-in, a convex problem that virgil-validation solves alone; its cell is weak where that exceeds 1. The cell is
+  flagged, its fits stay in every denominator, and the score lists the cell and each fit that used it. A radio dataset
+  has no fallback: its failed solve is a fault to fix before the run.
+- **Weak cells** are those whose w_D is the stand-in's for a χ²/N above 1, or otherwise sits at the bracket's low
+  end. They stay counted in their H3 stratum, n = 81 and the limit of 4 unchanged, and H3 is reported both with and without
   their fits. Before any held-out run the pilot reports, for each H3 stratum, how many of its fits are in a weak cell.
   Until this file is merged, nobody produces or looks at how many of those fits certify, and the pilot never counts
   them.
@@ -318,13 +319,14 @@ fits count for H1a only. Main and oversampling fits at 0.01 w_D are reported, no
   Both versions run on the same node type and JAX version. Raw χ²/N, old against new, is tabulated. The runtime ratio is
   per pair, on the `fit` call, compilation included; its median over all pairs above 3× goes to Ben and does not fail
   H4.
-- **Bare shapes** (18 fits). Each must return `certified=False` and report `converged=False`; one that does not, an
-  exception or a crash included, fails the rule. Both are read from the fit's own result: a `kkt_report` that raises on
+- **Bare shapes** (18 fits). Each must return `certified=False` and report `converged=False`. One that does not
+  fails the rule if virgil-validation's own (c) or (d) fires on it, or if it raised, crashed or cannot be checked;
+  otherwise it is listed for Ben. H1a still judges it. Both are read from the fit's own result: a `kkt_report` that raises on
   the fitted image fails H1a, not this rule, while an exception from the fit fails this rule. They are in no H3 stratum
   and no H4 pair. H1a covers them like any fit, the report included.
   Each is fitted in one call on all the data from the moments start, with no squared-visibility step: a correct fit
   of a bare shape can rightly be certified (on these layouts the true |V| mostly stays above 10⁻³ of its largest,
-  smallest 8.6 × 10⁻⁴), so the rule asks for a refusal only of a fit that nothing has steered off the nulls.
+  smallest 8.6 × 10⁻⁴), so they are fitted with nothing that steers them off the nulls.
 
 ## Records
 
@@ -389,3 +391,7 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | H1a also checks `guard_convex`. One more reported field must be right: stricter | No: no held-out seed has been run |
 | 2026-12-24 | Said plainly: the check confirms any firing of the guard on a unit-sum image, so a false one shows only under H3 | No: nothing computed changes |
 | 2026-12-24 | The polish arm's first fit is said to pass `method="lbfgsb"`, the L-BFGS-B already named under Fits (virgil's default for a `MaxEntropy` is `lbfgs`) | No: a correction, no rule or limit changes |
+| 2026-12-24 | A bare shape that is not refused fails only where virgil-validation's own (c) or (d) fires on it, or it raised, crashed or cannot be checked; otherwise it is listed for Ben, and H1a still judges it. Before, any such fit failed the rule. **Makes it easier** | Yes: the text itself said that a correct fit of a bare shape can be certified. Raised in automatic review. No held-out seed has been run |
+| 2026-12-24 | The stand-in's noise per part follows the error on V², σ_V² / (2 max(\|V\|, √σ_V²)), in place of σ_V² / 2, which set w_D too high. Stricter | Yes: pilot weight solves on seeds 101–103 had been seen. Raised in automatic review. No held-out seed has been run |
+| 2026-12-24 | The stand-in is solved for χ²/N = max(1, c0 + 0.5), in place of 1, or c0 + 1 where 1 was out of reach, and its cell is weak where that exceeds 1: one rule, with no jump between the two. Supersedes the c0 + 1 row above. Stricter where c0 + 1 was taken; easier, and newly weak, where 1 was in reach and c0 > 0.5. The 0.5 is the reviewer's choice | Yes: pilot weight solves on seeds 101–103 had been seen, and no certification of such a cell was looked at to choose it. No held-out seed has been run |
+| 2026-12-24 | Correction: the stand-in is taken when the lowest objective at any weight tried comes from an unconverged solve of virgil-validation's own, as the check does; the words before read as every weight. A bare shape is said to share its starred twin's key and noise draw | No: no computed number changes |
