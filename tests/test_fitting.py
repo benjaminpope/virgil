@@ -2460,8 +2460,15 @@ def test_a_nan_gradient_in_a_64x64_image_is_not_converged(method, certify):
         return res.at[0].add(np.sqrt(0.0 * values["x"][3, 4]))
 
     kwargs = {} if method == "lm" else {"certify": certify}
-    with jax.enable_x64(True), warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    # L-BFGS says so; LM runs to its step limit, with its own warning.
+    said = (
+        pytest.warns(RuntimeWarning, match="not finite")
+        if method == "lbfgs"
+        else warnings.catch_warnings()
+    )
+    with jax.enable_x64(True), said:
+        if method == "lm":
+            warnings.simplefilter("ignore")
         result = fit(
             lambda **values: None,
             {"x": dist.Normal(np.zeros((64, 64)), 10.0)},
