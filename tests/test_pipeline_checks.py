@@ -1567,3 +1567,28 @@ def test_error_scale_judges_each_scale_on_its_own_n():
     )
     assert _status(checks.error_scale(scales, n=n)) == "warn"
     assert _status(checks.error_scale({"large": 2.5}, n=n)) == "warn"
+
+
+def test_an_error_scale_that_did_not_converge_does_not_pass():
+    from types import SimpleNamespace
+
+    from virgil.pipeline import disk, image
+
+    ones = {"vis": 1.0, "phi": 1.0}
+    assert checks.error_scale(ones).status == "pass"
+    hyper = {"scale_by_observable": ones, "scale_converged": False}
+    compare = {
+        "chi2_reduced": 1.0,
+        "n_independent": 100,
+        "error_scales": {"mackay": 1.0},
+        "error_scale_converged": False,
+    }
+    found = [
+        *image._run_checks(
+            {"member_grids": False}, {"hyperparameters": hyper}
+        ),
+        *disk._chi2_checks(SimpleNamespace(label="GP"), compare),
+    ]
+    found = [c for c in found if c.name == "error_scale"]
+    assert [c.status for c in found] == ["warn", "warn"]
+    assert all("did not converge" in c.message for c in found)

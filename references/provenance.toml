@@ -640,8 +640,8 @@ title = "Maximum Likelihood Approaches to Variance Component Estimation and to R
 doi = "10.1080/01621459.1977.10480998"
 verified = true
 verified_via = "crossref"
-used_in = ["virgil._noise_scale:group_scales", "virgil.detection:rescale_errors"]
-note = "J. Am. Stat. Assoc. 72, 320; ML and REML equations for several variance components"
+used_in = ["virgil._noise_scale:group_scales", "virgil.detection:rescale_errors", "virgil.imaging:error_scale"]
+note = "J. Am. Stat. Assoc. 72, 320; ML and REML equations for several variance components; error_scale's weighting of nuisances is experimental"
 
 [ref.patterson1971]
 authors = "Patterson & Thompson"
