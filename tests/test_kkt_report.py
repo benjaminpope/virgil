@@ -2228,8 +2228,56 @@ def test_a_point_where_the_pixel_floor_moves_the_loss_is_never_certified(
     verdict = again.info["certificate"]
     assert verdict["certified"] is False and not again.info["converged"]
     assert (verdict["rounds"], verdict["lifts"]) == (1, 0)
-    monkeypatch.setattr(imaging_module, "_FLOOR", 1e-1)  # beyond ½ nat
-    with pytest.raises(NotImplementedError, match="do not reproduce"):
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_a_floor_that_moves_the_loss_by_over_half_a_nat_is_not_converged(
+    monkeypatch, dtype
+):
+    # there is no z to report, but the fit is refused: it once kept the
+    # solver's own converged, which could be True
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+    result = fit(
+        start, priors, data, reg, method="lbfgs", max_steps=2000, dtype=dtype
+    )
+    assert result.info["converged"]
+    monkeypatch.setattr(imaging_module, "_FLOOR", 1e-1)
+    with pytest.warns(RuntimeWarning, match="pixel floor moves the loss"):
+        again = fit(  # the same fit: only the certificate sees the floor
+            start,
+            priors,
+            data,
+            reg,
+            method="lbfgs",
+            max_steps=2000,
+            dtype=dtype,
+        )
+    verdict = again.info["certificate"]
+    assert verdict["certified"] is False and not again.info["converged"]
+    assert "pixel floor" in verdict["reason"]
+    assert verdict["rounds"] >= 2  # not final: fit restarts
+    for level in (1, 2):
+        with pytest.warns(UserWarning, match="pixel floor moves the loss"):
+            report = kkt_report(result, priors, data, reg, level=level)
+        assert report["certified"] is False and report["converged"] is False
+        assert "pixel floor" in report["reason"]
+    assert report["decrement_upper"] == onp.inf
+    assert report["guard"] == "skipped: the point is refused"
+
+
+def test_other_certificates_that_cannot_be_computed_are_unchanged(monkeypatch):
+    start, priors, data = _free_flux_problem()
+    reg = [TSV(10.0, beam_mas=60.0, path="env")]
+
+    def cannot(*args, **kwargs):
+        raise NotImplementedError("no certificate for this model.")
+
+    monkeypatch.setattr(imaging_module, "_certify", cannot)
+    result = fit(start, priors, data, reg, method="lbfgs", max_steps=2000)
+    assert result.info["certificate"]["certified"] is None
+    assert result.info["converged"]  # the solver's own verdict
+    with pytest.raises(NotImplementedError, match="no certificate"):
         kkt_report(result, priors, data, reg)
 
 
@@ -2457,6 +2505,7 @@ def test_a_fit_whose_flux_ends_at_zero_is_not_converged(x64):
                 two = kkt_report(point, priors, data, reg, level=2)
             assert two["decrement_upper"] == onp.inf and not two["certified"]
             assert two["level"] == 2 and two["level2_reason"]
+            assert two["guard"] == "skipped: the loss has no value here"
 
 
 def test_a_flux_outside_its_prior_is_an_error():

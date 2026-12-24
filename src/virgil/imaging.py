@@ -4951,10 +4951,16 @@ _STUCK = (
     "have a real null there); fit V² first and add closure phases after, or start "
     "from a point plus a halo"
 )
-_FLOORED = (
+_FLOOR_MOVES = (
     "the certificate's pixel floor moves the loss here, so this point cannot be "
-    "certified; z is that of the floored point"
+    "certified"
 )
+_FLOORED = _FLOOR_MOVES + "; z is that of the floored point"
+
+
+class _FloorRefusal(NotImplementedError):
+    """The pixel floor moves the loss by more than ``GUARD_NATS``: too far for
+    a ``z``, but the point is refused, not left to the solver's verdict."""
 
 
 def _on_null(problem, z):
@@ -5000,13 +5006,13 @@ def _certify(problem, z, box, regularizers):
         # never certified; the coordinates must not move it
         unfloored = eqx.tree_at(lambda m: m.floor, fs.z_of, np.zeros(()))
         exact = loss(unfloored(fs.v))
-        if not (
-            abs(exact - here) <= close and abs(there - here) <= GUARD_NATS
-        ):
+        if not abs(exact - here) <= close:
             raise NotImplementedError(
                 "the certificate's flux coordinates do not reproduce this model."
             )
         moved = abs(there - here)
+        if not moved <= GUARD_NATS:
+            raise _FloorRefusal(_FLOOR_MOVES)
     d = onp.asarray(_loss_gradient(fs.prob, fs.z_of, fs.v), float)
     data_only = eqx.tree_at(lambda q: q.regularizers, fs.lifted, ())
     dd = onp.asarray(_loss_gradient(data_only, fs.z_of, fs.v), float)
@@ -5087,6 +5093,20 @@ def _verdict(cert):
     return _level1(cert) and not (cert["stuck"] or cert["floored"])
 
 
+def _refusal(reason, level, unbounded=None):
+    """The `kkt_report` of a point refused without a ``z``, with its warning."""
+    warnings.warn(
+        f"kkt_report: {reason}.", UserWarning, stacklevel=external_stacklevel()
+    )
+    verdict = {"certified": False, "converged": False, "reason": reason}
+    if level == 2:
+        report = _no_report(unbounded or reason)
+        if unbounded is None:  # the loss has a value, but the point is refused
+            report["guard"] = "skipped: the point is refused"
+        return {**report, **verdict}
+    return {"images": {}, "nuisances": {}, "z_max": float("nan"), **verdict}
+
+
 def _refused():
     """The verdict on a closure-phase null alone: ``final``, so that ``fit``
     neither lifts nor restarts it."""
@@ -5134,7 +5154,9 @@ def _certificate(problem, z):
         except NotImplementedError as error:
             if _on_null(problem, z):  # not left to the solver's verdict
                 return _refused()
-            return {"certified": None, "reason": str(error)}
+            # not final: a restart may move off a point the floor cannot judge
+            refused = False if isinstance(error, _FloorRefusal) else None
+            return {"certified": refused, "reason": str(error)}
     verdict = {
         "certified": _verdict(cert),
         "z_max": cert["z_max"],
@@ -5624,7 +5646,8 @@ def kkt_report(
     is not certified and ``level2_reason`` says why; a bound left loose by CG at
     its iteration limit keeps its value and says so. `newton_polish` aims for it.
     Where the loss itself has no value (a fitted value not finite, a total flux
-    of zero) the report is uncertified, with empty ``"images"``.
+    of zero), or the certificate's pixel floor moves it by more than ½ nat, the
+    report is uncertified, with empty ``"images"``.
 
     **Not proved.** For nonlinear data or a non-convex penalty the certificate
     is local (a saddle can pass); check ``chi2_red_raw`` and start from more
@@ -5695,17 +5718,7 @@ def kkt_report(
         z = problem.init(result.values)
         kinds = _image_kinds(problem, problem.build(z))
         if _dark(problem, kinds, result.values):  # as `fit` does
-            warnings.warn(
-                f"kkt_report: {_DARK}.",
-                UserWarning,
-                stacklevel=external_stacklevel(),
-            )
-            nan = float("nan")
-            verdict = {"certified": False, "converged": False, "reason": _DARK}
-            if level == 2:
-                dark = _no_report("a fitted softmax flux is 0")
-                return {**dark, **verdict}
-            return {"images": {}, "nuisances": {}, "z_max": nan, **verdict}
+            return _refusal(_DARK, level, "a fitted softmax flux is 0")
         z = _on_bounds(problem, z, result.values)
         grad = jax.grad(problem.loss)(z)
         pen = jax.grad(problem.penalty)(z)
@@ -5786,7 +5799,11 @@ def kkt_report(
                         problem.data, image, b, problem.likelihoods
                     )
             images[parent or "."] = out
-        cert = _certify(problem, z, (lower, upper, offsets), regularizers)
+        try:
+            cert = _certify(problem, z, (lower, upper, offsets), regularizers)
+        except _FloorRefusal as error:
+            why = _STUCK if _on_null(problem, z) else str(error)
+            return _refusal(why, level)
         cert.pop("lift")  # fit's, not the report's
         second = {"decrement_upper": None, "level": 1}
         gated = True
