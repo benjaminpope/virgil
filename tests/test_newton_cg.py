@@ -1,5 +1,7 @@
 """Tests for virgil.newton_cg against a host-numpy reference of the virgil-validation solver (alma_optim 2500710)."""
 
+import contextlib
+
 import jax
 import jax.numpy as np
 import numpy as onp
@@ -1122,6 +1124,70 @@ def test_cg_device_non_finite_products_never_converge(line_search):
     assert onp.isfinite(res.f).all() and onp.isfinite(res.value)
     if line_search == "exact":
         assert res.steps > 0  # the steepest-descent fallback
+
+
+@pytest.mark.parametrize(
+    "unit, fits", [(1e-18, True), (1e-20, False), (1e20, False)]
+)
+def test_cg_device_in_other_flux_units(unit, fits):
+    """Flux units put 1/unit² in the context: CG runs in units of the flux, or in float64 (warned) if the context does not fit float32."""
+    T, r, flux = _problem()
+    vg, hvp, _ = _ctx_problem()
+
+    def run(**kw):
+        return newton_cg(
+            vg,
+            hvp,
+            onp.full(N, unit * flux / N),
+            weight=W,
+            flux=unit * flux,
+            hessian_diag=onp.diag(T) / unit**2,
+            context=(np.asarray(T / unit**2), np.asarray(r / unit)),
+            line_search="quadratic",
+            dtol=1e-12,
+            max_steps=60,
+            **kw,
+        )
+
+    base = run()
+    with (
+        contextlib.nullcontext()
+        if fits
+        else pytest.warns(UserWarning, match="float32")
+    ):
+        res = run(cg_precision="float32", cg_device=jax.devices("cpu")[0])
+    assert base.reason == res.reason == "converged"
+    # limit: science: pixels equal to 1e-6 of the peak, far below any noise
+    assert _rel(res.f, base.f) < 1e-6
+
+
+def test_cg_device_grows_a_pixel_below_float32():
+    """A pixel at 1e-60 flushes to zero in float32; it must still grow, as in float64."""
+    T, r, flux = _problem()
+    vg, hvp, _ = _ctx_problem()
+    f0 = onp.full(N, flux / N)
+    f0[0] = 1e-60
+
+    def run(**kw):
+        return newton_cg(
+            vg,
+            hvp,
+            f0,
+            weight=W,
+            flux=flux,
+            hessian_diag=onp.diag(T),
+            context=(np.asarray(T), np.asarray(r)),
+            positivity="log",
+            dtol=1e-12,
+            max_steps=100,
+            **kw,
+        )
+
+    base = run()
+    res = run(cg_precision="float32", cg_device=jax.devices("cpu")[0])
+    assert base.reason == res.reason == "converged"
+    # limit: science: pixels equal to 1e-6 of the peak, far below any noise
+    assert _rel(res.f, base.f) < 1e-6
 
 
 def test_cg_device_needs_float32():

@@ -58,6 +58,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import time
+import warnings
 from collections.abc import Callable
 
 import jax
@@ -233,7 +234,7 @@ def cg_solve_scaled(
 
 
 _KERNEL_CACHE: dict = {}
-_KERNEL_CACHE_MAX = 8
+_KERNEL_CACHE_MAX = 12  # two problems alternating with cg_device
 
 
 def _cached(key, build, has_ctx):
@@ -257,23 +258,32 @@ def _cached(key, build, has_ctx):
 
 
 def _kernels(
-    vg, hvp, hvp_lowprec, has_ctx, warm=None, need_hv=False, need_solver=True
+    vg,
+    hvp,
+    hvp_lowprec,
+    has_ctx,
+    warm=None,
+    need_hv=False,
+    need_solver=True,
+    cache=None,
 ):
     """The jitted ``(value_and_grad, solve, hvp)`` kernels, each ``None`` if not asked for (``vg is None``, ``need_hv``, ``need_solver`` False).
 
-    With a traced ``context`` each kernel is cached on its callables (the last 8, kept alive), so repeated calls with the same objects reuse
+    With a traced ``context`` each kernel is cached on its callables (the last 12, kept alive), so repeated calls with the same objects reuse
     one compiled program; the CG solver is shared by ``newton_cg``, ``newton_certificate`` and ``cg_solve_scaled``.
     ``warm = (f, diag, shift, ctx)`` runs each kernel once, so compilation falls outside a caller's clock.
+    ``cache`` (default ``has_ctx``) says whether to memoize.
     """
+    cache = has_ctx if cache is None else cache
     jit = lambda fn: lambda: jax.jit(lambda x, c: _with_ctx(fn, has_ctx)(x, c))  # noqa: E731
-    vgj = None if vg is None else _cached(("vg", vg), jit(vg), has_ctx)
-    hvj = _cached(("hv", hvp), jit(hvp), has_ctx) if need_hv else None
+    vgj = None if vg is None else _cached(("vg", vg), jit(vg), cache)
+    hvj = _cached(("hv", hvp), jit(hvp), cache) if need_hv else None
     solver = None
     if need_solver:
         solver = _cached(
             ("solve", hvp, hvp_lowprec),
             lambda: _make_solver(hvp, hvp_lowprec, has_ctx),
-            has_ctx,
+            cache,
         )
     if warm is not None:
         f, diag, shift, ctx = warm
@@ -299,7 +309,7 @@ def _kernels(
                 sig,
             ),
             lambda: jax.block_until_ready([k(*args) for k, args in calls]),
-            has_ctx,
+            cache,
         )
     return vgj, solver, hvj
 
@@ -311,43 +321,81 @@ def _on(device):
         yield
 
 
-def _device_kernels(hvp, device, warm, has_ctx, need_hv):
+@dataclasses.dataclass(frozen=True)
+class _Scaled:
+    """``hvp`` for pixels in units of the flux ``s``: ``(v, (context, s)) -> s H_d (s v)``; hashable, for `_cached`."""
+
+    hvp: Callable
+    has_ctx: bool
+
+    def __call__(self, v, ctx_s):
+        ctx, s = ctx_s
+        return s * _with_ctx(self.hvp, self.has_ctx)(s * v, ctx)
+
+
+def _fits_float32(tree):
+    """False if a leaf of ``tree`` overflows float32, or its largest value is too small to keep float32 precision."""
+    info = onp.finfo(onp.float32)
+    hi, lo = float(info.max), float(info.tiny) / float(info.eps)
+    for x in jax.tree_util.tree_leaves(tree):
+        x = onp.asarray(x)
+        if onp.issubdtype(x.dtype, onp.inexact):
+            x = onp.abs(x[onp.isfinite(x)])
+            top = float(x.max()) if x.size else 0.0
+            if top > hi or 0 < top < lo:
+                return False
+    return True
+
+
+def _device_kernels(hvp, device, warm, flux, has_ctx, need_hv):
     """``(solve, hvp)`` run in float32 on ``device``, with float64 NumPy results and the call signatures of `_kernels`.
 
     A solve with non-finite values returns a zero step, not converged; a non-finite product is all NaN, which no line search accepts.
     """
+    # in units of the flux s: f/s, s g, s² diag, s shift and s² H_d give CG's solution δ/√s
+    s = float(flux)
+    scaled = _Scaled(hvp, has_ctx)
     last = [None, None]  # the context and its copy on the device
 
     def put(tree):
         return jax.device_put(cast_tree(tree, "float32"), device)
 
     def on_device(ctx):  # copied once, unless relinearize replaces it
-        if ctx is not last[0]:
-            last[:] = ctx, put(ctx)
+        if last[1] is None or ctx is not last[0]:
+            last[:] = ctx, put((ctx, onp.float64(s)))
         return last[1]
 
     f, diag, shift, ctx = warm
     with _on(device):
-        f, diag = put(onp.asarray(f)), put(onp.asarray(diag))
+        f, diag = onp.asarray(f) / s, onp.asarray(diag) * s * s
+        f, diag = put(f), put(diag)
         _, solver, hv = _kernels(
             None,
-            hvp,
+            scaled,
             None,
-            has_ctx,
-            (f, diag, float(shift), on_device(ctx)),
+            True,
+            (f, diag, float(shift) * s, on_device(ctx)),
             need_hv,
+            cache=has_ctx,
         )
 
     def solve(f, g, diag, eta, maxit, shift, ctx):
-        g = onp.asarray(g)
+        f, g, diag = (onp.asarray(a, float) for a in (f, g, diag))
         # CG is linear in g: unit scale, so float32 neither under- nor overflows
-        sc = max(float(onp.max(onp.abs(g))), _TINY)
+        sc = max(float(onp.max(onp.abs(g))) * s, _TINY)
         with _on(device):
-            f, g, diag = put((onp.asarray(f), g / sc, onp.asarray(diag)))
             x, k, rel, ok = solver(
-                f, g, diag, eta, maxit, float(shift), on_device(ctx)
+                *put((f / s, g * s / sc, diag * s * s)),
+                eta,
+                maxit,
+                float(shift) * s,
+                on_device(ctx),
             )
-            x, k, rel, ok = onp.asarray(x, float) * sc, int(k), rel, bool(ok)
+            x, k, rel, ok = onp.asarray(x, float), int(k), rel, bool(ok)
+        x = x * sc * onp.sqrt(s)
+        # float32 flushes a faint pixel to zero: take its diagonal step here
+        dg = onp.maximum(4.0 * f * onp.maximum(diag, 0.0) + shift, _TINY)
+        x = onp.where(f < 1e-30 * s, -2.0 * onp.sqrt(f) * g / dg, x)
         if not onp.all(onp.isfinite(x)):
             x, ok = onp.zeros_like(x), False  # _direction falls back
         return x, k, rel, ok
@@ -356,7 +404,8 @@ def _device_kernels(hvp, device, warm, has_ctx, need_hv):
         v = onp.asarray(v)
         sc = max(float(onp.linalg.norm(v)), _TINY)
         with _on(device):
-            out = onp.asarray(hv(put(v / sc), on_device(ctx)), float) * sc
+            out = onp.asarray(hv(put(v / sc), on_device(ctx)), float)
+        out = out * (sc / s) / s
         return (
             out if onp.all(onp.isfinite(out)) else onp.full_like(out, onp.nan)
         )
@@ -686,7 +735,8 @@ def newton_cg(
     cg_device : jax.Device, optional
         Experimental, with ``cg_precision="float32"``: run all of CG and the line search's products in float32 on this device (e.g. an Apple
         GPU), using ``hvp_lowprec``, or else ``hvp``; arrays it needs belong in ``context``. ``value_and_grad`` and ``stop``'s bound stay
-        float64, and ``"converged"`` is declared only on a freshly evaluated float64 gradient.
+        float64, and ``"converged"`` is declared only on a freshly evaluated float64 gradient. If the context or flux does not fit in float32,
+        this warns and runs in float64 without the device.
     line_search, refresh : {"exact", "quadratic"}, int
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
@@ -741,6 +791,13 @@ def newton_cg(
         context = np.asarray(f)
     diag = _diag_like(hessian_diag, f)
     shift = 4.0 * a
+    if cg_device is not None and not _fits_float32((context, flux)):
+        warnings.warn(
+            "cg_device: the context or flux does not fit in float32; "
+            "running CG in float64 without it",
+            stacklevel=3,
+        )
+        cg_device = hvp_lowprec = None
     on_cpu = cg_device is None
     warm = (np.asarray(f), diag, shift, context)
     need_hv = line_search == "quadratic" or stop is not None
@@ -759,6 +816,7 @@ def newton_cg(
             hvp if hvp_lowprec is None else hvp_lowprec,
             cg_device,
             warm,
+            flux,
             context is not None,
             line_search == "quadratic",
         )
