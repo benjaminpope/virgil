@@ -1,1 +1,0 @@
-`rescale_errors` and `error_scale` no longer count a shift of the whole scene as fitted when every position is free and the data are V² and closure phases. The old count could make closure-phase scales several times too small. With DISCO or kernel phases, fix one component's position.

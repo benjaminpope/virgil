@@ -1,1 +1,0 @@
-Pipeline run folders now resume across platforms, so `data_sha256` differs from 0.4.2. Folders from 0.4.2 still resume on the platform that wrote them, but 0.4.2 cannot resume a folder written by 0.4.3. Interrupted orbit band searches are still not portable.

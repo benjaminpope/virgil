@@ -1,1 +1,0 @@
-`cross_validate` and `aggregate` now warn when any cross-validation fit did not converge, naming the first ten (setting, fold) pairs, and report their number as `n_unconverged`; the scores are unchanged, so a badly wrong score from a stuck fit no longer passes into the averages unannounced.

@@ -1,1 +1,0 @@
-`kkt_report` accepts a softmax image fitted through a function model (every radio fit with a fitted `cal.flux`): pass `dataclasses.replace(result, model=<the function>)`. Passing the result as returned raises a `ValueError` that says so.

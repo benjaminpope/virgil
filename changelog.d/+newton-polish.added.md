@@ -1,1 +1,0 @@
-`virgil.imaging.newton_polish` takes a maximum-entropy `sqrt` image on from where L-BFGS-B left it, and `kkt_report(level=2)` bounds the Newton decrement of the pixels from above (`decrement_upper`). Both are provisional. Neither takes a `LinearImage(..., regularize_unit_sum=True)`, to which the default `level=1` check still applies.
