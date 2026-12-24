@@ -1,6 +1,6 @@
 # Stability
 
-virgil has two tiers, plus experimental pieces within provisional.
+virgil has two tiers, plus a few experimental pieces.
 
 - **Stable**: a change needs a deprecation cycle. A release keeps accepting the old form and warns before the new one replaces it.
 - **Provisional**: new features still settling. The name, signature, defaults and output may change in any 0.4.x release without a deprecation.
@@ -19,7 +19,7 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Orbit fitting | the modules [`virgil.epochs`](api/epochs.md), [`virgil.aliases`](api/aliases.md), [`virgil.arcs`](api/arcs.md), [`virgil.night_summaries`](api/night_summaries.md), [`virgil.orbit_cells`](api/orbit_cells.md), [`virgil.mode_search`](api/mode_search.md), [`virgil.orbit_search`](api/orbit_search.md) and [`virgil.tempering`](api/tempering.md) (the whole of each) |
 | `MultipoleDisk` family ([`virgil.models`](api/models/classes/multipole_disk.md)) | `MultipoleDisk`, `ThinRing`, `GaussianRing`, `RadialPowerLaw`, `ExpTail`, `Gap`, `RadialSum`, `RadialLinear`, `RadialPower`, `RadialGP`, `RadialGPFunction`, `MultipoleKernel`, `Harmonics`, `VonMises`, `Cone`, `PowerLawHeight`, `multipole_disk_cvis`, `gp_priors` |
 | Pinwheel spiral, crescent and blur ([`virgil.models`](api/models/classes/composition.md)) | `ArchimedeanSpiral`, `Crescent`, `Blurred` |
-| Linear pixel images ([`virgil.models`](api/models/classes/image.md)) | `LinearImage` |
+| Linear pixel images ([`virgil.models`](api/models/classes/image.md)) | `LinearImage`, including its `regularize_unit_sum` argument |
 | Polar and latent fields ([`virgil.fields`](api/fields.md)) | `MultipoleField`, `multipole_field_priors`, `LatentField` |
 | Gaia epoch astrometry ([`virgil.orbits`](api/orbits.md)) | `GaiaEpochAstrometry` |
 | Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid`, `hyper_weights`, `hyper_samples` (and `EnsembleSpec.gp_order`, `gp_refine`). `hyper_weights` and `hyper_samples` are also experimental: they failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in virgil-validation), so do not use them for uncertainties |
@@ -62,4 +62,6 @@ Within the provisional radio imaging, four pieces are **experimental**: the pre-
 - `ComplexVisData` and `ComplexVisData.read_ms`;
 - `fit_staged_nuisances` (an unconverged stage 3 now makes `StagedFit.failed` true);
 - the radio path that sets the regularization weight λ by the degrees-of-freedom discrepancy (`DofDiscrepancy`, `LCurve.dof_discrepancy`).
+
+Outside radio imaging, one more piece is **experimental**: `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or nuisance terms. Do not rely on their scales there without an independent check.
 

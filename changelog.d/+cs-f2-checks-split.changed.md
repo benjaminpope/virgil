@@ -1,1 +1,0 @@
-Internal: the pipeline quality checks moved out of `pipeline/_checks.py` into one module per pipeline (`_checks_binary`, `_checks_star`, `_checks_disk`, `_checks_orbit`, `_checks_image`); no behaviour change, users will not notice
