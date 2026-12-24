@@ -114,4 +114,6 @@ unmasked points. Nothing else is assumed, except for a term that profiles σ
 fold, reads `term.sigma_hat(values)`, and scores the held-out fold with
 `make_term(mask, sigma=ŝ)`, so `make_term` must accept `sigma` and return a
 term with those scales fixed. The record has `sigma_train`, and `chi2` is the
-raw χ² at `s = 1`.
+raw χ² at `s = 1`. A poor starting flux can leave the profiled fit stuck, so
+check `converged`: `aggregate` warns when any fit did not converge, and counts
+them in `n_unconverged`, but it keeps their scores.

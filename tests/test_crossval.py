@@ -1,4 +1,5 @@
 import json
+import warnings
 
 import equinox as eqx
 import jax.numpy as np
@@ -286,6 +287,48 @@ def test_aggregate_one_fold_has_no_standard_error():
     ]
     out = aggregate(records)
     assert out["best"] == 1 and out["one_se"] == 1
+
+
+def _converged_records(flags):
+    """Records of settings 0.1 and 1.0, three folds each, with these flags."""
+    return [
+        {**_record(s, k, 1.0 + s + 0.1 * k), "converged": flags[i * 3 + k]}
+        for i, s in enumerate((0.1, 1.0))
+        for k in range(3)
+    ]
+
+
+def test_aggregate_warns_once_about_unconverged_fits_and_keeps_scores():
+    flags = [True, False, True, True, True, False]
+    records = _converged_records(flags)
+    with pytest.warns(UserWarning, match="did not converge") as warned:
+        out = aggregate(records)
+    assert len(warned) == 1
+    message = str(warned[0].message)
+    assert "2 of 6" in message and "(0.1, 1)" in message
+    assert "(1.0, 2)" in message and "refit" in message
+    assert out["n_unconverged"] == 2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        clean = aggregate(_converged_records([True] * 6))
+    for key in ("fold_scores", "score", "mean", "sd", "se"):
+        assert onp.array_equal(out[key], clean[key]), key
+    assert out["best"] == clean["best"] and out["one_se"] == clean["one_se"]
+
+
+def test_aggregate_is_silent_when_every_fit_converged():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = aggregate(_converged_records([True] * 6))
+    assert out["n_unconverged"] == 0
+
+
+def test_aggregate_without_a_converged_key_is_silent():
+    records = [_record(s, k, 1.0 + s) for s in (0.1, 1.0) for k in range(3)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = aggregate(records)
+    assert out["n_unconverged"] == 0
 
 
 def test_aggregate_group_with_only_nan_scores_has_no_best():
