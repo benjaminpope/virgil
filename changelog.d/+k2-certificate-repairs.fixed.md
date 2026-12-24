@@ -1,1 +1,0 @@
-Image fits are now certified with a softmax flux on its prior bound, a beam or taper in the model function, or a radio Toeplitz term with `MaxEntropy`. A softmax image with many pixels at the flux floor now gets a `kkt_report` instead of an error (such a point is never certified)

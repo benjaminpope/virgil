@@ -1,1 +1,0 @@
-A rotated ensemble member is put on the common grid with unit flux by construction, not by a float32 sum of its brightness. This removes a one-ulp flux error that failed a test on macOS with JAX 0.12. Users will notice nothing; results agree to float32 rounding.

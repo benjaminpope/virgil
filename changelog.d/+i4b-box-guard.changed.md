@@ -1,1 +1,0 @@
-`kkt_report`: the soft-mode guard now bounds the box-constrained (pixels ≥ 0) model decrease, so near-zero softmax pixels no longer make it reject converged fits; the report gains `guard_convex`, `False` when a free-flux softmax image carries a penalty (not convex in flux there) and `None` when the guard is skipped
