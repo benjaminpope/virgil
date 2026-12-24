@@ -2429,3 +2429,49 @@ def test_a_start_one_rounding_step_inside_a_bound_can_start(site, dtype):
         start = {site: onp.nextafter(real(300.0), real(0.0))}
     result = fit(init, priors, DATA, init=start, noise=noise, dtype=dtype)
     assert onp.isfinite(result.info["loss"])
+
+
+@pytest.mark.parametrize("x64", [False, True])
+def test_a_nan_among_thousands_is_still_the_largest_gradient_entry(x64):
+    """``jnp.max`` of 4096 or more values with a NaN is ``-inf`` on the CPU in
+    jax 0.10.2 to 0.11.2, which would pass ``gradient <= tolerance``."""
+    from virgil.fitting import _largest
+
+    with jax.enable_x64(x64):
+        nan = onp.zeros((64, 64))
+        nan[3, 4] = onp.nan
+        inf = onp.zeros((64, 64))
+        inf[3, 4] = -onp.inf
+        tree = {"a": np.asarray(inf), "b": np.ones(3)}
+        assert onp.isnan(jax.jit(_largest)(np.asarray(nan)))
+        assert onp.isnan(jax.jit(_largest)({"a": np.ones(3), "b": nan}))
+        assert jax.jit(_largest)(tree) == onp.inf
+        assert jax.jit(_largest)({"a": -2.0 * np.ones(5000)}) == 2.0
+
+
+@pytest.mark.parametrize(
+    "method, certify", [("lbfgs", True), ("lbfgs", False), ("lm", None)]
+)
+def test_a_nan_gradient_in_a_64x64_image_is_not_converged(method, certify):
+    r = onp.random.default_rng(0).normal(size=(64, 64))
+
+    def term(values):  # adds 0, but its gradient at x[3, 4] is NaN
+        res = (values["x"] - r).ravel()
+        return res.at[0].add(np.sqrt(0.0 * values["x"][3, 4]))
+
+    kwargs = {} if method == "lm" else {"certify": certify}
+    with jax.enable_x64(True), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = fit(
+            lambda **values: None,
+            {"x": dist.Normal(np.zeros((64, 64)), 10.0)},
+            (),
+            likelihoods=[term],
+            init={"x": np.zeros((64, 64))},
+            method=method,
+            max_steps=30,
+            **kwargs,
+        )
+    assert not result.info["converged"], result.info
+    if method == "lbfgs":
+        assert result.info["stop"] == "non-finite", result.info

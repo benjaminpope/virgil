@@ -10,6 +10,7 @@ from virgil.coverage import ami_grid_record
 from virgil.fitting import (
     _RESTART_MAX,
     _Objective,
+    _get_or_none,
     _value_and_gradient,
     fit,
     kkt_report,
@@ -476,3 +477,26 @@ def test_the_first_step_does_not_empty_a_linear_image(x64, n, scale):
         report = kkt_report(result, priors, data, TSV_)
     assert result.info["converged"], result.info
     assert report["certified"], report
+
+
+@pytest.mark.parametrize("error", [AttributeError, KeyError, ValueError])
+def test_a_missing_path_is_none_whichever_error_the_model_raises(error):
+    """zodiax 0.4 raises ValueError for a missing path, 0.5 KeyError."""
+
+    class Model:
+        def get(self, path):
+            raise error(path)
+
+    assert _get_or_none(Model(), "cal") is None
+
+
+def test_a_found_path_is_returned_and_other_errors_propagate():
+    class Model:
+        def get(self, path):
+            if path == "boom":
+                raise TypeError(path)
+            return 3.0
+
+    assert _get_or_none(Model(), "cal.flux") == 3.0
+    with pytest.raises(TypeError):
+        _get_or_none(Model(), "boom")
