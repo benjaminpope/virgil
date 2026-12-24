@@ -1,4 +1,8 @@
+import os
+import subprocess
+import sys
 import warnings
+from pathlib import Path
 
 import equinox as eqx
 import jax
@@ -277,6 +281,104 @@ def test_precision_helpers():
         with run_in("float16"):
             pass
     assert onp.asarray(cast_tree(tree, "float32")["a"]).dtype == onp.float32
+    # nothing to convert, so nothing is copied
+    assert cast_tree(tree, "float32")["a"] is tree["a"]
+
+
+# CI has no Apple GPU, so the second of two CPU devices stands in for one
+_TWO_DEVICES = """
+import io, logging
+import jax, numpyro.distributions as dist
+import jax.numpy as np
+from virgil import _precision
+from virgil._precision import cast_tree, run_in
+from virgil.fitting import fit
+from tests.test_fitting import DATA, PRIORS, START
+
+cpu, gpu = jax.devices()
+_precision._lacks_float64 = lambda device: device == gpu
+
+
+def on(tree, device):
+    return all(x.devices() == {device} for x in jax.tree.leaves(tree))
+
+
+with jax.enable_x64(True):
+    data, start = cast_tree((DATA, START), "float64")
+    priors = {
+        k: dist.Uniform(np.asarray(p.low, float), np.asarray(p.high, float))
+        for k, p in PRIORS.items()
+    }
+    x = np.arange(3.0)
+    pinned = (
+        jax.device_put(np.arange(3), cpu),
+        jax.device_put(jax.random.key(0), cpu),
+    )
+
+with jax.default_device(gpu):
+    try:
+        with run_in("float64"), run_in("float64"), run_in("float32"):
+            assert on(np.ones(3), cpu)
+            raise KeyError
+    except KeyError:
+        pass
+    assert jax.config.jax_default_device == gpu
+    assert not jax.config.jax_enable_x64
+
+    # a committed integer array would pull jitted code to its device
+    y, n, key = cast_tree((x, *pinned), "float32")
+    assert jax.jit(lambda a, b: a + b)(y, pinned[0]).devices() == {cpu}
+    assert jax.jit(lambda a, b: a + b)(y, n).devices() == {gpu}
+    assert on((y, n, key), gpu) and y.dtype == np.float32
+    traced = jax.jit(lambda a: cast_tree((a, x), "float32"))(y)
+    assert on(traced, gpu)
+
+    log = io.StringIO()
+    logging.getLogger("jax").addHandler(logging.StreamHandler(log))
+    with jax.log_compiles(True):
+        single = fit(start, priors, data, dtype="float32")
+    assert "Compiling" in log.getvalue()
+    assert "float64" not in log.getvalue()
+    double = fit(start, priors, data)
+
+# cast_tree to float64 outside run_in keeps the array off the limited device
+with jax.enable_x64(True), jax.default_device(gpu):
+    z = cast_tree(x, "float64")
+    assert on(z, cpu) and z.dtype == np.float64
+
+reference = fit(start, priors, data)
+for result in (single, double):
+    assert on((result.model, result.values), gpu)
+    assert result.values["dra"].dtype == np.float32
+for name, value in reference.values.items():
+    assert double.values[name] == value, name
+"""
+
+
+def test_float64_leaves_a_device_that_lacks_it():
+    env = dict(os.environ, JAX_PLATFORMS="cpu", JAX_NUM_CPU_DEVICES="2")
+    run = subprocess.run(
+        [sys.executable, "-c", _TWO_DEVICES],
+        cwd=Path(__file__).parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stderr[-3000:]
+
+
+def test_fit_on_an_apple_gpu():
+    try:
+        mtl = jax.devices("mtl")[0]
+    except RuntimeError:
+        pytest.skip("no Apple GPU (jax-graft)")
+    with jax.enable_x64(True):
+        data = cast_tree(DATA, "float64")
+    with jax.default_device(mtl):
+        for dtype in ("float32", "float64"):
+            result = fit(START, PRIORS, data, dtype=dtype)
+            assert result.values["dra"].devices() == {mtl}
+            assert abs(result.values["dra"] - 150.0) < 3.0
 
 
 @pytest.mark.parametrize("dtype", ["float32", "float64"])

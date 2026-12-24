@@ -237,7 +237,7 @@ class _Objective(eqx.Module):
             # Linear pixels are non-negative only under L-BFGS-B's bounds.
             for path in self.priors:
                 parent, _, name = path.rpartition(".")
-                image = model.get(parent) if parent else model
+                image = model.get(parent, to_array=False) if parent else model
                 if _box_bounds(image, name) is not None and isinstance(
                     _base(self.priors[path]), dist.ImproperUniform
                 ):
@@ -248,10 +248,10 @@ class _Objective(eqx.Module):
                     )
         for path, prior in self.priors.items():
             if isinstance(model, SourceModel):
-                model.get(path)  # raises for an unknown path
+                model.get(path, to_array=False)  # raises if unknown
                 parent, _, name = path.rpartition(".")
                 if parent and name in getattr(
-                    model.get(parent), "hyperparameters", ()
+                    model.get(parent, to_array=False), "hyperparameters", ()
                 ):
                     warnings.warn(
                         f"Fitting {path!r} by MAP: the hyperparameters of a "

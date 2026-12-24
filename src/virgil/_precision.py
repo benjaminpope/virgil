@@ -2,6 +2,7 @@
 
 virgil never enables float64 globally: entry points such as ``fit`` run
 inside :func:`run_in` (a local ``jax.enable_x64``) after :func:`cast_tree`.
+On a device without float64 (an Apple GPU), float64 work goes to the CPU.
 """
 
 import contextlib
@@ -17,6 +18,33 @@ _DTYPES = {
     "float64": (np.float64, np.complex128),
 }
 
+# platforms with no float64 arithmetic (jax-graft's Apple GPU)
+_NO_FLOAT64 = frozenset({"mtl"})
+
+
+def _lacks_float64(device):
+    return device.platform in _NO_FLOAT64
+
+
+def _active_device():
+    """The device that uncommitted arrays are computed on."""
+    device = jax.config.jax_default_device
+    if device is None:
+        return jax.devices()[0]
+    if isinstance(device, str):
+        return jax.devices(device)[0]
+    return device
+
+
+def _cpu():
+    try:
+        return jax.local_devices(backend="cpu")[0]
+    except RuntimeError as error:
+        raise RuntimeError(
+            "float64 needs a CPU device, as the active device cannot do it: "
+            "include cpu in JAX_PLATFORMS, e.g. JAX_PLATFORMS=cpu,mtl."
+        ) from error
+
 
 def _check(dtype):
     if dtype not in _DTYPES:
@@ -30,26 +58,59 @@ def run_in(dtype):
     """Run the enclosed code with JAX's 64-bit mode on or off.
 
     ``dtype`` is ``"float64"`` or ``"float32"``; the setting is restored on
-    exit.
+    exit. ``"float64"`` also makes the CPU the default device if the active
+    one cannot do float64.
     """
     _check(dtype)
-    with jax.enable_x64(dtype == "float64"):
+    device = contextlib.nullcontext()
+    if dtype == "float64" and _lacks_float64(_active_device()):
+        device = jax.default_device(_cpu())
+    with jax.enable_x64(dtype == "float64"), device:
         yield
 
 
 def cast_tree(tree, dtype):
-    """Cast every float and complex array in a pytree to ``dtype`` (complex to the matching type); leave the rest."""
+    """Cast every float and complex array in a pytree to ``dtype`` (complex to the matching type); leave the rest.
+
+    If the active device or an array's own cannot do float64, concrete arrays
+    are converted on the host and moved to where the enclosed code runs.
+    """
     _check(dtype)
     real, cplx = _DTYPES[dtype]
+    active = _active_device()
+    limited = _lacks_float64(active)
+    # float64 cannot live on a limited device, even outside run_in
+    target = _cpu() if limited and dtype == "float64" else active
 
     def cast(leaf):
         if not isinstance(leaf, (jax.Array, onp.ndarray)):
             return leaf
         if np.issubdtype(leaf.dtype, np.complexfloating):
-            return np.asarray(leaf, dtype=cplx)
-        if np.issubdtype(leaf.dtype, np.floating):
-            return np.asarray(leaf, dtype=real)
-        return leaf
+            kind = cplx
+        elif np.issubdtype(leaf.dtype, np.floating):
+            kind = real
+        else:
+            kind = None
+        concrete_jax = isinstance(leaf, jax.Array) and not isinstance(
+            leaf, jax.core.Tracer
+        )
+        move = not isinstance(leaf, jax.core.Tracer) and (
+            limited
+            or (concrete_jax and any(map(_lacks_float64, leaf.devices())))
+        )
+        if not move:
+            return leaf if kind is None else np.asarray(leaf, dtype=kind)
+        if kind is None:
+            # a committed integer, boolean or key array would pull jitted
+            # code to its own device; uncommitted ones follow the floats
+            if concrete_jax and leaf.committed and leaf.devices() != {target}:
+                return jax.device_put(leaf, target)
+            return leaf
+        # not np.asarray(leaf, kind): that converts on the device
+        host = onp.asarray(leaf).astype(jax.dtypes.canonicalize_dtype(kind))
+        if target == active:
+            return np.asarray(host)  # uncommitted, as on the usual path
+        return jax.device_put(host, target)
 
     return jax.tree_util.tree_map(cast, tree)
 
