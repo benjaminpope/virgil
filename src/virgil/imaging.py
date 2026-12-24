@@ -2900,8 +2900,9 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
         logdet = float(onp.sum(onp.log1p(singular**2)))
         return float(-0.5 * chi2 - log_norm - 0.5 * z2 - 0.5 * logdet)
     n_z = sum(int(onp.size(model.get(latent))) for latent in latent_paths)
-    jac_z = jac[:, :n_z]
-    jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
+    with run_in("float64"):
+        jac_z = jac[:, :n_z]
+        jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
     singular, vt = _svd(jac_z)
     logdet = float(onp.sum(onp.log1p(singular**2)))
     c = vt @ (onp.asarray(jac_z, dtype=float).T @ jac_extra)

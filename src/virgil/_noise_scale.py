@@ -232,7 +232,7 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         of a group (0.8-1.0 of the exact value).
     """
     groups = (problem.groups if groups is None else groups).check()
-    with jax.enable_x64(True):
+    with run_in("float64"):
         args = cast_tree((problem, dense, flat, prior), "float64")
         return _group_scales(args[0], groups, *args[1:])
 
@@ -355,7 +355,7 @@ def warn_flipped_phases(model, data, scale, caller, reference):
         if offsets is not None and not offsets.scale_penalty:
             sigma = scaled.d_phi
             rows = rows * sigma / np.hypot(sigma, offsets.marginal_std())
-    left_out = float(np.sum(rows**2))
+        left_out = float(np.sum(rows**2))
     if left_out > 2 * n_phi:
         warnings.warn(
             f"{caller}(): closure phases are far from {reference}, which the "

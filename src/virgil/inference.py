@@ -319,9 +319,8 @@ def _hessian_then(finish, values, params, data, model, dtype):
     ambient = _ambient_dtype()
     shapes = _leaf_shapes(params, model)
     with run_in(dtype):
-        values, data, model = cast_tree(
-            (np.asarray(values, dtype=float), data, model), dtype
-        )
+        values, data, model = cast_tree((values, data, model), dtype)
+        values = np.asarray(values, dtype=float)
         hess = _neg_loglike_hessian(values, tuple(params), data, model, shapes)
         result = finish(hess)
     return cast_tree(result, ambient)
@@ -424,9 +423,8 @@ def laplace_parameter_uncertainty(
         idx = sum(sizes[:k])
     ambient = _ambient_dtype()
     with run_in(dtype):
-        values, data, model = cast_tree(
-            (np.asarray(values, dtype=float), data, model), dtype
-        )
+        values, data, model = cast_tree((values, data, model), dtype)
+        values = np.asarray(values, dtype=float)
         d2_axis = _neg_loglike_curvature(
             values, idx, tuple(params), data, model, shapes
         )

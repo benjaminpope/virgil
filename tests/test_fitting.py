@@ -290,10 +290,11 @@ _TWO_DEVICES = """
 import io, logging
 import jax, numpyro.distributions as dist
 import jax.numpy as np
-from virgil import _precision
+from virgil import _noise_scale, _precision, laplace_cov
 from virgil._precision import cast_tree, run_in
+from virgil.detection import rescale_errors
 from virgil.fitting import fit
-from tests.test_fitting import DATA, PRIORS, START
+from tests.test_fitting import DATA, PRIORS, START, TRUTH
 
 cpu, gpu = jax.devices()
 _precision._lacks_float64 = lambda device: device == gpu
@@ -346,7 +347,28 @@ with jax.enable_x64(True), jax.default_device(gpu):
     z = cast_tree(x, "float64")
     assert on(z, cpu) and z.dtype == np.float64
 
+# data committed to the limited device, used from a CPU scope
+committed = jax.device_put(DATA, gpu)
 reference = fit(start, priors, data)
+from_cpu = fit(start, priors, committed)
+assert on((from_cpu.model, from_cpu.values), cpu)
+for name, value in reference.values.items():
+    assert from_cpu.values[name] == value, name
+with jax.default_device("cpu"):
+    back = cast_tree(jax.device_put(np.arange(3.0), gpu), "float32")
+    assert on(back, cpu)
+
+# values left on the limited device, and the noise estimator's own block
+params, values = ["dra", "ddec", "flux"], [150.0, -80.0, 0.02]
+seen, group_scales = [], _noise_scale._group_scales
+_noise_scale._group_scales = lambda *args: (
+    seen.append(jax.config.jax_default_device) or group_scales(*args)
+)
+with jax.default_device(gpu):
+    cov = laplace_cov(np.asarray(values), params, TRUTH, committed)
+    rescale_errors(TRUTH, committed)
+assert on(cov, gpu) and seen == [cpu]
+
 for result in (single, double):
     assert on((result.model, result.values), gpu)
     assert result.values["dra"].dtype == np.float32
