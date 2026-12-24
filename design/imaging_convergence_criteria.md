@@ -190,6 +190,11 @@ Case-table commit: not set.
   stand-in, a convex problem that virgil-validation solves alone; its cell is weak where that exceeds 1. The cell is
   flagged, its fits stay in every denominator, and the score lists the cell and each fit that used it. A radio dataset
   has no fallback: its failed solve is a fault to fix before the run.
+- **Exception to the fallback: bracketing past the iteration limit.** A solve stopped only by its iteration limit, its
+  gradient below the converged ceiling, may show which side of the target a bracketing weight lies on, if every start
+  agrees and misses by more than the tolerance. The final weight needs a converged solve. The limit is the one reached
+  at every restart, the ceiling a largest gradient of 1 in x (p = x²/n), and a start that failed for any other reason
+  leaves the weight failed.
 - **Weak cells** are those whose w_D is the stand-in's for a χ²/N above 1, or otherwise sits at the bracket's low
   end. They stay counted in their H3 stratum, n = 81 and the limit of 4 unchanged, and H3 is reported both with and without
   their fits. Before any held-out run the pilot reports, for each H3 stratum, how many of its fits are in a weak cell.
@@ -405,3 +410,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | H2 at Level 2: on the MEM softest-mode and ln b trials the Level 2 bound itself must exceed 0.005 nats. Stricter: a refusal through Level 1 alone no longer passes them | No: no held-out seed has been run |
 | 2026-12-24 | H1a also fails a reported `decrement_upper` below a decrease above 0.005 nats that virgil-validation finds (a feasible point's or, for MEM at Level 2, ½gᵀH⁻¹g). Stricter | No: no held-out seed has been run |
 | 2026-12-24 | Fallback weight: the unconverged solve must undercut by more than 0.01 nats where another start converged. This is what virgil-validation's check already does; the words before did not say so | No: no computed number changes |
+| 2026-12-24 | Bracketing past the iteration limit: a w_D solve stopped only by its iteration limit may show which side of the target a bracketing weight lies on; the final weight still needs a converged solve. Justified by how the solver behaves: in the one cell traced, every start at such a weight was well below the target, and a converged solve was found above it. Its effect on whether virgil passes is unknown | Yes: prompted by failed pilot weight solves (seeds 101–103) and by the weak-cell counts. No certification of such a cell has been seen. No held-out seed has been run |
