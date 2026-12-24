@@ -394,6 +394,9 @@ def aggregate(records, larger_is_simpler=True):
         scores are all NaN). A group's curve can differ
         from the total: it shows which part of the data prefers which setting.
         Without a numeric grid, ``one_se`` and ``edge`` are ``None``.
+        ``n_unconverged`` is the number of records whose fit has ``converged``
+        false; a record whose ``converged`` is missing or ``None`` counts as
+        converged. They stay in every score, and a warning names the first ten.
 
     Raises
     ------
@@ -422,8 +425,12 @@ def aggregate(records, larger_is_simpler=True):
     scores = onp.full(shape, onp.nan)
     chi2 = onp.full(shape, onp.nan)
     seen = set()
+    unconverged = []
     for r in records:
         i, j = index[json.dumps(r["setting"])], find[r["fold"]]
+        converged = r.get("converged")  # absent from older saved records
+        if converged is not None and not converged:
+            unconverged.append((r["setting"], r["fold"]))
         if (i, j) in seen:
             raise ValueError(
                 f"duplicate record for setting {r['setting']!r}, fold "
@@ -456,6 +463,17 @@ def aggregate(records, larger_is_simpler=True):
             "; ranked last.",
             stacklevel=2,
         )
+    if unconverged:
+        shown = ", ".join(f"({s!r}, {f})" for s, f in unconverged[:10])
+        more = len(unconverged) - 10
+        warnings.warn(
+            f"{len(unconverged)} of {len(records)} fits did not converge "
+            f"(setting, fold): {shown}{f' and {more} more' if more > 0 else ''}"
+            "; their scores are averaged in unchanged and may be badly wrong. "
+            "To fix, refit those folds from a different start (``init``), or "
+            "with more steps if they hit the limit.",
+            stacklevel=2,
+        )
     best = int(onp.nanargmin(mean))
     out = {
         "settings": settings,
@@ -469,6 +487,7 @@ def aggregate(records, larger_is_simpler=True):
         "best": best,
         "one_se": None,
         "edge": None,
+        "n_unconverged": len(unconverged),
     }
     if numeric:
         tol = se[best] if onp.isfinite(se[best]) else 0.0  # one fold: no se
