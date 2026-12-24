@@ -395,8 +395,8 @@ def aggregate(records, larger_is_simpler=True):
         from the total: it shows which part of the data prefers which setting.
         Without a numeric grid, ``one_se`` and ``edge`` are ``None``.
         ``n_unconverged`` is the number of records whose fit has ``converged``
-        false (0 for records without that key); they stay in every score, and
-        a warning names them.
+        false; a record whose ``converged`` is missing or ``None`` counts as
+        converged. They stay in every score, and a warning names the first ten.
 
     Raises
     ------
@@ -470,7 +470,8 @@ def aggregate(records, larger_is_simpler=True):
             f"{len(unconverged)} of {len(records)} fits did not converge "
             f"(setting, fold): {shown}{f' and {more} more' if more > 0 else ''}"
             "; their scores are averaged in unchanged and may be badly wrong. "
-            "Start closer to the optimum, or refit those folds.",
+            "To fix, refit those folds from a different start (``init``), or "
+            "with more steps if they hit the limit.",
             stacklevel=2,
         )
     best = int(onp.nanargmin(mean))
