@@ -137,16 +137,16 @@ for index in jnp.argsort(components.ravel())[::-1][:5]:
 ```
 
 ```text
-stopped (target) after 51 iterations at χ²/N = 0.983: 7 components with total flux 0.0305 (truth 0.030)
+stopped (target) after 51 iterations at χ²/N = 0.979: 7 components with total flux 0.0309 (truth 0.030)
 brightest components (dra, ddec in mas: flux):
 ```
 
 ```text
-  (   -78,     61): 0.0087
-  (  -100,     79): 0.0081
-  (   125,   -116): 0.0049
-  (   145,   -113): 0.0028
-  (   122,    -96): 0.0023
+  (   -78,     61): 0.0108
+  (  -100,     79): 0.0087
+  (   125,   -116): 0.0038
+  (   122,    -96): 0.0032
+  (   145,   -113): 0.0021
 ```
 
 χ² per point falls steadily from about 160 to 1.3 over the first 50 iterations. The first major cycle then refits the components' fluxes and takes χ² straight to the target. After it, the flux sits on the companion and the knot (circled), spread over the pixels around each because the sources lie between the centres of the grid turned to the lattice, with only faint components beyond. The restored image, the components convolved with the beam, is the radio astronomers' way of showing what the data resolve; virgil's `plot_model(..., beam=, convolve=True)` draws it.
@@ -171,7 +171,7 @@ brightest components (dra, ddec in mas: flux):
 
 ![imaging_clean output 8.1](generated/imaging_clean_cell008_out01.png)
 
-How close is the restored image to the truth? Here both are convolved with the beam and scaled to their total fluxes, relative to the star, and the right panel is their signed difference. The CLEAN image is a point estimate with no uncertainties, so these are plain differences, not z-scores. They peak at about 2×10⁻⁵ of the star's flux, positive at both sources with a faint negative ring around them: CLEAN's sources come out a little more compact than the truth as drawn on this grid, and its total flux is slightly high (0.0305 against 0.030).
+How close is the restored image to the truth? Here both are convolved with the beam and scaled to their total fluxes, relative to the star, and the right panel is their signed difference. The CLEAN image is a point estimate with no uncertainties, so these are plain differences, not z-scores. They peak at about 3×10⁻⁵ of the star's flux, positive at both sources with a faint negative ring around them: CLEAN's sources come out a little more compact than the truth as drawn on this grid, and its total flux is slightly high (0.0309 against 0.030).
 
 ```python
 # render() gives unit-flux images: scale each by its flux relative to the star.
@@ -214,7 +214,7 @@ plt.show()
 
 ## Refining the fluxes
 
-The major cycles already refit the components' fluxes inside CLEAN, but only every 50 iterations, and only those fluxes. Because the model is a `System` with an `Image`, `fit` can do the same job on the components' support, and free other parameters alongside them, such as the components' spectrum or the base's fluxes. It is a small, well-posed problem (a few pixels, not the whole grid), so it needs no regularizer. Here, with the fluxes already refitted by the major cycle, it changes nothing.
+The major cycles already refit the components' fluxes inside CLEAN, but only every 50 iterations, and only those fluxes. Because the model is a `System` with an `Image`, `fit` can do the same job on the components' support, and free other parameters alongside them, such as the components' spectrum or the base's fluxes. It is a small, well-posed problem (a few pixels, not the whole grid), so it needs no regularizer. Here, with the fluxes already refitted by the major cycle, it changes almost nothing.
 
 ```python
 priors = image_priors(result.model) | {"clean.flux": dist.LogUniform(1e-3, 1.0)}
@@ -227,12 +227,12 @@ print(
 ```
 
 ```text
-flux 0.0305 after CLEAN, 0.0305 refitted (truth 0.030); χ²/N 0.983
+flux 0.0309 after CLEAN, 0.0310 refitted (truth 0.030); χ²/N 0.979
 ```
 
 ## The loop gain
 
-The loop gain trades speed against care. A small gain takes many small steps and can correct an early step with later ones. A large gain moves quickly, but a step that overshoots cannot be undone, because `clean` only ever adds flux (so the image stays positive). The major cycles remove that limitation. Here a gain of 0.5 gets χ² per point to about 1.1 within ten iterations and then stalls near 1.05, because its early steps put flux in the wrong places. The first major cycle, at iteration 50, moves that flux and reaches the target; without major cycles (`refit_every=0`) CLEAN would stop there, stalled. A gain of 0.03 is still at χ² per point of about 23 after 50 iterations; the major cycle takes it to about 2, and it then needs a few hundred more iterations to reach the target. Gains of 0.1 and 0.5 reach the target at the first major cycle. The grid is turned to the lattice, so the sources lie between pixel centres and every gain spreads each over neighbouring pixels: the component counts are 13, 7 and 14 for gains of 0.03, 0.1 and 0.5. The small gain's long tail of iterations is sensitive to rounding, and its count differs between machines. Values of 0.05–0.2 are still the usual choice.
+The loop gain trades speed against care. A small gain takes many small steps and can correct an early step with later ones. A large gain moves quickly, but a step that overshoots cannot be undone, because `clean` only ever adds flux (so the image stays positive). The major cycles remove that limitation. Here a gain of 0.5 gets χ² per point to about 1.1 within ten iterations and then stalls near 1.02, because its early steps put flux in the wrong places. The first major cycle, at iteration 50, moves that flux and reaches the target; without major cycles (`refit_every=0`) CLEAN would stop there, stalled. A gain of 0.03 is still at χ² per point of about 23 after 50 iterations; the major cycle takes it to about 2, and it then needs about 200 more iterations to reach the target. Gains of 0.1 and 0.5 reach the target at the first major cycle. The grid is turned to the lattice, so the sources lie between pixel centres and every gain spreads each over neighbouring pixels: the component counts here are 9, 7 and 10 for gains of 0.03, 0.1 and 0.5. The counts, and the small gain's long tail of iterations, are sensitive to rounding and differ between machines and versions. Values of 0.05–0.2 are still the usual choice.
 
 ```python
 fig, ax = plt.subplots(figsize=(6, 4))
@@ -251,12 +251,12 @@ plt.show()
 ```
 
 ```text
-gain 0.03: 306 iterations, 13 components, flux 0.0311, stopped (target)
-gain 0.1: 51 iterations, 7 components, flux 0.0305, stopped (target)
+gain 0.03: 255 iterations, 9 components, flux 0.0312, stopped (target)
+gain 0.1: 51 iterations, 7 components, flux 0.0309, stopped (target)
 ```
 
 ```text
-gain 0.5: 51 iterations, 14 components, flux 0.0311, stopped (target)
+gain 0.5: 51 iterations, 10 components, flux 0.0314, stopped (target)
 ```
 
 ![imaging_clean output 16.3](generated/imaging_clean_cell016_out03.png)
