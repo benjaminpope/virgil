@@ -1341,9 +1341,8 @@ def test_an_image_only_fit_takes_no_overlong_first_step(x64):
     # The same fit without the position. At full length scipy's first step
     # left the solver at a loss of 1728 in float64 and 295.5 in float32,
     # calling itself converged; it now reaches 243 and 216. The solver is
-    # judged alone: the certificate's lift would rescue the old fit.
-    # gtol: at 0.5 the solver stops where z is 0.03 to 0.24, so rounding
-    # decides the verdict. Looser than 0.1 in float32 for the old fit to fail.
+    # judged alone, and by its loss: z_max where it stops reaches 0.09 against
+    # the limit 0.1 in float32 under sign flips of the AMI record's SVD modes.
     gtol = 0.1 if x64 else 0.3
     with jax.enable_x64(x64):
         start, priors, data = _problem(10, 24.0)
@@ -1356,9 +1355,30 @@ def test_an_image_only_fit_takes_no_overlong_first_step(x64):
             gtol=gtol,
             certify=False,
         )
-        report = kkt_report(result, priors, data, TSV_)
+        # The reference is the lowest loss of two tight fits from different
+        # starts, not a stored number: the optimum differs by platform (the
+        # AMI record's SVD modes take their signs from LAPACK, and the noise
+        # is drawn per mode). Neither need converge: the lowest counts, so a
+        # poor one cannot loosen the bound.
+        other = _scene(onp.full((10, 10), 0.9 / 100), 24.0)
+        best = min(
+            fit(
+                begin,
+                priors,
+                data,
+                TSV_,
+                method="lbfgsb",
+                gtol=1e-6,
+                certify=False,
+            ).info["loss"]
+            for begin in (start, other)
+        )
     assert result.info["converged"], result.info
-    assert report["certified"], report
+    # limit: science: the overlong first step stops at least 3.5 above the
+    # optimum (246.3 against 242.8 in float64, 295.5 against 216.2 in
+    # float32); a correct fit at these gtols stops within 0.06 of it, so 1.0
+    # catches the bug with room to spare. Approved by Ben, PR #893.
+    assert result.info["loss"] - best < 1.0
 
 
 @pytest.mark.parametrize("steps", [5, 30])
