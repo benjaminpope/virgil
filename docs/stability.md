@@ -63,5 +63,7 @@ Within the provisional radio imaging, four pieces are **experimental**: the pre-
 - `fit_staged_nuisances` (an unconverged stage 3 now makes `StagedFit.failed` true);
 - the radio path that sets the regularization weight λ by the degrees-of-freedom discrepancy (`DofDiscrepancy`, `LCurve.dof_discrepancy`).
 
-Outside radio imaging, one more piece is **experimental**: `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or nuisance terms. Do not rely on their scales there without an independent check.
+## Experimental outside radio imaging
+
+One more piece is **experimental**: `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or extra observables. Do not rely on their scales there without an independent check.
 

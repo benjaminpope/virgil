@@ -1,1 +1,1 @@
-Where virgil's smallest pixel value moves the loss by more than ½ nat, `fit` now reports `converged=False` with a warning, and `kkt_report` returns a refusal.
+Where the certificate's pixel floor (empty pixels set to 1e-12 of the brightest) moves the loss by more than ½ nat, `fit` now reports `converged=False` with a warning, and `kkt_report` returns an uncertified report.

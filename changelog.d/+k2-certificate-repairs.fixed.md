@@ -1,1 +1,0 @@
-Image fits with a softmax flux on its prior bound, a beam or taper in the model function, or a radio Toeplitz term with `MaxEntropy` can now be certified. A softmax image with many pixels at the flux floor gets a `kkt_report` instead of an error.
