@@ -1,0 +1,174 @@
+"""LinearImage(regularize_unit_sum=True): penalties on the unit-sum image."""
+
+import jax
+import jax.numpy as np
+import numpy as onp
+import pytest
+from scipy.optimize import minimize
+
+from virgil.fitting import fit
+from virgil.imaging import TSV, TV, image_priors
+from virgil.likelihood import whitened_residuals
+from virgil.models import Image, LinearImage
+
+from tests._shared import tol, vlti_night
+
+N, SCALE, BEAM = 16, 0.5, 3.0
+yy, xx = onp.mgrid[:N, :N] - (N - 1) / 2
+BLOB = np.asarray(
+    onp.exp(-((xx - 2) ** 2 + yy**2) / 6)
+    + 0.4 * onp.exp(-((xx + 3) ** 2 + (yy - 2) ** 2) / 3)
+)
+REGS = [TSV(1.0, beam_mas=BEAM), TV(1.0, beam_mas=BEAM)]
+
+
+def _image(total, **kwargs):
+    return LinearImage(total * BLOB / BLOB.sum(), SCALE, **kwargs)
+
+
+@pytest.mark.parametrize("reg", REGS)
+def test_penalty_is_the_softmax_one_at_any_total_flux(reg):
+    softmax = reg.value(Image.from_brightness(BLOB, SCALE, floor=1e-12))
+    for total in (0.01, 100.0):
+        image = _image(total, reference_flux=1.0, regularize_unit_sum=True)
+        assert reg.value(image) == pytest.approx(
+            float(softmax), rel=tol(1e-9, 1e-4)
+        )
+    # The default is unchanged: the penalty follows the total flux.
+    default = _image(2.0, reference_flux=1.0)
+    assert onp.array_equal(default.regularized_pixels, default.fluxes)
+
+
+@pytest.mark.parametrize("total", [0.0, -1.0])
+def test_no_nan_at_a_total_that_is_not_positive(total):
+    image = _image(1.0, reference_flux=0.5, regularize_unit_sum=True)
+    pixels = total * BLOB / BLOB.sum()
+    # Left as they are, not divided by the total or by reference_flux.
+    assert onp.array_equal(
+        image.set("pixels", pixels).regularized_pixels, pixels
+    )
+    value, grad = jax.value_and_grad(
+        lambda x: REGS[1].value(image.set("pixels", x))
+    )(pixels)
+    assert onp.isfinite(value) and onp.all(onp.isfinite(grad))
+
+
+def _data():
+    return vlti_night(60000.0, frames=4).with_model(
+        _image(1.0), key=jax.random.PRNGKey(101), noise_scale=1.0
+    )
+
+
+def _v2_first_fit(data, total, reg):
+    start = LinearImage(
+        np.full((N, N), total / N**2), SCALE, regularize_unit_sum=True
+    )
+    priors = image_priors(start)
+    first = fit(
+        start,
+        priors,
+        data.select(observables="vis"),
+        [reg],
+        method="lbfgsb",
+        certify=False,
+    )
+    result = fit(first.model, priors, data, [reg], method="lbfgsb")
+    assert result.info["certificate"]["certified"], result.info["certificate"]
+    return result
+
+
+def _fall(data, reg, result):
+    """The loss at ``result``, and how far SciPy's L-BFGS-B, run apart from
+    ``fit``, still lowers it."""
+
+    def loss(x):
+        image = LinearImage(
+            x.reshape(N, N),
+            SCALE,
+            reference_flux=1.0,
+            regularize_unit_sum=True,
+        )
+        residuals = whitened_residuals(image, data)
+        return 0.5 * np.sum(residuals**2) + reg.value(image)
+
+    with jax.enable_x64(True):
+        step = jax.jit(jax.value_and_grad(loss))
+
+        def objective(x):
+            value, grad = step(np.asarray(x))
+            return float(value), onp.asarray(grad, float)
+
+        x = onp.array(result.model.fluxes, float).ravel()
+        x /= x.sum()
+        low = minimize(
+            objective,
+            x,
+            jac=True,
+            method="L-BFGS-B",
+            bounds=[(0.0, None)] * x.size,
+            options={"ftol": 0.0, "gtol": 1e-12, "maxiter": 2000},
+        )
+        value = objective(x)[0]
+    return value, value - float(low.fun)
+
+
+@pytest.mark.parametrize(
+    "reg", [TSV(1.0, beam_mas=BEAM), TV(10.0, beam_mas=BEAM)]
+)
+def test_each_start_certifies_keeps_its_total_and_is_at_its_floor(reg):
+    # There are several minima here, so the starts need not agree.
+    data = _data()
+    for total in (0.01, 100.0):
+        result = _v2_first_fit(data, total, reg)
+        # limit: numerical: the held total is rescaled in floating point.
+        assert float(result.model.total_flux) == pytest.approx(total, rel=0.01)
+        softmax = Image.from_brightness(
+            result.model.brightness, SCALE, floor=1e-12
+        )
+        assert reg.value(result.model) == pytest.approx(
+            float(reg.value(softmax)), rel=tol(1e-6, 1e-3)
+        )
+        value, fall = _fall(data, reg, result)
+        # limit: numerical: the continuation lowers the objective fit reports.
+        assert value == pytest.approx(float(result.info["loss"]), abs=0.01)
+        # limit: science: 0.01 nat changes no inference from the image.
+        assert fall < 0.01
+
+
+def test_the_start_total_does_not_change_the_fit():
+    # A penalty heavy enough for one minimum: eight starts of different shapes
+    # and totals reached the same loss at this weight, and not at 1000.
+    reg = TSV(1e4, beam_mas=BEAM)
+    data = _data()
+    losses = [
+        float(_v2_first_fit(data, total, reg).info["loss"])
+        for total in (0.01, 100.0)
+    ]
+    assert losses[0] == pytest.approx(losses[1], abs=0.1)
+
+
+def test_the_total_stays_at_its_start_and_the_fit_does_not_stop_early():
+    # Where the gradient shrinks as the total grows, a fit could pass the
+    # solver's tolerance, and the certificate, a nat above its valley's floor.
+    reg = TV(1.0, beam_mas=BEAM)
+    data = vlti_night(60000.0, frames=4)
+    data = data.with_model(
+        _image(1.0), key=jax.random.PRNGKey(101), noise_scale=1.0
+    )
+    start = LinearImage(
+        np.full((N, N), 0.01 / N**2), SCALE, regularize_unit_sum=True
+    )
+    priors = image_priors(start)
+    kwargs = dict(method="lbfgsb")
+    first = fit(
+        start,
+        priors,
+        data.select(observables="vis"),
+        [reg],
+        certify=False,
+        **kwargs,
+    )
+    result = fit(first.model, priors, data, [reg], **kwargs)
+    again = fit(result.model, priors, data, [reg], gtol=1e-10, **kwargs)
+    assert float(result.model.total_flux) == pytest.approx(0.01, rel=0.01)
+    assert float(result.info["loss"] - again.info["loss"]) < 0.01
