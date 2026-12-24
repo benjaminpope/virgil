@@ -66,7 +66,9 @@ The fits stay on the direct radio term (`chi2="auto"` is switched off for them).
 `fold_scores` (settings × folds), `score` (the sum over folds), `mean` and
 `sd` over folds, `se = sd/√K`, `best` (the smallest mean), `one_se` (the most
 regularized setting whose mean is within one `se` of the best), `edge` (true
-if either is at an end of the grid, so extend the grid), and per-group curves
+if either is at an end of the grid, so extend the grid), `n_unconverged` (the
+number of fits that did not converge, say at `time_limit`: their scores stay in
+every number above, with a warning that names them), and per-group curves
 `group_score`, `group_chi2`, `group_n` summed over folds, with `group_best`.
 
 The sweep compiles once if every task uses the same `model`, `make_term`
@@ -115,5 +117,4 @@ fold, reads `term.sigma_hat(values)`, and scores the held-out fold with
 `make_term(mask, sigma=ŝ)`, so `make_term` must accept `sigma` and return a
 term with those scales fixed. The record has `sigma_train`, and `chi2` is the
 raw χ² at `s = 1`. A poor starting flux can leave the profiled fit stuck, so
-check `converged`: `aggregate` warns when any fit did not converge, and counts
-them in `n_unconverged`, but it keeps their scores.
+check `converged` and `n_unconverged`.
