@@ -180,7 +180,8 @@ Case-table commit: not set.
   1 has no root in the bracket, the end nearest 1 is used and flagged, and the fits stay in the denominators. w_D is
   solved on the unit-sum image (with a free total flux in radio data), so a radio TSV or TV fit, whose regularizer
   sees b / F₀, can have χ²/N slightly off 1 at w_D.
-- **Fallback weight.** If at any weight tried the lowest objective comes from an unconverged solve (by more than 0.01
+- **Fallback weight.** If at any weight tried, other than a bracketing step that a shorter one replaces (below), the
+  lowest objective comes from an unconverged solve (by more than 0.01
   nats, where another start converged; virgil-validation's own SciPy solve; virgil's `converged` plays no part), the
   solve on an optical dataset has failed, and its w_D is that of a stand-in that no fit sees: complex visibilities of
   the same true sky at unit flux on the same baselines, with noise σ_V² / (2 max(|V|, √σ_V²)) per part, V the true
@@ -195,6 +196,11 @@ Case-table commit: not set.
   agrees and misses by more than the tolerance. The final weight needs a converged solve. The limit is the one reached
   at every restart, the ceiling a largest gradient of 1 in x (p = x²/n), and a start that failed for any other reason
   leaves the weight failed.
+- **Exception to the fallback: shorter bracketing steps.** The root is bracketed from w = N by steps of one decade.
+  Where the weight a step reaches fails, the exception above included, nothing is read from it: the step from the
+  last solved weight is halved, and stays halved, down to 1/16 of a decade, and a failure at that step fails the
+  solve. The first weight, a weight Brent's method tries and the final weight have no shorter step. A search in
+  which no step fails tries the same weights as before.
 - **Weak cells** are those whose w_D is the stand-in's for a χ²/N above 1, or otherwise sits at the bracket's low
   end. They stay counted in their H3 stratum, n = 81 and the limit of 4 unchanged, and H3 is reported both with and without
   their fits. Before any held-out run the pilot reports, for each H3 stratum, how many of its fits are in a weak cell.
@@ -411,3 +417,4 @@ does not pass, certification returns to opt-in before the cut (Ben, 2026-12-22).
 | 2026-12-24 | H1a also fails a reported `decrement_upper` below a decrease above 0.005 nats that virgil-validation finds (a feasible point's or, for MEM at Level 2, ½gᵀH⁻¹g). Stricter | No: no held-out seed has been run |
 | 2026-12-24 | Fallback weight: the unconverged solve must undercut by more than 0.01 nats where another start converged. This is what virgil-validation's check already does; the words before did not say so | No: no computed number changes |
 | 2026-12-24 | Bracketing past the iteration limit: a w_D solve stopped only by its iteration limit may show which side of the target a bracketing weight lies on; the final weight still needs a converged solve. Justified by how the solver behaves: in the one cell traced, every start at such a weight was well below the target, and a converged solve was found above it. Its effect on whether virgil passes is unknown | Yes: prompted by failed pilot weight solves (seeds 101–103) and by the weak-cell counts. No certification of such a cell has been seen. No held-out seed has been run |
+| 2026-12-25 | Shorter bracketing steps: where the weight a decade step reaches fails, the step from the last solved weight is halved, down to 1/16 of a decade, and nothing is read from the failed solve. No tolerance or ceiling moves, and the final weight still needs a converged solve. A stall can depend on round-off, so one weight may fail in one run and solve in another. A cell whose best minimum switches so that χ²/N jumps over 1 is flagged at the weight of the jump, as the check already does; the sentence on no root in the bracket names only its end. The effect on whether virgil passes is unknown | Yes: practice results prompted it (13 optical TV weight searches on pilot seeds 101–103 failed at w = 3240). No certification of such a cell has been seen. No held-out seed has been run |
