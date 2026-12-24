@@ -1102,21 +1102,24 @@ def fit(
                 grad_norm,
             ),
         )
-        # a softmax Image's pixels are being fitted, in single precision
-        softmax32 = (
-            dtype == "float32"
-            and isinstance(model, SourceModel)
-            and any(
-                prefix + "log_brightness" in problem.coordinate_keys
-                for prefix, _ in _scene_images(model)
-            )
+        # a softmax Image's pixels are being fitted
+        softmax = isinstance(model, SourceModel) and any(
+            prefix + "log_brightness" in problem.coordinate_keys
+            for prefix, _ in _scene_images(model)
         )
+        from .imaging import TSV, TV  # imaging imports this module
+
+        tv = any(isinstance(r, (TV, TSV)) for r in problem.regularizers)
+        hint = _UNIT_SUM_HINT if softmax and tv else ""
         _warn_verdict(
             converged,
-            lambda: _unconverged(
-                certificate, method, stop, steps, limit, dtype, time_limit
+            lambda: (
+                _unconverged(
+                    certificate, method, stop, steps, limit, dtype, time_limit
+                )
+                + hint
             ),
-            softmax32,
+            softmax and dtype == "float32",
         )
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
@@ -2764,6 +2767,13 @@ def _warn_verdict(converged, failure, softmax32):
         )
         if said is not None:
             said.append(True)
+
+
+_UNIT_SUM_HINT = (
+    " For V² and closure phases with nothing else to fix the flux, TV and TSV "
+    "fits certify more often on `LinearImage(..., regularize_unit_sum=True)` "
+    'with `fit(method="lbfgsb")`.'
+)
 
 
 # deliberate: message for an unconverged fit saying why; test_unconverged_lm_message_says_why calls it with raw stop codes

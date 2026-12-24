@@ -6,10 +6,19 @@ import numpy as onp
 import pytest
 from scipy.optimize import minimize
 
-from virgil.fitting import fit
-from virgil.imaging import TSV, TV, image_priors
+from virgil.coverage import ami_grid_record
+from virgil.fitting import FitResult, _Objective, fit
+from virgil.imaging import (
+    TSV,
+    TV,
+    Z_TOL,
+    MaxEntropy,
+    image_priors,
+    kkt_report,
+)
 from virgil.likelihood import whitened_residuals
-from virgil.models import Image, LinearImage
+from virgil.models import GaussianDisk, Image, LinearImage, System
+from virgil.oidata import OIData
 
 from tests._shared import tol, vlti_night
 
@@ -172,3 +181,79 @@ def test_the_total_stays_at_its_start_and_the_fit_does_not_stop_early():
     again = fit(result.model, priors, data, [reg], gtol=1e-10, **kwargs)
     assert float(result.model.total_flux) == pytest.approx(0.01, rel=0.01)
     assert float(result.info["loss"] - again.info["loss"]) < 0.01
+
+
+@pytest.mark.parametrize("reg", [*REGS, MaxEntropy(1.0)])
+def test_unconverged_tv_and_tsv_softmax_fits_name_the_setting(reg):
+    data = vlti_night(60000.0, frames=4)
+    start = Image(np.zeros((N, N)), SCALE)
+    with pytest.warns(RuntimeWarning, match="did not converge") as warned:
+        fit(
+            start,
+            image_priors(start),
+            data,
+            [reg],
+            method="lbfgsb",
+            max_steps=1,
+            certify=False,
+        )
+    said = " ".join(str(w.message) for w in warned)
+    assert ("regularize_unit_sum=True" in said) == isinstance(reg, (TV, TSV))
+
+
+def test_a_point_off_in_total_flux_beside_a_disc_is_not_certified():
+    # a fixed resolved disc makes the total measurable, so the guard must look
+    # along it: z alone passes a point a few nats up that valley
+    n, scale, flux = 8, 30.0, 0.3
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+
+    def blob(width):
+        b = onp.exp(-(xx**2 + yy**2) / 2 / width**2)
+        return flux * np.asarray(b / b.sum())
+
+    record = ami_grid_record(pitch_m=1.0)
+    record["disco_sigma"] = onp.asarray(record["disco_sigma"]) / 5.0
+    with jax.enable_x64(True):
+        scene = System(
+            star=GaussianDisk(sigma=2.0 * scale),
+            env=LinearImage(
+                blob(2.3),
+                scale,
+                reference_flux=flux,
+                regularize_unit_sum=True,
+            ),
+        )
+        data = OIData(record).with_model(
+            scene, key=jax.random.PRNGKey(101), noise_scale=1.0
+        )
+        priors = {"env.pixels": image_priors(scene)["env.pixels"]}
+        regs = [TSV(100.0, path="env", beam_mas=2 * scale)]
+        best = fit(scene, priors, data, regs, method="lbfgsb", dtype="float64")
+        assert best.info["certificate"]["certified"]
+
+        objective = _Objective(scene, priors, data, regs, None, (), boxed=True)
+        z = objective.init({"env.pixels": best.values["env.pixels"]})
+        (key,) = z
+        x0 = onp.asarray(z[key]).ravel()
+
+        def loss(x):
+            return objective.loss({key: x.reshape(n, n)})
+
+        hessian = onp.asarray(jax.hessian(loss)(np.asarray(x0)))
+        lit = onp.flatnonzero(x0 > 1e-9 * x0.max())
+        step = onp.zeros(x0.size)
+        step[lit] = onp.linalg.solve(
+            hessian[onp.ix_(lit, lit)], onp.ones(lit.size)
+        )  # the loss's softest way of changing the total
+        step *= 1.5 / onp.sqrt(0.5 * step @ hessian @ step)
+        x = onp.maximum(x0 + step, 0.0)
+        pixels = np.asarray(x.reshape(n, n))
+        up = FitResult(
+            scene.set("env.pixels", pixels), {"env.pixels": pixels}, {}
+        )
+        report = kkt_report(up, priors, data, regs)
+        rise = float(loss(np.asarray(x)) - loss(np.asarray(x0)))
+
+    assert x.sum() > 1.05 * x0.sum() and rise > 1.0
+    assert report["z_max"] <= Z_TOL and report["guard"] == "fired"
+    assert not report["certified"] and not report["guard_convex"]
