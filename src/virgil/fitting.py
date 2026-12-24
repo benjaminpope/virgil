@@ -2998,7 +2998,7 @@ def _unit_sum_slices(problem, z):
         size = onp.size(z[key])
         parent, _, name = key.rpartition(".")
         if name == "pixels" and isinstance(model, SourceModel):
-            image = model.get(parent) if parent else model
+            image = model if not parent else _get_or_none(model, parent)
             # ``"sqrt"`` pixels are left alone: their fluxes are not ``x``
             if (
                 getattr(image, "regularize_unit_sum", False)

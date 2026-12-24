@@ -500,3 +500,32 @@ def test_a_found_path_is_returned_and_other_errors_propagate():
     assert _get_or_none(Model(), "cal.flux") == 3.0
     with pytest.raises(TypeError):
         _get_or_none(Model(), "boom")
+
+
+def test_lbfgsb_fits_a_function_whose_parameter_is_not_in_its_model():
+    """``cal.pixels`` feeds ``env.pixels``: the built model has no ``cal``."""
+    from .test_kkt_report import TSV_, _disc, _scene
+
+    n, scale = 8, 24.0
+    flat = np.full((n, n), 0.005)
+
+    def model(**p):
+        return _scene(flat, scale).set("env.pixels", p["cal.pixels"])
+
+    data = DATA.with_model(
+        _scene(_disc(n, 0.5), scale),
+        noise_scale=1.0,
+        key=jax.random.PRNGKey(1),
+    )
+    real = dist.ImproperUniform(dist.constraints.real, (), (n, n))
+    result = fit(
+        model,
+        {"cal.pixels": real},
+        data,
+        TSV_,
+        init={"cal.pixels": flat},
+        method="lbfgsb",
+        max_steps=5,
+        certify=False,
+    )
+    assert result.values["cal.pixels"].shape == (n, n)
