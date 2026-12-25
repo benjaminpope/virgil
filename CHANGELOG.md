@@ -68,6 +68,7 @@ anything before 1.0 may change between minor versions.
 
 ### Fixed
 
+- A fit whose gradient contains a NaN no longer says it converged; this was wrong in 0.4.2 too. `fit` could report `converged=True` after 0 steps, with no warning, on the CPU with jax 0.10.2 to 0.11.2 for images of 64×64 pixels or more (4096 or more values in one parameter). L-BFGS now stops with `stop="non-finite"` and a warning, and LM reports `converged=False`. ([#905](https://github.com/benjaminpope/virgil/pull/905))
 - `LCurve.corner` uses a new rule, so the corner can move (#802): it leaves out unconverged fits and fits whose penalty is out of weight order, and merges fits closer than 1/`ndata` (new `LCurve.ndata`). It raises `ValueError` if fewer than three distinct fits remain or the curve has no corner; the ensemble then sets no corner window for that group. ([#814](https://github.com/benjaminpope/virgil/pull/814))
 - Levenberg–Marquardt fits with `progress` or `time_limit` now give the same result as without: chunks carry the whole solver state, damping included, rather than restarting it. ([#825](https://github.com/benjaminpope/virgil/pull/825))
 - `fit(method="lbfgsb", progress=callable)` reported its loss without the constants of scalar-χ² terms, unlike every other method and `FitResult.info["loss"]`; only the reported loss changes, no fitted value. ([#840](https://github.com/benjaminpope/virgil/pull/840))
