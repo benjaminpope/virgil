@@ -176,7 +176,7 @@ name = "casaconfig"
 version = "1.5.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "certifi" },
+    { name = "certifi", marker = "python_full_version < '3.14'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b5/88/9a2aac7308ae07f5202c212adb7c4689e1b13fd4fe02ebccbe19f4d6236c/casaconfig-1.5.2.tar.gz", hash = "sha256:5ef83e77ccadb04405abecbbc20809925f10fb8e5b9ab098fef4eba178a324ac", size = 58339, upload-time = "2026-10-01T12:29:38.271Z" }
 wheels = [
@@ -188,8 +188,8 @@ name = "casatools"
 version = "6.7.6.14"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "casaconfig" },
-    { name = "numpy" },
+    { name = "casaconfig", marker = "python_full_version < '3.14'" },
+    { name = "numpy", marker = "python_full_version < '3.14'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5d/21/78c272100d930aa292b40f0e0995e6e63c3cb6e2ad120fd6b4199d786b5c/casatools-6.7.6.14-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:1e0841341f31e091b409dc28c7ac888abf1f22ef03d5ddd636986f60a6672bc9", size = 73764439, upload-time = "2026-08-07T20:28:38.05Z" },
@@ -3350,7 +3350,7 @@ wheels = [
 
 [[package]]
 name = "virgil-astro"
-version = "0.4.2"
+version = "0.4.3"
 source = { editable = "." }
 dependencies = [
     { name = "astropy" },

@@ -1,1 +1,0 @@
-An uncertified image fit now restarts with a step that can revive stuck pixels. A `float32` fit of softmax pixels that reports convergence now warns that it can be well short of the best answer: use `float64` (the default) for final fits.

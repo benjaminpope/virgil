@@ -309,8 +309,8 @@ A small simulated image on a coarse AMI grid (0.7 m pitch): a smooth Gaussian tr
 
 ### Choosing the weight
 
-!!! warning "Experimental in 0.4.2"
-    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-042). Check results against an independent imager.
+!!! warning "Experimental in 0.4.3"
+    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-043). Check results against an independent imager.
 
 `LCurve.dof_discrepancy` refines the discrepancy principle. A fitted image absorbs some of the noise, so χ² falls to n − G, not n, with n the number of data and G the effective degrees of freedom the fit has used (estimated stochastically). The weight is the root of m(w) = χ²/s² − (n − G):
 - **s² is the noise scale on the quoted errors, taken from the scatter of the data.** Measure it from repeated observations or calibrator scatter, never by fitting it with the image: a flexible image absorbs structure into s² and the root moves to a weight that is too weak. The default is 1, right here because the simulation's errors are as quoted.
@@ -370,8 +370,8 @@ For TSV, TV or L1 the same call certifies a `method="lbfgsb"` fit of a `parametr
 
 ### Gains and offsets in stages
 
-!!! warning "Experimental in 0.4.2"
-    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-042). Check results against an independent imager.
+!!! warning "Experimental in 0.4.3"
+    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-043). Check results against an independent imager.
 
 Radio data need antenna-based gains (and optionally offsets) fitted with the image. Fitting everything at once from a flat image can trade image structure for gain, so `fit_staged_nuisances` (in `virgil.radio`) follows Cornwell & Wilkinson's order:
 1. the image, with the nuisances nominal;
