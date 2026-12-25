@@ -1,0 +1,1 @@
+`fit` no longer reports `converged=True` after 0 steps when the gradient contains a NaN: on the CPU with jax 0.10.2 to 0.11.2 this happened for images of 64×64 pixels or more (4096 or more values in one parameter), with no warning. L-BFGS now stops with `stop="non-finite"` and a warning, and LM reports `converged=False`.
