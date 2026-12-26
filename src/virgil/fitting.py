@@ -1876,11 +1876,19 @@ def _largest(tree):
     """The largest absolute value in a pytree of arrays.
 
     Concrete arrays are reduced in NumPy on the host (no XLA compile);
-    traced ones with ``jax.numpy``.
+    traced ones with ``jax.numpy``, where a NaN anywhere gives NaN: on the CPU
+    in jax 0.10.2 to 0.11.2 ``jnp.max`` of 4096 or more values with a NaN
+    returns ``-inf``, which would pass ``gradient <= tolerance``.
     """
     leaves = jax.tree.leaves(tree)
     if any(isinstance(x, jax.core.Tracer) for x in leaves):
-        return np.max(np.stack([np.max(np.abs(x)) for x in leaves]))
+        tops = np.stack(
+            [
+                np.where(np.any(np.isnan(x)), np.nan, np.max(np.abs(x)))
+                for x in leaves
+            ]
+        )
+        return np.where(np.any(np.isnan(tops)), np.nan, np.max(tops))
     return onp.max([onp.max(onp.abs(onp.asarray(x))) for x in leaves])
 
 
@@ -2868,6 +2876,18 @@ def _not_converged(method, stop, steps, limit, dtype, time_limit):
     return f"fit(method={method!r}) did not converge in {steps} steps."
 
 
+def _get_or_none(model, path):
+    """``model.get(path)``, or ``None`` where the model has no such path.
+
+    zodiax 0.4 raises ``ValueError`` for a missing path, 0.5 ``KeyError``; the
+    lookup only walks attributes, so neither can come from a computation.
+    """
+    try:
+        return model.get(path)
+    except (AttributeError, KeyError, ValueError):
+        return None
+
+
 class _NoBox(TypeError):
     """The problem has no box-constrained form."""
 
@@ -2930,10 +2950,8 @@ def _box(problem, z, strict=True, pixels=None):
             lo, hi = onp.full(shape, -onp.inf), onp.full(shape, onp.inf)
             flat_real = False
         parent, _, name = path.rpartition(".")
-        try:
-            image = model.get(parent) if parent else model
-        except (AttributeError, KeyError):
-            image = None  # a function's parameter need not be in the model
+        # a function's parameter need not be in the model
+        image = model if not parent else _get_or_none(model, parent)
         box = None if image is None else _box_bounds(image, name)
         # A function model gets the box only where the built model holds the
         # parameter itself at ``path``: a transform of it has bounds of its own.
@@ -2980,7 +2998,7 @@ def _unit_sum_slices(problem, z):
         size = onp.size(z[key])
         parent, _, name = key.rpartition(".")
         if name == "pixels" and isinstance(model, SourceModel):
-            image = model.get(parent) if parent else model
+            image = model if not parent else _get_or_none(model, parent)
             # ``"sqrt"`` pixels are left alone: their fluxes are not ``x``
             if (
                 getattr(image, "regularize_unit_sum", False)
