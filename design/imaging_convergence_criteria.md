@@ -355,7 +355,7 @@ Results stay in virgil-validation, never in public docs.
 
 ## Consequence
 
-The test gates the **0.4.3 tag**. The test passes only if H1–H4 and the bare-shape rule all pass. After a failure, one further attempt is
+The test gates the **0.4.3 tag** (overridden for 0.4.3: see the 2026-12-28 row). The test passes only if H1–H4 and the bare-shape rule all pass. After a failure, one further attempt is
 allowed: only after a code fix, on new seeds from a new criteria commit, with every arm rerun. Run 1 counts for the tag
 only if ten pilot-seed fits, named in the case table and covering both data types and all three regularizers, give
 bit-identical pixels, fluxes and certificate numbers at its virgil commit and at the release commit on one machine;
