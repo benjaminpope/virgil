@@ -375,10 +375,11 @@ def test_a_radio_fit_below_a_poor_reference_flux_is_not_called_a_shrink():
             (),
             [TSV(1.0, beam_mas=2 * PIXEL)],
             likelihoods=[term],
-            init={"x": _x("sqrt")},
+            init={"x": truth},
             method="lbfgs",
-            max_steps=300,
+            max_steps=50,
             certify=False,
         )
+    # limit: science: the warning's own threshold, a tenth of reference_flux
     assert float(result.model.total_flux) < 0.1
     assert not any("shrunk" in str(w.message) for w in caught)

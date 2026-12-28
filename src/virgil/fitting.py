@@ -1122,9 +1122,7 @@ def fit(
             softmax and dtype == "float32",
         )
         _warn_shrunk(
-            _shrunk_image(
-                model, problem.regularizers, problem.data, problem.likelihoods
-            )
+            _shrunk_image(model, problem.regularizers, problem.likelihoods)
         )
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
@@ -2782,24 +2780,17 @@ def _warn_verdict(converged, failure, softmax32):
             said.append("float32")
 
 
-def _shrunk_image(model, regularizers, data, likelihoods=()):
+def _shrunk_image(model, regularizers, likelihoods=()):
     """Whether a lone ``LinearImage`` under TV, TSV or ``StarletL1`` (not
-    ``regularize_unit_sum``) ended below a tenth of its ``reference_flux``,
-    with only V² and closure phases to fit.
+    ``regularize_unit_sum``) ended below a tenth of its ``reference_flux``.
 
-    Only the flux of such an image shrinks freely: those data do not fix it,
-    and the penalty rewards a smaller image. Complex visibilities, radio terms
-    and other likelihoods can fix it, so then the fit may rightly end below a
-    poor ``reference_flux``; a star beside the image fixes it too.
+    The flux of such an image shrinks freely: no ``OIData`` fixes it, DISCO
+    included, because the image is normalized to unit sum before the data see
+    it, and the penalty rewards a smaller image. Radio terms, passed as
+    ``likelihoods``, do fix it, and so does a star beside the image.
     """
-    from .imaging import (  # imaging imports this module
-        TSV,
-        TV,
-        StarletL1,
-        _complex_visibilities,
-    )
+    from .imaging import TSV, TV, StarletL1  # imaging imports this module
     from .models import Blurred, LinearImage, Rotated
-    from .oidata import OIData
 
     scene = model
     while isinstance(scene, (Rotated, Blurred)):
@@ -2809,11 +2800,6 @@ def _shrunk_image(model, regularizers, data, likelihoods=()):
         and not scene.regularize_unit_sum
         and any(isinstance(r, (TV, TSV, StarletL1)) for r in regularizers)
         and not likelihoods
-        and bool(data)
-        and all(
-            isinstance(d, OIData) and not _complex_visibilities(d)
-            for d in data
-        )
         and bool(scene.total_flux < 0.1 * scene.reference_flux)
     )
 
@@ -2825,7 +2811,7 @@ def _warn_shrunk(shrunk):
         return
     warnings.warn(
         "fit: the TV, TSV or StarletL1 penalty has shrunk this LinearImage to "
-        "under a tenth of its reference_flux, because V² and closure phases "
+        "under a tenth of its reference_flux, because these data "
         "do not fix the flux, so the penalty's weight means little. Try "
         "LinearImage(..., regularize_unit_sum=True).",
         UserWarning,
