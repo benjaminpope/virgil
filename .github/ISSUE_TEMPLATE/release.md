@@ -14,7 +14,7 @@ Scope (pasted from the release plan; 0.4.3 shown):
 - [ ] [S5] Held 0.4.2 PRs each merged or closed with a reason (Z4, Z5).
 - [ ] [S6] D-O, D-N, D-I approved.
 - [ ] [S7] Noise model merged (N1–N6; N6 recorded).
-- [ ] [S8] Imaging convergence merged (CS-E1, CS-E2, I3–I6); held-out imaging test H1–H4 passed, or the certified stopping rule returned to opt-in.
+- [ ] [S8] Imaging convergence merged (CS-E1, CS-E2, I3–I6); certified stopping rule on by default with its limits stated in the docs (Ben, 2026-12-28; the held-out imaging test H1–H4 has not been run and moves to 0.4.4).
 - [ ] [S9] `pipeline/` under 9,000 code lines at the cut.
 - [ ] [S10] LatentField merged (#808 via LF-1).
 
