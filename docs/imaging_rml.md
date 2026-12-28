@@ -247,7 +247,7 @@ Put a `LinearImage` in a `System` with a fixed-flux component (a star), use maxi
 
 You can make TV and TSV images from V² and closure phases alone, with [`LinearImage(..., regularize_unit_sum=True)`][virgil.models.LinearImage]. It is opt-in; the defaults are unchanged.
 
-**When to turn it on:** when nothing else fixes the flux scale (no star or other component, and no complex visibilities such as radio data). These data do not change when the image is multiplied by a constant, but a penalty on the pixel fluxes does, so the fit can lower it by shrinking the whole image. With the setting, the regularizers act on the unit-sum image, `fluxes / total_flux`.
+**When to turn it on:** when nothing else fixes the flux scale (no star or other component, and no radio data). These data do not change when the image is multiplied by a constant, but a penalty on the pixel fluxes does, so the fit can lower it by shrinking the whole image. With the setting, the regularizers act on the unit-sum image, `fluxes / total_flux`.
 
 ```python
 image = LinearImage(start_pixels, scale_mas, regularize_unit_sum=True)
