@@ -333,3 +333,52 @@ def test_blurred_linear_image_is_still_owned():
     free = _nuis(data)
     with pytest.raises(TypeError, match="fit_flux=False"):
         data.model(blurred(values), {**free.defaults(), **values}, free)
+
+
+def test_a_radio_fit_below_a_poor_reference_flux_is_not_called_a_shrink():
+    # the visibilities fix the flux, so ending far below reference_flux is
+    # the data's answer, not the penalty's
+    import warnings
+
+    import numpyro.distributions as dist
+
+    from virgil.fitting import fit
+    from virgil.imaging import TSV
+
+    scene = _scene("sqrt")
+    yy, xx = onp.mgrid[:NPIX, :NPIX] - (NPIX - 1) / 2
+    truth = onp.exp(-(xx**2 + yy**2) / 8.0)
+    truth = np.asarray(
+        onp.sqrt(0.05 * truth / truth.sum())
+    )  # 0.05 Jy; reference_flux is 1
+    data = _data()
+    nuis = _nuis(data, fit_flux=False)
+    vis = onp.asarray(data.model(scene({"x": truth}), {"x": truth}, nuis))
+    data = ComplexVisData.from_arrays(
+        onp.asarray(data.u),
+        onp.asarray(data.v),
+        vis,
+        onp.full(len(vis), 50.0),
+        onp.full(len(vis), 230e9),
+    )
+    term = data.term(scene, nuis)
+    priors = {
+        "x": dist.ImproperUniform(
+            dist.constraints.real, (), event_shape=(NPIX, NPIX)
+        )
+    }
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = fit(
+            lambda **values: scene(values),
+            priors,
+            (),
+            [TSV(1.0, beam_mas=2 * PIXEL)],
+            likelihoods=[term],
+            init={"x": _x("sqrt")},
+            method="lbfgs",
+            max_steps=300,
+            certify=False,
+        )
+    assert float(result.model.total_flux) < 0.1
+    assert not any("shrunk" in str(w.message) for w in caught)

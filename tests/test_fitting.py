@@ -2528,13 +2528,13 @@ def _shrink_fit(model, data, regularizer, **kwargs):
 
 @pytest.mark.parametrize(
     "regularizer",
-    [TSV(10.0, beam_mas=1.2), TV(10.0, beam_mas=1.2), StarletL1(10.0)],
+    [TSV(1e3, beam_mas=1.2), TV(1e3, beam_mas=1.2), StarletL1(1e3)],
 )
 def test_a_lone_linear_image_shrunk_by_its_penalty_says_so(regularizer):
     # V² and closure phases leave the flux free, so the penalty shrinks it
     blob, scale, data = _shrink_setup()
     image = LinearImage(blob, scale)
-    result, told = _shrink_fit(image, data, regularizer)
+    result, told = _shrink_fit(image, data, regularizer, max_steps=1000)
     assert result.model.total_flux < 0.1 * image.reference_flux
     assert len(told) == 1 and "regularize_unit_sum=True" in told[0]
 
@@ -2574,6 +2574,7 @@ def test_an_l_curve_of_shrunk_fits_says_so_once():
             TSV(1.0, beam_mas=1.2),
             [1e3, 1e2, 1e1],
             method="lbfgsb",
+            max_steps=1000,
         )
     assert sum("shrunk" in str(w.message) for w in caught) == 1
 
@@ -2581,12 +2582,41 @@ def test_an_l_curve_of_shrunk_fits_says_so_once():
 def test_the_shrink_test_needs_a_lone_penalized_image_below_a_tenth_of_its_flux():
     pixels = np.full((4, 4), 0.1)
     tsv = [TSV(1.0, beam_mas=1.0)]
+    data = [_shrink_setup()[2]]  # V² and closure phases
     low = LinearImage(0.01 * pixels, 1.0, reference_flux=1.6)
-    assert _shrunk_image(low, tsv)
-    assert not _shrunk_image(LinearImage(pixels, 1.0, reference_flux=1.6), tsv)
-    assert not _shrunk_image(low, [MaxEntropy(1.0)])
+    assert _shrunk_image(low, tsv, data)
+    ok = LinearImage(pixels, 1.0, reference_flux=1.6)
+    assert not _shrunk_image(ok, tsv, data)
+    assert not _shrunk_image(low, [MaxEntropy(1.0)], data)
     unit = LinearImage(
         0.01 * pixels, 1.0, reference_flux=1.6, regularize_unit_sum=True
     )
-    assert not _shrunk_image(unit, tsv)
-    assert not _shrunk_image(System(star=PointSource(), env=low), tsv)
+    assert not _shrunk_image(unit, tsv, data)
+    assert not _shrunk_image(System(star=PointSource(), env=low), tsv, data)
+    # data that can fix the flux: no data of the kind, or a radio term
+    assert not _shrunk_image(low, tsv, [])
+    assert not _shrunk_image(low, tsv, data, likelihoods=[object()])
+    assert not _shrunk_image(low, tsv, [*data, object()])
+
+
+def test_complex_visibilities_that_fix_the_flux_are_not_called_a_shrink():
+    # a reference_flux 20 times the true flux: the fit rightly ends below it
+    n, scale, flux = 8, 30.0, 0.3
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    blob = onp.exp(-(xx**2 + yy**2) / 2 / 2.3**2)
+    pixels = np.asarray(flux * blob / blob.sum())
+    record = ami_grid_record(pitch_m=1.0)
+    with jax.enable_x64(True):
+        truth = LinearImage(pixels, scale, reference_flux=flux)
+        data = OIData(record).with_model(
+            truth, key=jax.random.PRNGKey(3), noise_scale=1.0
+        )
+        start = LinearImage(pixels, scale, reference_flux=20.0 * flux)
+        result, told = _shrink_fit(
+            start,
+            data,
+            TSV(10.0, beam_mas=2 * scale),
+            max_steps=300,
+            certify=False,
+        )
+    assert told == [] and result.model.total_flux > 0.5 * flux
