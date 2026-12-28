@@ -1121,6 +1121,7 @@ def fit(
             ),
             softmax and dtype == "float32",
         )
+        _warn_shrunk(_shrunk_image(model, problem.regularizers))
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
             if new is not old:  # report the direct χ², which cancels no terms
@@ -2765,7 +2766,7 @@ def _warn_verdict(converged, failure, softmax32):
         )
         return
     said = _FLOAT32_SAID.get()
-    if converged and softmax32 and not said:
+    if converged and softmax32 and "float32" not in (said or ()):
         warnings.warn(
             'fit(dtype="float32"): a softmax image fit can report convergence '
             "while still several nats short of the best answer; use "
@@ -2774,7 +2775,46 @@ def _warn_verdict(converged, failure, softmax32):
             stacklevel=external_stacklevel(),
         )
         if said is not None:
-            said.append(True)
+            said.append("float32")
+
+
+def _shrunk_image(model, regularizers):
+    """Whether a lone ``LinearImage`` under TV, TSV or ``StarletL1`` (not
+    ``regularize_unit_sum``) ended below a tenth of its ``reference_flux``.
+
+    Only the flux of such an image shrinks freely: V² and closure phases do not
+    fix it, and the penalty rewards a smaller image. Data that do fix the
+    flux, or a star beside the image, keep it above the threshold.
+    """
+    from .imaging import TSV, TV, StarletL1  # imaging imports this module
+    from .models import Blurred, LinearImage, Rotated
+
+    scene = model
+    while isinstance(scene, (Rotated, Blurred)):
+        scene = scene.source
+    return (
+        isinstance(scene, LinearImage)
+        and not scene.regularize_unit_sum
+        and any(isinstance(r, (TV, TSV, StarletL1)) for r in regularizers)
+        and bool(scene.total_flux < 0.1 * scene.reference_flux)
+    )
+
+
+def _warn_shrunk(shrunk):
+    """Say once (once per batch of fits) that the penalty has shrunk the image."""
+    said = _FLOAT32_SAID.get()
+    if not shrunk or "shrink" in (said or ()):
+        return
+    warnings.warn(
+        "fit: the TV, TSV or StarletL1 penalty has shrunk this LinearImage to "
+        "under a tenth of its reference_flux, because V² and closure phases "
+        "do not fix the flux, so the penalty's weight means little. Try "
+        "LinearImage(..., regularize_unit_sum=True).",
+        UserWarning,
+        stacklevel=external_stacklevel(),
+    )
+    if said is not None:
+        said.append("shrink")
 
 
 _UNIT_SUM_HINT = (
@@ -2812,10 +2852,11 @@ def _certificate_note(certificate):
         )
     dead = certificate.get("dead_fraction", 0.0)
     if dead > 0:
+        share = f"{dead:.0%}" if dead >= 0.005 else "fewer than 1%"
         note += (
-            f" {dead:.0%} of the pixels sit near zero where the data want them "
+            f" {share} of the pixels sit near zero where the data want them "
             f"lit, after {certificate.get('lifts', 0)} lifted round(s); try "
-            "starting_image(start='flat')."
+            "another start, such as one from starting_image(...)."
         )
     return note + " certify=False keeps the solver's verdict."
 

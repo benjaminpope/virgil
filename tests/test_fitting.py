@@ -19,14 +19,25 @@ from virgil.fitting import (
     _hessian_diagonal,
     _lm_residuals,
     _Objective,
+    _shrunk_image,
     fit,
 )
-from virgil.imaging import TSV, TV, Centroid, MaxEntropy, image_priors
+from virgil.imaging import (
+    TSV,
+    TV,
+    Centroid,
+    MaxEntropy,
+    StarletL1,
+    image_priors,
+    l_curve,
+)
 from virgil.likelihood import numpyro_model, whitened_residuals
 from virgil.models import (
     BinaryModelCartesian,
+    GaussianDisk,
     GaussianRing,
     Image,
+    LinearImage,
     MultipoleDisk,
     PointSource,
     QuadraticLimbDarkenedDisk,
@@ -36,6 +47,7 @@ from virgil.oidata import OIData
 from virgil.scenes import gaussian_blob
 
 from ._compiles import count_compiles
+from ._shared import vlti_night
 from ._test_data import oidata
 
 TRUTH = BinaryModelCartesian(150.0, -80.0, 0.02)
@@ -2482,3 +2494,99 @@ def test_a_nan_gradient_in_a_64x64_image_is_not_converged(method, certify):
     assert not result.info["converged"], result.info
     if method == "lbfgs":
         assert result.info["stop"] == "non-finite", result.info
+
+
+def _shrink_setup(scene=None):
+    """16×16 pixels of a lopsided blob and its V² and closure phases."""
+    n, scale = 16, 0.6
+    yy, xx = onp.mgrid[:n, :n] - (n - 1) / 2
+    blob = onp.exp(-((xx - 2) ** 2 + yy**2) / 6)
+    blob = blob + 0.4 * onp.exp(-((xx + 3) ** 2 + (yy - 2) ** 2) / 3)
+    blob = blob / blob.sum()
+    truth = scene or Image.from_brightness(np.asarray(blob), scale)
+    data = vlti_night(60000.0, frames=4).with_model(
+        truth, key=jax.random.PRNGKey(1), noise_scale=1.0
+    )
+    return np.asarray(blob), scale, data
+
+
+def _shrink_fit(model, data, regularizer, **kwargs):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = fit(
+            model,
+            image_priors(model),
+            data,
+            [regularizer],
+            method="lbfgsb",
+            **kwargs,
+        )
+    return result, [
+        str(w.message) for w in caught if "shrunk" in str(w.message)
+    ]
+
+
+@pytest.mark.parametrize(
+    "regularizer",
+    [TSV(10.0, beam_mas=1.2), TV(10.0, beam_mas=1.2), StarletL1(10.0)],
+)
+def test_a_lone_linear_image_shrunk_by_its_penalty_says_so(regularizer):
+    # V² and closure phases leave the flux free, so the penalty shrinks it
+    blob, scale, data = _shrink_setup()
+    image = LinearImage(blob, scale)
+    result, told = _shrink_fit(image, data, regularizer)
+    assert result.model.total_flux < 0.1 * image.reference_flux
+    assert len(told) == 1 and "regularize_unit_sum=True" in told[0]
+
+
+def test_a_shrink_that_the_data_or_the_options_prevent_is_not_reported():
+    blob, scale, data = _shrink_setup()
+    reg = TSV(10.0, beam_mas=1.2)
+    unit = LinearImage(blob, scale, regularize_unit_sum=True)
+    kept, told = _shrink_fit(unit, data, reg)
+    assert told == [] and kept.info["converged"]
+
+    # a star beside the image fixes the flux scale
+    def scene():
+        env = LinearImage(0.3 * blob, scale, reference_flux=0.3)
+        return System(star=GaussianDisk(sigma=1.0), env=env)
+
+    data = _shrink_setup(scene())[2]
+    result, told = _shrink_fit(
+        scene(),
+        data,
+        TSV(10.0, path="env", beam_mas=1.2),
+        max_steps=300,
+        certify=False,
+    )
+    assert told == [] and result.model.components["env"].total_flux > 0.03
+
+
+def test_an_l_curve_of_shrunk_fits_says_so_once():
+    blob, scale, data = _shrink_setup()
+    image = LinearImage(blob, scale)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        l_curve(
+            image,
+            image_priors(image),
+            data,
+            TSV(1.0, beam_mas=1.2),
+            [1e3, 1e2, 1e1],
+            method="lbfgsb",
+        )
+    assert sum("shrunk" in str(w.message) for w in caught) == 1
+
+
+def test_the_shrink_test_needs_a_lone_penalized_image_below_a_tenth_of_its_flux():
+    pixels = np.full((4, 4), 0.1)
+    tsv = [TSV(1.0, beam_mas=1.0)]
+    low = LinearImage(0.01 * pixels, 1.0, reference_flux=1.6)
+    assert _shrunk_image(low, tsv)
+    assert not _shrunk_image(LinearImage(pixels, 1.0, reference_flux=1.6), tsv)
+    assert not _shrunk_image(low, [MaxEntropy(1.0)])
+    unit = LinearImage(
+        0.01 * pixels, 1.0, reference_flux=1.6, regularize_unit_sum=True
+    )
+    assert not _shrunk_image(unit, tsv)
+    assert not _shrunk_image(System(star=PointSource(), env=low), tsv)
