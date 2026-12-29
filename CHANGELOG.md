@@ -7,7 +7,7 @@ anything before 1.0 may change between minor versions.
 
 <!-- towncrier release notes start -->
 
-## 0.4.3 (2026-12-24)
+## 0.4.3 (2026-12-30)
 
 ### In brief
 
