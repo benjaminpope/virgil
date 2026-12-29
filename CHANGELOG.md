@@ -24,7 +24,7 @@ virgil 0.4.3 gives you new ways to make and measure images, and is more careful 
 
 **What will feel different**
 
-- **Image fits check their own answer.** A regularized image fit now says "converged" only once it has all but stopped improving. Some fits take much longer, and some that 0.4.2 called converged no longer are.
+- **Image fits check their own answer.** Most regularized image fits now say "converged" only once they have all but stopped improving. Neural-network and Gaussian-field images are not checked, and where the check cannot be computed the optimizer's own verdict still stands. Some fits take much longer, and some that 0.4.2 called converged no longer are.
 - **"Converged" does not mean "best image".** A better one may exist, so try several starting images and look at χ².
 - **Some numbers will change**, mainly rescaled closure-phase errors with four or more telescopes, and the weight chosen from an L-curve corner.
 - **You need Python 3.12 or later.**
