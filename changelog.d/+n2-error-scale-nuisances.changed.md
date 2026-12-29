@@ -1,1 +1,0 @@
-`error_scale`, and so `ImagingPipeline`, now runs on data with calibration gains, closure-phase offsets, or nuisances in spectra and differential phases, instead of raising (experimental): these keep their stated widths, and only the quoted errors are rescaled. `full=True` also returns χ² and the effective number of data for each scale

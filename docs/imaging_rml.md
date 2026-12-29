@@ -250,17 +250,26 @@ You can make TV and TSV images from V² and closure phases alone, with [`LinearI
 **When to turn it on:** when nothing else fixes the flux scale (no star or other component, and no radio data). These data do not change when the image is multiplied by a constant, but a penalty on the pixel fluxes does, so the fit can lower it by shrinking the whole image. With the setting, the regularizers act on the unit-sum image, `fluxes / total_flux`.
 
 ```python
-image = LinearImage(start_pixels, scale_mas, regularize_unit_sum=True)
-penalty = [TV(w, beam_mas=beam_mas)]
-first = fit(image, image_priors(image), data.select(observables="vis"), penalty, method="lbfgsb")
-result = fit(first.model, image_priors(first.model), data, penalty, method="lbfgsb")
+from virgil.coverage import nrm_oidata
+from virgil.imaging import TV
+from virgil.models import LinearImage
+
+# V² and closure phases of the same ring, without the star
+v2cp = nrm_oidata(wavelength_m=4.8e-6).with_model(Image.from_brightness(truth_image, pixel_scale), key=jax.random.PRNGKey(4))
+start_pixels = jnp.full((npix, npix), 1 / npix**2)
+
+image = LinearImage(start_pixels, pixel_scale, regularize_unit_sum=True)
+penalty = [TV(30.0, beam_mas=beam(v2cp).major_mas)]
+first = fit(image, image_priors(image), v2cp.select(observables="vis"), penalty, method="lbfgsb")
+result = fit(first.model, image_priors(first.model), v2cp, penalty, method="lbfgsb")
+print("converged:", result.info["converged"])
 ```
 
 This fits V² first, then adds the closure phases from where that fit ended. Use the same two steps when virgil refuses an image for sitting where a visibility is zero. It does not always work, so check `result.info["converged"]` again.
 
 Limits:
 - **The fitted total flux means nothing** for V² and closure phases alone. `method="lbfgsb"` leaves it at its starting value.
-- **Try more than one start,** above all for TV on V² alone. A certified fit is the bottom of one valley, not necessarily the lowest, with closure phases too.
+- **Try more than one start,** above all for TV on V² alone. A certified fit has all but stopped improving in one valley, not necessarily the lowest, with closure phases too; the check can miss a long, shallow slope.
 - **A fit with two TV images may not be certified.**
 - **`kkt_report(level=2)` and `newton_polish` do not take these images**: the penalty is not convex in the total flux. The default Level 1 certificate applies.
 
@@ -309,8 +318,8 @@ A small simulated image on a coarse AMI grid (0.7 m pitch): a smooth Gaussian tr
 
 ### Choosing the weight
 
-!!! warning "Experimental in 0.4.2"
-    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-042). Check results against an independent imager.
+!!! warning "Experimental in 0.4.3"
+    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-043). Check results against an independent imager.
 
 `LCurve.dof_discrepancy` refines the discrepancy principle. A fitted image absorbs some of the noise, so χ² falls to n − G, not n, with n the number of data and G the effective degrees of freedom the fit has used (estimated stochastically). The weight is the root of m(w) = χ²/s² − (n − G):
 - **s² is the noise scale on the quoted errors, taken from the scatter of the data.** Measure it from repeated observations or calibrator scatter, never by fitting it with the image: a flexible image absorbs structure into s² and the root moves to a weight that is too weak. The default is 1, right here because the simulation's errors are as quoted.
@@ -337,7 +346,7 @@ A loss that has stopped falling is not a converged fit: the optimizer may have g
 - **every free coordinate is at its optimum to within the data's own noise:** `z_max <= 0.1`, where `z` is the step a projected diagonal-Newton iteration would still take on that coordinate, in units of its data-only standard error (for a nuisance parameter, of its error from the data and its prior) (Bertsekas 1982). It is measured on absolute pixel fluxes, so the same image gives the same `z` as softmax, linear or √I pixels, and a bound that is active is not a violation. `dark_fraction` counts pixels below 1e-6 of the brightest; `dead_fraction` counts those the data want lit. For a softmax image with its flux fixed, the data curvature is the tangent (reduced) curvature along t_j = e_j − b/F, the standard-error scale on the constraint surface of fixed total flux (Gill, Murray & Wright 1981; Nocedal & Wright 2006, ch. 12 and 16); it is within a factor 2 of the curvature in the raw pixel flux for complex visibilities, and not bounded for V², in either direction. The diagonal is found as `linear` when it is constant to 1e-10 at 13 sampled pixels per image. `path` says how the data curvature was found (`"linear"`, `"exact"` or `"hutchinson"`; the last is stochastic, and `approximate` is then true); and
 - **the soft-mode guard stays quiet.** A small diagonal `z` does not rule out a long, shallow valley, in which the diagonal is small and the fit is far from the minimum. The guard bounds from below the decrease the quadratic model can still make inside the box (pixels ≥ 0): conjugate gradients on the pixel Newton system (Hestenes & Stiefel 1952, Golub & Meurant 1997), clipped to the box (Moré & Toraldo 1989); it fires above 0.5 nats. For a convex penalty on a fixed-flux image this is the Newton decrement's bound; with a fitted flux the penalty is not convex in flux (`guard_convex` is `False`) and the bound is a model decrease. `kappa_est` is the condition number it estimates, and `kkt_report` warns when it is above 100.
 
-What it does not prove: that the optimum is global, or how far above the minimum the loss can be. The older statistics (`kkt_rel`, `kkt_w`, `pg_rel`, `zero_violation`, `want_grow`, `band_limit`) are still reported but no longer decide `converged`, except `band_limit` when you pass `band_tol=`. Every other fitted parameter gets its own `z`, whose curvature adds that of the parameter's own prior. `start=` is ignored (it warns, and stops working in 0.5). A fitted softmax flux on a `Uniform` bound, with the data wanting it beyond, is held there, as a pixel on its bound is. The total flux of a softmax image has no `z` of its own: the pixels' `z` stands for it.
+What it does not prove: that the optimum is global, or how far above the minimum the loss can be. Some certified maximum-entropy fits were well above the best solution an independent solver found: up to 6.4 nats for radio data with a weak penalty, and 12 or more for V² and closure phases. For radio, use `fit(..., method="lbfgs", precondition="diag")` or fit again from the result; for V² and closure phases, try several starts. With a strong penalty (about ten times the weight that gives χ²/N = 1) many fits end `converged=False`: choose the weight with `l_curve` or by χ², and for a slow radio maximum-entropy fit try `fit(..., method="lbfgs", precondition="diag")`. The certificate's independent held-out test has not been run. The older statistics (`kkt_rel`, `kkt_w`, `pg_rel`, `zero_violation`, `want_grow`, `band_limit`) are still reported but no longer decide `converged`, except `band_limit` when you pass `band_tol=`. Every other fitted parameter gets its own `z`, whose curvature adds that of the parameter's own prior. `start=` is ignored (it warns, and stops working in 0.5). A fitted softmax flux on a `Uniform` bound, with the data wanting it beyond, is held there, as a pixel on its bound is. The total flux of a softmax image has no `z` of its own: the pixels' `z` stands for it.
 
 **Level 2 and the polish.** `kkt_report(..., level=2)` also bounds from above the decrease that the local quadratic model still allows: `decrement_upper`, in nats, is an upper bound on the Newton decrement of the pixels (Gauss–Newton for optical data), and the fit is certified only if it is at most 0.005. It is not a bound on the height of the loss: pixels much fainter than their optimum add little to it. It needs a lone `MaxEntropy` on a `LinearImage(parametrization="sqrt")` with a free flux and without `regularize_unit_sum`, and for a radio term `chi2="direct"`; otherwise it is `inf` and `level2_reason` says why. At weak regularization L-BFGS-B often stops short of it. `newton_polish(result, priors, data, regularizers)` then takes the pixels the rest of the way by truncated Newton-CG and returns a new float64 result, leaving the first one as it was; the calibration and other parameters stay at their fitted values. At very weak weights it may stall, and then says so with `converged` false.
 
@@ -370,8 +379,8 @@ For TSV, TV or L1 the same call certifies a `method="lbfgsb"` fit of a `parametr
 
 ### Gains and offsets in stages
 
-!!! warning "Experimental in 0.4.2"
-    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-042). Check results against an independent imager.
+!!! warning "Experimental in 0.4.3"
+    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-043). Check results against an independent imager.
 
 Radio data need antenna-based gains (and optionally offsets) fitted with the image. Fitting everything at once from a flat image can trade image structure for gain, so `fit_staged_nuisances` (in `virgil.radio`) follows Cornwell & Wilkinson's order:
 1. the image, with the nuisances nominal;
