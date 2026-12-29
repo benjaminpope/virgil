@@ -10,6 +10,7 @@ from virgil.coverage import ami_grid_record
 from virgil.fitting import (
     _RESTART_MAX,
     _Objective,
+    _get_or_none,
     _value_and_gradient,
     fit,
     kkt_report,
@@ -476,3 +477,55 @@ def test_the_first_step_does_not_empty_a_linear_image(x64, n, scale):
         report = kkt_report(result, priors, data, TSV_)
     assert result.info["converged"], result.info
     assert report["certified"], report
+
+
+@pytest.mark.parametrize("error", [AttributeError, KeyError, ValueError])
+def test_a_missing_path_is_none_whichever_error_the_model_raises(error):
+    """zodiax 0.4 raises ValueError for a missing path, 0.5 KeyError."""
+
+    class Model:
+        def get(self, path):
+            raise error(path)
+
+    assert _get_or_none(Model(), "cal") is None
+
+
+def test_a_found_path_is_returned_and_other_errors_propagate():
+    class Model:
+        def get(self, path):
+            if path == "boom":
+                raise TypeError(path)
+            return 3.0
+
+    assert _get_or_none(Model(), "cal.flux") == 3.0
+    with pytest.raises(TypeError):
+        _get_or_none(Model(), "boom")
+
+
+def test_lbfgsb_fits_a_function_whose_parameter_is_not_in_its_model():
+    """``cal.pixels`` feeds ``env.pixels``: the built model has no ``cal``."""
+    from .test_kkt_report import TSV_, _disc, _scene
+
+    n, scale = 8, 24.0
+    flat = np.full((n, n), 0.005)
+
+    def model(**p):
+        return _scene(flat, scale).set("env.pixels", p["cal.pixels"])
+
+    data = DATA.with_model(
+        _scene(_disc(n, 0.5), scale),
+        noise_scale=1.0,
+        key=jax.random.PRNGKey(1),
+    )
+    real = dist.ImproperUniform(dist.constraints.real, (), (n, n))
+    result = fit(
+        model,
+        {"cal.pixels": real},
+        data,
+        TSV_,
+        init={"cal.pixels": flat},
+        method="lbfgsb",
+        max_steps=5,
+        certify=False,
+    )
+    assert result.values["cal.pixels"].shape == (n, n)

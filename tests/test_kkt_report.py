@@ -1811,8 +1811,12 @@ def test_the_failure_warning_counts_the_pixels_stuck_near_zero():
         "dead_fraction": 0.25,
     }
     note = fitting_module._certificate_note(cert)
-    assert "25% of the pixels" in note and "start='flat'" in note
+    # start='flat' raises for V² and closure phases, so it is not recommended
+    assert "25% of the pixels" in note and "start='flat'" not in note
+    assert "another start, such as one from starting_image(...)" in note
     assert "certify=False" in note
+    few = fitting_module._certificate_note({**cert, "dead_fraction": 0.002})
+    assert "fewer than 1% of the pixels" in few and "0% of" not in few
     assert fitting_module._certificate_note({"certified": None}) == ""
     assert fitting_module._certificate_note(None) == ""
 

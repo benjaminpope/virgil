@@ -3518,8 +3518,11 @@ def error_scale(
         if flat.shape[1]:
             # A column at round-off of ``dense`` (the total flux of a
             # normalized image) is noise of float32 inputs, not a parameter.
-            floor = onp.finfo(onp.float32).eps * np.linalg.norm(dense, 2)
-            flat = flat_basis(flat, floor, datasets, "error_scale")
+            # The noise is relative to each row, or to one error bar.
+            size = np.maximum(np.linalg.norm(dense, axis=1), 1.0)
+            floor = np.linalg.norm(dense / size[:, None], 2)
+            floor = floor * onp.finfo(onp.float32).eps
+            flat = flat_basis(flat, floor, datasets, "error_scale", size)
         else:
             flat = None
         report = group_scales(problem, dense=dense, flat=flat)

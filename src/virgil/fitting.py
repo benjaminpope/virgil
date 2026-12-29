@@ -1121,6 +1121,9 @@ def fit(
             ),
             softmax and dtype == "float32",
         )
+        _warn_shrunk(
+            _shrunk_image(model, problem.regularizers, problem.likelihoods)
+        )
         chi2 = [float(c) for c in chi2]
         for i, (old, (new, _)) in enumerate(zip(originals, resolved)):
             if new is not old:  # report the direct χ², which cancels no terms
@@ -1876,11 +1879,19 @@ def _largest(tree):
     """The largest absolute value in a pytree of arrays.
 
     Concrete arrays are reduced in NumPy on the host (no XLA compile);
-    traced ones with ``jax.numpy``.
+    traced ones with ``jax.numpy``, where a NaN anywhere gives NaN: on the CPU
+    in jax 0.10.2 to 0.11.2 ``jnp.max`` of 4096 or more values with a NaN
+    returns ``-inf``, which would pass ``gradient <= tolerance``.
     """
     leaves = jax.tree.leaves(tree)
     if any(isinstance(x, jax.core.Tracer) for x in leaves):
-        return np.max(np.stack([np.max(np.abs(x)) for x in leaves]))
+        tops = np.stack(
+            [
+                np.where(np.any(np.isnan(x)), np.nan, np.max(np.abs(x)))
+                for x in leaves
+            ]
+        )
+        return np.where(np.any(np.isnan(tops)), np.nan, np.max(tops))
     return onp.max([onp.max(onp.abs(onp.asarray(x))) for x in leaves])
 
 
@@ -2757,7 +2768,7 @@ def _warn_verdict(converged, failure, softmax32):
         )
         return
     said = _FLOAT32_SAID.get()
-    if converged and softmax32 and not said:
+    if converged and softmax32 and "float32" not in (said or ()):
         warnings.warn(
             'fit(dtype="float32"): a softmax image fit can report convergence '
             "while still several nats short of the best answer; use "
@@ -2766,7 +2777,48 @@ def _warn_verdict(converged, failure, softmax32):
             stacklevel=external_stacklevel(),
         )
         if said is not None:
-            said.append(True)
+            said.append("float32")
+
+
+def _shrunk_image(model, regularizers, likelihoods=()):
+    """Whether a lone ``LinearImage`` under TV, TSV or ``StarletL1`` (not
+    ``regularize_unit_sum``) ended below a tenth of its ``reference_flux``.
+
+    The flux of such an image shrinks freely: no ``OIData`` fixes it, DISCO
+    included, because the image is normalized to unit sum before the data see
+    it, and the penalty rewards a smaller image. Radio terms, passed as
+    ``likelihoods``, do fix it, and so does a star beside the image.
+    """
+    from .imaging import TSV, TV, StarletL1  # imaging imports this module
+    from .models import Blurred, LinearImage, Rotated
+
+    scene = model
+    while isinstance(scene, (Rotated, Blurred)):
+        scene = scene.source
+    return (
+        isinstance(scene, LinearImage)
+        and not scene.regularize_unit_sum
+        and any(isinstance(r, (TV, TSV, StarletL1)) for r in regularizers)
+        and not likelihoods
+        and bool(scene.total_flux < 0.1 * scene.reference_flux)
+    )
+
+
+def _warn_shrunk(shrunk):
+    """Say once (once per batch of fits) that the penalty has shrunk the image."""
+    said = _FLOAT32_SAID.get()
+    if not shrunk or "shrink" in (said or ()):
+        return
+    warnings.warn(
+        "fit: the TV, TSV or StarletL1 penalty has shrunk this LinearImage to "
+        "under a tenth of its reference_flux, because these data "
+        "do not fix the flux, so the penalty's weight means little. Try "
+        "LinearImage(..., regularize_unit_sum=True).",
+        UserWarning,
+        stacklevel=external_stacklevel(),
+    )
+    if said is not None:
+        said.append("shrink")
 
 
 _UNIT_SUM_HINT = (
@@ -2804,10 +2856,11 @@ def _certificate_note(certificate):
         )
     dead = certificate.get("dead_fraction", 0.0)
     if dead > 0:
+        share = f"{dead:.0%}" if dead >= 0.005 else "fewer than 1%"
         note += (
-            f" {dead:.0%} of the pixels sit near zero where the data want them "
+            f" {share} of the pixels sit near zero where the data want them "
             f"lit, after {certificate.get('lifts', 0)} lifted round(s); try "
-            "starting_image(start='flat')."
+            "another start, such as one from starting_image(...)."
         )
     return note + " certify=False keeps the solver's verdict."
 
@@ -2866,6 +2919,18 @@ def _not_converged(method, stop, steps, limit, dtype, time_limit):
             "step limit; raise max_steps."
         )
     return f"fit(method={method!r}) did not converge in {steps} steps."
+
+
+def _get_or_none(model, path):
+    """``model.get(path)``, or ``None`` where the model has no such path.
+
+    zodiax 0.4 raises ``ValueError`` for a missing path, 0.5 ``KeyError``; the
+    lookup only walks attributes, so neither can come from a computation.
+    """
+    try:
+        return model.get(path)
+    except (AttributeError, KeyError, ValueError):
+        return None
 
 
 class _NoBox(TypeError):
@@ -2930,10 +2995,8 @@ def _box(problem, z, strict=True, pixels=None):
             lo, hi = onp.full(shape, -onp.inf), onp.full(shape, onp.inf)
             flat_real = False
         parent, _, name = path.rpartition(".")
-        try:
-            image = model.get(parent) if parent else model
-        except (AttributeError, KeyError):
-            image = None  # a function's parameter need not be in the model
+        # a function's parameter need not be in the model
+        image = model if not parent else _get_or_none(model, parent)
         box = None if image is None else _box_bounds(image, name)
         # A function model gets the box only where the built model holds the
         # parameter itself at ``path``: a transform of it has bounds of its own.
@@ -2980,7 +3043,7 @@ def _unit_sum_slices(problem, z):
         size = onp.size(z[key])
         parent, _, name = key.rpartition(".")
         if name == "pixels" and isinstance(model, SourceModel):
-            image = model.get(parent) if parent else model
+            image = model if not parent else _get_or_none(model, parent)
             # ``"sqrt"`` pixels are left alone: their fluxes are not ``x``
             if (
                 getattr(image, "regularize_unit_sum", False)
