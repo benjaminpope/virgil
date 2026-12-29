@@ -156,6 +156,7 @@ from .oidata import OIData  # noqa: E402
 from .orbits import (  # noqa: E402
     AxialVonMises,
     GaiaEpochAstrometry,
+    HierarchicalOrbit,
     KeplerOrbit,
     PositionData,
     RVData,
@@ -219,6 +220,7 @@ __all__ = [
     "FlaredDiskHG",
     "FlaredDiskPowerLaw",
     "GaiaEpochAstrometry",
+    "HierarchicalOrbit",
     "Gap",
     "GaussianArc",
     "GaussianDisk",

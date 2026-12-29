@@ -2752,3 +2752,14 @@ verified = true
 verified_via = "crossref"
 used_in = ["virgil.imaging:_guard"]
 note = "Numer. Math. 55, 377; the conjugate-gradient step clipped to the box and its decrease along the clipped step (a generalized Cauchy point, after Conn, Gould & Toint 1988, SIAM J. Numer. Anal. 25, 433): the box-constrained soft-mode guard of the Level 1 certificate"
+
+[ref.lee2003]
+authors = "Lee & Peale"
+year = 2003
+title = "Secular Evolution of Hierarchical Planetary Systems"
+bibcode = "2003ApJ...592.1201L"
+arxiv = "astro-ph/0304454"
+verified = true
+verified_via = "ads"
+used_in = ["virgil.orbits:HierarchicalOrbit"]
+note = "ApJ 592, 1201, section 2; Jacobi coordinates: each body's Kepler orbit about the barycentre of those inside it, with the enclosed total mass"

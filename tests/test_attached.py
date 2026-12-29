@@ -13,12 +13,14 @@ from virgil.models import (  # noqa: E402
     Attached,
     BinaryModelCartesian,
     ModulatedGaussianRim,
+    OrbitalBinary,
     PointSource,
+    Rotated,
     System,
     TruncatedCone,
 )
 from virgil.oidata import OIData, cp_indices  # noqa: E402
-from virgil.orbits import KeplerOrbit  # noqa: E402
+from virgil.orbits import HierarchicalOrbit, KeplerOrbit  # noqa: E402
 from tests._shared import PAIRS, TRIANGLES  # noqa: E402
 
 T_REF = 60500.0
@@ -315,3 +317,147 @@ def test_gradients_through_a_disc_with_angles_bound_per_sample(bind):
 def test_attached_total_spectrum_is_its_components():
     attached = Attached(PointSource(0.1), ORBIT)
     assert onp.allclose(attached.total_spectrum(onp.array([2.0e-6])), 0.1)
+
+
+INNER = KeplerOrbit(90.0, 20.0, 0.1, 70.0, 10.0, 40.0, 4.0, t_ref=T_REF)
+TURN = 10.0  # degrees, North towards East
+
+
+def _sum(d1, d2):
+    return PointSource(0.1, *(d1 + d2))
+
+
+def _turned(d1, d2):
+    c, s = onp.cos(onp.deg2rad(TURN)), onp.sin(onp.deg2rad(TURN))
+    x, y = d1
+    return PointSource(0.1, *(onp.array([c * x + s * y, c * y - s * x]) + d2))
+
+
+def _grouped(d1, d2):
+    return System(
+        a=PointSource(), b=PointSource(0.1, *d1), dra=d2[0], ddec=d2[1]
+    )
+
+
+# Each nested component, and the static one it equals given the two offsets.
+NESTED = {
+    "attached": (Attached(Attached(PointSource(0.1), INNER), ORBIT), _sum),
+    "rotated": (
+        Attached(Rotated(Attached(PointSource(0.1), INNER), TURN), ORBIT),
+        _turned,
+    ),
+    "system": (
+        Attached(
+            System(a=PointSource(), b=Attached(PointSource(0.1), INNER)),
+            ORBIT,
+        ),
+        _grouped,
+    ),
+    "binary": (Attached(OrbitalBinary(INNER, 0.1), ORBIT), _grouped),
+}
+
+
+def _static_scene(static, mjd):
+    d1, d2 = (
+        onp.array([float(x) for x in orbit.relative(mjd)[:2]])
+        for orbit in (INNER, ORBIT)
+    )
+    return System(primary=PointSource(), comp=static(d1, d2))
+
+
+@pytest.mark.parametrize("case", NESTED)
+def test_nested_orbital_offsets_add(case):
+    component, static = NESTED[case]
+    scene = System(primary=PointSource(), comp=component)
+    mjds = T_REF + onp.array([0.0, 40.0, 400.0])
+    data = _epochs(mjds)
+    assert scene.time_dependent
+    with jax.enable_x64(True):
+        moving = onp.asarray(data.model(scene))
+        vis, phi = [], []
+        for part, mjd in zip(data.split_by_epoch(), mjds):
+            snapshot = scene.at(mjd)
+            assert not snapshot.time_dependent
+            want = onp.asarray(part.model(_static_scene(static, mjd)))
+            onp.testing.assert_allclose(part.model(snapshot), want, atol=1e-6)
+            vis.append(want[: part.vis.size])
+            phi.append(want[part.vis.size :])
+    onp.testing.assert_allclose(moving, onp.concatenate(vis + phi), atol=1e-6)
+
+
+@pytest.mark.parametrize("case", NESTED)
+def test_bandwidth_smearing_follows_nested_offsets(case):
+    component, static = NESTED[case]
+    scene = System(primary=PointSource(), comp=component)
+    mjd = T_REF + 40.0
+    data = _epochs(onp.array([mjd]))
+    smeared = data.with_bandwidth(2.2e-6 / 20.0)
+    with jax.enable_x64(True):
+        got = onp.asarray(smeared.model(scene.at(mjd)))
+        want = onp.asarray(smeared.model(_static_scene(static, mjd)))
+        sharp = onp.asarray(data.model(scene.at(mjd)))
+    onp.testing.assert_allclose(got, want, atol=1e-6)
+    assert not onp.allclose(got, sharp, atol=1e-3)
+
+
+def test_gradients_through_nested_orbits():
+    data = _epochs(T_REF + onp.array([0.0, 40.0, 400.0]))
+
+    def scene(periods):
+        inner, outer = (
+            eqx.tree_at(lambda o: o.period, orbit, period)
+            for orbit, period in zip((INNER, ORBIT), periods)
+        )
+        comp = Attached(Attached(PointSource(0.1), inner), outer)
+        return System(primary=PointSource(), comp=comp)
+
+    truth = jax.numpy.array([90.0, 730.0])
+    data = data.with_model(scene(truth))
+    grad = jax.jit(jax.grad(lambda p: model_loglike(scene(p), data)))(
+        0.98 * truth
+    )
+    assert onp.all(onp.isfinite(grad)) and onp.all(grad != 0.0)
+
+
+def test_companions_of_one_primary_as_attached_components():
+    system = HierarchicalOrbit(
+        1.4,
+        [0.5, 0.2],
+        [0.1, 0.6],
+        [2.0, -30.0],
+        0.2,
+        60.0,
+        30.0,
+        [100.0, 20.0],
+        25.0,
+        T_REF,
+    )
+    fluxes = [0.1, 0.05]
+    scene = System(
+        primary=PointSource(),
+        b=Attached(PointSource(fluxes[0]), system.companion(0)),
+        c=Attached(PointSource(fluxes[1]), system.companion(1)),
+    )
+    mjds = T_REF + onp.array([0.0, 40.0, 400.0])
+    data = _epochs(mjds)
+    with jax.enable_x64(True):
+        moving = onp.asarray(data.model(scene))
+        vis, phi = [], []
+        for part, mjd in zip(data.split_by_epoch(), mjds):
+            positions = [
+                [float(x) for x in system.companion(k).relative(mjd)[:2]]
+                for k in (0, 1)
+            ]
+            static = System(
+                primary=PointSource(),
+                b=PointSource(fluxes[0], *positions[0]),
+                c=PointSource(fluxes[1], *positions[1]),
+            )
+            want = onp.asarray(part.model(static))
+            vis.append(want[: part.vis.size])
+            phi.append(want[part.vis.size :])
+            pair = OrbitalBinary(system.companion(1), 0.1).at(mjd)
+            assert (float(pair.dra), float(pair.ddec)) == pytest.approx(
+                positions[1]
+            )
+    onp.testing.assert_allclose(moving, onp.concatenate(vis + phi), atol=1e-6)

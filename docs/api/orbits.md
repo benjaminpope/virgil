@@ -50,6 +50,13 @@ the instrument's astrometric calibration). These terms follow Octofitter
 the `noise=` terms `north_angle` and `wavel_scale`
 (see [`OIData.with_north_angle`][virgil.oidata.OIData.with_north_angle]).
 
+**Several companions.**
+[`HierarchicalOrbit`][virgil.orbits.HierarchicalOrbit] places companions of
+one primary on nested Kepler orbits, in
+[Jacobi coordinates](../conventions.md#several-companions). Its
+`companion(k)` and `barycentre()` take the place of an orbit in `PositionData`,
+`Attached` and `GaiaEpochAstrometry`. It has no radial velocities yet.
+
 **Credit and related software.** Kepler's equation is solved by
 [jaxoplanet](https://github.com/exoplanet-dev/jaxoplanet) (Hattori et al.,
 [doi:10.5281/zenodo.10736936](https://doi.org/10.5281/zenodo.10736936)), the
@@ -80,6 +87,7 @@ prior.
         - KeplerOrbit
         - ThieleInnesOrbit
         - StateVectorOrbit
+        - HierarchicalOrbit
         - PositionData
         - RVData
         - GaiaEpochAstrometry

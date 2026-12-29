@@ -197,6 +197,16 @@ This $\omega$ is the visual-binary one, for the secondary relative to the primar
 
 **Swapping primary and secondary** looks the same in the data. A companion at $\mathbf{r}$ with flux ratio $f$ and one at $-\mathbf{r}$ with ratio $1/f$ differ only in the image origin: in `BinaryModelCartesian`, `(dra, ddec, f)` and `(-dra, -ddec, 1/f)` give the same $V^2$ and closure phases to float32 rounding, and a visibility ratio of $\exp[+2\pi i(u\,\mathrm{dra} + v\,\mathrm{ddec})]$. So choose the reference once (the brighter star in the band, say) and read every PA, flux ratio and $\omega$ accordingly.
 
+### Several companions { #several-companions }
+
+[`HierarchicalOrbit`][virgil.orbits.HierarchicalOrbit] describes $N$ companions of one primary, listed **innermost first**, in Jacobi coordinates. Companion $k$ moves on a Kepler orbit $\mathbf{r}_k$ about the barycentre of the primary and the companions inside it, with total mass $M_k = M_\ast + m_1 + \dots + m_k$. Each orbit has the elements above, a semimajor axis in au and the parallax they share; its period follows from Kepler's third law with $M_k$. So only $\mathbf{r}_1$ is measured from the primary. With $f_k = m_k/M_k$,
+
+$$\text{barycentre} - \text{primary} = \sum_{k=1}^{N} f_k\,\mathbf{r}_k, \qquad \text{companion}_k - \text{primary} = \mathbf{r}_k + \sum_{j<k} f_j\,\mathbf{r}_j.$$
+
+Companions do not perturb one another. Each orbit is exactly Keplerian, so the model is for orbits well separated in size, over spans short compared with their secular changes.
+
+A photocentre follows from the positions. With companion fluxes $F_k$ relative to the primary's, `barycentre(flux=F)` is the barycentre minus the centre of light, which `GaiaEpochAstrometry` takes with `phot_scale=1`.
+
 ## Which priors?
 
 Unless you have strong information (a measurement, a population model), use the Jeffreys prior under the group acting on each parameter, as virgil's examples do. It does not depend on how the parameter is written: log-uniform in period is log-uniform in frequency. Give every prior finite bounds with a margin around the plausible values, and a scale a nonzero lower bound, since `LogUniform(0, ...)` is undefined.
