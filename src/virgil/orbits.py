@@ -562,8 +562,11 @@ class HierarchicalOrbit(zdx.Base):
         """The orbit ``r_k``: companion ``k`` (0 is the innermost) about the
         barycentre of the primary and the companions inside it."""
         k = range(self.n_companions)[k]
+        # From this orbit's own mass and size, not ``self.period[k]``, so that
+        # an outer orbit's NaN cannot reach this one's gradient.
+        total = self.primary_mass + np.sum(self.mass[: k + 1])
         return KeplerOrbit(
-            self.period[k],
+            np.sqrt(_KEPLER_FACTOR * self.a_au[k] ** 3 / total),
             self.dt_peri[k],
             self.ecc[k],
             self.inc[k],
@@ -631,13 +634,14 @@ class _HierarchicalView(zdx.Base):
         return np.nan if self.index is None else self.system.Omega[self.index]
 
     def _weights(self):
-        """The coefficient of each ``r_j`` in this position."""
-        mass = self.system.mass
+        """The coefficient of each ``r_j`` this position depends on: up to
+        its own for a companion, so outer orbits are not solved."""
+        n = None if self.index is None else self.index + 1
+        mass = self.system.mass[:n]
         # Each companion moves the barycentre of those inside it by f r_j.
         f = mass / (self.system.primary_mass + np.cumsum(mass))
         if self.index is not None:
-            j = np.arange(mass.shape[0])
-            return np.where(j < self.index, f, 1.0 * (j == self.index))
+            return f.at[self.index].set(1.0)
         light = self.flux / (1.0 + np.sum(self.flux))
         outside = np.sum(light) - np.cumsum(light)  # of companions beyond j
         return f * (1.0 - outside) - light

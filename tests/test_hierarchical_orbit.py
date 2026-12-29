@@ -269,3 +269,20 @@ def test_negative_fluxes_and_radial_velocities_are_rejected():
     rv = RVData(TIMES, 0 * TIMES, 1.0)
     with pytest.raises(TypeError, match="HierarchicalOrbit"):
         rv.model(system.companion(0), 0.5, 0.0, 40.0)
+
+
+@pytest.mark.parametrize("k", [0, 1])
+def test_outer_orbits_do_not_reach_inner_companions(k):
+    def east(mass, a_au):
+        system = HierarchicalOrbit(**{**SYSTEM, "mass": mass, "a_au": a_au})
+        return system.companion(k).relative(T_REF)[0]
+
+    with jax.enable_x64(True):
+        mass = jax.numpy.asarray(MASSES)
+        # A proposal with no period for the outermost orbit.
+        a_au = jax.numpy.array([0.8, 4.0, -19.0])
+        value, gradients = jax.jit(jax.value_and_grad(east, (0, 1)))(
+            mass, a_au
+        )
+    assert onp.isfinite(value)
+    assert all(onp.all(onp.isfinite(g)) for g in gradients)
