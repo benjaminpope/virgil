@@ -378,8 +378,12 @@ def test_nested_orbital_offsets_add(case):
         for part, mjd in zip(data.split_by_epoch(), mjds):
             snapshot = scene.at(mjd)
             assert not snapshot.time_dependent
-            want = onp.asarray(part.model(_static_scene(static, mjd)))
+            flat = _static_scene(static, mjd)
+            want = onp.asarray(part.model(flat))
             onp.testing.assert_allclose(part.model(snapshot), want, atol=1e-6)
+            onp.testing.assert_allclose(
+                snapshot.render(64, 64.0), flat.render(64, 64.0), atol=1e-6
+            )
             vis.append(want[: part.vis.size])
             phi.append(want[part.vis.size :])
     onp.testing.assert_allclose(moving, onp.concatenate(vis + phi), atol=1e-6)
