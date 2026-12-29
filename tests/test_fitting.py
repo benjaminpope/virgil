@@ -294,7 +294,8 @@ def test_precision_helpers():
             pass
     assert onp.asarray(cast_tree(tree, "float32")["a"]).dtype == onp.float32
     # nothing to convert, so nothing is copied
-    assert cast_tree(tree, "float32")["a"] is tree["a"]
+    single = {"a": np.ones(2, dtype=np.float32)}
+    assert cast_tree(single, "float32")["a"] is single["a"]
 
 
 # CI has no Apple GPU, so the second of two CPU devices stands in for one
@@ -350,8 +351,11 @@ with jax.default_device(gpu):
     logging.getLogger("jax").addHandler(logging.StreamHandler(log))
     with jax.log_compiles(True):
         single = fit(start, priors, data, dtype="float32")
-    assert "Compiling" in log.getvalue()
-    assert "float64" not in log.getvalue()
+    lines = [x for x in log.getvalue().splitlines() if "Compiling" in x]
+    # reading a float64 start compiles a copy and a conversion, on the CPU
+    reads = ("jit(copy)", "jit(convert_element_type)")
+    fitted = [x for x in lines if not any(r in x for r in reads)]
+    assert fitted and not any("float64" in x for x in fitted)
     double = fit(start, priors, data)
 
 # cast_tree to float64 outside run_in keeps the array off the limited device
@@ -377,7 +381,8 @@ _noise_scale._group_scales = lambda *args: (
     seen.append(jax.config.jax_default_device) or group_scales(*args)
 )
 with jax.default_device(gpu):
-    cov = laplace_cov(np.asarray(values), params, TRUTH, committed)
+    left = jax.device_put(np.asarray(values), gpu)
+    cov = laplace_cov(left, params, TRUTH, committed)
     rescale_errors(TRUTH, committed)
 assert on(cov, gpu) and seen == [cpu]
 
@@ -390,7 +395,12 @@ for name, value in reference.values.items():
 
 
 def test_float64_leaves_a_device_that_lacks_it():
-    env = dict(os.environ, JAX_PLATFORMS="cpu", JAX_NUM_CPU_DEVICES="2")
+    env = dict(
+        os.environ,
+        JAX_PLATFORMS="cpu",
+        JAX_NUM_CPU_DEVICES="2",
+        JAX_ENABLE_X64="0",
+    )
     run = subprocess.run(
         [sys.executable, "-c", _TWO_DEVICES],
         cwd=Path(__file__).parents[1],
@@ -413,6 +423,51 @@ def test_fit_on_an_apple_gpu():
             result = fit(START, PRIORS, data, dtype=dtype)
             assert result.values["dra"].devices() == {mtl}
             assert abs(result.values["dra"] - 150.0) < 3.0
+
+
+@pytest.mark.parametrize("where", ["float64", "committed"])
+def test_float64_steps_on_an_apple_gpu(where):
+    """Float64 inputs, or float32 ones left on the GPU, reach the CPU."""
+    from tests import test_evidence, test_radio_clean
+    from virgil.detection import rescale_errors
+    from virgil.fields import GaussianField
+    from virgil.imaging import log_evidence
+    from virgil.inference import laplace_cov
+    from virgil.models import Image, PointSource, System
+    from virgil.radio_clean import clean
+
+    try:
+        mtl = jax.devices("mtl")[0]
+    except RuntimeError:
+        pytest.skip("no Apple GPU (jax-graft)")
+    z = onp.random.default_rng(0).normal(size=(8, 8))
+    env = Image(GaussianField(z, 1.5, 2.0), 1.0, flux=0.4)
+    scene = System(star=PointSource(), env=env)
+    radio = test_radio_clean._data([(1.0, 48, 48)])
+    inputs = DATA, TRUTH, scene, test_evidence.DATA, radio
+
+    def run(data, truth, scene, image_data, radio):
+        params, values = ["dra", "ddec", "flux"], [150.0, -80.0, 0.02]
+        flux = {"env.flux": dist.Uniform(0.0, 1.0)}
+        return (
+            laplace_cov(np.asarray(values), params, truth, data),
+            rescale_errors(truth, data)[0].d_vis,
+            log_evidence(scene, image_data),
+            log_evidence(scene, image_data, priors=flux),
+            clean(radio, 97, 40.0, niter=50).model,
+        )
+
+    expected = run(*inputs)
+    if where == "float64":
+        with jax.enable_x64(True):
+            inputs = cast_tree(inputs, "float64")
+    else:
+        inputs = jax.device_put(inputs, mtl)
+    with jax.default_device(mtl):
+        found = run(*inputs)
+    for a, b in zip(found, expected):
+        a, b = onp.asarray(a), onp.asarray(b)
+        assert onp.allclose(a, b, rtol=1e-3, atol=1e-3 * abs(b).max())
 
 
 @pytest.mark.parametrize("dtype", ["float32", "float64"])

@@ -54,6 +54,20 @@ def _check(dtype):
 
 
 @contextlib.contextmanager
+def off_limited_device():
+    """Make the CPU the default device if the active one cannot do float64.
+
+    For code that only reads float64 input, at the ambient precision;
+    :func:`run_in` includes it.
+    """
+    if _lacks_float64(_active_device()):
+        with jax.default_device(_cpu()):
+            yield
+    else:
+        yield
+
+
+@contextlib.contextmanager
 def run_in(dtype):
     """Run the enclosed code with JAX's 64-bit mode on or off.
 
@@ -62,10 +76,9 @@ def run_in(dtype):
     one cannot do float64.
     """
     _check(dtype)
-    device = contextlib.nullcontext()
-    if dtype == "float64" and _lacks_float64(_active_device()):
-        device = jax.default_device(_cpu())
-    with jax.enable_x64(dtype == "float64"), device:
+    double = dtype == "float64"
+    device = off_limited_device() if double else contextlib.nullcontext()
+    with jax.enable_x64(double), device:
         yield
 
 

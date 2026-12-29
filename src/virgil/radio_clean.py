@@ -631,6 +631,7 @@ def clean(
             weighting, robust, uv_cell, None, None, uvtaper=uvtaper
         )
         vis = onp.asarray(data.vis, dtype=onp.complex128)
+        u, v = onp.asarray(data.u), onp.asarray(data.v)
 
         def dirty(a):
             return data._adjoint(a, w, npix, pixel_scale_mas, chunk_size)
@@ -679,10 +680,7 @@ def clean(
         while True:
             if total:
                 resid = dirty(
-                    vis
-                    - _model_vis(
-                        model, data.u, data.v, pixel_scale_mas, chunk_size
-                    )
+                    vis - _model_vis(model, u, v, pixel_scale_mas, chunk_size)
                 )
             else:
                 resid = dirty(vis)
