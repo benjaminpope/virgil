@@ -365,14 +365,22 @@ def _static_scene(static, mjd):
     return System(primary=PointSource(), comp=static(d1, d2))
 
 
+# Closure phases (deg), visibilities and image pixels, per dtype.
+ATOL = {False: 1e-3, True: 1e-6}
+DTYPES = pytest.mark.parametrize(
+    "x64", [False, True], ids=["float32", "float64"]
+)
+
+
+@DTYPES
 @pytest.mark.parametrize("case", NESTED)
-def test_nested_orbital_offsets_add(case):
+def test_nested_orbital_offsets_add(case, x64):
     component, static = NESTED[case]
     scene = System(primary=PointSource(), comp=component)
     mjds = T_REF + onp.array([0.0, 40.0, 400.0])
-    data = _epochs(mjds)
     assert scene.time_dependent
-    with jax.enable_x64(True):
+    with jax.enable_x64(x64):
+        data = _epochs(mjds)
         moving = onp.asarray(data.model(scene))
         vis, phi = [], []
         for part, mjd in zip(data.split_by_epoch(), mjds):
@@ -380,28 +388,51 @@ def test_nested_orbital_offsets_add(case):
             assert not snapshot.time_dependent
             flat = _static_scene(static, mjd)
             want = onp.asarray(part.model(flat))
-            onp.testing.assert_allclose(part.model(snapshot), want, atol=1e-6)
+            # limit: science: 1/10 of the best closure phase (0.01 deg) and
+            # visibility (1e-3) precision; float64 far below both
             onp.testing.assert_allclose(
-                snapshot.render(64, 64.0), flat.render(64, 64.0), atol=1e-6
+                part.model(snapshot), want, atol=ATOL[x64]
+            )
+            # limit: science: as above, in units of the total flux
+            onp.testing.assert_allclose(
+                snapshot.render(64, 64.0),
+                flat.render(64, 64.0),
+                atol=ATOL[x64],
             )
             vis.append(want[: part.vis.size])
             phi.append(want[part.vis.size :])
-    onp.testing.assert_allclose(moving, onp.concatenate(vis + phi), atol=1e-6)
+    # limit: science: as above
+    onp.testing.assert_allclose(
+        moving, onp.concatenate(vis + phi), atol=ATOL[x64]
+    )
 
 
+@DTYPES
 @pytest.mark.parametrize("case", NESTED)
-def test_bandwidth_smearing_follows_nested_offsets(case):
+def test_bandwidth_smearing_follows_nested_offsets(case, x64):
     component, static = NESTED[case]
     scene = System(primary=PointSource(), comp=component)
-    mjd = T_REF + 40.0
-    data = _epochs(onp.array([mjd]))
-    smeared = data.with_bandwidth(2.2e-6 / 20.0)
-    with jax.enable_x64(True):
-        got = onp.asarray(smeared.model(scene.at(mjd)))
-        want = onp.asarray(smeared.model(_static_scene(static, mjd)))
-        sharp = onp.asarray(data.model(scene.at(mjd)))
-    onp.testing.assert_allclose(got, want, atol=1e-6)
-    assert not onp.allclose(got, sharp, atol=1e-3)
+    mjds = T_REF + onp.array([0.0, 40.0, 400.0])
+    with jax.enable_x64(x64):
+        data = _epochs(mjds)
+        smeared = data.with_bandwidth(2.2e-6 / 20.0)
+        moving = onp.asarray(smeared.model(scene))
+        sharp = onp.asarray(data.model(scene))
+        vis, phi = [], []
+        for part, mjd in zip(smeared.split_by_epoch(), mjds):
+            want = onp.asarray(part.model(_static_scene(static, mjd)))
+            # limit: science: as in test_nested_orbital_offsets_add
+            onp.testing.assert_allclose(
+                part.model(scene.at(mjd)), want, atol=ATOL[x64]
+            )
+            vis.append(want[: part.vis.size])
+            phi.append(want[part.vis.size :])
+    # limit: science: as above
+    onp.testing.assert_allclose(
+        moving, onp.concatenate(vis + phi), atol=ATOL[x64]
+    )
+    # limit: science: smearing this wide is visible at the data's precision
+    assert not onp.allclose(moving, sharp, atol=1e-3)
 
 
 def test_gradients_through_nested_orbits():
@@ -415,15 +446,25 @@ def test_gradients_through_nested_orbits():
         comp = Attached(Attached(PointSource(0.1), inner), outer)
         return System(primary=PointSource(), comp=comp)
 
-    truth = jax.numpy.array([90.0, 730.0])
-    data = data.with_model(scene(truth))
-    grad = jax.jit(jax.grad(lambda p: model_loglike(scene(p), data)))(
-        0.98 * truth
-    )
-    assert onp.all(onp.isfinite(grad)) and onp.all(grad != 0.0)
+    with jax.enable_x64(True):
+        truth = jax.numpy.array([90.0, 730.0])
+        data = data.with_model(scene(truth))
+        loglike = jax.jit(lambda p: model_loglike(scene(p), data))
+        point = 0.98 * truth
+        grad = jax.jit(jax.grad(loglike))(point)
+        step = 1e-5  # days
+        numeric = [
+            (loglike(point + h) - loglike(point - h)) / (2 * step)
+            for h in step * onp.eye(2)
+        ]
+    assert onp.all(grad != 0.0)
+    # limit: science: a sampler needs a few digits; a wrong factor or sign
+    # changes a derivative by order unity
+    onp.testing.assert_allclose(grad, numeric, rtol=1e-4)
 
 
-def test_companions_of_one_primary_as_attached_components():
+@DTYPES
+def test_companions_of_one_primary_as_attached_components(x64):
     system = HierarchicalOrbit(
         1.4,
         [0.5, 0.2],
@@ -443,8 +484,8 @@ def test_companions_of_one_primary_as_attached_components():
         c=Attached(PointSource(fluxes[1]), system.companion(1)),
     )
     mjds = T_REF + onp.array([0.0, 40.0, 400.0])
-    data = _epochs(mjds)
-    with jax.enable_x64(True):
+    with jax.enable_x64(x64):
+        data = _epochs(mjds)
         moving = onp.asarray(data.model(scene))
         vis, phi = [], []
         for part, mjd in zip(data.split_by_epoch(), mjds):
@@ -461,7 +502,11 @@ def test_companions_of_one_primary_as_attached_components():
             vis.append(want[: part.vis.size])
             phi.append(want[part.vis.size :])
             pair = OrbitalBinary(system.companion(1), 0.1).at(mjd)
+            # limit: rounding: the same orbit solved twice, in one dtype
             assert (float(pair.dra), float(pair.ddec)) == pytest.approx(
                 positions[1]
             )
-    onp.testing.assert_allclose(moving, onp.concatenate(vis + phi), atol=1e-6)
+    # limit: science: as in test_nested_orbital_offsets_add
+    onp.testing.assert_allclose(
+        moving, onp.concatenate(vis + phi), atol=ATOL[x64]
+    )

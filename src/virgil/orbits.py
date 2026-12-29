@@ -92,6 +92,18 @@ def _check_orbit(cls, orbit):
     )
 
 
+def _check_angles(cls, orbit):
+    """The checks on the Campbell angles of an orbit, or of several."""
+    _check(
+        cls,
+        (
+            ("inc", orbit.inc, lambda x: (x >= 0) & (x < 180), "in [0, 180)"),
+            ("omega", orbit.omega, lambda x: True, "finite"),
+            ("Omega", orbit.Omega, lambda x: True, "finite"),
+        ),
+    )
+
+
 def _days_since(mjd, t_ref):
     """``mjd - t_ref`` in days, in float64 on the host when ``mjd`` is known.
 
@@ -207,19 +219,10 @@ class KeplerOrbit(zdx.Base):
 
     def __check_init__(self):
         _check_orbit("KeplerOrbit", self)
+        _check_angles("KeplerOrbit", self)
         _check(
             "KeplerOrbit",
-            (
-                (
-                    "inc",
-                    self.inc,
-                    lambda x: (x >= 0) & (x < 180),
-                    "in [0, 180)",
-                ),
-                ("a_mas", self.a_mas, lambda x: x >= 0, "non-negative"),
-                ("omega", self.omega, lambda x: True, "finite"),
-                ("Omega", self.Omega, lambda x: True, "finite"),
-            ),
+            (("a_mas", self.a_mas, lambda x: x >= 0, "non-negative"),),
         )
 
     @classmethod
@@ -542,10 +545,12 @@ class HierarchicalOrbit(zdx.Base):
                     lambda x: onp.diff(x, prepend=0.0) > 0,
                     "positive and increasing (companions innermost first)",
                 ),
+                ("ecc", self.ecc, lambda x: (x >= 0) & (x < 1), "in [0, 1)"),
+                ("dt_peri", self.dt_peri, lambda x: True, "finite"),
+                ("plx", self.plx, lambda x: x >= 0, "non-negative"),
             ),
         )
-        for k in range(self.n_companions):
-            self.jacobi(k)  # KeplerOrbit's checks on the elements
+        _check_angles("HierarchicalOrbit", self)
 
     @property
     def n_companions(self):
