@@ -250,10 +250,19 @@ You can make TV and TSV images from V² and closure phases alone, with [`LinearI
 **When to turn it on:** when nothing else fixes the flux scale (no star or other component, and no radio data). These data do not change when the image is multiplied by a constant, but a penalty on the pixel fluxes does, so the fit can lower it by shrinking the whole image. With the setting, the regularizers act on the unit-sum image, `fluxes / total_flux`.
 
 ```python
-image = LinearImage(start_pixels, scale_mas, regularize_unit_sum=True)
-penalty = [TV(w, beam_mas=beam_mas)]
-first = fit(image, image_priors(image), data.select(observables="vis"), penalty, method="lbfgsb")
-result = fit(first.model, image_priors(first.model), data, penalty, method="lbfgsb")
+from virgil.coverage import nrm_oidata
+from virgil.imaging import TV
+from virgil.models import LinearImage
+
+# V² and closure phases of the same ring, without the star
+v2cp = nrm_oidata(wavelength_m=4.8e-6).with_model(Image.from_brightness(truth_image, pixel_scale), key=jax.random.PRNGKey(4))
+start_pixels = jnp.full((npix, npix), 1 / npix**2)
+
+image = LinearImage(start_pixels, pixel_scale, regularize_unit_sum=True)
+penalty = [TV(30.0, beam_mas=beam(v2cp).major_mas)]
+first = fit(image, image_priors(image), v2cp.select(observables="vis"), penalty, method="lbfgsb")
+result = fit(first.model, image_priors(first.model), v2cp, penalty, method="lbfgsb")
+print("converged:", result.info["converged"])
 ```
 
 This fits V² first, then adds the closure phases from where that fit ended. Use the same two steps when virgil refuses an image for sitting where a visibility is zero. It does not always work, so check `result.info["converged"]` again.
