@@ -998,3 +998,58 @@ def test_flat_columns_in_very_different_units_are_all_counted():
     assert report["n_flat"] == 2
     s = report["groups"]["all"]["s"]
     assert s == pytest.approx(onp.sqrt(rest @ rest / 18), rel=1e-10)
+
+
+def _null_crossing_problem(slope):
+    """A latent Jacobian with two closure rows near a visibility null: they
+    share a baseline, so both are ``slope`` times one direction."""
+    rng, gidx, groups, x = _synthetic([16, 8], 3, scale=2.0)
+    j = rng.standard_normal((24, 30)) * 10 ** rng.uniform(-3, 1, 30)
+    row = rng.standard_normal(30)
+    j[18], j[21] = slope * row, -0.8 * slope * row
+    return x, j, row, gidx, groups
+
+
+@pytest.mark.parametrize("pooled", [True, False])
+@pytest.mark.parametrize("slope", [1e4, 1e6, 1e11])
+def test_a_very_steep_latent_direction_does_not_stop_the_scales(slope, pooled):
+    """The steep direction takes one datum's worth of freedom, whatever its
+    size: rotate the two rows, and the answer is the one with it projected
+    out, up to 1/slope². Before, 1e4 stalled and 1e11 gave NaN."""
+    with jax.enable_x64(True):
+        x, j, _, gidx, groups = _null_crossing_problem(slope)
+        if pooled:
+            gidx = 0 * gidx
+            groups = NoiseGroups(("all",), (onp.arange(24),), (24,))
+        rep = group_scales(_plain(x, groups), dense=j)
+        assert rep["converged"]
+        s = _s(rep)
+        # γ_g by the data-space formula with the steep direction q removed:
+        # P = C⁻¹ - C⁻¹q(qᵀC⁻¹q)⁻¹qᵀC⁻¹, C = diag(s²) + J₀J₀ᵀ, N_g - γ_g =
+        # s_g² tr_g P.
+        q = onp.zeros((24, 1))
+        q[18], q[21] = 1.0, -0.8
+        j0 = j.copy()
+        j0[[18, 21]] = 0.0
+        # Remove the part of the other rows along the steep latent direction.
+        unit = j[18] / onp.linalg.norm(j[18])
+        j0 -= onp.outer(j0 @ unit, unit)
+        p = onp.linalg.inv(onp.diag(s[gidx] ** 2) + j0 @ j0.T)
+        p -= p @ q @ onp.linalg.inv(q.T @ p @ q) @ q.T @ p
+        dof = s**2 * onp.bincount(gidx, onp.diag(p))
+        want = onp.sqrt(onp.bincount(gidx, x**2) / dof)
+        onp.testing.assert_allclose(s, want, rtol=1e-6)
+
+
+def test_a_flat_column_along_the_steep_direction_is_counted_once():
+    with jax.enable_x64(True):
+        x, j, row, gidx, groups = _null_crossing_problem(1e8)
+        f = j @ row[:, None]  # moves the visibility at the null as z does
+        rep = group_scales(_plain(x, groups), dense=j, flat=f)
+        assert rep["converged"] and rep["n_flat"] == 1
+        # Shifting the latents by the flat direction changes nothing.
+        q = f / onp.linalg.norm(f)
+        again = group_scales(
+            _plain(x, groups), dense=j - q @ (q.T @ j), flat=f
+        )
+        onp.testing.assert_allclose(_s(rep), _s(again), rtol=1e-6)

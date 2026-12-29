@@ -397,16 +397,26 @@ def _group_scales(problem, groups, dense, flat, prior):
         flat = _flat_basis(flat, 1e-12 * max(size, n**0.5))
     else:
         flat = flat.reshape(n, 0)
-    cols = np.concatenate([dense, flat], axis=1)
-    pi = np.zeros((cols.shape[1],) * 2)
-    pi = pi.at[:n_z, :n_z].set(np.eye(n_z))
     if prior is not None:
         prior = np.asarray(prior, float)
         if prior.ndim != 2 or prior.shape[1] != n_z:
             raise ValueError(
                 f"prior must have shape (m, {n_z}), got {prior.shape}."
             )
-        pi = pi.at[:n_z, :n_z].add(prior.T @ prior)
+        root = np.linalg.cholesky(np.eye(n_z) + prior.T @ prior)
+        dense = np.linalg.solve(root, dense.T).T
+    if n_z:
+        # Orthogonal columns, clear of the flat ones: the same γ and r2, and
+        # one very large column (closure phases at a visibility null) cannot
+        # make the Gram matrix indefinite by rounding. Cholesky does not mind
+        # the columns' sizes, only the angles between them.
+        for _ in range(2):  # the second pass removes the first's rounding
+            dense = dense - flat @ (flat.T @ dense)
+        u, sv, _ = np.linalg.svd(dense, full_matrices=False)
+        dense = u * sv
+        n_z = dense.shape[1]
+    cols = np.concatenate([dense, flat], axis=1)
+    pi = np.diag((np.arange(cols.shape[1]) < n_z).astype(float))
     v = np.concatenate([x[:, None], cols], axis=1)
 
     def solve(beta):
