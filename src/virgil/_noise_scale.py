@@ -312,9 +312,16 @@ def closed_triangles(data):
     )
 
 
-def flat_basis(columns, floor, datasets, caller):
+def flat_basis(columns, floor, datasets, caller, size=None):
     """`_flat_basis` of the free parameters' columns, computed on
-    `closed_triangles` data, warning where the count may still be wrong."""
+    `closed_triangles` data, warning where the count may still be wrong.
+
+    ``size`` (n,) divides the rows, and so the rounding noise in them, while
+    the columns are counted: scaling rows does not change the rank, and one
+    steep row (a phase at a visibility null) then hides no column.
+    """
+    if size is not None:
+        columns = columns / size[:, None]
     u, sv = _unit_svd(columns, floor)
     counted = sv > _FLAT_CUT * sv[0] if sv.size else sv > 0
     operator = any(d.phi_mat is not None for d in datasets)
@@ -327,7 +334,8 @@ def flat_basis(columns, floor, datasets, caller):
             "another degenerate parameter.",
             stacklevel=external_stacklevel(),
         )
-    return u[:, counted]
+    u = u[:, counted]
+    return u if size is None else np.linalg.qr(u * size[:, None])[0]
 
 
 def warn_flipped_phases(model, data, scale, caller, reference):
@@ -391,10 +399,8 @@ def _group_scales(problem, groups, dense, flat, prior):
     flat = np.asarray(zero if flat is None else flat, float)
     if flat.size:
         # A column is invisible if a unit step of its parameter moves the
-        # residual by under 1e-12 of an error bar (or of the latents' columns,
-        # which have no units).
-        size = float(np.linalg.norm(dense, 2)) if n_z else 0.0
-        flat = _flat_basis(flat, 1e-12 * max(size, n**0.5))
+        # residual by under 1e-12 of an error bar.
+        flat = _flat_basis(flat, 1e-12 * n**0.5)
     else:
         flat = flat.reshape(n, 0)
     if prior is not None:

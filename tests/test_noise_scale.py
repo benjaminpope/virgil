@@ -1041,15 +1041,98 @@ def test_a_very_steep_latent_direction_does_not_stop_the_scales(slope, pooled):
         onp.testing.assert_allclose(s, want, rtol=1e-6)
 
 
+def _steep_limit(s2, a, steep, precision):
+    """``P`` of the restricted likelihood of ``d = a c + n`` when the rows
+    ``steep`` (zero outside the steep ones) are infinitely larger than ``a``:
+    ``steep c = 0``, and the data say nothing along col(steep)."""
+    c = null_space(steep) if steep.any() else onp.eye(a.shape[1])
+    q = null_space(steep.T) if steep.any() else onp.eye(a.shape[0])
+    m = q @ onp.linalg.inv(q.T @ (s2[:, None] * q)) @ q.T
+    a = a @ c
+    inner = a.T @ m @ a + c.T @ precision @ c
+    return m - m @ a @ onp.linalg.solve(inner, a.T @ m)
+
+
+def _assert_solves_the_steep_limit(s, x, gidx, parts, steep):
+    """``s`` against ``s_g² = r2_g / (N_g - γ_g)``, with ``r2`` after the flat
+    columns' refit alone and ``N_g - γ_g = s_g² tr_g P``. ``parts`` and
+    ``steep`` are the ``(latent, flat)`` columns away from the null, and at it
+    in units of the slope."""
+    s2 = s[gidx] ** 2
+    n_z = parts[0].shape[1]
+    precision = onp.zeros((n_z + parts[1].shape[1],) * 2)
+    precision[:n_z, :n_z] = onp.eye(n_z)
+    p = _steep_limit(s2, onp.hstack(parts), onp.hstack(steep), precision)
+    p_flat = _steep_limit(s2, parts[1], steep[1], precision[n_z:, n_z:])
+    r2 = onp.bincount(gidx, (s2 * (p_flat @ x)) ** 2)
+    dof = onp.bincount(gidx, s2 * onp.diag(p))
+    onp.testing.assert_allclose(s, onp.sqrt(r2 / dof), rtol=1e-6)
+
+
 def test_a_flat_column_along_the_steep_direction_is_counted_once():
     with jax.enable_x64(True):
-        x, j, row, gidx, groups = _null_crossing_problem(1e8)
+        slope = 1e8
+        x, j, row, gidx, groups = _null_crossing_problem(slope)
         f = j @ row[:, None]  # moves the visibility at the null as z does
         rep = group_scales(_plain(x, groups), dense=j, flat=f)
         assert rep["converged"] and rep["n_flat"] == 1
-        # Shifting the latents by the flat direction changes nothing.
-        q = f / onp.linalg.norm(f)
-        again = group_scales(
-            _plain(x, groups), dense=j - q @ (q.T @ j), flat=f
+        null = onp.isin(onp.arange(24), [18, 21])[:, None]
+        _assert_solves_the_steep_limit(
+            _s(rep),
+            x,
+            gidx,
+            (j * ~null, f * ~null),
+            (j * null / slope, f * null / slope),
         )
-        onp.testing.assert_allclose(_s(rep), _s(again), rtol=1e-6)
+
+
+@pytest.mark.parametrize("flat_slope", [0.0, 1.0])
+@pytest.mark.parametrize("slope", [1e8, 1e10])
+def test_a_visibility_null_hides_no_free_parameter(
+    monkeypatch, slope, flat_slope
+):
+    """Two steep rows in ``error_scale``'s Jacobian: the three free parameters
+    are counted, whether they too are steep there or not, and a column of
+    rounding noise, as large as the slope makes it, is not."""
+    from virgil import imaging
+    from virgil.fields import GaussianField
+    from virgil.models import Image, System
+
+    from .test_flat_rank import _vlti
+
+    x, j, _, gidx, groups = _null_crossing_problem(1.0)
+    rng = onp.random.default_rng(5)
+    f = rng.standard_normal((24, 3))
+    null = onp.isin(onp.arange(24), [18, 21])[:, None]
+    j[21] = rng.standard_normal(30)  # two baselines, each at its own null
+    dense = onp.where(null, slope, 1.0) * j
+    flat = onp.where(null, slope * flat_slope or 1.0, 1.0) * f
+    noise = 1e-9 * rng.standard_normal((24, 1))
+    noise = noise * onp.linalg.norm(dense, axis=1)[:, None]
+    jac = onp.hstack([dense, flat, noise])
+
+    def white(model, datasets, by_observable):
+        return _plain(x, groups)
+
+    def jacobian(model, datasets, paths, regularizers):
+        return jax.numpy.asarray(jac)
+
+    monkeypatch.setattr(imaging, "_pooled_white_problem", white)
+    monkeypatch.setattr(imaging, "_jitted_white_jacobian", jacobian)
+    latent = onp.zeros((5, 6))
+    env = Image(GaussianField(latent, 1.0, 2.0), 0.6, flux=0.3)
+    s, report = imaging.error_scale(
+        System(env=env),
+        _vlti(3),
+        priors=["env.flux", "env.dra", "env.ddec", "env.pa"],
+        by_observable=True,
+        full=True,
+    )
+    assert report["converged"] and report["n_flat"] == 3
+    _assert_solves_the_steep_limit(
+        onp.array(list(s.values())),
+        x,
+        gidx,
+        (j * ~null, f * (~null | (flat_slope == 0))),
+        (j * null, f * null * flat_slope),
+    )
