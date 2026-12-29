@@ -62,10 +62,11 @@ WEEKLY_PY313_SHARDS = 6
 # (about 8 GB each) filled the 16 GB runner. One worker needs more shards.
 WEEKLY_LOWEST_SHARDS = 11
 # The fast-tier floors (a pull request that changes pyproject.toml, `full-ci`,
-# a dispatch): 3 shards of about 40 estimated minutes each
-# (tests/test_durations.json, 2 workers) instead of 2 of 61, which outran the
-# 30-minute pull-request limit (virgil#840: shard 2/2 at the cap twice).
-FLOOR_SHARDS = 3
+# a dispatch): 4 shards of about 30 estimated minutes each
+# (tests/test_durations.json, 2 workers). 3 shards outran the 30-minute
+# pull-request limit (virgil#908: shard 1/3 cancelled at 87%), as 2 had before
+# (virgil#840: shard 2/2 at the cap twice).
+FLOOR_SHARDS = 4
 MACOS_SHARDS = 4
 
 # Seconds per test (pytest --timeout; a test's own `timeout` mark wins). Tests

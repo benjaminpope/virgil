@@ -108,7 +108,7 @@ the `acceptance` tests (studies and other tests over about a minute, on Python 3
 macOS with Python 3.12, Python 3.13 and the dependency floors. Pull requests labelled `full-ci` and
 manual dispatches (the release gate) add macOS, Python 3.13 and the floors and run every
 `integration` test on Python 3.12, `acceptance` included. A pull request that changes
-`pyproject.toml` adds the floors alone, in three shards. The two census scripts' tests run on a pull
+`pyproject.toml` adds the floors alone, in four shards. The two census scripts' tests run on a pull
 request that changes the script or the orbit code, and weekly. The lock-upgrade pull request runs
 the main tier, so a break only on py3.13 or macOS shows in the next weekly run, and a red lock PR
 opens no issue: watch it. A failing nightly opens one issue labelled `nightly-failure`, a failing
