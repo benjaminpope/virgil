@@ -45,7 +45,12 @@ def softmax_fit(reg, n=32, scale=7.5, noise=0.0, ring=False, **kw):
 
 
 def linear_fit(reg, method="lbfgs", unit=False, n=16, **kw):
+    # Plain L-BFGS has no bounds, so it fits the square roots of the pixels.
+    root = method == "lbfgs"
+
     def scene(p):
+        if root:
+            p, extra["parametrization"] = onp.sqrt(p), "sqrt"
         env = vm.LinearImage(
             p, 40.0, reference_flux=1.0 if unit else 0.5, **extra
         )
