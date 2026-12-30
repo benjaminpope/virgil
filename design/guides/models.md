@@ -1,6 +1,9 @@
-# Model composition
+# Models
 
-> Reference for agents, split out of [AGENTS.md](../AGENTS.md); the rules there still apply. Keep this file in step with the code.
+Read this before adding or changing a source model, `System` or a grid tool's
+handling of templates. The rules in [AGENTS.md](../../AGENTS.md) apply.
+New models are also added to
+`test_render_fourier_transform_matches_model_visibilities`.
 
 - There are two kinds of `SourceModel`. **Components** (`Component`
   subclasses: `PointSource`, `GaussianDisk`, `EllipticalGaussian`,
@@ -25,8 +28,7 @@
 - Parameters are addressed by zodiax dot-paths through component names
   (`"comp.flux"`); tools accept a template model plus paths anywhere they
   accept a model class (`build_model`). The argument is called `model`.
-- Grid tools that optimize a flux (`optimized_likelihood_grid`,
-  `optimized_flux_grid`, `laplace_flux_uncertainty_grid`, `absil_limits`, `injection_limits`)
+- Grid tools that optimize a flux (`optimized_grid`, `optimized_flux_grid`, `laplace_flux_uncertainty_grid`, `absil_limits`, `injection_limits`)
   use the one key whose last part is `flux` (`_utils.resolve_flux_param`);
   if there is none or more than one, the caller must pass `flux_param=`.
   Plotting uses the same rule.
