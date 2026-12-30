@@ -27,7 +27,8 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 
 The orbit census's script tests (tests/conftest.py) run in the weekly and full
 tiers, and on a pull request that touches the census scripts or orbit code.
-The float64 jobs skip the dtype-independent test files. Standard library and
+The float64 jobs skip the dtype-independent test files, and the gate's and
+main's float32 jobs skip the files that force float64. Standard library and
 the ``gh`` CLI only.
 """
 
@@ -210,6 +211,8 @@ def choose(
         )
         job["timeout"] = TIMEOUTS[name]
         job["census"] = full or (name == "gate" and census)
+        # Only where the float64 jobs run the same tests (tests/conftest.py).
+        job["skip_forced_x64"] = name in ("gate", "main") and job["x64"] == "0"
     return {"include": include}
 
 

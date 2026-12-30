@@ -146,6 +146,8 @@ jobs:
           JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES: "0"
           # The float64 jobs skip the dtype-independent files (conftest.py).
           VIRGIL_SKIP_DTYPE_INDEPENDENT: ${{ matrix.x64 }}
+          # A PR's or push's float32 jobs skip the float64-only files.
+          VIRGIL_SKIP_FORCED_X64: ${{ matrix.skip_forced_x64 && '1' || '' }}
           # The orbit census's script tests (conftest.py).
           VIRGIL_SKIP_CENSUS: ${{ !matrix.census && '1' || '' }}
           # Pack the shards by the timings that include `acceptance` tests.

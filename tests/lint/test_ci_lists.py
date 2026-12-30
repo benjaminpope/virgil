@@ -5,7 +5,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from tests.conftest import DTYPE_INDEPENDENT
+from tests.conftest import DTYPE_INDEPENDENT, FORCES_FLOAT64
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,6 +23,15 @@ ci = _load(".github/scripts/ci_matrix.py")
 def test_no_file_skipped_in_float64_carries_evidence():
     for name in DTYPE_INDEPENDENT:
         assert "validates(" not in (ROOT / "tests" / name).read_text(), name
+
+
+def test_files_skipped_in_float32_force_float64():
+    fixture = re.compile(
+        r"@pytest\.fixture\([^)]*autouse=True[^)]*\)\ndef \w+\(\):\n"
+        r"    with jax\.enable_x64\(True\):\n        yield\n"
+    )
+    for name in FORCES_FLOAT64:
+        assert fixture.search((ROOT / "tests" / name).read_text()), name
 
 
 def test_the_census_paths_exist():
