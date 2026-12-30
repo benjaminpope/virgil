@@ -494,6 +494,7 @@ def _gpu_steps(gpu):
     mem = [MaxEntropy(1.0)]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # two steps do not converge
+        latent = fit(scene, priors, data, max_steps=2)
         image = fit(
             pixels, pixel_priors, data, mem, method="lbfgsb", max_steps=2
         )
@@ -501,17 +502,22 @@ def _gpu_steps(gpu):
         def put(tree):
             return jax.device_put(tree, gpu)
 
-        left = dataclasses.replace(
-            image, model=put(image.model), values=put(image.values)
-        )
+        def left(r):
+            return dataclasses.replace(
+                r, model=put(r.model), values=put(r.values)
+            )
+
         flux = {"env.flux": dist.HalfNormal(np.asarray(1.0))}
         with jax.default_device(gpu):
-            laplace_samples(scene, data, 2, jax.random.key(2))
+            laplace_samples(
+                scene, data, 2, jax.random.key(2), priors=flux
+            )
             fit(put(scene), put(priors), put(data), max_steps=2)
             log_evidence(scene, data, priors=put(flux))
-            args = (left, put(pixel_priors), put(data), mem)
-            kkt_report(*args, level=1)
-            polished = newton_polish(*args, max_steps=1)
+            kkt_report(left(latent), put(priors), put(data), level=1)
+            polished = newton_polish(
+                left(image), pixel_priors, put(data), mem, max_steps=1
+            )
     return polished
 
 
