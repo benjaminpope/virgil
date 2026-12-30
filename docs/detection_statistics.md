@@ -158,7 +158,7 @@ of the `draw_batch` searches evaluated together, multiplying the working set
 by `draw_batch`.
 
 By default `draw_batch` is 1, except on an Apple GPU (JAX platform `mtl`),
-where it is up to 64 draws, and divides the chunk so that `chunk_size` is kept:
+where it is the largest divisor of the chunk up to 64, so that `chunk_size` is kept:
 one draw at a time is slower there than on the CPU. An explicit `batch_size`
 then applies to each of those searches; pass `draw_batch=1` if it was set to
 fit memory. The choice follows

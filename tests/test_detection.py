@@ -519,7 +519,8 @@ def test_default_draw_batch_on_metal_gives_the_same_draws(monkeypatch):
     metal = SimpleNamespace(platform="mtl")
     monkeypatch.setattr(detection, "_active_device", lambda: metal)
     b = _recover(key=7, n_null=4, injections=inj)
-    assert seen == [4, 4]
+    _recover(key=7, n_null=1)  # fewer draws, same chunk: same kernel
+    assert seen == [4, 4, 4]
     for part in ("null", "injected"):
         for stat in STATISTICS:
             onp.testing.assert_allclose(

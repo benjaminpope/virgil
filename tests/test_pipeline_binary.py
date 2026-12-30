@@ -9,6 +9,7 @@ import json
 import math
 import warnings
 import shutil
+from types import SimpleNamespace
 
 import jax
 import numpy as onp
@@ -18,6 +19,7 @@ pytest.importorskip("h5py")
 pytest.importorskip("nbclient")
 
 import virgil  # noqa: E402
+from virgil import _precision  # noqa: E402
 from tests._shared import executed_quicklook  # noqa: E402
 from virgil import BinaryModelCartesian, OIData  # noqa: E402
 from virgil.pipeline import (  # noqa: E402
@@ -29,6 +31,7 @@ from virgil.pipeline import (  # noqa: E402
     load,
 )
 from virgil.pipeline import cli  # noqa: E402
+from virgil.pipeline._core import provenance  # noqa: E402
 
 # The module's tests share expensive module-scoped fixtures: with
 # ``pytest -n N --dist loadgroup`` they run on one worker, which builds each
@@ -388,6 +391,14 @@ def test_ruffio_limits_are_the_default_on_the_search_maps(full_run):
     assert onp.isnan(grid["limit_flux"][inside | bad]).all()
     want = truncnorm.ppf(q, -mu[ok] / s[ok], onp.inf, loc=mu[ok], scale=s[ok])
     onp.testing.assert_allclose(grid["limit_flux"][ok], want, rtol=1e-4)
+
+
+def test_provenance_device_follows_the_active_device(monkeypatch):
+    metal = SimpleNamespace(platform="mtl")
+    monkeypatch.setattr(_precision, "_active_device", lambda: metal)
+    versions = provenance()
+    assert versions["device"] == "mtl"
+    assert versions["backend"] == jax.default_backend()
 
 
 def test_run_folder_without_device_is_still_accepted(full_run, data, tmp_path):

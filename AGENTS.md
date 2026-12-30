@@ -208,7 +208,7 @@ on every device: for numbers you report, load the data and make the call inside
 | Work | Device | Speed against float64 on 4 CPU threads |
 | --- | --- | --- |
 | `likelihood_grid`, 10⁵ grid points or more, called repeatedly | GPU | 4.6–30× once compiled (on JWST data 5–6×, or about 3× against the default float32); a single 10⁶-point grid of 56 observables only breaks even |
-| `injection_recovery`, about 250 draws or more, with `draw_batch=64` (the default there) | GPU | about 7× once compiled; 1–2.5× for one run of 256 draws including compilation; slower for one run of 64 |
+| `injection_recovery`, about 250 draws or more, with `draw_batch=64` (the default on an Apple GPU; pass it on CUDA) | GPU | about 7× once compiled; 1–2.5× for one run of 256 draws including compilation; slower for one run of 64 |
 | The same with `draw_batch=1` (the default elsewhere) | CPU | the GPU is slower |
 | `fit`, small images, radio imaging | CPU | small image fits started on the GPU took 1.3–3× longer |
 | NUTS | CPU | at 100 observables the GPU was 5–37× slower |
