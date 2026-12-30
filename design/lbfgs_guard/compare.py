@@ -139,7 +139,7 @@ def radio_image_fit():
     )
     data = ComplexVisData.from_arrays(u, v, vis, 400.0, freq)
 
-    def scene(values):
+    def scene(**values):
         return start.set("log_brightness", values["log_brightness"])
 
     priors = {
@@ -147,7 +147,7 @@ def radio_image_fit():
         **nu.priors(),
     }
     init = {"log_brightness": onp.zeros((npix, npix)), **nu.defaults()}
-    term = data.term(scene, nu, chi2="direct")
+    term = data.term(lambda v: scene(**v), nu, chi2="direct")
     return fit(
         scene,
         priors,
@@ -169,9 +169,9 @@ FITS = {
     "tsv_softmax": lambda: softmax_fit(
         TSV(300.0, beam_mas=7.5), n=24, noise=1.0
     ),
-    "tv_linear": lambda: linear_fit(TV(10.0, beam_mas=100.0)),
+    "tv_linear": lambda: linear_fit(TV(10.0, path="env", beam_mas=100.0)),
     "tsv_linear_precond": lambda: linear_fit(
-        TSV(10.0, beam_mas=100.0), precondition=True
+        TSV(10.0, path="env", beam_mas=100.0), precondition="diag"
     ),
     "unit_total_lbfgsb": lambda: linear_fit(
         TSV(10.0, beam_mas=100.0), method="lbfgsb", unit=True
@@ -187,7 +187,7 @@ FITS = {
         MaxEntropy(30.0), method="lbfgs", dtype="float32"
     ),
     "tv_linear_float32": lambda: linear_fit(
-        TV(10.0, beam_mas=100.0), dtype="float32"
+        TV(10.0, path="env", beam_mas=100.0), dtype="float32"
     ),
 }
 
