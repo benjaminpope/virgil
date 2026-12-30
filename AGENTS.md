@@ -237,7 +237,8 @@ also run float64, so keep float64 there.
    NaN, so test with `np.isfinite(x).all()`.
 5. Start Python with `JAX_PLATFORMS=cpu,mtl` and scope the GPU to the one call
    that needs it; run one GPU job at a time.
-   Call `fit` outside the scope: float64 raises an error inside it.
+   `fit` and virgil's other float64 steps move to the CPU by themselves, even
+   inside the scope; without `cpu` in `JAX_PLATFORMS` they raise an error.
 
    ```python
    with jax.default_device(jax.devices("mtl")[0]):

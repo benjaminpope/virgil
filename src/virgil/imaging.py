@@ -56,7 +56,7 @@ from ._geometry import (
 )
 from ._utils import FWHM_PER_SIGMA, _per_dataset, _reference, mas2rad
 from ._deprecate import external_stacklevel, keyword_only, renamed
-from ._precision import cast_tree, run_in
+from ._precision import cast_tree, off_limited_device, run_in
 from ._flat import _base, _flat_coordinate
 from .angles import is_angle_vector
 from .fitting import (
@@ -2784,6 +2784,7 @@ def _field_images(model, path, caller):
     return paths
 
 
+@off_limited_device()
 def _evidence_latents(model, path, caller):
     """The paths of every whitened latent that ``path`` selects: those of Images
     with a GaussianField and the Gaussian-process latents of MultipoleDisks.
@@ -2889,19 +2890,20 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
     )
     chi2 = float(r @ r)
     log_norm = _log_norm(model, data)
-    z2 = sum(
-        onp.sum(onp.asarray(model.get(latent), dtype=float) ** 2)
-        for latent in latent_paths
-    )
+    with run_in("float64"):
+        double = cast_tree(model, "float64")
+        latents = [onp.asarray(double.get(p), float) for p in latent_paths]
+    z2 = sum(onp.sum(z**2) for z in latents)
     if not extra_paths:
         # log det(I + JᵀJ) = Σ log(1 + s²); the singular values avoid forming
         # the Gram matrix (see "Evidence" in docs/api/imaging.md).
         singular = _singular_values(jac)
         logdet = float(onp.sum(onp.log1p(singular**2)))
         return float(-0.5 * chi2 - log_norm - 0.5 * z2 - 0.5 * logdet)
-    n_z = sum(int(onp.size(model.get(latent))) for latent in latent_paths)
-    jac_z = jac[:, :n_z]
-    jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
+    n_z = sum(z.size for z in latents)
+    with run_in("float64"):
+        jac_z = jac[:, :n_z]
+        jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
     singular, vt = _svd(jac_z)
     logdet = float(onp.sum(onp.log1p(singular**2)))
     c = vt @ (onp.asarray(jac_z, dtype=float).T @ jac_extra)
@@ -2911,7 +2913,7 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
     blocks = []
     with run_in("float64"):
         for p in extra_paths:
-            x = np.asarray(model.get(p), dtype=np.float64)
+            x = np.asarray(double.get(p), dtype=np.float64)
             if _flat_coordinate(priors[p]) is not None:
                 blocks.append(onp.zeros((x.size, x.size)))
                 continue
@@ -2931,7 +2933,9 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
         log_prior = sum(
             float(
                 np.sum(
-                    _log_prior(priors[p], np.asarray(model.get(p), np.float64))
+                    _log_prior(
+                        priors[p], np.asarray(double.get(p), np.float64)
+                    )
                 )
             )
             for p in extra_paths
