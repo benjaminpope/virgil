@@ -640,6 +640,17 @@ def test_closure_phases_of_two_insnames_share_nothing(spec):
     assert len(set.union(*frames)) == n_t3
 
 
+def test_a_v2_only_insname_lends_to_one_closure_table():
+    hdul = _instrument_tables((V2_ONLY, T3_ONLY, T3_ONLY))
+    with pytest.warns(UserWarning, match="6 closure-phase triangle legs"):
+        record = read_oifits(hdul)
+    legs = onp.stack([record[f"i_cps{k}"] for k in (1, 2, 3)])
+    first, second = legs.reshape(3, 2, -1).transpose(1, 0, 2)
+    n_v2 = 2 * len(PAIRS)  # two channels of P0's rows, the first samples
+    assert (first < n_v2).all()
+    assert (second >= n_v2).all()
+
+
 def test_closure_phases_never_pair_with_another_array():
     # STA_INDEX belongs to an array: a V² table of another ARRNAME that
     # reuses the station numbers and wavelengths (at other (u, v)) must not
