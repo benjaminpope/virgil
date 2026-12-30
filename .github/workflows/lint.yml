@@ -7,12 +7,8 @@ on:
   pull_request:
   # Dispatched on the lock-upgrade branch by lock-upgrade.yml.
   workflow_dispatch:
-  # Called by tests.yml (release-gate): the outputs prove the jobs ran, as a
-  # called workflow reports success when its jobs skip.
+  # Called by tests.yml (release-gate).
   workflow_call:
-    outputs:
-      ruff_ok: {value: "${{ jobs.lint.outputs.ok }}"}
-      checks_ok: {value: "${{ jobs.checks.outputs.ok }}"}
 
 concurrency:
   group: lint-${{ github.workflow }}-${{ github.ref }}${{ github.workflow != 'lint' && format('-{0}', github.run_id) || '' }}
@@ -33,7 +29,6 @@ jobs:
   lint:
     name: Ruff check
     runs-on: ubuntu-26.04
-    outputs: {ok: "${{ steps.ok.outputs.ok }}"}
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -48,16 +43,12 @@ jobs:
       - name: ruff format --check
         run: uvx ruff@${RUFF_VERSION} format --diff --force-exclude src tests examples scripts
 
-      - id: ok
-        run: echo ok=true >> "$GITHUB_OUTPUT"
-
   # Checks that need virgil importable but no JAX compiles: the package
   # layout, the release and CI tooling and, except on pull requests (the
   # `warnings` job), generated docs and provenance. tests.yml skips tests/lint.
   checks:
     name: package layout, docs sync and tooling
     runs-on: ubuntu-26.04
-    outputs: {ok: "${{ steps.ok.outputs.ok }}"}
     timeout-minutes: 10
     steps:
       - name: checkout
@@ -80,9 +71,6 @@ jobs:
             ${{ github.event_name == 'pull_request' &&
             '--ignore=tests/lint/test_tutorial_docs_sync.py --ignore=tests/lint/test_provenance.py --ignore=tests/lint/test_references_sync.py' || '' }}
         run: .venv/bin/python -m pytest tests/lint -rs
-
-      - id: ok
-        run: echo ok=true >> "$GITHUB_OUTPUT"
 
   warnings:
     name: docs sync and provenance (warning only)

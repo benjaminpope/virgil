@@ -62,8 +62,8 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "acceptance: studies and other integration tests over about a minute, "
-        "run weekly, with the full-ci label and on dispatch. Always pair it "
-        "with `integration` (tests/lint checks)",
+        "run weekly, with the full-ci label and on dispatch. Implies "
+        "`integration`",
     )
 
 
@@ -83,7 +83,7 @@ def pytest_addoption(parser):
 # float64 CI jobs (VIRGIL_SKIP_DTYPE_INDEPENDENT=1) skip them, since the
 # float32 jobs already run them. Every other file, including each one that
 # carries a `validates` marker (the evidence virgil-validation reads from the
-# float64 run), stays in both. tests/lint/test_ci_config.py checks the list.
+# float64 run), stays in both. tests/lint/test_ci_lists.py checks the list.
 DTYPE_INDEPENDENT = (
     "test_argument_order.py",
     "test_deprecate.py",
@@ -159,6 +159,9 @@ def pytest_itemcollected(item):
     The registry's marks are added later, in ``pytest_collection_modifyitems``,
     so every one seen here is inline.
     """
+    # `-m "not integration"` must deselect these too.
+    if item.get_closest_marker("acceptance"):
+        item.add_marker(pytest.mark.integration)
     default = item.config.getini("xfail_strict")
     if any(
         not m.kwargs.get("strict", default) for m in item.iter_markers("xfail")
