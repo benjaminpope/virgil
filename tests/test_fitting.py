@@ -490,7 +490,10 @@ def _gpu_steps(gpu):
     pixels = LinearImage(
         np.full((4, 4), 0.25), 12.0, parametrization="sqrt", reference_flux=1.0
     )
-    priors, pixel_priors = image_priors(scene), image_priors(pixels)
+    # a prior that holds an array, so leaving it on the GPU matters
+    flux = {"env.flux": dist.HalfNormal(np.asarray(1.0))}
+    priors = {**image_priors(scene), **flux}
+    pixel_priors = image_priors(pixels)
     mem = [MaxEntropy(1.0)]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # two steps do not converge
@@ -507,7 +510,6 @@ def _gpu_steps(gpu):
                 r, model=put(r.model), values=put(r.values)
             )
 
-        flux = {"env.flux": dist.HalfNormal(np.asarray(1.0))}
         with jax.default_device(gpu):
             laplace_samples(scene, data, 2, jax.random.key(2), priors=flux)
             fit(put(scene), put(priors), put(data), max_steps=2)

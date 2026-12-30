@@ -5385,7 +5385,6 @@ def _polish_setup(result, priors, data, regularizers, noise, likelihoods):
         model=uncommit_limited(result.model),
         values=uncommit_limited(result.values),
     )
-    priors = uncommit_limited(priors)
     problem = cast_tree(
         _Objective(
             result.model,
