@@ -240,7 +240,7 @@ jobs:
   # deletes JAX caches from earlier weeks, to stay under GitHub's 10 GB.
   nightly-report:
     name: report the nightly run
-    needs: [build, package, x64-evidence, lint, docs]
+    needs: [matrix, build, package, x64-evidence, lint, docs]
     # A dispatch from a branch must not post to or close main's issue.
     if: always() && (github.event_name == 'schedule' || (inputs.nightly && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-26.04
@@ -252,6 +252,8 @@ jobs:
       - name: open, update or close the issue
         env:
           REPORT: ${{ github.event.schedule == '0 3 * * 0' && 'weekly' || 'nightly' }}
+          JOBS: ${{ toJSON(needs) }}
+          MATRIX: ${{ needs.matrix.outputs.matrix }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           # lint and docs run on Sundays only: skipped there is not red.
@@ -287,6 +289,8 @@ jobs:
       - name: open, update or close the issue
         env:
           REPORT: main
+          JOBS: ${{ toJSON(needs) }}
+          MATRIX: ${{ needs.matrix.outputs.matrix }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RESULT: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failure' || needs.build.result == 'success' && needs.package.result == 'success' && 'success' || 'skipped' }}

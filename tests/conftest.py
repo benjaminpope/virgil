@@ -62,8 +62,8 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "acceptance: studies and other integration tests over about a minute, "
-        "run weekly, with the full-ci label and on dispatch. Always pair it "
-        "with `integration` (tests/lint checks)",
+        "run weekly, with the full-ci label and on dispatch. Implies "
+        "`integration`",
     )
 
 
@@ -159,6 +159,9 @@ def pytest_itemcollected(item):
     The registry's marks are added later, in ``pytest_collection_modifyitems``,
     so every one seen here is inline.
     """
+    # `-m "not integration"` must deselect these too.
+    if item.get_closest_marker("acceptance"):
+        item.add_marker(pytest.mark.integration)
     default = item.config.getini("xfail_strict")
     if any(
         not m.kwargs.get("strict", default) for m in item.iter_markers("xfail")

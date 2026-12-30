@@ -1,4 +1,4 @@
-"""Open, add to or close the one issue listing a tier's failing tests.
+"""Open, add to or close the one issue listing what failed in a tier.
 
     RESULT=failure RUN_URL=... REPORT=nightly \\
         python3 .github/scripts/nightly_report.py DIR
@@ -8,6 +8,7 @@ or ``main``) has its own label, so a green nightly does not close a weekly
 failure. Uses the ``gh`` CLI and the standard library.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -36,12 +37,30 @@ def failures(directory):
             if not bad:
                 continue
             # A crashed worker leaves a nameless case; its message names it.
-            name = f"{case.get('classname')}::{case.get('name')}"
+            parts = (case.get("classname"), case.get("name"))
+            name = "::".join(filter(None, parts))
             if not case.get("name"):
-                name = bad[0].get("message", "").split("\n")[0]
+                text = bad[0].get("message") or bad[0].text or "unknown failure"
+                name = text.strip().split("\n")[0]
             job = report.parent.name.removeprefix("junit-")
             found.append(f"- `{name}` ({job})")
     return found
+
+
+def unfinished(directory):
+    """Jobs that did not succeed, and matrix legs that left no report."""
+    jobs = json.loads(os.environ.get("JOBS") or "{}")
+    found = [
+        f"- job `{name}`: {job['result']}"
+        for name, job in jobs.items()
+        if job["result"] not in ("success", "skipped")
+    ]
+    matrix = json.loads(os.environ.get("MATRIX") or "{}")
+    return found + [
+        f"- leg `{leg['id']}` left no test report"
+        for leg in matrix.get("include", [])
+        if not Path(directory, f"junit-{leg['id']}").is_dir()
+    ]
 
 
 def main(directory):
@@ -50,14 +69,14 @@ def main(directory):
     issue = gh(
         "issue", "list", "--label", label, "--state", "open",
         "--json", "number", "--jq", ".[0].number // empty",
-    )  # fmt: skip
+    )
     if os.environ["RESULT"] == "success":
         if issue:
             gh("issue", "close", issue, "--comment", f"{run} is green.")
         return
-    found = failures(directory) or [
-        "No failing test is recorded: a job failed or timed out outside one."
-    ]
+    # Unfinished jobs first, so that a long list of tests cannot hide them.
+    found = unfinished(directory) + failures(directory)
+    found = found or ["No failing test or job is recorded: see the run."]
     text = "\n".join([f"{run} failed.", "", *found[:50]])
     if len(found) > 50:
         text += f"\n- and {len(found) - 50} more"
@@ -69,7 +88,7 @@ def main(directory):
     gh(
         "issue", "create", "--label", label, "--body", text,
         "--title", f"CI is failing ({label})",
-    )  # fmt: skip
+    )
 
 
 if __name__ == "__main__":

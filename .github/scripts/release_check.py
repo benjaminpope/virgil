@@ -158,7 +158,7 @@ def evidence(validation_sha, tagged):
             sys.executable, "-I", str(checker), "--release", "--expect",
             min(commits), *map(str, files),
             cwd=tmp, check=False, env={"PATH": os.environ["PATH"]},
-        )  # fmt: skip
+        )
         print(pin.stdout + pin.stderr)
         if pin.returncode:
             return [f"{where}: {PIN_SCRIPT} --release failed (above)"]
@@ -233,7 +233,8 @@ def carbon_page(body, tag):
     made = run("git", "show", "-s", "--format=%cI", "HEAD").stdout.strip()
     ok = (
         stamp.get("version") == tag.removeprefix("v")
-        and set(stamp.get("sources", ())) == CARBON_SOURCES
+        and set(stamp.get("sources") or ()) == CARBON_SOURCES
+        and "generated" in stamp
         and -timedelta(hours=1)
         <= datetime.fromisoformat(made)
         - datetime.fromisoformat(stamp["generated"])
@@ -242,8 +243,8 @@ def carbon_page(body, tag):
     if ok:
         return []
     why = f"the carbon page is not refreshed for {tag} (stamp {stamp})"
-    if re.search(r"^\s*carbon-gate:[ \t]*skip[ \t]+\S", body, re.M | re.I):
-        print(f"::warning::skipped by the release notes: {why}")
+    if reason := lines(body, "carbon-gate", r"skip[ \t]+([^<\s].*?)"):
+        print(f"::warning::carbon page accepted ({reason[0][0]}): {why}")
         return []
     return [f"{why}: run `python3 scripts/dev_carbon.py --release`"]
 
