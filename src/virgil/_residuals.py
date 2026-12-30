@@ -189,6 +189,9 @@ def white_blocks(
         a, b = block.data
         if block.name == "phi":
             blocks["phi"] = phase_block(data, resid[a:b], errors[a:b])
+        # A coupled block is not marginalized here: the gains' columns (with
+        # the flux scale folded in) cover its rows, and its own would count
+        # them twice.
         elif k == 0 or block.name in coupled:
             blocks[block.name] = WhiteBlock(
                 resid[a:b] / errors[a:b], errors[a:b]
