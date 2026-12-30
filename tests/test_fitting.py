@@ -734,7 +734,8 @@ def test_lbfgs_warning_says_why_it_stopped_early(
     import virgil.fitting
 
     def stopped(problem, z0, *_):
-        return (7, z0, {"grad": z0}, loss, gradient, moved), 1e-3
+        # The loop's carry, with the same gradient at both ends of the step.
+        return (7, z0, {"grad": z0}, loss, gradient, moved, gradient), 1e-3
 
     monkeypatch.setattr(virgil.fitting, "_lbfgs_run", stopped)
     with pytest.warns(RuntimeWarning, match=message):

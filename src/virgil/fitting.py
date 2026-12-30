@@ -2688,12 +2688,14 @@ def _lbfgs_loop(
 ):
     """L-BFGS steps from ``carry`` until step ``stop_at`` or a stop.
 
-    ``carry`` is ``(count, z, optimizer state, loss, gradient, moved)``, with
-    ``gradient`` the largest gradient component at ``z`` and ``loss`` that of
-    the step's start. Stops at
-    ``stop_at`` steps, within ``tolerance``, when a step no longer moves the
-    parameters, or when the loss or gradient is not finite (a non-finite step is
-    not taken: ``z`` stays the last finite point). ``stop_at`` is traced,
+    ``carry`` is ``(count, z, optimizer state, loss, gradient, moved,
+    behind)``, with ``gradient`` the largest gradient component at ``z`` and
+    ``behind`` and ``loss`` those of the last step's start. Stops at
+    ``stop_at`` steps, when both ends of a step are within ``tolerance`` (so a
+    step is taken past the first point that passes), when a step no longer
+    moves the parameters, or when the loss or gradient is not finite (a
+    non-finite step is not taken: ``z`` stays the last finite point, and the
+    loss is NaN). ``stop_at`` is traced,
     so chunked fits compile the loop once. With a ``metric``, ``z`` is in its
     scaled coordinates, and ``gradient`` is still the unscaled one.
     """
@@ -2704,20 +2706,20 @@ def _lbfgs_loop(
     value_and_grad = optax.value_and_grad_from_state(loss)
 
     def keep_going(carry):
-        count, _, _, value, gradient, moved = carry
-        running = (count < stop_at) & (gradient > tolerance) & moved
-        return running & np.isfinite(value)
+        count, _, _, value, gradient, moved, behind = carry
+        above = (gradient > tolerance) | (behind > tolerance)
+        running = (count < stop_at) & above & moved
+        return running & np.isfinite(value) & np.isfinite(gradient)
 
     def step(carry):
-        count, z, state, _, _, _ = carry
+        count, z, state, *_ = carry
         value, grad = value_and_grad(z, state=state)
         updates, proposed = optimizer.update(
             grad, state, z, value=value, grad=grad, value_fn=loss
         )
         new = optax.apply_updates(z, updates)
         # A non-finite iterate is not accepted: keep the last finite point
-        # and its optimizer state (so the reported gradient is at that
-        # point), and flag the stop through a NaN gradient size.
+        # and its optimizer state, and flag the stop through a NaN loss.
         sound = jax.tree.reduce(
             np.logical_and,
             jax.tree.map(lambda a: np.all(np.isfinite(a)), new),
@@ -2730,12 +2732,16 @@ def _lbfgs_loop(
             np.logical_or,
             jax.tree.map(lambda a, b: np.any(a != b), new, z),
         )
-        # The gradient at the new point, which the line search holds: the
-        # stop test judges the point that is returned.
+        # The gradient at the new point, which the line search holds (after
+        # a rejected step, at the point kept).
         there = optax.tree_utils.tree_get(state, "grad")
-        size = _largest(there if metric is None else metric.gradient(there))
-        size = np.where(sound, size, np.nan)
-        return count + 1, new, state, value, size, moved
+        there = jax.tree.map(lambda a, b: np.where(sound, a, b), there, grad)
+        size, behind = (
+            _largest(g if metric is None else metric.gradient(g))
+            for g in (there, grad)
+        )
+        value = np.where(sound, value, np.nan)
+        return count + 1, new, state, value, size, moved, behind
 
     return jax.lax.while_loop(keep_going, step, carry)
 
@@ -2776,7 +2782,8 @@ def _lbfgs_run(
     if metric is not None:
         z0 = jax.tree.map(np.zeros_like, z0)
     state = _capped_lbfgs(max_step_size, memory, metric).init(z0)
-    start = (0, z0, state, value, _largest(gradient), np.asarray(True))
+    size = _largest(gradient)
+    start = (0, z0, state, value, size, np.asarray(True), size)
     carry = _lbfgs_loop(
         problem,
         start,
@@ -3377,12 +3384,13 @@ def _lbfgs_round(
     to_z = (lambda x: x) if metric is None else metric.to_z
     done = 0
     while budget.chunked:
-        count, _, _, value, gradient, moved = carry
+        count, _, _, value, gradient, moved, behind = carry
         count, value, gradient = int(count), float(value), float(gradient)
         pace.end(count - done)
         done = count
-        running = count < limit and gradient > tolerance and bool(moved)
-        if not (running and math.isfinite(value)):
+        above = max(gradient, float(behind)) > tolerance
+        running = count < limit and above and bool(moved)
+        if not (running and math.isfinite(value) and math.isfinite(gradient)):
             break
         z = to_z(carry[1])
         if budget.check(
@@ -3403,7 +3411,7 @@ def _lbfgs_round(
             memory,
             metric,
         )
-    count, z, _, value, gradient, moved = carry
+    count, z, _, value, gradient, moved, _ = carry
     z = to_z(z)
     count, value, gradient = int(count), float(value), float(gradient)
     grad_norm = gradient  # at z: see _lbfgs_loop
