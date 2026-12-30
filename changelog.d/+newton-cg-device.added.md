@@ -1,1 +1,1 @@
-`newton_cg(..., cg_precision="float32", cg_device=device)` (experimental, opt-in) runs the CG solve and the line-search products in float32 on a device such as an Apple GPU; `"converged"` is still declared only on a freshly evaluated float64 gradient
+`newton_cg(..., cg_precision="float32", cg_device=device)` (experimental, opt-in) runs the CG solve in float32 on a device such as an Apple GPU; the gradient, line search and convergence test stay in float64 on the CPU
