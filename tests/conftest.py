@@ -118,6 +118,25 @@ DTYPE_INDEPENDENT = (
 )
 
 
+# Test files whose every test runs under an autouse `jax.enable_x64(True)`
+# fixture, so the float32 job of a pull request or a push would only repeat the
+# float64 job (only arrays built at import differ). That job alone skips them
+# (VIRGIL_SKIP_FORCED_X64); scheduled and full runs run them in both.
+# tests/lint/test_ci_lists.py checks the list.
+FORCES_FLOAT64 = (
+    "test_dof_discrepancy.py",
+    "test_gauss_newton.py",
+    "test_group_outlier.py",
+    "test_kkt_report.py",
+    "test_lbfgsb.py",
+    "test_marginal.py",
+    "test_newton_cg.py",
+    "test_radio_conditioning.py",
+    "test_radio_gains.py",
+    "test_radio_staged.py",
+)
+
+
 # The orbit census's script tests: CI sets VIRGIL_SKIP_CENSUS except when the
 # census scripts or orbit code change, and in the weekly and full tiers
 # (.github/scripts/ci_matrix.py). The two CENSUS_KEPT tests check the package,
@@ -202,10 +221,14 @@ def _apply_known_issues(items):
 # trylast: after -m has deselected, so --shard packs only what will run.
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    if os.environ.get("VIRGIL_SKIP_DTYPE_INDEPENDENT") == "1":
-        drop = [i for i in items if i.path.name in DTYPE_INDEPENDENT]
-        items[:] = [i for i in items if i not in drop]
-        config.hook.pytest_deselected(items=drop)
+    for variable, files in (
+        ("VIRGIL_SKIP_DTYPE_INDEPENDENT", DTYPE_INDEPENDENT),
+        ("VIRGIL_SKIP_FORCED_X64", FORCES_FLOAT64),
+    ):
+        if os.environ.get(variable) == "1":
+            drop = [i for i in items if i.path.name in files]
+            items[:] = [i for i in items if i not in drop]
+            config.hook.pytest_deselected(items=drop)
     for item in items:
         for mark in item.iter_markers("validates"):
             roots = list(mark.kwargs.get("roots", ()))
@@ -276,9 +299,14 @@ def _shard_files(files, n):
     so each computes the same packing.
     """
     # The full and weekly tiers run the `acceptance` tests too, which the
-    # other tiers do not: they pack by their own timings.
-    full = os.environ.get("VIRGIL_FULL_DURATIONS") == "1"
-    name = "test_durations_full.json" if full else "test_durations.json"
+    # other tiers do not: they pack by their own timings, as do the gate and
+    # main tiers, which run no `integration` test either.
+    if os.environ.get("VIRGIL_FULL_DURATIONS") == "1":
+        name = "test_durations_full.json"
+    elif os.environ.get("VIRGIL_GATE_DURATIONS") == "1":
+        name = "test_durations_gate.json"
+    else:
+        name = "test_durations.json"
     known = json.loads((HERE / name).read_text())
     mean = sum(known.values()) / len(known)
     loads = [0.0] * n
