@@ -465,6 +465,8 @@ Image(plots["posterior_corner"])
 The run folder is the pipeline's output: `run.json` records the settings, the hash of every input file and the night it was assigned to, `summary.json` the numbers and checks, `stages/<name>/report.json` each stage, `samples.h5` the posterior, `plots/` the figures and `quicklook.ipynb` an executed notebook. An interrupted run resumes, refitting only the alias bands that are missing, and a changed setting or input file raises `ConfigMismatchError` rather than mixing old and new results. A later session reads a finished run without recomputing anything:
 
 ```python
+from virgil.pipeline import load
+
 res = load("runs/target")
 res.summary["modes"]["winner"]     # the winning band
 res.aliases().table()              # every band
