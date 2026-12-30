@@ -5,6 +5,10 @@
 numbers are right. Delete this file and the data after the 0.5.0 release.
 Regenerate with ``python -m tests.test_likelihood_golden``, only at that
 commit.
+
+Correlated rows are written in an SVD basis, whose signs and rotations differ
+between linear algebra libraries. The test therefore replays the bases of the
+machine that wrote the golden values (``likelihood_golden_bases.npz``).
 """
 
 from pathlib import Path
@@ -26,7 +30,24 @@ from tests.test_observables import LINE, _scene, _tables
 
 pytestmark = pytest.mark.filterwarnings("ignore")
 GOLDEN = Path(__file__).parent / "data" / "likelihood_golden.npz"
+BASES = GOLDEN.with_name("likelihood_golden_bases.npz")
 RTOL = {"float64": 1e-12, "float32": 1e-5}
+
+
+@pytest.fixture(autouse=True)
+def _stored_bases(monkeypatch):
+    with onp.load(BASES) as stored:
+        n = len(stored.files) // 4
+        table = [[stored[f"{i}/{part}"] for part in "ausv"] for i in range(n)]
+
+    def svd(a, full_matrices=True, **kwargs):
+        assert not full_matrices and not kwargs
+        for known, u, s, vt in table:
+            if known.shape == a.shape and onp.allclose(a, known, atol=1e-8):
+                return u, s, vt
+        raise AssertionError(f"no stored basis for a {a.shape} matrix")
+
+    monkeypatch.setattr(onp.linalg, "svd", svd)
 
 
 def _disk(dra, flux):
