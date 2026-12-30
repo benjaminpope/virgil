@@ -83,7 +83,7 @@ def pytest_addoption(parser):
 # float64 CI jobs (VIRGIL_SKIP_DTYPE_INDEPENDENT=1) skip them, since the
 # float32 jobs already run them. Every other file, including each one that
 # carries a `validates` marker (the evidence virgil-validation reads from the
-# float64 run), stays in both. tests/lint/test_ci_config.py checks the list.
+# float64 run), stays in both. tests/lint/test_ci_lists.py checks the list.
 DTYPE_INDEPENDENT = (
     "test_argument_order.py",
     "test_deprecate.py",

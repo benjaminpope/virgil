@@ -31,7 +31,7 @@ Usage::
 source fetched (so ``ssh nt`` must work), refuses ``--offline`` and
 ``--sources``, fails if any source warns, and adds a ``release`` stamp
 (version, time, short commit, sources) to ``dev_carbon.json``. The
-``publish.yml`` gate (``.github/scripts/check_carbon_fresh.py``) refuses to
+``publish.yml`` gate (``.github/scripts/release_check.py``) refuses to
 publish a tag whose stamp does not match.
 """
 
@@ -252,7 +252,7 @@ def trouble_lines(stderr):
 
 
 def release_stamp(version, head, sources, now):
-    """The stamp ``check_carbon_fresh.py`` reads from ``dev_carbon.json``."""
+    """The stamp ``release_check.py`` reads from ``dev_carbon.json``."""
     return {
         "version": version,
         "generated": now.isoformat(timespec="seconds"),
