@@ -12,6 +12,7 @@ from virgil.likelihood import model_loglike  # noqa: E402
 from virgil.models import (  # noqa: E402
     Attached,
     BinaryModelCartesian,
+    Blurred,
     ModulatedGaussianRim,
     OrbitalBinary,
     PointSource,
@@ -339,8 +340,20 @@ def _grouped(d1, d2):
     )
 
 
-# Each nested component, and the static one it equals given the two offsets.
+OFF = onp.array([3.0, -2.0])  # mas: off centre, so a turn moves the point
+
+# Each component with no dra to set (or a moving one), and the static one it
+# equals given the inner and outer orbits' offsets. The static ones have no
+# inner orbit.
 NESTED = {
+    "static-rotated": (
+        Attached(Rotated(PointSource(0.1, *OFF), TURN), ORBIT),
+        lambda _, d2: _turned(OFF, d2),
+    ),
+    "static-blurred": (
+        Attached(Blurred(PointSource(0.1, *OFF), 1.0), ORBIT),
+        lambda _, d2: Blurred(_sum(OFF, d2), 1.0),
+    ),
     "attached": (Attached(Attached(PointSource(0.1), INNER), ORBIT), _sum),
     "rotated": (
         Attached(Rotated(Attached(PointSource(0.1), INNER), TURN), ORBIT),
@@ -396,6 +409,13 @@ def test_nested_orbital_offsets_add(case, x64):
                 )
                 vis.append(want[: part.vis.size])
                 phi.append(want[part.vis.size :])
+                if data is sharp:
+                    # limit: science: as above, in units of the total flux
+                    onp.testing.assert_allclose(
+                        snapshot.render(64, 64.0),
+                        flat.render(64, 64.0),
+                        atol=ATOL[x64],
+                    )
             # limit: science: as above
             onp.testing.assert_allclose(
                 data.model(scene), onp.concatenate(vis + phi), atol=ATOL[x64]
@@ -403,10 +423,6 @@ def test_nested_orbital_offsets_add(case, x64):
         # limit: science: smearing this wide is visible at the data's precision
         assert not onp.allclose(
             smeared.model(scene), sharp.model(scene), atol=1e-3
-        )
-        # limit: science: as above, in units of the total flux
-        onp.testing.assert_allclose(
-            snapshot.render(64, 64.0), flat.render(64, 64.0), atol=ATOL[x64]
         )
 
 
