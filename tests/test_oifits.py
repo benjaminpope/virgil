@@ -573,6 +573,73 @@ def test_reversed_closure_triangle_stays_in_the_frame_of_its_baselines(
     assert data.cp_noise.size == 3
 
 
+def _instrument_tables(spec):
+    """One exposure, two channels, with the tables of ``spec``.
+
+    Each item of ``spec`` is an ``INSNAME``'s ``(vis2, t3, reverse, drop)``:
+    which tables it has, and whether baseline (1, 3) is reversed or left out
+    of its OI_VIS2.
+    """
+    base = build_hdulist(_tables(waves=(4.4e-6, 4.8e-6)))
+    out = [h for h in base if h.name in ("PRIMARY", "OI_TARGET", "OI_ARRAY")]
+    for k, (has_vis2, has_t3, reverse, drop) in enumerate(spec):
+        wave, vis2, t3 = (
+            base[n].copy() for n in ("OI_WAVELENGTH", "OI_VIS2", "OI_T3")
+        )
+        for hdu in (wave, vis2, t3):
+            hdu.header["INSNAME"] = f"P{k}"
+        row = (vis2.data["STA_INDEX"] == (1, 3)).all(axis=1)
+        if reverse:
+            vis2.data["STA_INDEX"][row] = (3, 1)
+            vis2.data["UCOORD"][row] *= -1
+            vis2.data["VCOORD"][row] *= -1
+        if drop:
+            vis2 = fits.BinTableHDU(
+                data=vis2.data[~row], header=vis2.header, name="OI_VIS2"
+            )
+        out += [wave] + [vis2] * has_vis2 + [t3] * has_t3
+    return fits.HDUList(out)
+
+
+FULL = (True, True, False, False)  # V² and closure phases, unchanged
+REVERSED = (True, True, True, False)
+MISSING = (True, True, False, True)
+T3_ONLY = (False, True, False, False)
+V2_ONLY = (True, False, False, False)
+
+
+@pytest.mark.filterwarnings("ignore:.*closure-phase triangle leg")
+@pytest.mark.parametrize(
+    "spec",
+    [
+        (REVERSED, FULL),
+        (REVERSED, REVERSED),
+        (FULL, MISSING),
+        (FULL, T3_ONLY),
+        (T3_ONLY, FULL),
+        (FULL, FULL, MISSING),
+        (V2_ONLY, T3_ONLY, T3_ONLY),  # one lender, two borrowers
+    ],
+)
+def test_closure_phases_of_two_insnames_share_nothing(spec):
+    # Equal noise on each baseline: triangles sharing one correlate by ±1/3,
+    # signed by its direction in each (R = T Tᵀ / 3), within one table only.
+    data = OIData(_instrument_tables(spec))
+    t = onp.zeros((len(TRIANGLES), len(PAIRS)))
+    index = {tuple(p): i for i, p in enumerate(PAIRS.tolist())}
+    for row, (a, b, c) in enumerate(TRIANGLES.tolist()):
+        for pair, sign in (((a, b), 1), ((b, c), 1), ((a, c), -1)):
+            t[row, index[pair]] = sign
+    n_t3 = sum(item[1] for item in spec)
+    expected = onp.kron(onp.eye(n_t3), onp.kron(t @ t.T / 3, onp.eye(2)))
+    assert onp.allclose(data.cp_noise.correlation(data.phi.size), expected)
+    # A frame each, so per-frame gains and closure offsets are separate too.
+    legs = onp.asarray(data.i_cps1).reshape(n_t3, -1)
+    frames = [set(onp.asarray(data.frame)[k].tolist()) for k in legs]
+    assert all(len(f) == 1 for f in frames)
+    assert len(set.union(*frames)) == n_t3
+
+
 def test_closure_phases_never_pair_with_another_array():
     # STA_INDEX belongs to an array: a V² table of another ARRNAME that
     # reuses the station numbers and wavelengths (at other (u, v)) must not

@@ -311,6 +311,9 @@ class _BaselineLookup:
         self._pairs = []  # the station pair of every row, in order
         self._parent = {}  # union-find over row starts
         self._waves = {}  # INSNAME -> wavelengths of its rows
+        self._own = frozenset()  # INSNAMEs with visibility rows
+        self._lenders = frozenset()  # of those, the ones with no OI_T3
+        self._lent = {}  # lender -> the one OI_T3 INSNAME using it
 
     def add(self, ins, pair, mjd, exposure, start, nwave, wave=None, time=0.0):
         if wave is not None:
@@ -388,6 +391,40 @@ class _BaselineLookup:
         nwave = [n for _, n, _, _, _ in self._order]
         return onp.repeat(onp.array(self._pairs, int).reshape(-1, 2), nwave, 0)
 
+    def set_closure_tables(self, closure_ins):
+        """Fix who may lend rows; call before any closure-phase leg."""
+        self._own = frozenset(self._waves)
+        self._lenders = self._own - frozenset(closure_ins)
+
+    def find_leg(self, ins, pair, mjd, wave, time=0.0):
+        """As :meth:`find`, for a closure-phase leg of an ``OI_T3`` table.
+
+        Closure phases of two ``INSNAME``s never use the same ``INSNAME``'s
+        rows, so never share noise or a frame.
+        """
+        found = self._find_in(ins, pair, mjd, time)
+        if found is not None or ins in self._own:
+            return found
+        for other in self._matching(ins, wave):
+            if other in self._lenders and self._lent.get(other, ins) == ins:
+                found = self._find_in(other, pair, mjd, time)
+                if found is not None:
+                    self._lent[other] = ins
+                    return found
+        return None
+
+    def _matching(self, ins, wave):
+        """Other ``INSNAME``s of the same array with identical wavelengths."""
+        wave = onp.asarray(wave, dtype=float)
+        for other, other_wave in self._waves.items():
+            if (
+                other != ins
+                and other[0] == ins[0]  # the same array (ARRNAME)
+                and other_wave.shape == wave.shape
+                and onp.allclose(other_wave, wave, rtol=_WAVE_RTOL, atol=0.0)
+            ):
+                yield other
+
     def find(self, ins, pair, mjd, wave=None, time=0.0):
         """Return ``(start, nwave)`` of the nearest row, or None.
 
@@ -397,17 +434,10 @@ class _BaselineLookup:
         found = self._find_in(ins, pair, mjd, time)
         if found is not None or wave is None:
             return found
-        wave = onp.asarray(wave, dtype=float)
-        for other, other_wave in self._waves.items():
-            if (
-                other != ins
-                and other[0] == ins[0]  # the same array (ARRNAME)
-                and other_wave.shape == wave.shape
-                and onp.allclose(other_wave, wave, rtol=_WAVE_RTOL, atol=0.0)
-            ):
-                found = self._find_in(other, pair, mjd, time)
-                if found is not None:
-                    return found
+        for other in self._matching(ins, wave):
+            found = self._find_in(other, pair, mjd, time)
+            if found is not None:
+                return found
         return None
 
     def _find_in(self, ins, pair, mjd, time=0.0):
@@ -620,6 +650,11 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
     extra = {"u": [], "v": [], "wavel": []}
     n_samples = record["u"].size
     n_unmatched = 0  # legs with no visibility row in either orientation
+    lookup.set_closure_tables(
+        _lookup_key(hdu)
+        for hdu in tables["OI_T3"]
+        if _row_mask(hdu, target_id).any()
+    )
     for hdu in tables["OI_T3"]:
         wave = _table_wavelengths(hdu, wavelengths)
         nwave = wave.size
@@ -646,7 +681,7 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
             pairs = ((a, b), (b, c), (a, c))
             founds = []
             for pair in pairs:
-                found = lookup.find(ins, pair, mjd[row], wave, time[row])
+                found = lookup.find_leg(ins, pair, mjd[row], wave, time[row])
                 if found is not None and found[1] != nwave:
                     found = None
                 founds.append(found)
@@ -670,7 +705,7 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
             for k, (leg, pair) in enumerate(zip(i_cps, pairs)):
                 found = founds[k]
                 if found is None:
-                    reverse = lookup.find(
+                    reverse = lookup.find_leg(
                         ins, pair[::-1], mjd[row], wave, time[row]
                     )
                     if reverse is None or reverse[1] != nwave:
@@ -705,10 +740,10 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
         warnings.warn(
             f"{n_unmatched} closure-phase triangle "
             f"{'leg has' if n_unmatched == 1 else 'legs have'} no "
-            "visibility row (V² or amplitude) with the same wavelengths at "
-            "that time, in either orientation. Each is placed at the OI_T3 "
-            "table's own (u, v) as a flagged sample: the closure phases are "
-            "fitted, but the V² coverage of this file is incomplete.",
+            "visibility row (V² or amplitude) that its OI_T3 table may use, "
+            "with the same wavelengths at that time, in either orientation. "
+            "Each is placed at the table's own (u, v) as a flagged sample: "
+            "the closure phases are fitted, but have no V² of their own.",
             UserWarning,
             stacklevel=external_stacklevel(),
         )
