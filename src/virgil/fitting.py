@@ -2691,7 +2691,7 @@ def _lbfgs_loop(
     ``carry`` is ``(count, z, optimizer state, loss, gradient, moved,
     behind)``, with ``gradient`` the largest gradient component at ``z`` and
     ``behind`` and ``loss`` those of the last step's start. Stops at
-    ``stop_at`` steps, when both ends of a step are within ``tolerance`` (so a
+    ``stop_at`` steps, when the last step started within ``tolerance`` (so a
     step is taken past the first point that passes), when a step no longer
     moves the parameters, or when the loss or gradient is not finite (a
     non-finite step is not taken: ``z`` stays the last finite point, and the
@@ -2707,8 +2707,7 @@ def _lbfgs_loop(
 
     def keep_going(carry):
         count, _, _, value, gradient, moved, behind = carry
-        above = (gradient > tolerance) | (behind > tolerance)
-        running = (count < stop_at) & above & moved
+        running = (count < stop_at) & (behind > tolerance) & moved
         return running & np.isfinite(value) & np.isfinite(gradient)
 
     def step(carry):
@@ -3388,8 +3387,8 @@ def _lbfgs_round(
         count, value, gradient = int(count), float(value), float(gradient)
         pace.end(count - done)
         done = count
-        above = max(gradient, float(behind)) > tolerance
-        running = count < limit and above and bool(moved)
+        behind = float(behind)
+        running = count < limit and behind > tolerance and bool(moved)
         if not (running and math.isfinite(value) and math.isfinite(gradient)):
             break
         z = to_z(carry[1])
@@ -3411,7 +3410,7 @@ def _lbfgs_round(
             memory,
             metric,
         )
-    count, z, _, value, gradient, moved, _ = carry
+    count, z, _, value, gradient, moved, behind = carry
     z = to_z(z)
     count, value, gradient = int(count), float(value), float(gradient)
     grad_norm = gradient  # at z: see _lbfgs_loop
@@ -3425,7 +3424,9 @@ def _lbfgs_round(
     finite = math.isfinite(tolerance) and math.isfinite(value)
     if not finite or (count > 0 and not math.isfinite(gradient)):
         return z, count, False, "non-finite", tolerance, grad_norm
-    if gradient <= tolerance:
+    # Either end of the last step: the loop stops one step after the first
+    # point that passes, and the step limit can fall on that point.
+    if min(gradient, float(behind)) <= tolerance:
         return z, count, True, None, tolerance, grad_norm
     if stop == "time":
         return z, count, False, "time", tolerance, grad_norm

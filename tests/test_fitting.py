@@ -2099,7 +2099,8 @@ def test_lbfgs_stop_test_judges_the_returned_point():
     }
     start = BinaryModelCartesian(70.0, 50.0, 0.02)
     # The starting gradient per datum is far above 0.1, so the tolerance is
-    # gtol itself. A fit cut at any step must be judged by it.
+    # gtol itself. No step here rises back above it, so a fit cut at any
+    # step is converged just when the returned point is within it.
     for steps in range(1, 40):
         result = fit(start, priors, data, method="lbfgs", max_steps=steps)
         assert result.info["converged"] == (result.info["grad_norm"] <= 1e-4)
