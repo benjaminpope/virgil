@@ -22,8 +22,9 @@ Read this before working on image reconstruction, CLEAN or error scales.
 | To apply given error terms inside a likelihood | `likelihood.inflated_errors` |
 | A copy of the data with scaled errors | `OIData.with_error_scale` |
 
-Report χ² on the quoted errors whichever you use. A scale above 2 means a
-failed model or calibration, not a noise fix. Both estimators are experimental
+Report χ² on the quoted errors whichever you use. In the pipelines, a scale
+above 2 is a warning and one above 5 a failed fit
+([checks](../../docs/pipeline.md#checks)). Both estimators are experimental
 on data with calibration gains, closure-phase offsets or extra observables.
 
 ## Read further
