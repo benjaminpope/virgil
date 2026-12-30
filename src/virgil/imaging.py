@@ -56,7 +56,12 @@ from ._geometry import (
 )
 from ._utils import FWHM_PER_SIGMA, _per_dataset, _reference, mas2rad
 from ._deprecate import external_stacklevel, keyword_only, renamed
-from ._precision import cast_tree, off_limited_device, run_in
+from ._precision import (
+    cast_tree,
+    off_limited_device,
+    run_in,
+    uncommit_limited,
+)
 from ._flat import _base, _flat_coordinate
 from .angles import is_angle_vector
 from .fitting import (
@@ -2892,6 +2897,7 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
     log_norm = _log_norm(model, data)
     with run_in("float64"):
         double = cast_tree(model, "float64")
+        priors = uncommit_limited(priors)
         latents = [onp.asarray(double.get(p), float) for p in latent_paths]
     z2 = sum(onp.sum(z**2) for z in latents)
     if not extra_paths:
@@ -3183,6 +3189,7 @@ def laplace_samples(
     return out
 
 
+@off_limited_device()  # reads float64 leaves and slices a float64 Jacobian
 def _laplace_draws(
     model, data, n, key, path, npix, fov_mas, priors, regularizers
 ):
@@ -5372,6 +5379,12 @@ def _polish_setup(result, priors, data, regularizers, noise, likelihoods):
     """What the polish keeps fixed: the objective at ``result``, its pixel block,
     the start ``f`` and the data term's callables; raises where unsupported."""
     boxed = result.info.get("method", "lbfgsb") == "lbfgsb"
+    result = dataclasses.replace(
+        result,
+        model=uncommit_limited(result.model),
+        values=uncommit_limited(result.values),
+    )
+    priors = uncommit_limited(priors)
     problem = cast_tree(
         _Objective(
             result.model,
@@ -5696,6 +5709,12 @@ def kkt_report(
             "model=<the fitted function>)."
         )
     with run_in("float64"):
+        result = dataclasses.replace(
+            result,
+            model=uncommit_limited(result.model),
+            values=uncommit_limited(result.values),
+        )
+        priors = uncommit_limited(priors)
         try:
             problem = cast_tree(
                 _Objective(

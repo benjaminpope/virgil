@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import subprocess
 import sys
@@ -17,6 +18,7 @@ import pytest
 from virgil._precision import cast_tree, run_in
 from virgil.coverage import ami_grid_record, vlti_oidata
 from virgil.fitting import (
+    FitResult,
     _gn_diagonal,
     _gn_params_diagonal,
     _GradientStoppedLM,
@@ -298,22 +300,148 @@ def test_precision_helpers():
     assert cast_tree(single, "float32")["a"] is single["a"]
 
 
+def _image_inputs():
+    """``(data, truth, result, image_data, radio, image_result, flux)``, with a
+    Gaussian-field fit, a maximum-entropy fit and a non-flat prior."""
+    from tests import test_evidence, test_imaging, test_radio_clean
+    from virgil.fields import GaussianField
+    from virgil.imaging import MaxEntropy, image_priors
+    from virgil.models import Image, PointSource, System
+
+    z = jax.random.normal(jax.random.key(1), (8, 8))
+    env = Image(GaussianField(z, 1.5, 2.0), 1.0, flux=0.4)
+    scene = System(star=PointSource(), env=env)
+    data = test_evidence.DATA
+    pixels = onp.full((test_imaging._NR,) * 2, 1.0 / test_imaging._NR**2)
+    image = test_imaging._sqrt_image(pixels)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # three steps do not converge
+        image_result = fit(
+            image,
+            image_priors(image),
+            data,
+            [MaxEntropy(1.0)],
+            method="lbfgsb",
+            max_steps=3,
+        )
+    return (
+        DATA,
+        TRUTH,
+        fit(scene, image_priors(scene), data),
+        data,
+        test_radio_clean._data([(1.0, 48, 48)]),
+        image_result,
+        {"env.flux": dist.HalfNormal(np.asarray(1.0))},
+    )
+
+
+def _each(function, inputs):
+    """``function`` of every input, a ``FitResult``'s arrays included."""
+
+    def apply(x):
+        if isinstance(x, FitResult):
+            model, values = function((x.model, x.values))
+            return dataclasses.replace(x, model=model, values=values)
+        return function(x)
+
+    return tuple(apply(x) for x in inputs)
+
+
+def _assert_close(found, expected, rtol):
+    """Every step agrees, to ``rtol`` of its largest finite value."""
+    for i, (a, b) in enumerate(zip(found, expected)):
+        a, b = onp.asarray(a), onp.asarray(b)
+        # a Laplace draw of the flux below 0 has an infinite chi2
+        atol = rtol * onp.abs(b[onp.isfinite(b)]).max(initial=0.0)
+        assert onp.allclose(a, b, rtol=rtol, atol=atol, equal_nan=True), i
+
+
+def _laplace_covariance(*args, **kwargs):
+    """The draws of ``laplace_samples``, and the covariance of the Gaussian it
+    drew from, ``(I + JᵀJ)⁻¹`` (no prior block for the non-latent columns)."""
+    from virgil import imaging
+
+    seen, real = [], imaging._residual_jacobian
+    imaging._residual_jacobian = lambda *a, **k: (
+        seen.append(real(*a, **k)) or seen[-1]
+    )
+    try:
+        samples = imaging.laplace_samples(*args, **kwargs)
+    finally:
+        imaging._residual_jacobian = real
+    jac = onp.asarray(seen[0][1], float)
+    n_z = samples["latents"][0].size
+    prior = onp.diag([1.0] * n_z + [0.0] * (jac.shape[1] - n_z))
+    return samples, onp.linalg.inv(prior + jac.T @ jac)
+
+
+def _image_steps(data, truth, result, image_data, radio, image_result, flux):
+    """The float64 steps, apart from ``fit``."""
+    from virgil.detection import rescale_errors
+    from virgil.imaging import (
+        MaxEntropy,
+        error_scale,
+        image_priors,
+        kkt_report,
+        log_evidence,
+        newton_polish,
+    )
+    from virgil.inference import laplace_cov, laplace_parameter_uncertainty
+    from virgil.radio_clean import clean
+
+    params, values = ["dra", "ddec", "flux"], np.asarray([150.0, -80.0, 0.02])
+    priors = image_priors(result.model)
+    pixel_priors = image_priors(image_result.model)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # unconverged fits, wide error bars
+        samples, covariance = _laplace_covariance(
+            result,
+            image_data,
+            3,
+            jax.random.key(2),
+            npix=8,
+            fov_mas=8.0,
+            priors=flux,
+        )
+        polished = newton_polish(
+            image_result,
+            pixel_priors,
+            image_data,
+            [MaxEntropy(1.0)],
+            max_steps=5,
+        )
+        report = kkt_report(result, priors, image_data, level=2)
+        return (
+            laplace_cov(values, params, truth, data),
+            laplace_parameter_uncertainty(values, params, truth, data, "flux"),
+            rescale_errors(truth, data)[0].d_vis,
+            log_evidence(result, image_data),
+            log_evidence(result, image_data, priors=flux),
+            error_scale(result, image_data, priors=flux),
+            # not single draws, which turn with rounding (near-degenerate
+            # singular vectors)
+            covariance,
+            samples["chi2_map"],
+            onp.asarray(samples["images"].shape),
+            report["decrement_upper"],
+            polished.values["pixels"],
+            clean(radio, 97, 40.0, niter=50).model,
+        )
+
+
 # CI has no Apple GPU, so the second of two CPU devices stands in for one
 _TWO_DEVICES = """
-import io, logging
+import dataclasses, logging
 import jax, numpyro.distributions as dist
 import jax.numpy as np
 import numpy as onp
 from virgil import _noise_scale, _precision, imaging, laplace_cov, radio_clean
 from virgil._precision import cast_tree, run_in
 from virgil.detection import rescale_errors
-from virgil.fields import GaussianField
 from virgil.fitting import fit
-from virgil.imaging import log_evidence
-from virgil.models import Image, PointSource, System
-from virgil.radio_clean import clean
-from tests import test_evidence, test_radio_clean
 from tests.test_fitting import DATA, PRIORS, START, TRUTH
+from tests.test_fitting import _assert_close, _each
+from tests.test_fitting import _image_inputs, _image_steps
 
 cpu, gpu = jax.devices()
 _precision._lacks_float64 = lambda device: device == gpu
@@ -321,6 +449,24 @@ _precision._lacks_float64 = lambda device: device == gpu
 
 def on(tree, device):
     return all(x.devices() == {device} for x in jax.tree.leaves(tree))
+
+
+# the stand-in can do float64, so watch for it compiling there
+compiled, bad = [], []
+
+
+class Spy(logging.Handler):
+    def emit(self, record):
+        message = record.getMessage()
+        if "Compiling" in message and _precision._active_device() == gpu:
+            compiled.append(message)
+            if "float64" in message or "complex128" in message:
+                bad.append(message[:200])
+
+
+logging.getLogger("jax").addHandler(Spy())
+logging.getLogger("jax").propagate = False
+jax.config.update("jax_log_compiles", True)
 
 
 with jax.enable_x64(True):
@@ -353,15 +499,7 @@ with jax.default_device(gpu):
     traced = jax.jit(lambda a: cast_tree((a, x), "float32"))(y)
     assert on(traced, gpu)
 
-    log = io.StringIO()
-    logging.getLogger("jax").addHandler(logging.StreamHandler(log))
-    with jax.log_compiles(True):
-        single = fit(start, priors, data, dtype="float32")
-    lines = [x for x in log.getvalue().splitlines() if "Compiling" in x]
-    # reading a float64 start compiles a copy and a conversion, on the CPU
-    reads = ("jit(copy)", "jit(convert_element_type)")
-    fitted = [x for x in lines if not any(r in x for r in reads)]
-    assert fitted and not any("float64" in x for x in fitted)
+    single = fit(start, priors, data, dtype="float32")
     double = fit(start, priors, data)
 
 # cast_tree to float64 outside run_in keeps the array off the limited device
@@ -392,26 +530,10 @@ with jax.default_device(gpu):
     rescale_errors(TRUTH, committed)
 assert on(cov, gpu) and seen == [cpu]
 
-# log_evidence and clean, again with the data left on the limited device
-z = jax.random.normal(jax.random.key(1), (8, 8))
-env = Image(GaussianField(z, 1.5, 2.0), 1.0, flux=0.4)
-inputs = (
-    System(star=PointSource(), env=env),
-    test_evidence.DATA,
-    test_radio_clean._data([(1.0, 48, 48)]),
-)
-flux = {"env.flux": dist.Uniform(0.0, 1.0)}
-
-
-def images(scene, image_data, radio):
-    return (
-        log_evidence(scene, image_data),
-        log_evidence(scene, image_data, priors=flux),
-        clean(radio, 97, 40.0, niter=50).model,
-    )
-
-
-expected = images(*inputs)
+# the other float64 steps, with inputs left on the limited device or float64
+inputs = _image_inputs()
+with jax.enable_x64(True):
+    doubles = _each(lambda x: cast_tree(x, "float64"), inputs)
 jacobians, cleaning = [], []
 singular, model_vis = imaging._singular_values, radio_clean._model_vis
 imaging._singular_values = lambda jac: (
@@ -421,12 +543,28 @@ radio_clean._model_vis = lambda *args: (
     cleaning.append((jax.config.jax_default_device, type(args[1])))
     or model_vis(*args)
 )
+found = []
+for given in (inputs, doubles):
+    with jax.default_device(gpu):
+        found.append(_image_steps(*given))
+assert compiled and not bad, bad[:5]
 with jax.default_device(gpu):
-    found = images(*jax.device_put(inputs, gpu))
-assert jacobians == [{cpu}]
+    committed_inputs = _each(lambda x: jax.device_put(x, gpu), inputs)
+    found.append(_image_steps(*committed_inputs))
+    fit(
+        jax.device_put(start, gpu),
+        jax.device_put(priors, gpu),
+        committed,
+    )
+assert jacobians and all(x == {cpu} for x in jacobians)
 assert cleaning and set(cleaning) == {(cpu, onp.ndarray)}
-for a, b in zip(found, expected):
-    assert np.allclose(np.asarray(a), np.asarray(b), rtol=1e-6)
+# device_put rounds the float64 NumPy leaves (the closure-phase noise) when x64
+# is off, so data left on a device are compared with the same data on the CPU
+expected = _image_steps(*inputs)
+rounded = _image_steps(*_each(lambda x: jax.device_put(x, cpu), inputs))
+for steps, reference in zip(found, (expected, expected, rounded)):
+    _assert_close(steps, reference, 1e-5)
+assert compiled and not bad, bad[:5]
 
 for result in (single, double):
     assert on((result.model, result.values), gpu)
@@ -472,57 +610,47 @@ def test_fit_on_an_apple_gpu():
     except RuntimeError:
         pytest.skip("no Apple GPU (jax-graft)")
     with jax.enable_x64(True):
-        data = cast_tree(DATA, "float64")
-    with jax.default_device(mtl):
-        for dtype in ("float32", "float64"):
-            result = fit(START, PRIORS, data, dtype=dtype)
-            assert result.values["dra"].devices() == {mtl}
-            assert abs(result.values["dra"] - 150.0) < 3.0
+        start, data = cast_tree((START, DATA), "float64")
+        priors = {
+            k: dist.Uniform(np.float64(p.low), np.float64(p.high))
+            for k, p in PRIORS.items()
+        }
+    for inputs in ((start, priors, data), jax.device_put((START, DATA), mtl)):
+        if len(inputs) == 2:
+            inputs = (inputs[0], PRIORS, inputs[1])
+        with jax.default_device(mtl):
+            for dtype in ("float32", "float64"):
+                result = fit(*inputs, dtype=dtype)
+                assert result.values["dra"].devices() == {mtl}
+                assert abs(result.values["dra"] - 150.0) < 3.0
 
 
 @pytest.mark.parametrize("where", ["float64", "committed"])
 def test_float64_steps_on_an_apple_gpu(where):
     """Float64 inputs, or float32 ones left on the GPU, reach the CPU."""
-    from tests import test_evidence, test_radio_clean
-    from virgil.detection import rescale_errors
-    from virgil.fields import GaussianField
-    from virgil.imaging import log_evidence
-    from virgil.inference import laplace_cov
-    from virgil.models import Image, PointSource, System
-    from virgil.radio_clean import clean
-
     try:
         mtl = jax.devices("mtl")[0]
     except RuntimeError:
         pytest.skip("no Apple GPU (jax-graft)")
-    z = onp.random.default_rng(0).normal(size=(8, 8))
-    env = Image(GaussianField(z, 1.5, 2.0), 1.0, flux=0.4)
-    scene = System(star=PointSource(), env=env)
-    radio = test_radio_clean._data([(1.0, 48, 48)])
-    inputs = DATA, TRUTH, scene, test_evidence.DATA, radio
-
-    def run(data, truth, scene, image_data, radio):
-        params, values = ["dra", "ddec", "flux"], [150.0, -80.0, 0.02]
-        flux = {"env.flux": dist.Uniform(0.0, 1.0)}
-        return (
-            laplace_cov(np.asarray(values), params, truth, data),
-            rescale_errors(truth, data)[0].d_vis,
-            log_evidence(scene, image_data),
-            log_evidence(scene, image_data, priors=flux),
-            clean(radio, 97, 40.0, niter=50).model,
+    inputs = _image_inputs()
+    if where == "float64":
+        expected = _image_steps(*inputs)
+    else:
+        # device_put rounds the float64 NumPy leaves (the closure-phase noise)
+        # when x64 is off, so compare with the same data held on the CPU
+        cpu = jax.devices("cpu")[0]
+        expected = _image_steps(
+            *_each(lambda x: jax.device_put(x, cpu), inputs)
         )
-
-    expected = run(*inputs)
     if where == "float64":
         with jax.enable_x64(True):
-            inputs = cast_tree(inputs, "float64")
+            inputs = _each(lambda x: cast_tree(x, "float64"), inputs)
     else:
-        inputs = jax.device_put(inputs, mtl)
+        inputs = _each(lambda x: jax.device_put(x, mtl), inputs)
     with jax.default_device(mtl):
-        found = run(*inputs)
-    for a, b in zip(found, expected):
-        a, b = onp.asarray(a), onp.asarray(b)
-        assert onp.allclose(a, b, rtol=1e-3, atol=1e-3 * abs(b).max())
+        found = _image_steps(*inputs)
+    # the same inputs in the same CPU kernels; 1e-5 covers float32 returns
+    _assert_close(found, expected, 1e-5)
 
 
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
