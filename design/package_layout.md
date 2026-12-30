@@ -10,7 +10,7 @@
 | `gains.py` | `GainModes`: calibration gains correlated across channels (and closure-phase offsets), marginalized analytically; used by `OIData.with_gains`/`with_closure_offsets` and `likelihood` |
 | `noise_spec.py` | `virgil.noise_spec/1` declarative instrument noise specifications (`load_noise_spec`, `validate_noise_spec`, `apply_noise_spec`, `instrument_match`), mapping white scales, log-\|V\| gains, closure-phase offsets and `visphi` common modes onto `OIData`; provisional; see `design/instrument_noise_in_pipelines.md` |
 | `_closure.py` | `ClosureNoise`: independent, whitened closure phases with Kammerer et al.'s (2020) correlations, used by `whitened_residuals`; `colour` inverts `whiten` for the residual bootstrap (private) |
-| `_residuals.py` | The order of the likelihood's rows: `layout(data)` gives a `BlockRows` per observable block, `rows_by_kind` the rows of each kind over datasets; imports nothing from virgil (private) |
+| `_residuals.py` | The order of the likelihood's rows: `layout(data)` gives a `BlockRows` per observable block, `rows_by_kind` the rows of each kind over datasets, `white_blocks` the whitened residuals block by block with their Gaussian nuisances; imports nothing from virgil (private) |
 | `_noise_scale.py` | `NoiseGroups` (the noise groups of the data rows; `OIData.noise_groups`) and `white_problem`, which splits a model's residuals into the white part and the Gaussian nuisance `ArrowProblem`s; imports `likelihood` and `observables`; `oidata` imports it; private, the base of the noise-scale model |
 | `oifits.py` | `read_oifits` / `write_oifits` (an `OIData` or a dict of tables, via `oidata_tables`) / `build_hdulist`, astropy only |
 | `amigo.py` | AMIGO mixed-DISCO records and `load_oi_data` |
