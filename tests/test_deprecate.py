@@ -263,26 +263,21 @@ def test_misnamed_parameters_fail_at_decoration():
             pass
 
 
-def _small_data():
-    return OIData(
-        {
-            "u": [1.0, 2.0],
-            "v": [0.0, 1.0],
-            "wavel": 2e-6,
-            "vis": [0.9, 0.8],
-            "d_vis": [0.02, 0.02],
-        }
-    )
-
-
 def test_warning_points_at_the_caller_for_equinox_methods():
-    from virgil.models import UniformDisk
-
-    data = _small_data()
-    with pytest.warns(FutureWarning, match="model_object") as record:
-        data.model(model_object=UniformDisk(2.0))
+    namespace = {"__name__": "virgil._fake"}
+    exec(
+        "import warnings\n"
+        "import equinox as eqx\n"
+        "from virgil._deprecate import external_stacklevel\n"
+        "class Warner(eqx.Module):\n"
+        "    def warn(self):\n"
+        "        warnings.warn('old', FutureWarning,"
+        " stacklevel=external_stacklevel())\n",
+        namespace,
+    )
+    with pytest.warns(FutureWarning, match="old") as record:
+        namespace["Warner"]().warn()
     assert record[0].filename == __file__
-    assert "OIData.model(model_object=" in str(record[0].message)
 
 
 def test_new_name_positional_with_old_keyword_is_the_shims_type_error():

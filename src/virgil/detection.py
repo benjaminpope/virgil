@@ -25,7 +25,7 @@ import jax.numpy as np
 import numpy as onp
 
 from . import _progress
-from ._deprecate import old_order
+from ._deprecate import require_model
 from ._grid import (
     batch_size_or_default,
     coordinate_points,
@@ -48,7 +48,7 @@ from ._noise_scale import (
     warn_flipped_phases,
     white_problem,
 )
-from ._precision import cast_tree, run_in
+from ._precision import _active_device, cast_tree, off_limited_device, run_in
 from .likelihood import build_model, loglike
 from .limits import nsigma
 from ._deprecate import CheckWarning, external_stacklevel
@@ -75,7 +75,6 @@ STATISTICS = ("delta_chi2", "log_bayes_factor", "max_snr")
 MIN_PEAK_STEPS = 2.0
 
 
-@old_order("data", "model", "grid", data="data")
 def detection_statistics(
     model, data, grid, *, flux_param=None, batch_size=None
 ):
@@ -125,6 +124,7 @@ def detection_statistics(
     ...     jax.random.split(jax.random.PRNGKey(0), 100),
     ... )  # doctest: +SKIP
     """
+    require_model(model, "detection_statistics(model, data, grid)")
     params, coord_keys, flux_key = _resolve_keys(grid, flux_param)
     stats, success = _detection_statistics(
         data,
@@ -417,7 +417,6 @@ class _BootstrapNull(eqx.Module):
 BOOTSTRAP_METHODS = ("sign_flip", "resample")
 
 
-@old_order("template", "null_scene", data="template")
 def gaussian_null(null_scene, template, *, error_scale=1.0):
     """A simulator of the null hypothesis with Gaussian noise.
 
@@ -447,6 +446,7 @@ def gaussian_null(null_scene, template, *, error_scale=1.0):
     >>> simulate = gaussian_null(BinaryModelCartesian(0, 0, 0), template)  # doctest: +SKIP
     >>> data = simulate(jax.random.PRNGKey(0))  # doctest: +SKIP
     """
+    require_model(null_scene, "gaussian_null(null_scene, template)")
     return _GaussianNull(template, null_scene, float(error_scale))
 
 
@@ -462,7 +462,6 @@ def _nuisance_names(data):
     ] + (["extra observables"] if data.extras else [])
 
 
-@old_order("data", "null_scene", data="data")
 def rescale_errors(null_scene, data, *, priors=None, full=False):
     """Scale the errors so that the null scene has χ²_r = 1.
 
@@ -526,6 +525,7 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
         A combination of ``priors`` that the data barely see, which may make
         the scales miscount the parameters.
     """
+    require_model(null_scene, "rescale_errors(null_scene, data)")
     paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
     with run_in("float64"):
         null64, data64 = cast_tree((null_scene, data), "float64")
@@ -545,7 +545,8 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     factors = dict.fromkeys(kinds, 1.0)
     if report["converged"]:
         factors.update({k: g["s"] for k, g in report["groups"].items()})
-        data = data.with_error_scale(factors)
+        with off_limited_device():
+            data = data.with_error_scale(factors)
     else:
         warnings.warn(
             "rescale_errors(): the noise scales did not converge, so the "
@@ -574,7 +575,6 @@ def _flat_columns(model, data, paths):
     return jax.jacfwd(white)(point)
 
 
-@old_order("data", "null_scene", data="data")
 def bootstrap_null(null_scene, data, *, method="sign_flip"):
     """A simulator of the null hypothesis by residual bootstrap.
 
@@ -603,6 +603,7 @@ def bootstrap_null(null_scene, data, *, method="sign_flip"):
         [`gaussian_null`][virgil.detection.gaussian_null], with ``data``'s
         errors.
     """
+    require_model(null_scene, "bootstrap_null(null_scene, data)")
     if method not in BOOTSTRAP_METHODS:
         raise ValueError(
             f"method must be one of {BOOTSTRAP_METHODS}, not {method!r}."
@@ -683,7 +684,6 @@ def injection_grid(separations, fluxes, n_pa, key):
     }
 
 
-@old_order("template", "null_scene", "model", "grid", "key", data="template")
 def injection_recovery(
     model,
     null_scene,
@@ -696,7 +696,7 @@ def injection_recovery(
     noise="gaussian",
     match_radius=None,
     flux_param=None,
-    draw_batch=1,
+    draw_batch=None,
     chunk_size=None,
     batch_size=None,
     uncertainty=True,
@@ -737,7 +737,10 @@ def injection_recovery(
         within this of the injected one (needs position keys).
     draw_batch, chunk_size, batch_size : int, optional
         Draws evaluated together in ``jax.lax.map``; draws per kernel call
-        (default min(64, draws)); grid points per search.
+        (default min(64, draws)); grid points per search. By default
+        ``draw_batch`` is 1, or up to 64 (a divisor of ``chunk_size``) if the
+        default device is an Apple GPU. Data committed to another device do
+        not change this choice, so pass ``draw_batch`` then.
     uncertainty : bool, optional
         ``False`` skips the Laplace flux-uncertainty pass (about a third of
         the cost): ``max_snr`` and ``flux_peak_steps`` are then NaN, the
@@ -758,6 +761,9 @@ def injection_recovery(
     ...     grid, 0, n_null=1000,
     ... )  # doctest: +SKIP
     """
+    require_model(
+        model, "injection_recovery(model, null_scene, template, grid, key)"
+    )
     params, coord_keys, flux_key = _resolve_keys(grid, flux_param)
     names, n_null, draw_batch, match_radius = _check_arguments(
         params, coord_keys, flux_key, n_null, draw_batch, match_radius
@@ -772,13 +778,18 @@ def injection_recovery(
     )
     inj_values = _injection_values(injections, params, names)
     n_inj = inj_values.shape[0]
-    draw_batch, grid_batch = _batch_sizes(batch_size, template, draw_batch)
     if chunk_size is None:
         chunk = min(64, max(n_null, n_inj, 1))
     else:
         chunk = int(chunk_size)
         if chunk < 1:
             raise ValueError(f"chunk_size must be positive; got {chunk}.")
+    if draw_batch is None:
+        # from the chunk, not the draw counts, so that an explicit chunk_size
+        # compiles once whatever the counts
+        most = batch_size_or_default(None, template)
+        draw_batch = _default_draw_batch(most, chunk)
+    draw_batch, grid_batch = _batch_sizes(batch_size, template, draw_batch)
     chunk = -(-chunk // draw_batch) * draw_batch
     # JSON description of ``key``, to tell array jobs apart.
     if isinstance(key, (int, onp.integer)):
@@ -881,9 +892,10 @@ def _check_arguments(
     n_null = int(n_null)
     if n_null < 0:
         raise ValueError(f"n_null must be non-negative; got {n_null}.")
-    draw_batch = int(draw_batch)
-    if draw_batch < 1:
-        raise ValueError(f"draw_batch must be positive; got {draw_batch}.")
+    if draw_batch is not None:
+        draw_batch = int(draw_batch)
+        if draw_batch < 1:
+            raise ValueError(f"draw_batch must be positive; got {draw_batch}.")
     if match_radius is not None:
         match_radius = float(match_radius)
         if not (onp.isfinite(match_radius) and match_radius >= 0.0):
@@ -1051,6 +1063,14 @@ def _lookup(injections, key, name):
         f"injections has no {key!r} (or {name!r}); it has "
         f"{sorted(injections)}."
     )
+
+
+def _default_draw_batch(most, chunk):
+    """Up to 64 draws together on an Apple GPU, where one at a time is slower than the CPU; else 1."""
+    if _active_device().platform != "mtl":
+        return 1
+    # a divisor of the chunk, so that the chunk is never rounded up
+    return max(d for d in range(1, min(64, most, chunk) + 1) if chunk % d == 0)
 
 
 # deliberate: splits the grid batch size among draw batches; pinned by test_default_grid_batch_size_is_split_among_draw_batch

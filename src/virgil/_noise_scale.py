@@ -19,12 +19,8 @@ from scipy.sparse.linalg import lsqr
 from ._linear import arrow_problem, arrow_solve, arrow_split
 from ._deprecate import external_stacklevel
 from ._precision import cast_tree, run_in
-from .likelihood import (
-    _gain_inputs,
-    _prediction_and_errors,
-    _whiten_phases,
-    whitened_residuals,
-)
+from .likelihood import _prediction_and_errors, whitened_residuals
+from ._residuals import layout, white_blocks
 from .observables import FluxSpectrum
 
 
@@ -109,75 +105,46 @@ def white_problem(model, data, **noise):
     prediction, errors, values, gain_terms, offset_terms = (
         _prediction_and_errors(model, data, noise)
     )
-    resid = prediction - values
-    n_vis = int(onp.size(data.vis))
-    n_phi = int(onp.size(data.phi))
-    nuisance, parts = {}, []
-    if data.gains is not None:
-        x_g, jac_g = _gain_inputs(data, prediction, resid, errors)
-        gains = data.gains
-        nuisance["gains"] = gains.marginal_problem(
-            x_g, jac_g, gains.widths_for(gain_terms)
-        )
-    rows, pos = {}, 0
+    problems = {}
 
-    def add(part):
-        nonlocal pos
-        parts.append(part)
-        out = onp.arange(pos, pos + part.shape[0])
-        pos += part.shape[0]
-        return out
-
-    vis_rows = add(resid[:n_vis] / errors[:n_vis])
-    r, e = resid[n_vis : n_vis + n_phi], errors[n_vis : n_vis + n_phi]
-    if data._phases_wrap and data.cp_noise is not None:
-        x_phi = data.cp_noise.whiten(np.sin(r), e)[0]
-        phi_rows = add(x_phi)
-        if data.phase_offsets is not None:
-            widths = data.phase_offsets.widths_for(offset_terms)
-            nuisance["phi"] = data.phase_offsets.marginal_problem(
-                data.cp_noise, x_phi, e, widths
-            )
-            rows["phi"] = phi_rows
-    else:
-        add(_whiten_phases(data, r, e)[0] if n_phi else r)
-    gain_rows = [vis_rows]
-    start = n_vis + n_phi
-    for k, block in enumerate(data.extras):
-        stop = start + int(onp.size(block.data()))
-        if stop == start:
-            continue
-        if (
-            data.gains is not None
-            and data.gains.n_vis != n_vis
-            and block.gain_legs()
-        ):
-            # The gains' columns (with the flux scale folded in) cover
-            # these rows; the block's own would count them twice.
-            gain_rows.append(add(resid[start:stop] / errors[start:stop]))
-            start = stop
-            continue
-        args = (prediction[start:stop], values[start:stop])
+    def whiten_extra(name, block, prediction, values, errors):
         flux = isinstance(block, FluxSpectrum)
-        if flux or (
-            getattr(block, "prior_width", None) is not None
+        if block.data().size and (
+            flux
+            or getattr(block, "prior_width", None) is not None
             or getattr(block, "modes", None) is not None
         ):
-            if flux:
-                args += (errors[start:stop],)
-            problem = block.marginal_problem(*args)
-            key = (
-                block.kind
-                if block.kind not in nuisance
-                else f"{block.kind}#{k}"
+            args = (
+                (prediction, values, errors) if flux else (prediction, values)
             )
-            nuisance[key] = problem
-            rows[key] = add(problem.x)
-        else:
-            add(block.whiten(*args, errors[start:stop])[0])
-        start = stop
-    if "gains" in nuisance:
-        rows["gains"] = onp.concatenate(gain_rows)
+            problem = block.marginal_problem(*args)
+            problems[name] = (block.kind, problem)
+            return problem.x, errors
+        return block.whiten(prediction, values, errors)
+
+    blocks, found = white_blocks(
+        data,
+        prediction,
+        values,
+        errors,
+        gain_terms,
+        offset_terms,
+        whiten_extra,
+    )
+    parts, where, start = [], {}, 0
+    for name, block in blocks.items():
+        parts.append(block.x)
+        where[name] = onp.arange(start, start + block.x.shape[0])
+        start += block.x.shape[0]
+
+    nuisance = {key: arrow_problem(*n[1:]) for key, n in found.items()}
+    rows = {
+        key: onp.concatenate([where[name] for name in n.members])
+        for key, n in found.items()
+    }
+    for name, (kind, problem) in problems.items():
+        key = f"{kind}#{name[6:-1]}" if kind in nuisance else kind
+        nuisance[key], rows[key] = problem, where[name]
     x, groups = np.concatenate(parts), data.noise_groups("kind")
     if x.shape[0] != groups.total:
         raise RuntimeError(
@@ -232,7 +199,7 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         of a group (0.8-1.0 of the exact value).
     """
     groups = (problem.groups if groups is None else groups).check()
-    with jax.enable_x64(True):
+    with run_in("float64"):
         args = cast_tree((problem, dense, flat, prior), "float64")
         return _group_scales(args[0], groups, *args[1:])
 
@@ -312,9 +279,16 @@ def closed_triangles(data):
     )
 
 
-def flat_basis(columns, floor, datasets, caller):
+def flat_basis(columns, floor, datasets, caller, size=None):
     """`_flat_basis` of the free parameters' columns, computed on
-    `closed_triangles` data, warning where the count may still be wrong."""
+    `closed_triangles` data, warning where the count may still be wrong.
+
+    ``size`` (n,) divides the rows, and so the rounding noise in them, while
+    the columns are counted: scaling rows does not change the rank, and one
+    steep row (a phase at a visibility null) then hides no column.
+    """
+    if size is not None:
+        columns = columns / size[:, None]
     u, sv = _unit_svd(columns, floor)
     counted = sv > _FLAT_CUT * sv[0] if sv.size else sv > 0
     operator = any(d.phi_mat is not None for d in datasets)
@@ -327,7 +301,8 @@ def flat_basis(columns, floor, datasets, caller):
             "another degenerate parameter.",
             stacklevel=external_stacklevel(),
         )
-    return u[:, counted]
+    u = u[:, counted]
+    return u if size is None else np.linalg.qr(u * size[:, None])[0]
 
 
 def warn_flipped_phases(model, data, scale, caller, reference):
@@ -338,7 +313,7 @@ def warn_flipped_phases(model, data, scale, caller, reference):
     independent rows see only the sine of the phase error, so the noise scale
     ``scale`` cannot show a flip. ``model`` and ``data`` are float64.
     """
-    if not (data._phases_wrap and data.cp_noise is not None):
+    if layout(data)[1].penalty is None:
         return
     # deliberate: at error σ a phase 180° out adds 4/σ² to the penalty rows
     # and a good one about 3σ²/4, so 2 per phase tells them apart for σ up to
@@ -348,14 +323,14 @@ def warn_flipped_phases(model, data, scale, caller, reference):
     # they are not scaled, and count here even with ``scale_penalty=False``.
     with run_in("float64"):
         scaled = data.with_error_scale({"phi": max(scale, 1.0)})
-        start = scaled.vis.size + scaled.cp_noise.size
-        n_phi = scaled.phi.size
-        rows = whitened_residuals(model, scaled)[start : start + n_phi]
+        start, stop = layout(scaled)[1].penalty
+        n_phi = stop - start
+        rows = whitened_residuals(model, scaled)[start:stop]
         offsets = scaled.phase_offsets
         if offsets is not None and not offsets.scale_penalty:
             sigma = scaled.d_phi
             rows = rows * sigma / np.hypot(sigma, offsets.marginal_std())
-    left_out = float(np.sum(rows**2))
+        left_out = float(np.sum(rows**2))
     if left_out > 2 * n_phi:
         warnings.warn(
             f"{caller}(): closure phases are far from {reference}, which the "
@@ -391,22 +366,30 @@ def _group_scales(problem, groups, dense, flat, prior):
     flat = np.asarray(zero if flat is None else flat, float)
     if flat.size:
         # A column is invisible if a unit step of its parameter moves the
-        # residual by under 1e-12 of an error bar (or of the latents' columns,
-        # which have no units).
-        size = float(np.linalg.norm(dense, 2)) if n_z else 0.0
-        flat = _flat_basis(flat, 1e-12 * max(size, n**0.5))
+        # residual by under 1e-12 of an error bar.
+        flat = _flat_basis(flat, 1e-12 * n**0.5)
     else:
         flat = flat.reshape(n, 0)
-    cols = np.concatenate([dense, flat], axis=1)
-    pi = np.zeros((cols.shape[1],) * 2)
-    pi = pi.at[:n_z, :n_z].set(np.eye(n_z))
     if prior is not None:
         prior = np.asarray(prior, float)
         if prior.ndim != 2 or prior.shape[1] != n_z:
             raise ValueError(
                 f"prior must have shape (m, {n_z}), got {prior.shape}."
             )
-        pi = pi.at[:n_z, :n_z].add(prior.T @ prior)
+        root = np.linalg.cholesky(np.eye(n_z) + prior.T @ prior)
+        dense = np.linalg.solve(root, dense.T).T
+    if n_z:
+        # Orthogonal columns, clear of the flat ones: the same γ and r2, and
+        # one very large column (closure phases at a visibility null) cannot
+        # make the Gram matrix indefinite by rounding. Cholesky does not mind
+        # the columns' sizes, only the angles between them.
+        for _ in range(2):  # the second pass removes the first's rounding
+            dense = dense - flat @ (flat.T @ dense)
+        u, sv, _ = np.linalg.svd(dense, full_matrices=False)
+        dense = u * sv
+        n_z = dense.shape[1]
+    cols = np.concatenate([dense, flat], axis=1)
+    pi = np.diag((np.arange(cols.shape[1]) < n_z).astype(float))
     v = np.concatenate([x[:, None], cols], axis=1)
 
     def solve(beta):

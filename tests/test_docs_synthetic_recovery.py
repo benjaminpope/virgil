@@ -7,7 +7,6 @@ import numpy as onp
 import pytest
 from scipy.stats import norm
 
-from virgil.legacy import oifits_implaneia
 from virgil.models import BinaryModelCartesian
 from virgil.oidata import closure_phases, cp_indices
 
@@ -96,25 +95,3 @@ def test_synthetic_docs_binary_recovery_within_a_family_wise_limit(
     assert all(fisher_checks.values()), (
         f"Fisher-HMC recovered parameters exceed 3σ bounds: {fisher_checks}; summary={summary}"
     )
-
-
-def test_synthetic_oifits_save_skips_simbad_for_unknown_target(
-    tmp_path: Path, monkeypatch
-):
-    module = _load_synthetic_module()
-    dic, _, _ = module._build_synthetic_oifits_dict(seed=4)
-
-    assert dic["info"]["TARGET"] == "UNKNOWN"
-
-    class ForbiddenSimbad:
-        def __init__(self, *args, **kwargs):
-            raise AssertionError("Simbad should not be instantiated")
-
-    monkeypatch.setattr(oifits_implaneia, "Simbad", ForbiddenSimbad)
-
-    output = tmp_path / "synthetic_binary_docs.oifits"
-    oifits_implaneia.save(
-        dic, filename=output.name, datadir=str(output.parent), verbose=False
-    )
-
-    assert output.exists()

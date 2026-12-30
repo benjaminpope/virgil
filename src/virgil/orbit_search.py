@@ -36,7 +36,6 @@ import jax
 import jax.numpy as np
 import numpy as onp
 
-from ._deprecate import old_order
 from ._precision import cast_tree, run_in
 from ._marginal import gauss_legendre, log_quadrature
 from .epochs import (
@@ -940,7 +939,6 @@ def _score_kernel(
     return jax.lax.map(one, stacked, batch_size=p.batch_size)
 
 
-@old_order("epochs", "model", data="epochs")
 def score_orbits(
     model,
     epochs,

@@ -3,8 +3,8 @@
 !!! warning "Provisional"
     May change in any 0.4.x release without a deprecation cycle.
 
-!!! warning "Experimental in 0.4.2"
-    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-042). Check results against an independent imager.
+!!! warning "Experimental in 0.4.3"
+    Radio imaging did not pass its IM Lup gate; see [stability](stability.md#experimental-in-043). Check results against an independent imager.
 
 This module is not final and claims no parity with MPoL or with published
 DSHARP analyses.
@@ -210,6 +210,7 @@ number of points of each ddid.
             lambda v: 0.5 * jnp.sum(term(v) ** 2) + term.log_norm(v)
         )(values)
 
+    values = result.values  # from the fit above
     loss, grad = loss_and_grad(term, values)
     ```
 
@@ -303,11 +304,14 @@ model**: the data are compared with the blurred model, not with a blurred
 copy afterwards. The fit then recovers the *unblurred* sky, and a kernel
 wider than the true structure is deconvolved, which can leave dots. The
 default is `None`, which is recommended: fit the underlying image, regularize
-it, and blur for display after the reconstruction. (Formerly `smooth_fwhm_mas`
-and `taper_fwhm_mas`, deprecated aliases until 0.5. This is not CASA's
-`uvtaper`, the data weighting of `dirty_image`.)
+it, and blur for display after the reconstruction. This is not CASA's
+`uvtaper`, the data weighting of `dirty_image`.
 
 ```python
+from virgil.imaging import MaxEntropy
+
+eta = onp.zeros((64, 64))  # your log-brightness pixels
+w = 1.0  # the regularizer weight, e.g. chosen with l_curve
 env = Image(eta, 5.0, blur_fwhm_mas=30.0)
 reg = MaxEntropy(w, smoothed=True)  # entropy of the blurred image
 ```
@@ -441,6 +445,7 @@ offsets and error scales take the diagonal of the loss Hessian.
 
     ```python
     nuis = CalibrationNuisance(data, ref_obs=0, alpha=False)  # offsets fitted
+    template = Image(init["log_brightness"], pixel_scale_mas=2.0)  # the image layout
     tdata = data.toeplitz(template, nuis, offsets="spread")
     ```
 
@@ -509,6 +514,8 @@ at the quoted errors first and compare it with the row-weighted value; a rescale
 ```python
 beam = data.dirty_beam(256, 0.5, weighting="briggs", robust=0.5)
 dirty = data.dirty_image(256, 0.5, weighting="briggs", robust=0.5)  # Jy/beam
+nuis = CalibrationNuisance(data, ref_obs=0, alpha=False, offsets=False)  # as fitted
+values = result.values  # from the Toeplitz fit above
 resid = data.dirty_image(
     256, 0.5, weighting="briggs", scene=scene, values=values, nuisance=nuis,
     use_sigma=True,

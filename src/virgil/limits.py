@@ -18,7 +18,7 @@ import jax.numpy as np
 import jax.scipy as jsp
 import numpy as onp
 
-from ._deprecate import old_order
+from ._deprecate import require_model
 from ._grid import (
     batch_size_or_default,
     coordinate_points,
@@ -318,7 +318,6 @@ def ruffio_upperlimit(mean, sigma, percentile):
     return np.maximum(mean + sigma * z, 0.0)
 
 
-@old_order("data", "model", "grid", data="data")
 def absil_limits(
     model,
     data,
@@ -368,6 +367,7 @@ def absil_limits(
         Flux limit (companion/primary), one axis per coordinate key; convert
         with `flux_to_contrast` or `flux_to_delta_mag`.
     """
+    require_model(model, "absil_limits(model, data, grid, sigma)")
     return _limits(
         "absil_limits",
         _absil_limits,
@@ -381,7 +381,6 @@ def absil_limits(
     )
 
 
-@old_order("data", "model", "grid", data="data")
 def injection_limits(
     model,
     data,
@@ -426,6 +425,7 @@ def injection_limits(
     ... }
     >>> limits = injection_limits(template, data, grid, 3.0)  # doctest: +SKIP
     """
+    require_model(model, "injection_limits(model, data, grid, sigma)")
     return _limits(
         "injection_limits",
         _injection_limits,

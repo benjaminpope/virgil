@@ -1934,7 +1934,7 @@ def test_default_vis_amp_is_off_for_data_without_squared_visibilities():
     data, _ = _synthetic(12.1)
     assert aliases._default_vis_amp(data) == aliases._VIS_AMP_DEFAULT
     closure_only = [
-        types.SimpleNamespace(vis_mode="amp", observable_kind="split")
+        types.SimpleNamespace(vis_mode="amp", vis_encoding="split")
     ] * 2
     assert aliases._default_vis_amp(closure_only) is None
 

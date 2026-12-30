@@ -62,8 +62,8 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "acceptance: studies and other integration tests over about a minute, "
-        "run weekly, with the full-ci label and on dispatch. Always pair it "
-        "with `integration` (tests/lint checks)",
+        "run weekly, with the full-ci label and on dispatch. Implies "
+        "`integration`",
     )
 
 
@@ -83,7 +83,7 @@ def pytest_addoption(parser):
 # float64 CI jobs (VIRGIL_SKIP_DTYPE_INDEPENDENT=1) skip them, since the
 # float32 jobs already run them. Every other file, including each one that
 # carries a `validates` marker (the evidence virgil-validation reads from the
-# float64 run), stays in both. tests/lint/test_ci_config.py checks the list.
+# float64 run), stays in both. tests/lint/test_ci_lists.py checks the list.
 DTYPE_INDEPENDENT = (
     "test_argument_order.py",
     "test_deprecate.py",
@@ -115,6 +115,25 @@ DTYPE_INDEPENDENT = (
     "test_svi.py",
     "test_tempering.py",
     "test_tempering_calibration.py",
+)
+
+
+# Test files whose every test runs under an autouse `jax.enable_x64(True)`
+# fixture, so the float32 job of a pull request or a push would only repeat the
+# float64 job (only arrays built at import differ). That job alone skips them
+# (VIRGIL_SKIP_FORCED_X64); scheduled and full runs run them in both.
+# tests/lint/test_ci_lists.py checks the list.
+FORCES_FLOAT64 = (
+    "test_dof_discrepancy.py",
+    "test_gauss_newton.py",
+    "test_group_outlier.py",
+    "test_kkt_report.py",
+    "test_lbfgsb.py",
+    "test_marginal.py",
+    "test_newton_cg.py",
+    "test_radio_conditioning.py",
+    "test_radio_gains.py",
+    "test_radio_staged.py",
 )
 
 
@@ -159,6 +178,9 @@ def pytest_itemcollected(item):
     The registry's marks are added later, in ``pytest_collection_modifyitems``,
     so every one seen here is inline.
     """
+    # `-m "not integration"` must deselect these too.
+    if item.get_closest_marker("acceptance"):
+        item.add_marker(pytest.mark.integration)
     default = item.config.getini("xfail_strict")
     if any(
         not m.kwargs.get("strict", default) for m in item.iter_markers("xfail")
@@ -199,10 +221,14 @@ def _apply_known_issues(items):
 # trylast: after -m has deselected, so --shard packs only what will run.
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    if os.environ.get("VIRGIL_SKIP_DTYPE_INDEPENDENT") == "1":
-        drop = [i for i in items if i.path.name in DTYPE_INDEPENDENT]
-        items[:] = [i for i in items if i not in drop]
-        config.hook.pytest_deselected(items=drop)
+    for variable, files in (
+        ("VIRGIL_SKIP_DTYPE_INDEPENDENT", DTYPE_INDEPENDENT),
+        ("VIRGIL_SKIP_FORCED_X64", FORCES_FLOAT64),
+    ):
+        if os.environ.get(variable) == "1":
+            drop = [i for i in items if i.path.name in files]
+            items[:] = [i for i in items if i not in drop]
+            config.hook.pytest_deselected(items=drop)
     for item in items:
         for mark in item.iter_markers("validates"):
             roots = list(mark.kwargs.get("roots", ()))
@@ -273,9 +299,14 @@ def _shard_files(files, n):
     so each computes the same packing.
     """
     # The full and weekly tiers run the `acceptance` tests too, which the
-    # other tiers do not: they pack by their own timings.
-    full = os.environ.get("VIRGIL_FULL_DURATIONS") == "1"
-    name = "test_durations_full.json" if full else "test_durations.json"
+    # other tiers do not: they pack by their own timings, as do the gate and
+    # main tiers, which run no `integration` test either.
+    if os.environ.get("VIRGIL_FULL_DURATIONS") == "1":
+        name = "test_durations_full.json"
+    elif os.environ.get("VIRGIL_GATE_DURATIONS") == "1":
+        name = "test_durations_gate.json"
+    else:
+        name = "test_durations.json"
     known = json.loads((HERE / name).read_text())
     mean = sum(known.values()) / len(known)
     loads = [0.0] * n

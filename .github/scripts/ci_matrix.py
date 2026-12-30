@@ -11,8 +11,8 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 
 | tier    | trigger                   | jobs                                  |
 |---------|---------------------------|---------------------------------------|
-| gate    | pull request              | py3.12 float32 (4 shards) and float64 |
-|         |                           | (3), no integration tests;            |
+| gate    | pull request              | py3.12 float32 (6 shards) and float64 |
+|         |                           | (6), no integration tests;            |
 |         |                           | pyproject.toml adds floors            |
 | main    | push to main              | the gate's jobs                       |
 |         | dispatch with `tier=main` | the same (the daily lock-upgrade PR)  |
@@ -27,7 +27,8 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 
 The orbit census's script tests (tests/conftest.py) run in the weekly and full
 tiers, and on a pull request that touches the census scripts or orbit code.
-The float64 jobs skip the dtype-independent test files. Standard library and
+The float64 jobs skip the dtype-independent test files, and the gate's and
+main's float32 jobs skip the files that force float64. Standard library and
 the ``gh`` CLI only.
 """
 
@@ -53,8 +54,8 @@ CENSUS_PATHS = (
 )
 
 # Gate, main and nightly tiers (the same job ids, so they share JAX caches).
-GATE_F32_SHARDS = 4
-GATE_X64_SHARDS = 3
+GATE_F32_SHARDS = 6
+GATE_X64_SHARDS = 6
 FULL_F32_SHARDS = 9
 FULL_X64_SHARDS = 6
 WEEKLY_PY313_SHARDS = 6
@@ -62,10 +63,11 @@ WEEKLY_PY313_SHARDS = 6
 # (about 8 GB each) filled the 16 GB runner. One worker needs more shards.
 WEEKLY_LOWEST_SHARDS = 11
 # The fast-tier floors (a pull request that changes pyproject.toml, `full-ci`,
-# a dispatch): 3 shards of about 40 estimated minutes each
-# (tests/test_durations.json, 2 workers) instead of 2 of 61, which outran the
-# 30-minute pull-request limit (virgil#840: shard 2/2 at the cap twice).
-FLOOR_SHARDS = 3
+# a dispatch): 4 shards of about 30 estimated minutes each
+# (tests/test_durations.json, 2 workers). 3 shards outran the 30-minute
+# pull-request limit (virgil#908: shard 1/3 cancelled at 87%), as 2 had before
+# (virgil#840: shard 2/2 at the cap twice).
+FLOOR_SHARDS = 4
 MACOS_SHARDS = 4
 
 # Seconds per test (pytest --timeout; a test's own `timeout` mark wins). Tests
@@ -209,6 +211,13 @@ def choose(
         )
         job["timeout"] = TIMEOUTS[name]
         job["census"] = full or (name == "gate" and census)
+        # Only where the float64 jobs run the same tests (tests/conftest.py).
+        # The floor jobs are float32 only, so they run every file.
+        job["skip_forced_x64"] = (
+            name in ("gate", "main")
+            and job["x64"] == "0"
+            and not job.get("lowest")
+        )
     return {"include": include}
 
 

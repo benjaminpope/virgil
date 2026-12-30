@@ -1174,7 +1174,7 @@ def test_observable_blocks_map_residual_rows(n_telescopes):
     # phase errors change: for four telescopes, the whitened independent
     # combinations and the penalty rows; N_phi counts only the former.
     from virgil.coverage import VLTI_UTS
-    from virgil.imaging import _observable_blocks
+    from virgil._residuals import rows_by_kind as _observable_blocks
     from virgil.likelihood import whitened_residuals
 
     data = vlti_oidata(

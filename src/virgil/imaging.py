@@ -56,7 +56,13 @@ from ._geometry import (
 )
 from ._utils import FWHM_PER_SIGMA, _per_dataset, _reference, mas2rad
 from ._deprecate import external_stacklevel, keyword_only, renamed
-from ._precision import cast_tree, run_in
+from ._precision import (
+    cast_tree,
+    off_limited_device,
+    run_in,
+    commit_float64,
+    uncommit_limited,
+)
 from ._flat import _base, _flat_coordinate
 from .angles import is_angle_vector
 from .fitting import (
@@ -77,6 +83,7 @@ from .fitting import (
     fit,
 )
 from .newton_cg import cg_solve_scaled, decrement_bounds, newton_cg
+from ._residuals import rows_by_kind
 from .spectra import flux_at
 from ._noise_scale import (
     NoiseGroups,
@@ -2784,6 +2791,7 @@ def _field_images(model, path, caller):
     return paths
 
 
+@off_limited_device()
 def _evidence_latents(model, path, caller):
     """The paths of every whitened latent that ``path`` selects: those of Images
     with a GaussianField and the Gaussian-process latents of MultipoleDisks.
@@ -2889,19 +2897,21 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
     )
     chi2 = float(r @ r)
     log_norm = _log_norm(model, data)
-    z2 = sum(
-        onp.sum(onp.asarray(model.get(latent), dtype=float) ** 2)
-        for latent in latent_paths
-    )
+    with run_in("float64"):
+        double = cast_tree(model, "float64")
+        priors = uncommit_limited(priors)
+        latents = [onp.asarray(double.get(p), float) for p in latent_paths]
+    z2 = sum(onp.sum(z**2) for z in latents)
     if not extra_paths:
         # log det(I + JᵀJ) = Σ log(1 + s²); the singular values avoid forming
         # the Gram matrix (see "Evidence" in docs/api/imaging.md).
         singular = _singular_values(jac)
         logdet = float(onp.sum(onp.log1p(singular**2)))
         return float(-0.5 * chi2 - log_norm - 0.5 * z2 - 0.5 * logdet)
-    n_z = sum(int(onp.size(model.get(latent))) for latent in latent_paths)
-    jac_z = jac[:, :n_z]
-    jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
+    n_z = sum(z.size for z in latents)
+    with run_in("float64"):
+        jac_z = jac[:, :n_z]
+        jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
     singular, vt = _svd(jac_z)
     logdet = float(onp.sum(onp.log1p(singular**2)))
     c = vt @ (onp.asarray(jac_z, dtype=float).T @ jac_extra)
@@ -2911,7 +2921,7 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
     blocks = []
     with run_in("float64"):
         for p in extra_paths:
-            x = np.asarray(model.get(p), dtype=np.float64)
+            x = np.asarray(double.get(p), dtype=np.float64)
             if _flat_coordinate(priors[p]) is not None:
                 blocks.append(onp.zeros((x.size, x.size)))
                 continue
@@ -2931,7 +2941,9 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
         log_prior = sum(
             float(
                 np.sum(
-                    _log_prior(priors[p], np.asarray(model.get(p), np.float64))
+                    _log_prior(
+                        priors[p], np.asarray(double.get(p), np.float64)
+                    )
                 )
             )
             for p in extra_paths
@@ -3179,6 +3191,7 @@ def laplace_samples(
     return out
 
 
+@off_limited_device()  # reads float64 leaves and slices a float64 Jacobian
 def _laplace_draws(
     model, data, n, key, path, npix, fov_mas, priors, regularizers
 ):
@@ -3267,43 +3280,6 @@ def _laplace_draws(
             _render_latents(model, where, values, int(npix), float(fov_mas))
         )
     return out, chi2_map + gamma, int(r.size)
-
-
-def _observable_blocks(datasets):
-    """The rows of the residual vector of each observable: ``(rows, counts)``,
-    dicts from ``"vis"``, ``"phi"`` and the kinds of ``extras`` to the row indices
-    in [`whitened_residuals`][virgil.likelihood.whitened_residuals] (over
-    ``datasets``) and to the number of independent data. Correlated closure
-    phases have ``cp_noise.size`` combinations (the data) followed by one penalty
-    row per phase, which is not counted.
-    """
-    rows, counts = {}, {}
-    start = 0
-
-    def add(kind, n_rows, n_independent):
-        nonlocal start
-        if n_rows:
-            rows.setdefault(kind, []).append(onp.arange(start, start + n_rows))
-            counts[kind] = counts.get(kind, 0) + n_independent
-        start += n_rows
-
-    for d in datasets:
-        first = start
-        n_vis = int(onp.size(d.vis))
-        n_phi = int(onp.size(d.phi))
-        add("vis", n_vis, n_vis)
-        if d.cp_noise is None:
-            add("phi", n_phi, n_phi)
-        else:
-            add("phi", d.cp_noise.size + n_phi, d.cp_noise.size)
-        for block in d.extras:
-            add(block.kind, int(onp.size(block.data())), block.n_independent)
-        if start - first != d.n_residuals:
-            raise RuntimeError(
-                f"The observable blocks have {start - first} rows, but the "
-                f"data have {d.n_residuals} residuals."
-            )
-    return {k: onp.concatenate(v) for k, v in rows.items()}, counts
 
 
 @eqx.filter_jit
@@ -3517,8 +3493,11 @@ def error_scale(
         if flat.shape[1]:
             # A column at round-off of ``dense`` (the total flux of a
             # normalized image) is noise of float32 inputs, not a parameter.
-            floor = onp.finfo(onp.float32).eps * np.linalg.norm(dense, 2)
-            flat = flat_basis(flat, floor, datasets, "error_scale")
+            # The noise is relative to each row, or to one error bar.
+            size = np.maximum(np.linalg.norm(dense, axis=1), 1.0)
+            floor = np.linalg.norm(dense / size[:, None], 2)
+            floor = floor * onp.finfo(onp.float32).eps
+            flat = flat_basis(flat, floor, datasets, "error_scale", size)
         else:
             flat = None
         report = group_scales(problem, dense=dense, flat=flat)
@@ -3703,7 +3682,7 @@ def chi2_by_observable(model, data, path=None):
             UserWarning,
             stacklevel=external_stacklevel(),
         )
-    rows, counts = _observable_blocks(observations)
+    rows, counts = rows_by_kind(observations)
     r = _residual_vector(model, observations)
     chi2 = {kind: float(onp.sum(r[idx] ** 2)) for kind, idx in rows.items()}
     n = dict(counts)
@@ -3737,7 +3716,7 @@ def _no_baselines(observations):
                 "marginalization mixes the residual rows, so a row does "
                 "not belong to one baseline."
             )
-    if not _observable_blocks(observations)[0].get("vis", ()).size:
+    if "vis" not in rows_by_kind(observations)[0]:
         return "The data have no visibilities."
     return None
 
@@ -3773,7 +3752,7 @@ def short_baseline_residual(model, data, quantile=0.2):
     reason = _no_baselines(observations)
     if reason:
         raise ValueError(reason)
-    rows, _ = _observable_blocks(observations)
+    rows, _ = rows_by_kind(observations)
     r = _residual_vector(model, observations)[rows["vis"]]
     rho = []  # spatial frequency B/λ of each visibility row of the residuals
     for d in observations:
@@ -5365,6 +5344,11 @@ def _polish_setup(result, priors, data, regularizers, noise, likelihoods):
     """What the polish keeps fixed: the objective at ``result``, its pixel block,
     the start ``f`` and the data term's callables; raises where unsupported."""
     boxed = result.info.get("method", "lbfgsb") == "lbfgsb"
+    result = dataclasses.replace(
+        result,
+        model=uncommit_limited(result.model),
+        values=uncommit_limited(result.values),
+    )
     problem = cast_tree(
         _Objective(
             result.model,
@@ -5583,7 +5567,13 @@ def newton_polish(
         loss=loss,
         certificate=certificate,
     )
-    return polished
+    # float64 whatever the caller's device, so the next operation must not
+    # follow it to a GPU
+    return dataclasses.replace(
+        polished,
+        model=commit_float64(polished.model),
+        values=commit_float64(polished.values),
+    )
 
 
 def kkt_report(
@@ -5689,6 +5679,11 @@ def kkt_report(
             "model=<the fitted function>)."
         )
     with run_in("float64"):
+        result = dataclasses.replace(
+            result,
+            model=uncommit_limited(result.model),
+            values=uncommit_limited(result.values),
+        )
         try:
             problem = cast_tree(
                 _Objective(

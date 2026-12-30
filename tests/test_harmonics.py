@@ -488,7 +488,7 @@ def test_von_mises_degree_is_chosen_from_kappa_and_inputs_are_checked():
 def _old_modulated_rim_cvis(u, v, diam, fwhm, inc, pa, az_amps, az_phis):
     """The pre-subsumption visibility of ModulatedGaussianRim: a test-local
     copy of the old ``_cvis_centred_rim`` and of
-    ``cvis_radial_dirac_delta_modulated``."""
+    the modulated Dirac-delta ring's visibility."""
     from jaxbessel import bessel_jn
 
     stretch = np.maximum(np.cos(inc * dtor), 1e-8)

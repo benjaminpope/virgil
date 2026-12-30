@@ -15,7 +15,6 @@ import dataclasses
 import time
 import warnings
 
-import jax
 import jax.numpy as np
 import numpy as onp
 from scipy import fft as sfft
@@ -23,6 +22,7 @@ from scipy import ndimage
 from scipy.optimize import least_squares
 
 from ._geometry import image_visibilities
+from ._precision import run_in
 from ._utils import mas2rad
 from .radio import ComplexVisData
 
@@ -624,13 +624,14 @@ def clean(
     if mask.shape != shape:
         raise ValueError("mask must have the shape of the image.")
     t0 = time.time()
-    with jax.enable_x64(True):
+    with run_in("float64"):
         if uv_cell is None:
             uv_cell = 1.0 / (npix * pixel_scale_mas * mas2rad)
         w = data._imaging_weights(
             weighting, robust, uv_cell, None, None, uvtaper=uvtaper
         )
         vis = onp.asarray(data.vis, dtype=onp.complex128)
+        u, v = onp.asarray(data.u), onp.asarray(data.v)
 
         def dirty(a):
             return data._adjoint(a, w, npix, pixel_scale_mas, chunk_size)
@@ -679,10 +680,7 @@ def clean(
         while True:
             if total:
                 resid = dirty(
-                    vis
-                    - _model_vis(
-                        model, data.u, data.v, pixel_scale_mas, chunk_size
-                    )
+                    vis - _model_vis(model, u, v, pixel_scale_mas, chunk_size)
                 )
             else:
                 resid = dirty(vis)

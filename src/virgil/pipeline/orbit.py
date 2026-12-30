@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as onp
 
-from .._deprecate import external_stacklevel, keyword_only
+from .._deprecate import external_stacklevel
 from .._geometry import lattice_alias_limit
 from .._precision import run_in
 from .._sampling import (
@@ -133,11 +133,6 @@ class OrbitPipeline(_Pipeline):
     STABILITY = "provisional"
     STAGES = ("load", "epochs", "search", "modes", "posterior", "quicklook")
     _SECOND_KEY = "metadata"
-    _IGNORED = {
-        "outlier_eps": "the night-outlier rate is marginalized; drop it.",
-        "drop_outlier_night": "each night carries an outlier probability; "
-        "drop it.",
-    }
     _DEFAULTS = {
         "gap_days": 0.5,
         "exclude": {},
@@ -175,7 +170,6 @@ class OrbitPipeline(_Pipeline):
         "quicklook_execute": True,
     }
 
-    @keyword_only("output")
     def __init__(self, epochs, *, output="run", **settings):
         from ..epochs import Epochs
 

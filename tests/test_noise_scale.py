@@ -1,15 +1,17 @@
 """Noise groups, the white problem and group_scales (design D-N §1.2-1.4)."""
 
+import equinox as eqx
 import jax
 import numpy as onp
 import pytest
 from scipy.optimize import brentq
 
 from virgil._linear import arrow_at
+from virgil._residuals import layout
 from virgil._noise_scale import NoiseGroups, white_problem
 from virgil.coverage import VLTI_UTS, vlti_oidata
 from virgil.epochs import _blocks
-from virgil.imaging import _observable_blocks
+from virgil._residuals import rows_by_kind as _observable_blocks
 from virgil.models import GaussianDisk, PointSource, System
 from virgil.observables import FluxSpectrum
 from virgil.oidata import OIData
@@ -998,3 +1000,152 @@ def test_flat_columns_in_very_different_units_are_all_counted():
     assert report["n_flat"] == 2
     s = report["groups"]["all"]["s"]
     assert s == pytest.approx(onp.sqrt(rest @ rest / 18), rel=1e-10)
+
+
+def _null_crossing_problem(slope):
+    """A latent Jacobian with two closure rows near a visibility null: they
+    share a baseline, so both are ``slope`` times one direction."""
+    rng, gidx, groups, x = _synthetic([16, 8], 3, scale=2.0)
+    j = rng.standard_normal((24, 30)) * 10 ** rng.uniform(-3, 1, 30)
+    row = rng.standard_normal(30)
+    j[18], j[21] = slope * row, -0.8 * slope * row
+    return x, j, row, gidx, groups
+
+
+@pytest.mark.parametrize("pooled", [True, False])
+@pytest.mark.parametrize("slope", [1e4, 1e6, 1e11])
+def test_a_very_steep_latent_direction_does_not_stop_the_scales(slope, pooled):
+    """The steep direction takes one datum's worth of freedom, whatever its
+    size: rotate the two rows, and the answer is the one with it projected
+    out, up to 1/slope². Before, 1e4 stalled and 1e11 gave NaN."""
+    with jax.enable_x64(True):
+        x, j, _, gidx, groups = _null_crossing_problem(slope)
+        if pooled:
+            gidx = 0 * gidx
+            groups = NoiseGroups(("all",), (onp.arange(24),), (24,))
+        rep = group_scales(_plain(x, groups), dense=j)
+        assert rep["converged"]
+        s = _s(rep)
+        # γ_g by the data-space formula with the steep direction q removed:
+        # P = C⁻¹ - C⁻¹q(qᵀC⁻¹q)⁻¹qᵀC⁻¹, C = diag(s²) + J₀J₀ᵀ, N_g - γ_g =
+        # s_g² tr_g P.
+        q = onp.zeros((24, 1))
+        q[18], q[21] = 1.0, -0.8
+        j0 = j.copy()
+        j0[[18, 21]] = 0.0
+        # Remove the part of the other rows along the steep latent direction.
+        unit = j[18] / onp.linalg.norm(j[18])
+        j0 -= onp.outer(j0 @ unit, unit)
+        p = onp.linalg.inv(onp.diag(s[gidx] ** 2) + j0 @ j0.T)
+        p -= p @ q @ onp.linalg.inv(q.T @ p @ q) @ q.T @ p
+        dof = s**2 * onp.bincount(gidx, onp.diag(p))
+        want = onp.sqrt(onp.bincount(gidx, x**2) / dof)
+        onp.testing.assert_allclose(s, want, rtol=1e-6)
+
+
+def _steep_limit(s2, a, steep, precision):
+    """``P`` of the restricted likelihood of ``d = a c + n`` when the rows
+    ``steep`` (zero outside the steep ones) are infinitely larger than ``a``:
+    ``steep c = 0``, and the data say nothing along col(steep)."""
+    c = null_space(steep) if steep.any() else onp.eye(a.shape[1])
+    q = null_space(steep.T) if steep.any() else onp.eye(a.shape[0])
+    m = q @ onp.linalg.inv(q.T @ (s2[:, None] * q)) @ q.T
+    a = a @ c
+    inner = a.T @ m @ a + c.T @ precision @ c
+    return m - m @ a @ onp.linalg.solve(inner, a.T @ m)
+
+
+def _assert_solves_the_steep_limit(s, x, gidx, parts, steep):
+    """``s`` against ``s_g² = r2_g / (N_g - γ_g)``, with ``r2`` after the flat
+    columns' refit alone and ``N_g - γ_g = s_g² tr_g P``. ``parts`` and
+    ``steep`` are the ``(latent, flat)`` columns away from the null, and at it
+    in units of the slope."""
+    s2 = s[gidx] ** 2
+    n_z = parts[0].shape[1]
+    precision = onp.zeros((n_z + parts[1].shape[1],) * 2)
+    precision[:n_z, :n_z] = onp.eye(n_z)
+    p = _steep_limit(s2, onp.hstack(parts), onp.hstack(steep), precision)
+    p_flat = _steep_limit(s2, parts[1], steep[1], precision[n_z:, n_z:])
+    r2 = onp.bincount(gidx, (s2 * (p_flat @ x)) ** 2)
+    dof = onp.bincount(gidx, s2 * onp.diag(p))
+    onp.testing.assert_allclose(s, onp.sqrt(r2 / dof), rtol=1e-6)
+
+
+def test_a_flat_column_along_the_steep_direction_is_counted_once():
+    with jax.enable_x64(True):
+        slope = 1e8
+        x, j, row, gidx, groups = _null_crossing_problem(slope)
+        f = j @ row[:, None]  # moves the visibility at the null as z does
+        rep = group_scales(_plain(x, groups), dense=j, flat=f)
+        assert rep["converged"] and rep["n_flat"] == 1
+        null = onp.isin(onp.arange(24), [18, 21])[:, None]
+        _assert_solves_the_steep_limit(
+            _s(rep),
+            x,
+            gidx,
+            (j * ~null, f * ~null),
+            (j * null / slope, f * null / slope),
+        )
+
+
+@pytest.mark.parametrize("flat_slope", [0.0, 1.0])
+@pytest.mark.parametrize("slope", [1e8, 1e10])
+def test_a_visibility_null_hides_no_free_parameter(
+    monkeypatch, slope, flat_slope
+):
+    """Two steep rows in ``error_scale``'s Jacobian: the three free parameters
+    are counted, whether they too are steep there or not, and a column of
+    rounding noise, as large as the slope makes it, is not."""
+    from virgil import imaging
+    from virgil.fields import GaussianField
+    from virgil.models import Image, System
+
+    from .test_flat_rank import _vlti
+
+    x, j, _, gidx, groups = _null_crossing_problem(1.0)
+    rng = onp.random.default_rng(5)
+    f = rng.standard_normal((24, 3))
+    null = onp.isin(onp.arange(24), [18, 21])[:, None]
+    j[21] = rng.standard_normal(30)  # two baselines, each at its own null
+    dense = onp.where(null, slope, 1.0) * j
+    flat = onp.where(null, slope * flat_slope or 1.0, 1.0) * f
+    noise = 1e-9 * rng.standard_normal((24, 1))
+    noise = noise * onp.linalg.norm(dense, axis=1)[:, None]
+    jac = onp.hstack([dense, flat, noise])
+
+    def white(model, datasets, by_observable):
+        return _plain(x, groups)
+
+    def jacobian(model, datasets, paths, regularizers):
+        return jax.numpy.asarray(jac)
+
+    monkeypatch.setattr(imaging, "_pooled_white_problem", white)
+    monkeypatch.setattr(imaging, "_jitted_white_jacobian", jacobian)
+    latent = onp.zeros((5, 6))
+    env = Image(GaussianField(latent, 1.0, 2.0), 0.6, flux=0.3)
+    s, report = imaging.error_scale(
+        System(env=env),
+        _vlti(3),
+        priors=["env.flux", "env.dra", "env.ddec", "env.pa"],
+        by_observable=True,
+        full=True,
+    )
+    assert report["converged"] and report["n_flat"] == 3
+    _assert_solves_the_steep_limit(
+        onp.array(list(s.values())),
+        x,
+        gidx,
+        (j * ~null, f * (~null | (flat_slope == 0))),
+        (j * null, f * null * flat_slope),
+    )
+
+
+def test_layout_puts_the_penalty_rows_after_the_closure_phases():
+    data = FIXTURES["4T"]()
+    n_vis, n_phi, nu = data.vis.size, data.phi.size, data.cp_noise.size
+    assert layout(data)[1].penalty == (n_vis + nu, n_vis + nu + n_phi)
+    # Phases that cannot wrap (projected) have no penalty rows.
+    projected = eqx.tree_at(
+        lambda d: d.phi_mat, data, onp.eye(n_phi), is_leaf=lambda x: x is None
+    )
+    assert layout(projected)[1].penalty is None

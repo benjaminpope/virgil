@@ -30,9 +30,9 @@ from ._grid import (
     warn_unconverged,
 )
 from . import _gauss_newton
-from ._deprecate import external_stacklevel, old_order, renamed
+from ._deprecate import external_stacklevel, require_model
 from ._marginal import gauss_legendre
-from .inference import _ambient_dtype, laplace_parameter_uncertainty
+from .inference import _ambient_dtype, _laplace_parameter_uncertainty
 from .likelihood import build_model, loglike, whitened_residuals
 
 __provisional__ = ("optimized_grid",)
@@ -209,12 +209,10 @@ def _refine_flux_grid(
     )
 
 
-@old_order("data", "model", "grid", data="data", keywords=("data", "grid"))
 def likelihood_grid(model, *, data, grid, batch_size=None):
     """Evaluate the log likelihood at every point of a parameter grid.
 
-    Only ``model`` may be positional: ``likelihood_grid(model, data=data, grid=grid)``
-    (the 0.3 order warns until 0.5).
+    Only ``model`` may be positional: ``likelihood_grid(model, data=data, grid=grid)``.
 
     Parameters
     ----------
@@ -282,8 +280,8 @@ def optimized_grid(model, data, grid, *, flux_param=None, batch_size=None):
     """Best flux and log likelihood at every grid position.
 
     The best grid flux is refined by BFGS with the coordinates held fixed; the
-    flux is not constrained to be positive. Unlike `optimized_flux_grid` and
-    `optimized_likelihood_grid` it never warns on non-convergence.
+    flux is not constrained to be positive. Unlike `optimized_flux_grid` it
+    never warns on non-convergence.
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
@@ -323,37 +321,10 @@ def optimized_grid(model, data, grid, *, flux_param=None, batch_size=None):
     )
 
 
-@old_order("data", "model", "grid", data="data")
-def optimized_likelihood_grid(
-    model, data, grid, *, flux_param=None, batch_size=None
-):
-    _, best_loglike, success = optimized_grid(
-        model, data, grid, flux_param=flux_param, batch_size=batch_size
-    )
-    warn_unconverged(success, "optimized_likelihood_grid")
-    return best_loglike
-
-
-optimized_likelihood_grid.__doc__ = (
-    """Find the maximum log likelihood over flux at every grid position.
-
-    The best grid flux is refined by BFGS with the coordinates held fixed;
-    a ``RuntimeWarning`` flags non-convergence.
-"""
-    + _OPTIMIZED_PARAMS_DOC
-    + """
-    Returns
-    -------
-    array-like
-        Log likelihood at the optimized flux, one axis per coordinate key.
-    """
-)
-
-
-@old_order("data", "model", "grid", data="data")
 def optimized_flux_grid(
     model, data, grid, *, flux_param=None, batch_size=None
 ):
+    require_model(model, "optimized_flux_grid(model, data, grid)")
     best_flux, _, success = optimized_grid(
         model, data, grid, flux_param=flux_param, batch_size=batch_size
     )
@@ -567,7 +538,6 @@ def _linear_flux_grid(
     return LinearFluxGrid(flux, sigma, flux / sigma, *out[2:])
 
 
-@old_order("data", "model", "grid", data="data")
 def linear_flux_grid(
     model,
     data,
@@ -618,6 +588,7 @@ def linear_flux_grid(
     >>> grid = {"dra": axis, "ddec": axis, "flux": np.array([1e-3])}
     >>> res = linear_flux_grid(BinaryModelCartesian, data, grid)  # doctest: +SKIP
     """
+    require_model(model, "linear_flux_grid(model, data, grid)")
     if getattr(data, "has_model_covariance", False):
         warnings.warn(
             "linear_flux_grid treats the covariance as model-independent, "
@@ -671,7 +642,6 @@ def linear_flux_grid(
     )
 
 
-@old_order("data", "model", "grid", data="data")
 def laplace_flux_uncertainty_grid(
     model,
     data,
@@ -701,6 +671,9 @@ def laplace_flux_uncertainty_grid(
         One-sigma flux uncertainty per coordinate-key point; NaN where the
         curvature is not positive.
     """
+    require_model(
+        model, "laplace_flux_uncertainty_grid(model, data, grid, flux)"
+    )
     params, coord_keys, flux_key = resolve_grid_keys(grid, flux_param)
     if flux is None:
         flux = optimized_flux_grid(
@@ -740,7 +713,7 @@ def _laplace_flux_uncertainty_grid(
         values = np.stack(
             ordered_values(flux, coord_vals, params, coord_keys, flux_key)
         )
-        return laplace_parameter_uncertainty(
+        return _laplace_parameter_uncertainty(
             values=values,
             params=params,
             data=data,
@@ -755,7 +728,6 @@ def _laplace_flux_uncertainty_grid(
     ).reshape(shape)
 
 
-@renamed()
 def best_grid_point(loglike_grid, grid):
     """Return the grid point with the highest log likelihood.
 

@@ -18,9 +18,6 @@ def _module_names():
         parts = path.relative_to(root).with_suffix("").parts
         if parts[-1] == "__init__":
             parts = parts[:-1]
-        # The ImPlaneIA-derived tools need optional dependencies.
-        if parts and parts[0] == "legacy":
-            continue
         names.append(".".join(("virgil", *parts)))
     return names
 

@@ -29,7 +29,6 @@ import numpyro.distributions as dist
 import zodiax as zdx
 from numpyro.distributions import constraints
 
-from ._deprecate import renamed
 from ._linear import LinearMarginal
 from ._geometry import position_angle, separation_pa
 from ._grid import MIN_BATCH_SIZE, batch_size_or_default, batch_visibilities
@@ -1503,7 +1502,6 @@ class RVData(zdx.Base):
         resid = self.rv - self.model(orbit, q, gamma, distance_pc)
         return self._marginal(prior).posterior(resid, self.errors(jitter))
 
-    @renamed()
     def term(self, params, jitter=None, marginalize_offsets=None):
         """A likelihood term for [`fit`][virgil.fitting.fit]'s ``likelihoods``.
 

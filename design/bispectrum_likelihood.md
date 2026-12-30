@@ -1,5 +1,8 @@
 # Bispectrum likelihood (0.4.3)
 
+**2026-12-30 review, two errors in this design:** its model-amplitude phase error gives an unbounded likelihood at zero amplitude,
+and its radial covariance is rank-deficient from six telescopes.
+
 Status: design, for virgil#578 (milestone 0.4.3). Nothing here is implemented yet.
 
 ## Why
@@ -16,7 +19,7 @@ Write the model–data residual in the frame aligned with the data's phase:
 - **Tangential part, Im r = sin Δ.** Main whitens it with the Kammerer et al. (2020) closure covariance (`_closure.py`).
 - **Radial part, Re r = −2 sin²(Δ/2).** This is main's diagonal "periodic penalty". It corresponds to a radial σ equal to σ_φ, for χ² only (see below).
 
-The phasor reading holds for both of main's paths (`likelihood._whiten_phases`, `likelihood.py:145-147`), but the layout and the normaliser differ:
+The phasor reading holds for both of main's paths (`_residuals.phase_block`), but the layout and the normaliser differ:
 - **`cp_noise is None`** (3 telescopes, or uncorrelated closure phases): one chord row per closure phase, 2 sin(Δ/2)/σ, with the von Mises normaliser √(2π)·i0e(1/σ²). The chord is |r|/σ for a circular phasor residual.
 - **Correlated closure phases** (`cp_noise` set): sin rows plus penalty rows. The penalty rows have `penalty_errors = 1/√(2π)` (`likelihood.py:165`), so they add nothing to the log-normaliser. A radial Gaussian with σ = σ_φ would add log σ_φ per row, so "radial σ = σ_φ" holds for χ² only.
 

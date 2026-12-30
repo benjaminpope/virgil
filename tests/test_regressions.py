@@ -533,108 +533,6 @@ def test_best_grid_point_rejects_reduced_grids():
     }
 
 
-def _legacy_dic(phi):
-    """A three-hole dictionary for the legacy ImPlaneIA writer."""
-    dic = {
-        "info": {
-            "TARGET": "UNKNOWN",
-            "OBJECT": "UNKNOWN",
-            "INSTRUME": "TEST",
-            "MASK": "MASK3",
-            "ARRNAME": "ARRAY3",
-            "FILT": "F480M",
-            "DATE-OBS": "2000-01-01",
-            "TELESCOP": "SIM",
-            "OBSERVER": "tests",
-            "INSMODE": "NRM",
-            "PA": 0.0,
-            "MJD": [61000.0],
-            "PSCALE": 65.0,
-            "ISZ": 81,
-            "STAXY": onp.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
-            "CTRS_EQT": onp.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
-        },
-        "OI_WAVELENGTH": {"EFF_WAVE": 4.8e-6, "EFF_BAND": 0.3e-6},
-        "OI_VIS": {
-            "TARGET_ID": 1,
-            "TIME": 0.0,
-            "MJD": 61000.0,
-            "INT_TIME": 1.0,
-            "VISAMP": onp.ones(3),
-            "VISAMPERR": onp.full(3, 0.01),
-            "VISPHI": phi,
-            "VISPHIERR": onp.ones(3),
-            "UCOORD": onp.array([1.0, 0.0, -1.0]),
-            "VCOORD": onp.array([0.0, 1.0, 1.0]),
-            "STA_INDEX": onp.array([[1, 2], [1, 3], [2, 3]]),
-            "FLAG": onp.zeros(3, dtype=bool),
-        },
-        "OI_T3": {
-            "TARGET_ID": 1,
-            "TIME": 0.0,
-            "MJD": 61000.0,
-            "INT_TIME": 1.0,
-            "T3AMP": onp.ones(1),
-            "T3AMPERR": onp.ones(1),
-            "T3PHI": onp.array([12.0]),
-            "T3PHIERR": onp.array([1.0]),
-            "U1COORD": onp.array([1.0]),
-            "V1COORD": onp.array([0.0]),
-            "U2COORD": onp.array([-1.0]),
-            "V2COORD": onp.array([1.0]),
-            "STA_INDEX": onp.array([[1, 2, 3]]),
-            "FLAG": onp.zeros(1, dtype=bool),
-        },
-    }
-    dic["OI_VIS2"] = {
-        key: dic["OI_VIS"][key]
-        for key in ("TARGET_ID", "TIME", "MJD", "INT_TIME", "UCOORD")
-    }
-    dic["OI_VIS2"].update(
-        VCOORD=dic["OI_VIS"]["VCOORD"],
-        VIS2DATA=onp.ones(3),
-        VIS2ERR=onp.full(3, 0.01),
-        STA_INDEX=dic["OI_VIS"]["STA_INDEX"],
-        FLAG=onp.zeros(3, dtype=bool),
-    )
-    return dic
-
-
-def test_legacy_save_writes_a_readable_file(tmp_path):
-    from virgil.legacy import oifits_implaneia
-
-    phi = onp.array([10.0, -5.0, 3.0])
-    dic = _legacy_dic(phi)
-    original_mjd = list(dic["info"]["MJD"])
-
-    oifits_implaneia.save(dic, datadir=tmp_path)
-
-    # The caller's dictionary is untouched, and the file reads back.
-    assert dic["info"]["MJD"] == original_mjd
-    assert dic["OI_VIS"]["VISPHI"] is phi
-    (path,) = tmp_path.glob("*.oifits")
-    with fits.open(path) as hdul:
-        assert hdul[0].header["MASK"] == "MASK3"
-        assert hdul["OI_ARRAY"].data["FOV"][0] == pytest.approx(0.065 * 81 / 2)
-    assert np.allclose(OIData(path).phi, onp.deg2rad(12.0))
-
-
-def test_legacy_save_needs_astroquery_for_a_named_target(
-    tmp_path, monkeypatch
-):
-    # Without the [legacy] extra a named target must not be written with
-    # placeholder coordinates.
-    import sys
-
-    from virgil.legacy import oifits_implaneia
-
-    dic = _legacy_dic(onp.array([10.0, -5.0, 3.0]))
-    dic["info"]["TARGET"] = "HD 1"
-    monkeypatch.setitem(sys.modules, "astroquery.simbad", None)
-    with pytest.raises(ImportError, match=r"virgil-astro\[legacy\]"):
-        oifits_implaneia.save(dic, datadir=tmp_path)
-
-
 def test_transposed_operator_is_rejected_with_a_hint():
     data = _base_dict(cp_flag=False, i_cps1=None, i_cps2=None, i_cps3=None)
     operator = onp.array([[1.0, 0.0, 0.0], [0.0, 1.0, 1.0]])
@@ -833,20 +731,6 @@ def test_styled_plotting_keeps_other_figures_open():
     plt.close("all")
 
 
-def test_legacy_load_then_save_round_trips(tmp_path):
-    from virgil.legacy import oifits_implaneia
-
-    first = tmp_path / "first"
-    test_legacy_save_writes_a_readable_file(first)
-    (path,) = first.glob("*.oifits")
-    loaded = oifits_implaneia.load(path)
-    oifits_implaneia.save(loaded, datadir=tmp_path / "second")
-    (again,) = (tmp_path / "second").glob("*.oifits")
-    assert np.allclose(OIData(again).phi, OIData(path).phi)
-    with fits.open(again) as hdul:
-        assert list(hdul["OI_ARRAY"].data["STA_INDEX"]) == [1, 2, 3]
-
-
 def test_contrast_curve_is_independent_of_grid_key_order():
     from virgil.plotting import plot_contrast_curve
 
@@ -878,47 +762,3 @@ def test_plot_residual_map_is_symmetric_and_east_left():
     left, right, bottom, top = image.get_extent()
     assert left > 0 and top > 0  # column 0 is East, row 0 is North
     plt.close(fig)
-
-
-def test_legacy_simbad_failure_warns_and_gives_placeholders(monkeypatch):
-    from virgil.legacy import oifits_implaneia
-
-    class Failing:
-        def add_votable_fields(self, *fields):
-            pass
-
-        def query_object(self, name):
-            raise OSError("network down")
-
-    monkeypatch.setattr(oifits_implaneia, "Simbad", Failing)
-    with pytest.warns(UserWarning, match="SIMBAD lookup"):
-        out = oifits_implaneia._query_simbad("HD 1")
-    assert out[2] == ["unknown"]
-
-
-def test_legacy_simbad_programming_error_is_not_swallowed(monkeypatch):
-    from virgil.legacy import oifits_implaneia
-
-    class Broken:
-        def add_votable_fields(self, *fields):
-            raise RuntimeError("bug")
-
-    monkeypatch.setattr(oifits_implaneia, "Simbad", Broken)
-    with pytest.raises(RuntimeError, match="bug"):
-        oifits_implaneia._query_simbad("HD 1")
-
-
-def test_legacy_simbad_no_match_warns_and_gives_placeholders(monkeypatch):
-    from virgil.legacy import oifits_implaneia
-
-    class Empty:
-        def add_votable_fields(self, *fields):
-            pass
-
-        def query_object(self, name):
-            return None  # some astroquery versions
-
-    monkeypatch.setattr(oifits_implaneia, "Simbad", Empty)
-    with pytest.warns(UserWarning, match="SIMBAD lookup"):
-        out = oifits_implaneia._query_simbad("HD 1")
-    assert out[2] == ["unknown"]

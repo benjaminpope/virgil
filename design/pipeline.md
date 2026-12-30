@@ -567,7 +567,7 @@ for these constants, so none is claimed. Commit 1ee26dfe09d96a10f991ced9f8a791b3
 pipeline on those discs and added `ell_floor_halffringes`; the others are
 unchanged by it. Until a held-out check is recorded, treat each default as a
 starting point for a new target, not a result. (Audit CO-12,
-`design/integrity_audit_2026-10-30_opus.md`.)
+`design/archive/integrity_audit_2026-10-30_opus.md`.)
 
 | Default | Value | Introduced in | Held-out check |
 |---|---|---|---|

@@ -232,40 +232,6 @@ def test_double_taper_warns():
         term(values)
 
 
-def test_old_names_are_deprecated_aliases():
-    with pytest.warns(FutureWarning, match="blur_fwhm_mas"):
-        old = _blob(smooth_fwhm_mas=8.0)
-    new = _blob(blur_fwhm_mas=8.0)
-    assert old.blur_fwhm_mas == old.smooth_fwhm_mas == 8.0
-    uu, vv = _uv(50)
-    onp.testing.assert_array_equal(
-        old.model(uu, vv, 1.0), new.model(uu, vv, 1.0)
-    )
-    data, nuis, start = _problem(None, taper=10.0)
-    with pytest.warns(FutureWarning, match="blur_fwhm_mas"):
-        old_nuis = CalibrationNuisance(
-            data,
-            gains=False,
-            offsets=False,
-            sigmas=False,
-            alpha=False,
-            taper_fwhm_mas=10.0,
-        )
-    with pytest.warns(FutureWarning, match="blur_fwhm_mas"):
-        assert old_nuis.taper_fwhm_mas == old_nuis.blur_fwhm_mas == 10.0
-    values = {k: np.asarray(v) for k, v in nuis.defaults().items()}
-    loss = [data.term(lambda v: start, n)(values) for n in (nuis, old_nuis)]
-    onp.testing.assert_array_equal(loss[0], loss[1])
-
-
-def test_both_names_raise():
-    with pytest.raises(TypeError, match="both blur_fwhm_mas="):
-        Image(onp.zeros((8, 8)), PIXEL, blur_fwhm_mas=1.0, smooth_fwhm_mas=1.0)
-    data, _, _ = _problem(None)
-    with pytest.raises(TypeError, match="both blur_fwhm_mas="):
-        CalibrationNuisance(data, blur_fwhm_mas=1.0, taper_fwhm_mas=1.0)
-
-
 @pytest.mark.parametrize(
     "smoothed, blur, warns",
     [(True, 8.0, True), (True, None, False), (False, 8.0, False)],

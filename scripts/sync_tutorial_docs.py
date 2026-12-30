@@ -83,9 +83,9 @@ PROVISIONAL_NOTEBOOKS = {
 # get this second notice under the first.
 EXPERIMENTAL_NOTEBOOKS = {"notebooks/radio_tutorial.ipynb"}
 EXPERIMENTAL_ADMONITION = (
-    '!!! warning "Experimental in 0.4.2"\n'
+    '!!! warning "Experimental in 0.4.3"\n'
     "    Radio imaging did not pass its IM Lup gate; see "
-    "[stability](stability.md#experimental-in-042). "
+    "[stability](stability.md#experimental-in-043). "
     "Check results against an independent imager."
 )
 

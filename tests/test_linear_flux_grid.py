@@ -16,7 +16,7 @@ from virgil.grid_fit import (
     likelihood_grid,
     linear_flux_grid,
     optimized_flux_grid,
-    optimized_likelihood_grid,
+    optimized_grid,
 )
 from virgil.likelihood import build_model, whitened_residuals
 from virgil.models import BinaryModelCartesian
@@ -265,11 +265,11 @@ def test_grid_tools_take_flux_param_and_batch_size_by_keyword():
     with pytest.raises(TypeError):
         linear_flux_grid(BinaryModelCartesian, data, grid, "flux")
     with pytest.raises(TypeError):
-        optimized_likelihood_grid(BinaryModelCartesian, data, grid, "flux")
+        optimized_grid(BinaryModelCartesian, data, grid, "flux")
     with pytest.raises(TypeError):
         likelihood_grid(BinaryModelCartesian, data, grid, 10**6)
     # data and grid are keyword-only in likelihood_grid
-    with pytest.raises(TypeError, match="by keyword"):
+    with pytest.raises(TypeError, match="positional argument"):
         likelihood_grid(BinaryModelCartesian, data, grid)
 
 

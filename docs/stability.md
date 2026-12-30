@@ -23,11 +23,11 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Polar and latent fields ([`virgil.fields`](api/fields.md)) | `MultipoleField`, `multipole_field_priors`, `LatentField` |
 | Gaia epoch astrometry ([`virgil.orbits`](api/orbits.md)) | `GaiaEpochAstrometry` |
 | Several companions of one primary ([`virgil.orbits`](api/orbits.md)) | `HierarchicalOrbit` |
-| Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid`, `hyper_weights`, `hyper_samples` (and `EnsembleSpec.gp_order`, `gp_refine`). `hyper_weights` and `hyper_samples` are also experimental: they failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in virgil-validation), so do not use them for uncertainties |
+| Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid` (and `EnsembleSpec.gp_order`, `gp_refine`).  |
 | Tempered SMC | the module [`virgil.smc`](api/smc.md) (`tempered_smc`, `bridge_smc`, `SMCResult`) |
 | Variational inference | the module [`virgil.svi`](api/svi.md) (`variational`, `VariationalResult`) |
 | Pipelines | the whole of [`virgil.pipeline`](pipeline.md): `BinaryPipeline`, `StarPipeline`, `OrbitPipeline`, `Result`, `load` and the rest. Promoted to stable after a release of use |
-| Sparse imaging ([`virgil.imaging`](api/imaging.md)) | `clean`, `CleanResult`, `DofDiscrepancy` (and `LCurve.dof_discrepancy`), `evidence_weights` (experimental: it failed the same check as `hyper_weights`) |
+| Sparse imaging ([`virgil.imaging`](api/imaging.md)) | `clean`, `CleanResult`, `DofDiscrepancy` (and `LCurve.dof_discrepancy`), `evidence_weights` (experimental: it failed a controlled check against NUTS) |
 | Fourier-transform choice | the `ft` argument of `Image`, `FlaredDisk*` and `image_visibilities`, `set_ft_defaults`, its automatic thresholds and its tolerances |
 | Rendered disks and images on uv lattices | the `rotation_deg` argument of `FlaredDisk*` and its `"grid"` default; the opt-in `rotation_deg="grid"` of `Image`, `starting_image`, `clean`, `dirty_image` and `residual_image` (their defaults stay North up); the lattice tolerance for DISCO dictionaries |
 | Diagnostic plots ([`virgil.plotting`](api/plotting.md)) | `plot_field_draws` |
@@ -55,9 +55,9 @@ The user-guide pages about these features carry the same notice: [orbits](orbit_
 
 The module `__provisional__` tuples (`("*",)` means the whole module) are authoritative for names, checked by `tests/test_stability.py`; the argument-level rows above are documented only here.
 
-## Experimental in 0.4.2
+## Experimental in 0.4.3
 
-Within the provisional radio imaging, four pieces are **experimental**: the pre-registered regularizer-weight rule failed its convergence criterion on the IM Lup visibilities (fits at w/s² ≤ 316 stopped at `kkt_w` of 1.8e-4 to 7.8e-4 against the required 1e-4, so no weight was chosen), and the gate carries to 0.4.3 with its criteria unchanged. Check their results against an independent imager.
+Within the provisional radio imaging, four pieces are **experimental**: the pre-registered regularizer-weight rule failed its convergence criterion on the IM Lup visibilities (fits at w/s² ≤ 316 stopped at `kkt_w` of 1.8e-4 to 7.8e-4 against the required 1e-4, so no weight was chosen), and the gate carries to 0.4.4 with its criteria unchanged. Check their results against an independent imager.
 
 - `radio_clean` (`clean`, `RadioCleanResult`, `fit_beam`, `restore`);
 - `ComplexVisData` and `ComplexVisData.read_ms`;

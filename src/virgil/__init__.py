@@ -24,8 +24,6 @@ Modules:
   keeps matplotlib out of ``import virgil``; ``pipeline`` needs
   the ``pipeline`` extra).
 
-The legacy ImPlaneIA tools in ``virgil.legacy`` are not imported here.
-
 Everything public is **stable** (a deprecation cycle before any change)
 except **provisional** features listed in a module's ``__provisional__``
 tuple (new in 0.4: orbit search, ``MultipoleDisk``, pipelines, GP ensembles,
@@ -79,10 +77,8 @@ from .grid_fit import (  # noqa: E402
     likelihood_grid,
     linear_flux_grid,
     optimized_flux_grid,
-    optimized_likelihood_grid,
 )
 from .inference import (  # noqa: E402
-    fisher,
     laplace_cov,
     observed_information,
 )
@@ -292,7 +288,6 @@ __all__ = [
     "observed_information",
     "linear_flux_grid",
     "optimized_flux_grid",
-    "optimized_likelihood_grid",
     "pixel_offsets",
     "set_ft_defaults",
     "gp_priors",

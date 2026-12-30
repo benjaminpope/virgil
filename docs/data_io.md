@@ -1,7 +1,7 @@
 <!-- AUTO-GENERATED FROM notebooks/data_io.ipynb by scripts/sync_tutorial_docs.py. -->
 # Data I/O
 
-`virgil` reads and writes `.oifits` files, the interferometry data standard, with `astropy.io.fits` (see `virgil.oifits`). The older writers derived from [`ImPlaneIA`](https://github.com/anand0xff/ImPlaneIA), in `virgil.legacy.oifits_implaneia`, remain for existing scripts. This page shows how to write a file, read it back into an `OIData`, and check what you got.
+`virgil` reads and writes `.oifits` files, the interferometry data standard, with `astropy.io.fits` (see `virgil.oifits`). This page shows how to write a file, read it back into an `OIData`, and check what you got.
 
 ??? note "Imports and setup"
 

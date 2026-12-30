@@ -583,23 +583,6 @@ def test_the_position_grid_is_one_box_set_by_the_prior(nights, tmp_path):
     assert report["grid_step_mas"] <= report["grid_step_wanted_mas"] * 1.001
 
 
-def test_a_positional_output_warns_and_still_works(nights, tmp_path):
-    with pytest.warns(FutureWarning, match="output"):
-        pipeline = OrbitPipeline(nights, tmp_path / "pos", **TINY)
-    assert pipeline.output == tmp_path / "pos"
-
-
-@pytest.mark.parametrize("name", ["outlier_eps", "drop_outlier_night"])
-def test_a_removed_outlier_setting_warns_and_is_ignored(
-    nights, tmp_path, name
-):
-    with pytest.warns(FutureWarning, match=name):
-        pipeline = OrbitPipeline(
-            nights, output=tmp_path / "gone", **TINY, **{name: 0.02}
-        )
-    assert name not in pipeline.settings
-
-
 def test_resume_skips_completed_stages(nights, tmp_path, monkeypatch):
     out = tmp_path / "run"
     OrbitPipeline(nights, output=out, **TINY).run(through="load")

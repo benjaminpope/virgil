@@ -18,7 +18,7 @@ from virgil.grid_fit import (
     laplace_flux_uncertainty_grid,
     likelihood_grid,
     optimized_flux_grid,
-    optimized_likelihood_grid,
+    optimized_grid,
 )
 from virgil.limits import (
     absil_limits,
@@ -102,12 +102,17 @@ def test_likelihood_grid():
     )
 
 
+def _best_loglike(model, data, grid, **kwargs):
+    """The log likelihood at the optimized flux."""
+    return optimized_grid(model, data=data, grid=grid, **kwargs)[1]
+
+
 @pytest.mark.parametrize(
     "function, data, kwargs, order, keeps_flux",
     [
         (likelihood_grid, oidata, {}, ("flux", "dra", "ddec"), True),
         (
-            optimized_likelihood_grid,
+            _best_loglike,
             oidata,
             {"flux_param": "flux"},
             ("ddec", "flux", "dra"),
@@ -144,8 +149,8 @@ def test_grid_axis_order_tracks_key_order(
     )
 
 
-def test_optimized_likelihood_grid():
-    loglike_im = optimized_likelihood_grid(
+def test_optimized_grid_loglike():
+    loglike_im = _best_loglike(
         BinaryModelCartesian, oidata, samples_dict, flux_param="flux"
     )
     assert np.all(np.isfinite(loglike_im))

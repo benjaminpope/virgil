@@ -33,7 +33,12 @@ from jax.flatten_util import ravel_pytree
 
 from ._deprecate import renamed
 from ._flat import _base, _flat_coordinate, _FlatBijection
-from ._precision import cast_tree, run_in
+from ._precision import (
+    cast_tree,
+    off_limited_device,
+    run_in,
+    uncommit_limited,
+)
 from ._progress import bar
 from ._utils import _per_dataset, _reference, is_flux_param
 from .angles import is_angle_vector, vector_angle, vector_site
@@ -231,38 +236,39 @@ class _Objective(eqx.Module):
         }
         if not self.priors:
             raise ValueError("priors must name at least one free parameter.")
-        if not boxed and isinstance(model, SourceModel):
-            import numpyro.distributions as dist
+        with off_limited_device():  # the lookups read float64 leaves
+            if not boxed and isinstance(model, SourceModel):
+                import numpyro.distributions as dist
 
-            # Linear pixels are non-negative only under L-BFGS-B's bounds.
-            for path in self.priors:
-                parent, _, name = path.rpartition(".")
-                image = model.get(parent) if parent else model
-                if _box_bounds(image, name) is not None and isinstance(
-                    _base(self.priors[path]), dist.ImproperUniform
-                ):
-                    raise TypeError(
-                        f"{path!r}: linear pixels must stay non-negative, "
-                        "which only fit(method='lbfgsb') enforces; use it, "
-                        "or parametrization='sqrt'."
-                    )
-        for path, prior in self.priors.items():
-            if isinstance(model, SourceModel):
-                model.get(path)  # raises for an unknown path
-                parent, _, name = path.rpartition(".")
-                if parent and name in getattr(
-                    model.get(parent), "hyperparameters", ()
-                ):
-                    warnings.warn(
-                        f"Fitting {path!r} by MAP: the hyperparameters of a "
-                        "Gaussian field are biased at the MAP and not "
-                        "meaningful estimates. Fix them, choose them from "
-                        "the evidence, or sample them.",
-                        UserWarning,
-                        stacklevel=external_stacklevel(),
-                    )
-            if is_flux_param(path):
-                _check_positive_flux_prior(path, prior)
+                # Linear pixels are non-negative only under L-BFGS-B's bounds.
+                for path in self.priors:
+                    parent, _, name = path.rpartition(".")
+                    image = model.get(parent) if parent else model
+                    if _box_bounds(image, name) is not None and isinstance(
+                        _base(self.priors[path]), dist.ImproperUniform
+                    ):
+                        raise TypeError(
+                            f"{path!r}: linear pixels must stay non-negative, "
+                            "which only fit(method='lbfgsb') enforces; use it, "
+                            "or parametrization='sqrt'."
+                        )
+            for path, prior in self.priors.items():
+                if isinstance(model, SourceModel):
+                    model.get(path)  # raises for an unknown path
+                    parent, _, name = path.rpartition(".")
+                    if parent and name in getattr(
+                        model.get(parent), "hyperparameters", ()
+                    ):
+                        warnings.warn(
+                            f"Fitting {path!r} by MAP: the hyperparameters of a "
+                            "Gaussian field are biased at the MAP and not "
+                            "meaningful estimates. Fix them, choose them from "
+                            "the evidence, or sample them.",
+                            UserWarning,
+                            stacklevel=external_stacklevel(),
+                        )
+                if is_flux_param(path):
+                    _check_positive_flux_prior(path, prior)
 
     @property
     def _has_gains(self):
@@ -932,6 +938,7 @@ def fit(
     )
     budget = _Budget(time_limit, progress)
     with run_in(dtype), budget:  # the bar closes on an exception too
+        model, priors = uncommit_limited((model, priors))
         problem = cast_tree(
             _Objective(
                 model,
