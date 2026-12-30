@@ -171,8 +171,6 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 |---|---|---|
 | `combine` | [Drevon et al. (2026)](#drevon2026), [arXiv:2609.15365](https://arxiv.org/abs/2609.15365), [ADS](https://ui.adsabs.harvard.edu/abs/2026arXiv260915365D/abstract) | after |
 | `ensemble` | [Drevon et al. (2026)](#drevon2026), [arXiv:2609.15365](https://arxiv.org/abs/2609.15365), [ADS](https://ui.adsabs.harvard.edu/abs/2026arXiv260915365D/abstract) | after |
-| `hyper_samples` | [Rue, Martino & Chopin (2009)](#rue2009), [doi:10.1111/j.1467-9868.2008.00700.x](https://doi.org/10.1111/j.1467-9868.2008.00700.x) | after |
-| `hyper_weights` | [Rue, Martino & Chopin (2009)](#rue2009), [doi:10.1111/j.1467-9868.2008.00700.x](https://doi.org/10.1111/j.1467-9868.2008.00700.x) | after |
 
 ### `virgil.epochs`
 
@@ -305,13 +303,6 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 |---|---|---|
 | `(module)` | [Betancourt (2017)](#betancourt2017), [arXiv:1701.02434](https://arxiv.org/abs/1701.02434), [ADS](https://ui.adsabs.harvard.edu/abs/2017arXiv170102434B/abstract) | after |
 | `(module)` | [Hoffman & Gelman (2011)](#hoffman2014), [arXiv:1111.4246](https://arxiv.org/abs/1111.4246), [ADS](https://ui.adsabs.harvard.edu/abs/2011arXiv1111.4246H/abstract) | after |
-
-### `virgil.legacy.oifits_implaneia`
-
-| Symbol | Source | Relation |
-|---|---|---|
-| `(module)` | [Greenbaum et al. (2014)](#greenbaum2015), [arXiv:1411.3446](https://arxiv.org/abs/1411.3446), [ADS](https://ui.adsabs.harvard.edu/abs/2015ApJ...798...68G/abstract) | after |
-| `(module)` | [Greenbaum, Sivaramakrishnan et al.](#implaneia), [GitHub](https://github.com/anand0xff/ImPlaneIA) | ported |
 
 ### `virgil.likelihood`
 
@@ -640,6 +631,8 @@ Cited by the paper, not a source of virgil's methods.
 | [Del Moral, Doucet & Jasra (2006)](#delmoral2006), [doi:10.1111/j.1467-9868.2006.00553.x](https://doi.org/10.1111/j.1467-9868.2006.00553.x) | JRSSB 68, 411; SMC samplers and the normalizing-constant estimate, Z as the product of the incremental weights |
 | [Foreman-Mackey et al. (2021)](#foreman-mackey2021), [arXiv:2105.01994](https://arxiv.org/abs/2105.01994), [ADS](https://ui.adsabs.harvard.edu/abs/2021JOSS....6.3285F/abstract), [doi:10.21105/joss.03285](https://doi.org/10.21105/joss.03285) | JOSS 6, 3285 |
 | [Fowlie, Handley & Su (2021)](#fowlie2021), [arXiv:2010.13884](https://arxiv.org/abs/2010.13884), [doi:10.1093/mnras/stab590](https://doi.org/10.1093/mnras/stab590) | MNRAS 503, 1199; likelihood plateaus break nested sampling's compression; the all-outlier floor is one |
+| [Greenbaum et al. (2014)](#greenbaum2015), [arXiv:1411.3446](https://arxiv.org/abs/1411.3446), [ADS](https://ui.adsabs.harvard.edu/abs/2015ApJ...798...68G/abstract) | ImPlaneIA; ApJ 798, 68 (2015) |
+| [Greenbaum, Sivaramakrishnan et al.](#implaneia), [GitHub](https://github.com/anand0xff/ImPlaneIA) | paper: greenbaum2015 |
 | [Gronau, Sarafoglou, Matzke, Ly, Boehm, Marsman, Leslie, Forster, Wagenmakers & Steingroever (2017)](#gronau2017), [arXiv:1703.05984](https://arxiv.org/abs/1703.05984), [doi:10.1016/j.jmp.2017.09.005](https://doi.org/10.1016/j.jmp.2017.09.005) | J. Math. Psychol. 81, 80; bridge sampling from MCMC draws to a fitted proposal (compared for the orbit alias-cell evidence) |
 | [Hattori et al. (2024)](#jaxoplanet), [ADS](https://ui.adsabs.harvard.edu/abs/2024zndo..10736936H/abstract), [doi:10.5281/zenodo.10736936](https://doi.org/10.5281/zenodo.10736936), [GitHub](https://github.com/exoplanet-dev/jaxoplanet) | Zenodo; https://github.com/exoplanet-dev/jaxoplanet |
 | [Jasra, Stephens, Doucet & Tsagaris (2011)](#jasra2011), [doi:10.1111/j.1467-9469.2010.00723.x](https://doi.org/10.1111/j.1467-9469.2010.00723.x) | Scand. J. Stat. 38, 1 (online December 2010); ESS-adaptive tempering schedules |
@@ -870,7 +863,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="rousseeuw1999"></a>**Rousseeuw & Van Driessen (1999)**. A fast algorithm for the minimum covariance determinant estimator. [doi:10.1080/00401706.1999.10485670](https://doi.org/10.1080/00401706.1999.10485670). Technometrics 41, 212; concentration steps (C-steps): relabel inliers, refit, until the labels repeat.
 - <a id="rudin1992"></a>**Rudin, Osher & Fatemi (1992)**. Nonlinear total variation based noise removal algorithms. [ADS](https://ui.adsabs.harvard.edu/abs/1992PhyD...60..259R/abstract), [doi:10.1016/0167-2789(92)90242-F](https://doi.org/10.1016/0167-2789(92)90242-F). Physica D 60, 259.
 - <a id="rue2005"></a>**Rue & Held (2005)**. Gaussian Markov Random Fields: Theory and Applications. [doi:10.1201/9780203492024](https://doi.org/10.1201/9780203492024). Chapman & Hall/CRC (book).
-- <a id="rue2009"></a>**Rue, Martino & Chopin (2009)**. Approximate Bayesian inference for latent Gaussian models by using integrated nested Laplace approximations. [doi:10.1111/j.1467-9868.2008.00700.x](https://doi.org/10.1111/j.1467-9868.2008.00700.x). J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells; virgil's version (evidence_weights, hyper_weights) failed the gp_hyper_weights_vs_nuts check and is experimental.
+- <a id="rue2009"></a>**Rue, Martino & Chopin (2009)**. Approximate Bayesian inference for latent Gaussian models by using integrated nested Laplace approximations. [doi:10.1111/j.1467-9868.2008.00700.x](https://doi.org/10.1111/j.1467-9868.2008.00700.x). J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells; virgil's version (evidence_weights) failed the gp_hyper_weights_vs_nuts check and is experimental.
 - <a id="ruffio2018"></a>**Ruffio et al. (2018)**. A Bayesian Framework for Exoplanet Direct Detection and Non-Detection. [arXiv:1809.08261](https://arxiv.org/abs/1809.08261), [ADS](https://ui.adsabs.harvard.edu/abs/2018AJ....156..196R/abstract).
 - <a id="sallum2015"></a>**Sallum et al. (2015)**. Accreting protoplanets in the LkCa 15 transition disk. [arXiv:1511.07456](https://arxiv.org/abs/1511.07456), [ADS](https://ui.adsabs.harvard.edu/abs/2015Natur.527..342S/abstract), [doi:10.1038/nature15761](https://doi.org/10.1038/nature15761). Nature 527, 342; motivates fitting a disk and a planet together.
 - <a id="schraudolph2002"></a>**Schraudolph (2002)**. Fast Curvature Matrix-Vector Products for Second-Order Gradient Descent. [doi:10.1162/08997660260028683](https://doi.org/10.1162/08997660260028683). Neural Comput. 14, 1723; Gauss-Newton matrix-vector products by forward-mode differentiation. Not on ADS: checked on Crossref.

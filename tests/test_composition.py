@@ -13,7 +13,6 @@ from virgil.grid_fit import (
     laplace_flux_uncertainty_grid,
     likelihood_grid,
     optimized_flux_grid,
-    optimized_likelihood_grid,
 )
 from virgil._precision import cast_tree, run_in
 from virgil.grid_fit import optimized_grid
@@ -424,7 +423,7 @@ def _optimized(model, grid, flux_param, data):
     return onp.asarray(best), onp.asarray(success)
 
 
-def test_optimized_likelihood_grid_with_paths_matches_model_class():
+def test_optimized_grid_with_paths_matches_model_class():
     # Every converged cell, in float64, against an independent dense flux scan
     # over positive flux, which can only undershoot the maximum.
     # `_flux_converged` certifies a cell to within a Newton decrement of
@@ -707,8 +706,6 @@ def test_optimized_grid_never_warns_and_matches_the_warning_functions():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         kw = dict(data=oidata, grid=grid)
-        for got, fn in (
-            (flux, optimized_flux_grid),
-            (loglike, optimized_likelihood_grid),
-        ):
-            onp.testing.assert_array_equal(got, fn(BinaryModelCartesian, **kw))
+        onp.testing.assert_array_equal(
+            flux, optimized_flux_grid(BinaryModelCartesian, **kw)
+        )

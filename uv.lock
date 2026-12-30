@@ -3403,9 +3403,6 @@ docs = [
 integrations = [
     { name = "jaxoplanet" },
 ]
-legacy = [
-    { name = "astroquery" },
-]
 notebooks = [
     { name = "chainconsumer" },
     { name = "ipywidgets" },
@@ -3451,7 +3448,6 @@ harmonix = [
 [package.metadata]
 requires-dist = [
     { name = "astropy", specifier = ">=6.1" },
-    { name = "astroquery", marker = "extra == 'legacy'", specifier = ">=0.4.7" },
     { name = "blackjax", specifier = ">=1.7.1" },
     { name = "build", marker = "extra == 'dev'" },
     { name = "casatools", marker = "python_full_version < '3.14' and extra == 'radio'", specifier = ">=6.7" },
@@ -3494,7 +3490,7 @@ requires-dist = [
     { name = "zensical", marker = "extra == 'docs'", specifier = ">=0.0.62,<0.1" },
     { name = "zodiax", specifier = ">=0.4.1" },
 ]
-provides-extras = ["plots", "legacy", "orbits", "radio", "integrations", "pipeline", "test", "notebooks", "docs", "dev"]
+provides-extras = ["plots", "orbits", "radio", "integrations", "pipeline", "test", "notebooks", "docs", "dev"]
 
 [package.metadata.requires-dev]
 harmonix = [{ name = "harmonix", specifier = ">=0.1.0" }]

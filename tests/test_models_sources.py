@@ -35,7 +35,6 @@ from virgil.models import (
     System,
     TruncatedCone,
     UniformDisk,
-    cvis_radial_dirac_delta_modulated,
     cvis_uniform_disk,
 )
 from virgil.likelihood import model_loglike
@@ -923,11 +922,11 @@ def test_harmonix_model_random_spherical_harmonics_are_finite(seed):
 
 
 def test_modulated_ring_visibility_accepts_scalar_baselines():
-    amps, phis = np.array([0.3, 0.2]), np.array([10.0, 40.0])
-    scalar = cvis_radial_dirac_delta_modulated(1e6, 2e6, 5.0, amps, phis)
-    vector = cvis_radial_dirac_delta_modulated(
-        np.array([1e6]), np.array([2e6]), 5.0, amps, phis
+    ring = ModulatedGaussianRim(
+        10.0, 0.0, 0.0, 0.0, az_amps=(0.3, 0.2), az_pas=(10.0, 40.0)
     )
+    scalar = ring.model(1.0, 2.0, 1e-6)
+    vector = ring.model(np.array([1.0]), np.array([2.0]), 1e-6)
 
     assert np.shape(scalar) == ()
     assert np.allclose(scalar, vector[0])
@@ -1560,11 +1559,3 @@ def test_cone_modulation_is_checked_and_differentiable():
 
     grad = jax.jit(jax.grad(loss))(0.5)
     assert onp.isfinite(grad)
-
-
-def test_cvis_uniform_disk_accepts_the_old_ud_keyword():
-    uu, vv = np.array([1e7, 2e7]), np.array([0.0, 1e7])
-    new = cvis_uniform_disk(uu, vv, diam=5.0)
-    with pytest.warns(FutureWarning, match="ud="):
-        old = cvis_uniform_disk(uu, vv, ud=5.0)
-    assert onp.allclose(old, new)

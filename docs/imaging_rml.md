@@ -125,7 +125,7 @@ print(f"converged {one.info['converged']} after {one.info['steps']} steps; chi2 
 ```
 
 ```text
-converged True after 2586 steps; chi2 per point 0.989; image flux 0.0517 (truth 0.05)
+converged True after 1674 steps; chi2 per point 0.981; image flux 0.0518 (truth 0.05)
 ```
 
 ## Choosing the weight: the L-curve and the discrepancy principle
@@ -220,14 +220,14 @@ print(diagnose(final["moments"], data))
 ```
 
 ```text
-chi2_red                [0.986]
-chi2_red_by_observable  [{'vis': 0.9860748210906833}]
+chi2_red                [0.978]
+chi2_red_by_observable  [{'vis': 0.9780801304269963}]
 short_baseline_mean     None
 anchored                True
 pixel_scale_mas         [20.9]
-edge_flux               [0.0137]
-centroid_mas            [[48.1, 18.7]]
-flip_dchi2              2.03e+04
+edge_flux               [0.00956]
+centroid_mas            [[47.9, 19]]
+flip_dchi2              2.04e+04
 phase_regime            [0]
 
 No warnings.
@@ -289,8 +289,8 @@ A small simulated image on a coarse AMI grid (0.7 m pitch): a smooth Gaussian tr
 
     from virgil import CalibrationNuisance, ComplexVisData
     from virgil.coverage import ami_grid_record
-    from virgil.fitting import fit, kkt_report
-    from virgil.imaging import MaxEntropy, image_priors, l_curve
+    from virgil.fitting import fit
+    from virgil.imaging import MaxEntropy, image_priors, kkt_report, l_curve
     from virgil.models import LinearImage
     from virgil.oidata import OIData
     from virgil.radio import fit_staged_nuisances
@@ -336,8 +336,8 @@ print(f"chi2 = {choice.chi2:.1f}, G = {choice.g:.1f} ± {choice.g_se:.1f}, n = {
 ```
 
 ```text
-w = 3967, accepted True, roots [3967]
-chi2 = 87.1, G = 19.7 ± 2.1, n = 109, m = -2.20
+w = 4354, accepted True, roots [4354]
+chi2 = 87.1, G = 19.5 ± 2.1, n = 109, m = -2.42
 ```
 
 ### Certifying convergence
@@ -363,16 +363,16 @@ for name, result in (("2 steps", short), ("converged fit", done)):
 ```
 
 ```text
-RuntimeWarning: fit(method='lbfgs') did not converge in 2 steps, the step limit; raise max_steps. The convergence certificate failed after 1 round(s): z_max = 2 (limit 0.1), soft-mode guard fired; see kkt_report. certify=False keeps the solver's verdict.
+RuntimeWarning: fit(method='lbfgs') did not converge in 2 steps, the step limit; raise max_steps. The convergence certificate failed after 1 round(s): z_max = 2.96 (limit 0.1), soft-mode guard fired; see kkt_report. 3% of the pixels sit near zero where the data want them lit, after 0 lifted round(s); try another start, such as one from starting_image(...). certify=False keeps the solver's verdict.
 ```
 
 ```text
-2 steps: converged False, kkt_rel 5.1e-01, band_limit 1.55
-converged fit: converged True, kkt_rel 3.3e-06, band_limit 1.07
+2 steps: converged False, kkt_rel 4.4e-01, band_limit 1.58
+converged fit: converged True, kkt_rel 5.1e-07, band_limit 1.07
 ```
 
 ```text
-UserWarning: kkt_report: kappa_est = 4.47e+03 is above 1/Z_TOL² = 100, so z_max <= Z_TOL says little about the distance to the optimum along soft modes.
+UserWarning: kkt_report: kappa_est = 4.61e+03 is above 1/Z_TOL² = 100, so z_max <= Z_TOL says little about the distance to the optimum along soft modes.
 ```
 
 For TSV, TV or L1 the same call certifies a `method="lbfgsb"` fit of a `parametrization="linear"` image: fit with `[TSV(w, beam_mas=...)]`, then call `kkt_report` with the same arguments. Restart an unconverged fit from its own values with a tighter `gtol` and report again.

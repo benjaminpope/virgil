@@ -437,7 +437,8 @@ verified_via = "ads"
 authors = "Greenbaum et al."
 year = 2014
 title = "An image-plane algorithm for JWST's non-redundant aperture mask data"
-used_in = ["virgil.legacy.oifits_implaneia"]
+used_in = []
+role = "bibliography"
 note = "ImPlaneIA; ApJ 798, 68 (2015)"
 bibcode = "2015ApJ...798...68G"
 arxiv = "1411.3446"
@@ -1191,11 +1192,11 @@ role = "bibliography"
 [ref.implaneia]
 authors = "Greenbaum, Sivaramakrishnan et al."
 title = "ImPlaneIA"
-how = "ported"
 url = "https://github.com/anand0xff/ImPlaneIA"
 verified = false
 verified_via = "none"
-used_in = ["virgil.legacy.oifits_implaneia"]
+used_in = []
+role = "bibliography"
 note = "paper: greenbaum2015"
 
 [ref.mpol]
@@ -2236,10 +2237,8 @@ verified = true
 verified_via = "crossref"
 used_in = [
     "virgil.imaging:evidence_weights",
-    "virgil.ensemble:hyper_weights",
-    "virgil.ensemble:hyper_samples",
 ]
-note = "J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells; virgil's version (evidence_weights, hyper_weights) failed the gp_hyper_weights_vs_nuts check and is experimental"
+note = "J. R. Stat. Soc. B 71, 319; INLA: quadrature in a low-dimensional parameter with conditional Laplace; planned ridge proposal component in rho for orbit cells; virgil's version (evidence_weights) failed the gp_hyper_weights_vs_nuts check and is experimental"
 
 [ref.mantel1959]
 authors = "Mantel & Haenszel"

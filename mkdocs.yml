@@ -175,4 +175,3 @@ nav:
           - Simulate: api/simulate.md
           - Coverage: api/coverage.md
           - Plotting: api/plotting.md
-          - Legacy: api/legacy.md

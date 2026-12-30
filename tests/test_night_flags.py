@@ -304,12 +304,6 @@ def test_fit_orbit_aliases_reports_each_nights_outlier_probability(tmp_path):
     assert loaded.outlier == json.loads(json.dumps(result.outlier))
 
 
-def test_outlier_eps_is_deprecated_and_ignored():
-    with pytest.warns(FutureWarning, match="outlier_eps"):
-        with pytest.raises(Exception):  # no data: stops after the warning
-            fit_orbit_aliases([], (11.0, 13.0), outlier_eps=0.02)
-
-
 # --- 4. the post-fit sidelobe flag ------------------------------------------
 
 
