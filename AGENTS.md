@@ -19,12 +19,11 @@ JAX. It fits, searches, finds orbits and reconstructs images.
 | Detection limits | `limits.ruffio_upperlimit`, `limits.absil_limits` or `limits.injection_limits` ([which](docs/detection_limits.md)) | Invent a threshold |
 | Reconstruct an image | `models.Image` with `imaging.image_priors` and a regularizer in `fit`; or `pipeline.ImagingPipeline` | Tune the regularizer to get a wanted picture |
 | CLEAN (two methods, not duplicates) | `imaging.clean` for `OIData` (V², closure phases); `radio_clean.clean` for `ComplexVisData` (experimental) | Swap one for the other |
-| Error bars on the data | Fit them with the model: `noise=` in `fit` or `numpyro_model`. Apply a known factor: `OIData.with_error_scale`. Apply known terms to an error array: `likelihood.inflated_errors`. Estimate a factor: `imaging.error_scale` (image fit) or `detection.rescale_errors` (before a detection test); both experimental with calibration gains | Rescale until χ² looks right and stop there |
+| Error bars on the data | Fit them with the model: `noise=` in `fit` or `numpyro_model`. Apply a known factor: `OIData.with_error_scale`. Apply known terms to an error array: `likelihood.inflated_errors`. Estimate a factor: `imaging.error_scale` (image fit) or `detection.rescale_errors` (before a detection test); both experimental with calibration gains | Rescale until χ² looks right |
 | Orbit from several nights | `pipeline.OrbitPipeline` | Build on `orbit_cells` (provisional) |
 | Run a standard analysis | `BinaryPipeline`, `StarPipeline`, `DiskPipeline`, `ImagingPipeline`, `OrbitPipeline` in `virgil.pipeline`; `pipeline.load` reopens a run | |
 
-Pipelines and some other features are provisional
-([stability](docs/stability.md)).
+Some features are provisional ([stability](docs/stability.md)).
 
 ## Integrity rules
 
@@ -36,12 +35,14 @@ Never adjust code or a check just to pass; find the cause.
 2. **Every constant and `# deliberate:` comment has a general reason.**
    "Makes X pass" is never one.
 3. **Never loosen or hollow out a test.** Do not widen a tolerance, delete a
-   failing case, add `xfail` or copy virgil's own output as the expected value
-   without Ben Pope's sign-off in the pull request. A known failure (intermittent,
-   or one seed or case) goes only in `tests/known_issues.toml`, with an issue,
-   sign-off date and expiry. A deterministic one stays an inline
+   failing case or add `xfail` without Ben Pope's sign-off in the pull request.
+   Never take the expected value from virgil's own formula or output; saved
+   output is only a labelled refactor pin
+   ([test limits](CONTRIBUTING.md#making-changes)). A known failure
+   (intermittent, or one seed or case) goes only in `tests/known_issues.toml`,
+   with an issue, sign-off date and expiry. A deterministic one stays an inline
    `xfail(strict=True)`.
-4. **Never silence a sampler or optimizer failure**, for instance by turning a
+4. **Never silence a sampler or optimizer failure**, such as turning a
    `"fail"` check into `"warn"`.
 5. **A change must not alter what judges it.** Changes to gate limits,
    `tests/lint/` or CI go in their own pull request.
@@ -80,7 +81,7 @@ Test new coordinate or rendering code with a known offset.
 
 ## How to work here
 
-- Run the tests of the files you touched, not the whole suite:
+- Test the files you touched, not the whole suite:
   `.venv/bin/python -m pytest tests/test_x.py`. Lint with
   `bash scripts/lint_local.sh --fix`. Use `.venv/bin/python`, not `uv run`.
 - Keep pull requests small, with one independent review. Delete what you
@@ -101,7 +102,7 @@ Test new coordinate or rendering code with a known offset.
 | [Models](design/guides/models.md) | changing a source model or grid tool |
 | [Testing](design/guides/testing.md) | writing tests, notebooks or a pull request |
 | [Imaging](design/guides/imaging.md) | working on images, CLEAN or error scales |
-| [Orbits](design/guides/orbits.md) | working on orbits or reporting an orbit symptom |
+| [Orbits](design/guides/orbits.md) | orbit work or symptoms |
 | [Radio](design/guides/radio.md) | working on complex visibilities |
 | [Package layout](design/package_layout.md) | adding a module or cross-module import |
 | [CPU or GPU](design/guides/devices.md) | running anything on a GPU |
