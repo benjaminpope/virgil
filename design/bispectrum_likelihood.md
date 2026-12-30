@@ -1,5 +1,8 @@
 # Bispectrum likelihood (0.4.3)
 
+**2026-12-30 review, two errors in this design:** its model-amplitude phase error gives an unbounded likelihood at zero amplitude,
+and its radial covariance is rank-deficient from six telescopes.
+
 Status: design, for virgil#578 (milestone 0.4.3). Nothing here is implemented yet.
 
 ## Why
