@@ -12,8 +12,8 @@ on every device: for numbers you report, load the data and make the call inside
 | Work | Device | Speed against float64 on 4 CPU threads |
 | --- | --- | --- |
 | `likelihood_grid`, 10⁵ grid points or more, called repeatedly | GPU | 4.6–30× once compiled (on JWST data 5–6×, or about 3× against the default float32); a single 10⁶-point grid of 56 observables only breaks even |
-| `injection_recovery`, about 250 draws or more, with `draw_batch=64` | GPU | about 7× once compiled; 1–2.5× for one run of 256 draws including compilation; slower for one run of 64 |
-| The same with the default `draw_batch=1` | CPU | the GPU is slower |
+| `injection_recovery`, about 250 draws or more, with `draw_batch=64` (the default on an Apple GPU; pass it on CUDA) | GPU | about 7× once compiled; 1–2.5× for one run of 256 draws including compilation; slower for one run of 64 |
+| The same with `draw_batch=1` (the default elsewhere) | CPU | the GPU is slower |
 | `fit`, small images, radio imaging | CPU | small image fits started on the GPU took 1.3–3× longer |
 | NUTS | CPU | at 100 observables the GPU was 5–37× slower |
 | Pipelines, SMC, orbits | CPU | not tested on an Apple GPU |
@@ -41,13 +41,15 @@ also run float64, so keep float64 there.
    NaN, so test with `np.isfinite(x).all()`.
 5. Start Python with `JAX_PLATFORMS=cpu,mtl` and scope the GPU to the one call
    that needs it; run one GPU job at a time.
-   `fit` and virgil's other float64 steps move to the CPU by themselves, even
-   inside the scope; without `cpu` in `JAX_PLATFORMS` they raise an error.
+   Inside the scope `fit`, `laplace_cov`, `rescale_errors`, `error_scale`,
+   `log_evidence`, `laplace_samples`, `kkt_report`, `newton_polish` and radio
+   `clean` move their float64 work to the CPU by themselves (other float64 steps
+   are untested there); without `cpu` in `JAX_PLATFORMS` it raises.
 
    ```python
    with jax.default_device(jax.devices("mtl")[0]):
        result = injection_recovery(
-           model, null_scene, data, grid, key, n_null=1000, draw_batch=64
+           model, null_scene, data, grid, key, n_null=1000
        )
    ```
 
