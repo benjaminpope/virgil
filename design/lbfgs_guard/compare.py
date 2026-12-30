@@ -125,9 +125,13 @@ def radio_image_fit():
     north = (npix - 1) / 2 - yy
     flux = pixels(npix)
     vis = onp.exp(
-        phase * pixel * (onp.outer(u, east.ravel()) + onp.outer(v, north.ravel()))
+        phase
+        * pixel
+        * (onp.outer(u, east.ravel()) + onp.outer(v, north.ravel()))
     ) @ (2.0 * flux.ravel() / flux.sum())
-    vis = vis + 0.05 * (rng.standard_normal(300) + 1j * rng.standard_normal(300))
+    vis = vis + 0.05 * (
+        rng.standard_normal(300) + 1j * rng.standard_normal(300)
+    )
     data = ComplexVisData.from_arrays(u, v, vis, 400.0, freq)
 
     def scene(values):

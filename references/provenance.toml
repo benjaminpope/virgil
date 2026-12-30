@@ -494,8 +494,8 @@ authors = "Byrd, Lu, Nocedal & Zhu"
 year = 1995
 title = "A Limited Memory Algorithm for Bound Constrained Optimization"
 doi = "10.1137/0916069"
-used_in = ["virgil.models:LinearImage", "virgil.fitting:fit"]
-note = "SIAM J. Sci. Comput. 16, 1190 (L-BFGS-B); fit(method=\"lbfgsb\") calls scipy's implementation, with the bounds of a linear LinearImage and Uniform priors"
+used_in = ["virgil.models:LinearImage", "virgil.fitting:fit", "virgil.fitting:_scale_by_guarded_lbfgs"]
+note = "SIAM J. Sci. Comput. 16, 1190 (L-BFGS-B); fit(method=\"lbfgsb\") calls scipy's implementation, with the bounds of a linear LinearImage and Uniform priors; fit(method=\"lbfgs\") skips curvature pairs by its test"
 bibcode = "1995SJSC...16.1190B"
 verified = true
 verified_via = "ads"
@@ -505,8 +505,8 @@ authors = "Zhu, Byrd, Lu & Nocedal"
 year = 1997
 title = "Algorithm 778: L-BFGS-B: Fortran subroutines for large-scale bound-constrained optimization"
 doi = "10.1145/279232.279236"
-used_in = ["virgil.fitting:fit"]
-note = "ACM Trans. Math. Softw. 23, 550; the L-BFGS-B code scipy wraps"
+used_in = ["virgil.fitting:fit", "virgil.fitting:_scale_by_guarded_lbfgs"]
+note = "ACM Trans. Math. Softw. 23, 550; the L-BFGS-B code scipy wraps; its pair-skipping test (y·s > ε(−g·s), mainlb in scipy 1.14.1) is also that of fit(method=\"lbfgs\")"
 verified = false
 
 [ref.honma2014]

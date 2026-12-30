@@ -1840,7 +1840,7 @@ def _summary(problem, z, scale, grad_norm=None):
     reported in ``FitResult.info``.
 
     ``grad_norm`` is the gradient norm if the optimizer already holds it (L-BFGS
-    does, see ``_final_gradient``). Left as ``None`` (LM, Adam), it is computed by
+    does, in its loop's carry). Left as ``None`` (LM, Adam), it is computed by
     differentiating the whole model, which is costly to compile.
     """
     loss, chi2 = _forward_summary(problem, z)
@@ -1853,27 +1853,6 @@ def _loss_and_gradient(problem, z, scale, grad_norm=None):
     """The loss and gradient norm at ``z``, as ``_summary`` reports them."""
     loss, _, grad_norm = _summary(problem, z, scale, grad_norm)
     return float(loss), float(grad_norm)
-
-
-def _final_gradient(carry, metric=None):
-    """The gradient norm at the point an L-BFGS carry holds, without a new gradient.
-
-    The carry's own gradient is that of the step's start, one step behind its
-    point. The line search leaves the gradient at the new point in the optimizer
-    state, from which the next step would reuse it. Before any step the carry's
-    gradient is the one at the start.
-    """
-    count, _, state, _, gradient, _ = carry
-    if int(count) == 0:
-        return gradient
-    return _state_gradient_norm(state, metric)
-
-
-@jax.jit
-# deliberate: jit boundary
-def _state_gradient_norm(state, metric=None):
-    gradient = optax.tree_utils.tree_get(state, "grad")
-    return _largest(gradient if metric is None else metric.gradient(gradient))
 
 
 def _largest(tree):
@@ -2614,8 +2593,65 @@ def _metric(problem, z, scale, round=0):
     return _Metric(z, width, _gauge_masks(problem)), stats
 
 
+def _scale_by_guarded_lbfgs(memory):
+    """optax's ``scale_by_lbfgs``, skipping pairs that carry no curvature.
+
+    A pair (s, y) is skipped, leaving the memory as it was, unless
+    y·s > ε (−g·s), with g the gradient at the start of the step: the test of
+    L-BFGS-B's ``mainlb``. optax drops only y·s = 0, and a negative one makes
+    the next direction point uphill.
+
+    Source: [Byrd et al. (1995)](../references.md#byrd1995), [Zhu et al. (1997)](../references.md#zhu1997).
+    """
+    inner = optax.scale_by_lbfgs(memory_size=memory)
+
+    def update(grad, state, params):
+        s = jax.tree.map(np.subtract, params, state.params)
+        y = jax.tree.map(np.subtract, grad, state.updates)
+        ys = optax.tree_utils.tree_vdot(y, s)
+        slope = -optax.tree_utils.tree_vdot(state.updates, s)
+        floor = np.finfo(ys.dtype).eps * np.maximum(slope, 0.0)
+        skip = (state.count > 0) & ~(ys > floor)
+        # To skip, ask optax for the previous step again: the last stored pair,
+        # in its own slot (at count 0, its first step, a scaled gradient).
+        last = (state.count - 2) % memory
+        last_s, last_y = (
+            jax.tree.map(lambda m: m[last], stored)
+            for stored in (
+                state.diff_params_memory,
+                state.diff_updates_memory,
+            )
+        )
+        again = state._replace(
+            count=state.count - 1,
+            params=jax.tree.map(np.zeros_like, params),
+            updates=jax.tree.map(np.subtract, grad, last_y),
+        )
+        pick = lambda a, b: jax.tree.map(  # noqa: E731
+            lambda u, v: np.where(skip, u, v), a, b
+        )
+        updates, new = inner.update(
+            grad, pick(again, state), pick(last_s, params)
+        )
+        new = new._replace(
+            params=params,
+            updates=grad,
+            diff_params_memory=pick(
+                state.diff_params_memory, new.diff_params_memory
+            ),
+            diff_updates_memory=pick(
+                state.diff_updates_memory, new.diff_updates_memory
+            ),
+            weights_memory=pick(state.weights_memory, new.weights_memory),
+        )
+        return updates, new
+
+    return optax.GradientTransformation(inner.init, update)
+
+
 def _capped_lbfgs(max_step_size, memory, metric=None):
-    """optax's L-BFGS, with no coordinate moving more than ``max_step_size``.
+    """optax's L-BFGS (see ``_scale_by_guarded_lbfgs``), with no coordinate
+    moving more than ``max_step_size``.
 
     The whole direction is scaled down to the cap before the zoom line search (so
     the quasi-Newton direction is kept and the line search evaluates the points
@@ -2629,7 +2665,7 @@ def _capped_lbfgs(max_step_size, memory, metric=None):
         return jax.tree.map(lambda u: u * factor, updates), state
 
     return optax.chain(
-        optax.scale_by_lbfgs(memory_size=memory),
+        _scale_by_guarded_lbfgs(memory),
         optax.scale(-1.0),
         optax.GradientTransformation(lambda params: optax.EmptyState(), cap),
         optax.scale_by_zoom_linesearch(
@@ -2646,7 +2682,9 @@ def _lbfgs_loop(
 ):
     """L-BFGS steps from ``carry`` until step ``stop_at`` or a stop.
 
-    ``carry`` is ``(count, z, optimizer state, loss, gradient, moved)``. Stops at
+    ``carry`` is ``(count, z, optimizer state, loss, gradient, moved)``, with
+    ``gradient`` the largest gradient component at ``z`` and ``loss`` that of
+    the step's start. Stops at
     ``stop_at`` steps, within ``tolerance``, when a step no longer moves the
     parameters, or when the loss or gradient is not finite (a non-finite step is
     not taken: ``z`` stays the last finite point). ``stop_at`` is traced,
@@ -2686,7 +2724,10 @@ def _lbfgs_loop(
             np.logical_or,
             jax.tree.map(lambda a, b: np.any(a != b), new, z),
         )
-        size = _largest(grad if metric is None else metric.gradient(grad))
+        # The gradient at the new point, which the line search holds: the
+        # stop test judges the point that is returned.
+        there = optax.tree_utils.tree_get(state, "grad")
+        size = _largest(there if metric is None else metric.gradient(there))
         size = np.where(sound, size, np.nan)
         return count + 1, new, state, value, size, moved
 
@@ -3340,9 +3381,7 @@ def _lbfgs_round(
         z = to_z(carry[1])
         if budget.check(
             offset + count,
-            lambda: _loss_and_gradient(
-                problem, z, scale, _final_gradient(carry, metric)
-            ),
+            lambda: _loss_and_gradient(problem, z, scale, gradient),
             # the loss the step started from, as Adam's report is
             value * float(scale) + float(problem.loss_constant),
         ):
@@ -3361,7 +3400,7 @@ def _lbfgs_round(
     count, z, _, value, gradient, moved = carry
     z = to_z(z)
     count, value, gradient = int(count), float(value), float(gradient)
-    grad_norm = _final_gradient(carry, metric)
+    grad_norm = gradient  # at z: see _lbfgs_loop
     if budget.chunked:
         budget.finish(
             offset + count,
