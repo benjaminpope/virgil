@@ -167,7 +167,7 @@ jobs:
           # is native code, not worth a retry).
           # -v cancels addopts' -q so xdist's "maximum crashed workers reached"
           # line shows: after a second kill the rest of the shard is dropped.
-          .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'logical') }} --dist loadgroup -v -rs --durations=30 \
+          .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -v -rs --durations=30 \
             --timeout=${{ matrix.timeout }} --timeout-method=thread --max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }} \
             --ignore=tests/lint \
             ${{ (matrix.fast_only || !matrix.integration) && '-m "not integration"' || '' }} \
