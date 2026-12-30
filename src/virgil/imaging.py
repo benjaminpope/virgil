@@ -3895,7 +3895,6 @@ def _chi2(model, observations):
     return [float(c) for c in _jitted_chi2(model, tuple(observations))]
 
 
-@renamed()
 def _has_absolute_phases(data):
     """Whether ``data`` has baseline phases, which fix the position."""
     kinds = {b.kind for b in data.extras if b.n_data}
@@ -3908,6 +3907,7 @@ def _has_absolute_phases(data):
     )
 
 
+@renamed()
 def diagnose(model, data, regularizers=()):
     """Check a model and its data for common imaging pitfalls.
 
