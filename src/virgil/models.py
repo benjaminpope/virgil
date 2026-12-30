@@ -6110,8 +6110,8 @@ _FRAME_ANGLES = (
 
 
 class _Translated(_Wrapper):
-    """A snapshot moved bodily by ``(dra, ddec)`` mas, for a time-dependent
-    component of [`Attached`][virgil.models.Attached]."""
+    """A snapshot moved bodily by ``(dra, ddec)`` mas, for a component of
+    [`Attached`][virgil.models.Attached] whose own offset cannot be set."""
 
     dra: jax.Array
     ddec: jax.Array
@@ -6159,8 +6159,9 @@ class Attached(SourceModel):
     Parameters
     ----------
     component : SourceModel
-        A shape or ``System``, whose own ``dra`` and ``ddec`` are replaced (and
-        bound angles set), or a time-dependent model, which is moved as a whole.
+        A shape or ``System``, whose own ``dra`` and ``ddec`` are replaced. A
+        model without them (such as ``Rotated`` or ``Blurred``) or that changes
+        with time is moved as a whole. Bound angles are set on either.
     orbit : KeplerOrbit
         The orbit of the secondary about the primary (the scene's origin), or
         one from a [`HierarchicalOrbit`][virgil.orbits.HierarchicalOrbit].
@@ -6259,11 +6260,14 @@ class Attached(SourceModel):
                     np.result_type(old)
                 ),
             )
-        # A shape's or System's own offset is replaced by the anchor. Other
-        # moving models already carry a nested orbit's offset: add to it.
-        if self.component.time_dependent and not isinstance(
-            self.component, System
-        ):
+        # A shape's or System's own offset is replaced by the anchor. Any other
+        # model is moved as a whole: a static one has no offset to set, and a
+        # moving one already carries a nested orbit's, so the two add.
+        as_a_whole = not hasattr(out, "dra") or (
+            self.component.time_dependent
+            and not isinstance(self.component, System)
+        )
+        if as_a_whole:
             return _Translated(out, *offset)
         return eqx.tree_at(lambda c: (c.dra, c.ddec), out, offset)
 

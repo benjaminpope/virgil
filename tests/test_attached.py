@@ -12,6 +12,7 @@ from virgil.likelihood import model_loglike  # noqa: E402
 from virgil.models import (  # noqa: E402
     Attached,
     BinaryModelCartesian,
+    Blurred,
     ModulatedGaussianRim,
     OrbitalBinary,
     PointSource,
@@ -339,8 +340,20 @@ def _grouped(d1, d2):
     )
 
 
-# Each nested component, and the static one it equals given the two offsets.
+OFF = onp.array([3.0, -2.0])  # mas: off centre, so a turn moves the point
+
+# Each component with no dra to set (or a moving one), and the static one it
+# equals given the inner and outer orbits' offsets. The static ones have no
+# inner orbit.
 NESTED = {
+    "static-rotated": (
+        Attached(Rotated(PointSource(0.1, *OFF), TURN), ORBIT),
+        lambda _, d2: _turned(OFF, d2),
+    ),
+    "static-blurred": (
+        Attached(Blurred(PointSource(0.1, *OFF), 1.0), ORBIT),
+        lambda _, d2: Blurred(_sum(OFF, d2), 1.0),
+    ),
     "attached": (Attached(Attached(PointSource(0.1), INNER), ORBIT), _sum),
     "rotated": (
         Attached(Rotated(Attached(PointSource(0.1), INNER), TURN), ORBIT),
@@ -380,59 +393,37 @@ def test_nested_orbital_offsets_add(case, x64):
     mjds = T_REF + onp.array([0.0, 40.0, 400.0])
     assert scene.time_dependent
     with jax.enable_x64(x64):
-        data = _epochs(mjds)
-        moving = onp.asarray(data.model(scene))
-        vis, phi = [], []
-        for part, mjd in zip(data.split_by_epoch(), mjds):
-            snapshot = scene.at(mjd)
-            assert not snapshot.time_dependent
-            flat = _static_scene(static, mjd)
-            want = onp.asarray(part.model(flat))
-            # limit: science: 1/10 of the best closure phase (0.01 deg) and
-            # visibility (1e-3) precision; float64 far below both
+        sharp = _epochs(mjds)
+        smeared = sharp.with_bandwidth(2.2e-6 / 20.0)
+        for data in (sharp, smeared):
+            vis, phi = [], []
+            for part, mjd in zip(data.split_by_epoch(), mjds):
+                snapshot = scene.at(mjd)
+                assert not snapshot.time_dependent
+                flat = _static_scene(static, mjd)
+                want = onp.asarray(part.model(flat))
+                # limit: science: 1/10 of the best closure phase (0.01 deg)
+                # and visibility (1e-3) precision; float64 far below both
+                onp.testing.assert_allclose(
+                    part.model(snapshot), want, atol=ATOL[x64]
+                )
+                vis.append(want[: part.vis.size])
+                phi.append(want[part.vis.size :])
+                if data is sharp:
+                    # limit: science: as above, in units of the total flux
+                    onp.testing.assert_allclose(
+                        snapshot.render(64, 64.0),
+                        flat.render(64, 64.0),
+                        atol=ATOL[x64],
+                    )
+            # limit: science: as above
             onp.testing.assert_allclose(
-                part.model(snapshot), want, atol=ATOL[x64]
+                data.model(scene), onp.concatenate(vis + phi), atol=ATOL[x64]
             )
-            # limit: science: as above, in units of the total flux
-            onp.testing.assert_allclose(
-                snapshot.render(64, 64.0),
-                flat.render(64, 64.0),
-                atol=ATOL[x64],
-            )
-            vis.append(want[: part.vis.size])
-            phi.append(want[part.vis.size :])
-    # limit: science: as above
-    onp.testing.assert_allclose(
-        moving, onp.concatenate(vis + phi), atol=ATOL[x64]
-    )
-
-
-@DTYPES
-@pytest.mark.parametrize("case", NESTED)
-def test_bandwidth_smearing_follows_nested_offsets(case, x64):
-    component, static = NESTED[case]
-    scene = System(primary=PointSource(), comp=component)
-    mjds = T_REF + onp.array([0.0, 40.0, 400.0])
-    with jax.enable_x64(x64):
-        data = _epochs(mjds)
-        smeared = data.with_bandwidth(2.2e-6 / 20.0)
-        moving = onp.asarray(smeared.model(scene))
-        sharp = onp.asarray(data.model(scene))
-        vis, phi = [], []
-        for part, mjd in zip(smeared.split_by_epoch(), mjds):
-            want = onp.asarray(part.model(_static_scene(static, mjd)))
-            # limit: science: as in test_nested_orbital_offsets_add
-            onp.testing.assert_allclose(
-                part.model(scene.at(mjd)), want, atol=ATOL[x64]
-            )
-            vis.append(want[: part.vis.size])
-            phi.append(want[part.vis.size :])
-    # limit: science: as above
-    onp.testing.assert_allclose(
-        moving, onp.concatenate(vis + phi), atol=ATOL[x64]
-    )
-    # limit: science: smearing this wide is visible at the data's precision
-    assert not onp.allclose(moving, sharp, atol=1e-3)
+        # limit: science: smearing this wide is visible at the data's precision
+        assert not onp.allclose(
+            smeared.model(scene), sharp.model(scene), atol=1e-3
+        )
 
 
 def test_gradients_through_nested_orbits():
