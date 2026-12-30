@@ -42,7 +42,7 @@ from ._geometry import (
     offset_phase,
     pixel_offsets,
 )
-from ._deprecate import external_stacklevel, renamed
+from ._deprecate import external_stacklevel
 from ._noise_scale import NoiseGroups
 from ._utils import mas2rad, rad2mas
 from .fitting import fit
@@ -1304,14 +1304,12 @@ class CalibrationNuisance:
         data are compared with the blurred model. Default ``None``,
         recommended; blur for display afterwards. Not ``uvtaper``. Source:
         Czekala et al. (2025), [references](../references.md#mpol).
-        Formerly ``taper_fwhm_mas``, a deprecated alias.
     prefix : str
         Site-name prefix.
     fit_flux : bool
         ``False``: no ``cal.flux``; for one [`LinearImage`][virgil.models.LinearImage].
     """
 
-    @renamed({"taper_fwhm_mas": "blur_fwhm_mas"})
     def __init__(
         self,
         data,
@@ -1562,18 +1560,6 @@ class CalibrationNuisance:
         alpha = values[site("alpha")] if self.alpha else self.alpha_fixed
         flux = values[site("flux")] if self.fit_flux else 1.0
         return flux, gain, offset, sigma, alpha
-
-    @property
-    def taper_fwhm_mas(self):
-        """Deprecated alias of ``blur_fwhm_mas``."""
-        warnings.warn(
-            "CalibrationNuisance.taper_fwhm_mas is now "
-            "CalibrationNuisance.blur_fwhm_mas; taper_fwhm_mas stops "
-            "working in virgil 0.5.",
-            FutureWarning,
-            stacklevel=external_stacklevel(),
-        )
-        return self.blur_fwhm_mas
 
     def _blur(self, u, v):
         if self.blur_fwhm_mas is None:

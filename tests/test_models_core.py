@@ -9,7 +9,7 @@ from virgil.inference import (
     observed_information,
     laplace_cov,
     objective_laplace_covariance,
-    laplace_parameter_uncertainty,
+    _laplace_parameter_uncertainty,
 )
 from virgil.likelihood import (
     joint_data,
@@ -181,18 +181,8 @@ def _reference_logpdf(data_obj, prediction, reference):
     )
 
 
-def test_vis_encoding_replaces_observable_kind():
-    import warnings
-
+def test_vis_encoding_of_split_data():
     assert oidata.vis_encoding == "split"
-    with pytest.warns(FutureWarning, match="vis_encoding"):
-        assert oidata.observable_kind == "split"
-    # virgil's own modules may still read it, silently.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        exec(
-            "data.observable_kind", {"__name__": "virgil.x"}, {"data": oidata}
-        )
 
 
 def test_laplace_and_fisher_wrappers_are_finite():
@@ -240,7 +230,7 @@ def test_laplace_wrappers_match_closures_and_compile_once():
         cov, objective_laplace_covariance(objective, values), rtol=1e-4
     )
     hess = observed_information(values, *args)
-    sigma = laplace_parameter_uncertainty(values, *args, "flux")
+    sigma = _laplace_parameter_uncertainty(values, *args, "flux")
     assert np.allclose(sigma, hess[2, 2] ** -0.5, rtol=1e-4)
 
     moved = values * 1.01
@@ -248,7 +238,7 @@ def test_laplace_wrappers_match_closures_and_compile_once():
     with count_compiles() as compiles:
         laplace_cov(moved, *args)
         observed_information(moved, *args)
-        laplace_parameter_uncertainty(moved, *args, "flux")
+        _laplace_parameter_uncertainty(moved, *args, "flux")
     assert not compiles
     assert not calls
 

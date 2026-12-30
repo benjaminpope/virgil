@@ -18,7 +18,7 @@ from collections.abc import Mapping
 import numpy as onp
 from astropy.io import fits
 from ._closure import _merge
-from ._deprecate import external_stacklevel, renamed
+from ._deprecate import external_stacklevel
 
 __all__ = [
     "build_hdulist",
@@ -1311,7 +1311,6 @@ _TABLE_KEYWORDS = {
 _OPTIONAL_DATA = {"T3AMP", "T3AMPERR"}
 
 
-@renamed({"tables": "data"})
 def write_oifits(data, filename, overwrite=True):
     """Write an `OIData` or a dictionary of OIFITS tables to an OIFITS2 file.
 

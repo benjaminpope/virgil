@@ -454,7 +454,7 @@ def _epoch_residuals(surface, model, d, amp_range):
     if amp_range is None or surface.names[0] != "vis":
         return r, np.ones((), r.dtype)
     _refuse_amp_with_gains(d)
-    if d.vis_mode != "v2" or d.observable_kind != "split":
+    if d.vis_mode != "v2" or d.vis_encoding != "split":
         raise NotImplementedError(
             "vis_amp needs squared visibilities as the visibility channel "
             f"(vis_mode='v2', unprojected), got vis_mode={d.vis_mode!r}."
@@ -2525,7 +2525,7 @@ def _default_vis_amp(data):
     bad = [
         k
         for k, d in enumerate(data)
-        if not (d.vis_mode == "v2" and d.observable_kind == "split")
+        if not (d.vis_mode == "v2" and d.vis_encoding == "split")
     ]
     if bad:
         _LOG.info(
@@ -3006,7 +3006,6 @@ def fit_orbit_aliases(
     arc_delta_chi2=ARC_DELTA_CHI2,
     arc_min_gap=ARC_MIN_GAP,
     outlier="mixture",
-    outlier_eps=None,
 ):
     """Weigh the period aliases of an undersampled orbit with the observables.
 
@@ -3044,11 +3043,10 @@ def fit_orbit_aliases(
     temper : bool or float, optional
         True estimates the tempering (needs ``EpochPositions``), a float >= 1
         fixes it, False is off.
-    outlier, outlier_eps : optional
+    outlier : optional
         A night the orbit misses is a companion elsewhere (``"mixture"``) or
         the orbit with inflated noise (``"inflation"``, needs ``s_max``), at a
-        marginalized rate ([`group_outlier_mixture`][virgil.likelihood.group_outlier_mixture]);
-        ``outlier_eps`` is deprecated and ignored.
+        marginalized rate ([`group_outlier_mixture`][virgil.likelihood.group_outlier_mixture]).
     n_bands_max, k, eccs, batch_size, memory_budget : optional
         Band cap, grid density, seed eccentricities, batching.
     short_arcs, arc_jitter, arc_delta_chi2, arc_min_gap : optional
@@ -3068,13 +3066,6 @@ def fit_orbit_aliases(
         If no band lies in ``p_range``, or ``checkpoint_dir`` data cannot be hashed.
         Preflight likelihood errors propagate unchanged.
     """
-    if outlier_eps is not None:
-        warnings.warn(
-            "fit_orbit_aliases(outlier_eps=) is ignored: the outlier rate is "
-            "marginalized (Beta(1/2, 1/2)). Drop the argument.",
-            FutureWarning,
-            stacklevel=external_stacklevel(),
-        )
     data = cast_tree(list(data), "float64")  # a generator, too
     mean_times = (
         onp.array([onp.mean(onp.asarray(d.mjd, float)) for d in data])

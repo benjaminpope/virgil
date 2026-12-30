@@ -83,6 +83,19 @@ def _is_data(x):
     )
 
 
+def require_model(model, call):
+    """Raise ``TypeError`` if the argument in the model's place is data.
+
+    For functions that once took the data first, so that such a call stops
+    here rather than running with the two swapped.
+    """
+    if _is_data(model):
+        raise TypeError(
+            "Got data where the model goes: the model comes before the "
+            f"data; call {call}."
+        )
+
+
 def _alias_map(params, aliases):
     """The aliases in ``aliases`` whose new name is a parameter of ``fn``."""
     return {

@@ -9,7 +9,7 @@ JAX. It fits, searches, finds orbits and reconstructs images.
 
 | Task | Use | Do not |
 | --- | --- | --- |
-| Load data | `OIData("file.oifits")`; `amigo.load_oi_data` (AMIGO products); `radio.ComplexVisData.read_ms` (radio) | Parse FITS; use `virgil.legacy` |
+| Load data | `OIData("file.oifits")`; `amigo.load_oi_data` (AMIGO products); `radio.ComplexVisData.read_ms` (radio) | Parse FITS |
 | Build a model | `System(star=PointSource(), ...)` from `virgil.models`; `BinaryModelCartesian` or `BinaryModelAngular` for a binary | Call `cvis_*` functions; give a new model a ratio `flux` |
 | Likelihood | `likelihood.model_loglike(model, data)` | Sum χ² from `OIData.residuals` (for display only) |
 | Fit | `fitting.fit(model, priors, data)` | Write your own optimizer loop |

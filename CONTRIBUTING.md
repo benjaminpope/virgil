@@ -31,7 +31,7 @@ with `uv pip install --python .venv/bin/python --upgrade -e ".[dev,notebooks]"`.
 `jax` on its own can leave optax, equinox etc. too old for it.
 
 The extras are `plots` (pandas and ChainConsumer, for the corner-plot helpers in
-`virgil.plotting`), `legacy` (astroquery, for `virgil.legacy`), `orbits` (jaxoplanet,
+`virgil.plotting`), `orbits` (jaxoplanet,
 for `virgil.orbits`, `epochs` and `aliases`), `integrations` (the `orbits` extra again,
 for `HarmonixModel`), `pipeline` (h5py and the notebook tools, for `virgil.pipeline`),
 `test`, `docs`, `notebooks` (everything the tutorials use) and `dev` (`test`, `docs`

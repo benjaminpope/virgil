@@ -132,7 +132,7 @@ def test_laplace_cov_and_fisher_run_in_float64_by_default():
 
     from virgil import BinaryModelCartesian, laplace_cov, observed_information
     from virgil.coverage import nrm_oidata
-    from virgil.inference import laplace_parameter_uncertainty
+    from virgil.inference import _laplace_parameter_uncertainty
 
     truth = BinaryModelCartesian(120.0, 80.0, 1e-3)
     data = nrm_oidata(sigma_v2=1e-3, sigma_cp_deg=0.05).with_model(truth)
@@ -143,7 +143,7 @@ def test_laplace_cov_and_fisher_run_in_float64_by_default():
         info64 = onp.asarray(observed_information(values, params, truth, data))
         assert cov64.dtype == onp.float64
         sigma64 = onp.asarray(
-            laplace_parameter_uncertainty(values, params, truth, data, "flux")
+            _laplace_parameter_uncertainty(values, params, truth, data, "flux")
         )
     cov = laplace_cov(values, params, truth, data)
     info = observed_information(values, params, truth, data)
@@ -155,7 +155,7 @@ def test_laplace_cov_and_fisher_run_in_float64_by_default():
         return onp.allclose(a, b, rtol=1e-5, atol=1e-6 * onp.abs(b).max())
 
     assert close(cov, cov64) and close(info, info64)
-    sigma = laplace_parameter_uncertainty(values, params, truth, data, "flux")
+    sigma = _laplace_parameter_uncertainty(values, params, truth, data, "flux")
     assert sigma.dtype == ambient and close(sigma, sigma64)
     # A single diagonal curvature is robust to float32 (to ~1e-7, within
     # ``close``), so the control is exact: with 64-bit ambient precision,
@@ -163,19 +163,19 @@ def test_laplace_cov_and_fisher_run_in_float64_by_default():
     # float64 default, and a bad dtype must be refused.
     with jax.enable_x64(True):
         sigma32 = float(
-            laplace_parameter_uncertainty(
+            _laplace_parameter_uncertainty(
                 values, params, truth, data, "flux", dtype="float32"
             )
         )
         sigma_default = float(
-            laplace_parameter_uncertainty(values, params, truth, data, "flux")
+            _laplace_parameter_uncertainty(values, params, truth, data, "flux")
         )
     assert abs(sigma32 - sigma_default) > 1e-10 * sigma_default
     assert onp.isclose(sigma32, sigma_default, rtol=1e-4)
     import pytest
 
     with pytest.raises(ValueError, match="dtype"):
-        laplace_parameter_uncertainty(
+        _laplace_parameter_uncertainty(
             values, params, truth, data, "flux", dtype="float16"
         )
     # dtype="float32" is the ambient calculation, which is measurably off.
@@ -184,26 +184,10 @@ def test_laplace_cov_and_fisher_run_in_float64_by_default():
     )
 
 
-def test_old_curvature_names_still_work_and_warn():
-    import pytest
-
+def test_inference_exports_the_current_curvature_names():
     import virgil
     from virgil import inference
 
-    x0 = np.array([0.5, -1.0])
-    objective = lambda x: (x[0] - 1.0) ** 2 + 3.0 * (x[1] + 2.0) ** 2
-    with pytest.warns(FutureWarning, match="laplace_covariance is now"):
-        old = inference.laplace_covariance(objective, x0)
-    assert np.allclose(
-        old, inference.objective_laplace_covariance(objective, x0)
-    )
-
-    with pytest.warns(FutureWarning, match="gaussian_fisher is now"):
-        fmat, _ = inference.gaussian_fisher(lambda p: p, x0, np.ones(2))
-    assert np.allclose(fmat, np.eye(2))
-
-    # ``virgil.fisher`` is the same deprecated alias of the new name.
-    assert virgil.fisher.__name__ == "fisher"
     assert virgil.observed_information is inference.observed_information
     for name in inference.__all__:
         assert hasattr(inference, name)

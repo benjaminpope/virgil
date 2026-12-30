@@ -36,7 +36,6 @@ import jax.numpy as np
 import jax.scipy.linalg as jsl
 import numpy as onp
 
-from ._deprecate import renamed
 from ._linear import arrow_problem, posterior, whiten_blocks
 from ._utils import group_indices, wrap_phase
 
@@ -275,7 +274,6 @@ class VisibilityAmplitude(_Block):
     def gain_legs(self):
         return (self.sample,)
 
-    @renamed()
     def predict(self, model, cvis):
         return np.abs(cvis)[self.sample]
 
@@ -299,7 +297,6 @@ class TripleAmplitude(_Block):
     def gain_legs(self):
         return (self.i1, self.i2, self.i3)
 
-    @renamed()
     def predict(self, model, cvis):
         amp = np.abs(cvis)
         return amp[self.i1] * amp[self.i2] * amp[self.i3]
@@ -586,7 +583,6 @@ class FluxSpectrum(_Block):
             return eqx.tree_at(lambda b: b.sample, out, sample)
         return self.rebuild(keep=flux_keep)
 
-    @renamed()
     def predict(self, model, cvis):
         if self.mu is None:
             raise ValueError(
@@ -1051,7 +1047,6 @@ class DifferentialPhase(_Block):
     def data(self):
         return self._project(self._unwrap(*self._data_steps()))
 
-    @renamed()
     def predict(self, model, cvis):
         vis = np.asarray(cvis)[self.sample][self.grid]
         steps = np.angle(vis[..., 1:] * np.conj(vis[..., :-1]))

@@ -717,7 +717,7 @@ def test_refined_flux_is_the_two_public_grids_from_one_pass(data):
     import jax.numpy as np
     from virgil.grid_fit import (
         optimized_flux_grid,
-        optimized_likelihood_grid,
+        optimized_grid,
     )
     from virgil.pipeline.binary import _peak_index, _refined_flux
 
@@ -727,9 +727,7 @@ def test_refined_flux_is_the_two_public_grids_from_one_pass(data):
         warnings.simplefilter("ignore")
         flux, loglike, _ = _refined_flux(data, grid, None)
         want_flux = optimized_flux_grid(BinaryModelCartesian, data, grid)
-        want_loglike = optimized_likelihood_grid(
-            BinaryModelCartesian, data, grid
-        )
+        want_loglike = optimized_grid(BinaryModelCartesian, data, grid)[1]
     onp.testing.assert_array_equal(flux, want_flux)
     onp.testing.assert_array_equal(loglike, want_loglike)
 

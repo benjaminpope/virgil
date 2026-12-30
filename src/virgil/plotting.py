@@ -25,7 +25,6 @@ import matplotlib.pyplot as plt
 import numpy as onp
 from matplotlib.ticker import FuncFormatter
 
-from ._deprecate import renamed
 from ._geometry import separation_pa
 from ._utils import is_flux_param, resolve_flux_param
 from .fields import GaussianField, MultipoleField
@@ -651,7 +650,6 @@ def _coord_value(values, key, coord_keys):
     return float(values[list(coord_keys).index(key)])
 
 
-@renamed()
 @_styled
 def plot_grid_map(
     values,
@@ -843,7 +841,6 @@ def plot_grid_map(
     return fig, ax
 
 
-@renamed()
 @_styled
 def plot_contrast_curve(
     values,

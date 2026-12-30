@@ -304,9 +304,8 @@ model**: the data are compared with the blurred model, not with a blurred
 copy afterwards. The fit then recovers the *unblurred* sky, and a kernel
 wider than the true structure is deconvolved, which can leave dots. The
 default is `None`, which is recommended: fit the underlying image, regularize
-it, and blur for display after the reconstruction. (Formerly `smooth_fwhm_mas`
-and `taper_fwhm_mas`, deprecated aliases until 0.5. This is not CASA's
-`uvtaper`, the data weighting of `dirty_image`.)
+it, and blur for display after the reconstruction. This is not CASA's
+`uvtaper`, the data weighting of `dirty_image`.
 
 ```python
 from virgil.imaging import MaxEntropy

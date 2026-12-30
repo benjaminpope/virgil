@@ -34,8 +34,7 @@ pip install virgil-astro
 `pip install virgil` installs an unrelated package. VIRGIL needs Python 3.12 or newer.
 
 Optional extras: `pip install "virgil-astro[plots]"` adds pandas and
-ChainConsumer for the corner plots in `virgil.plotting`, and `[legacy]` adds
-astroquery for the SIMBAD lookups in `virgil.legacy`, `[radio]` reads CASA
+ChainConsumer for the corner plots in `virgil.plotting`, `[radio]` reads CASA
 measurement sets for `virgil.radio`, and `[pipeline]` adds the HDF5 outputs and executed
 quicklook notebooks of the scriptable pipelines. `virgil.orbits` solves
 Kepler's equation with

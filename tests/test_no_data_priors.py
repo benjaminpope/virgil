@@ -492,10 +492,3 @@ def test_log_bayes_factor_without_information_is_zero(axis):
         warnings.simplefilter("ignore")
         result = detection_statistics(BinaryModelCartesian, _flat_data(), grid)
     assert float(result["log_bayes_factor"]) == pytest.approx(0.0, abs=1e-8)
-
-
-def test_rv_term_accepts_the_old_marginalise_offsets_keyword(rv_params):
-    new = _empty_rv().term(rv_params, marginalize_offsets=(12.0, 3.0))
-    with pytest.warns(FutureWarning, match="marginalise_offsets="):
-        old = _empty_rv().term(rv_params, marginalise_offsets=(12.0, 3.0))
-    assert onp.allclose(old.posterior({})[0], new.posterior({})[0])

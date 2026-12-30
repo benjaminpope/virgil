@@ -2329,7 +2329,7 @@ def position_cells(
 
     TODO: share one search and one set of importance draws across the cells
     (exact, unbiased for every ``N`` at once; design §6.7). Not implemented: it
-    is unmeasured (``scripts/leg1_toys/alias_grid.py`` has not run).
+    is unmeasured.
 
     Parameters
     ----------

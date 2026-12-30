@@ -10,5 +10,4 @@ by wavelength). Likelihoods are in [`virgil.likelihood`](../likelihood.md).
         - cvis_binary
         - cvis_uniform_disk
         - cvis_limb_darkened_disk
-        - cvis_radial_dirac_delta_modulated
         - multipole_disk_cvis
