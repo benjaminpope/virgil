@@ -207,6 +207,12 @@ jobs:
         run: python3 .github/scripts/join_junit.py shards junit-evidence.xml
       - uses: actions/upload-artifact@v4
         with: {name: virgil-evidence-ubuntu-latest-py3.12-x641, path: junit-evidence.xml}
+      # For release-gate: no leg, float32 included, skipped everything. After
+      # the upload, so that it does not withhold the float64 evidence.
+      - if: github.event_name == 'workflow_dispatch'
+        env:
+          MATRIX: ${{ needs.matrix.outputs.matrix }}
+        run: python3 .github/scripts/join_junit.py shards
 
   # Builds as publish.yml does and imports the wheel from a clean environment.
   package:

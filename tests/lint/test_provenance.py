@@ -437,6 +437,24 @@ def test_every_entry_is_used_cited_or_bibliography_only():
     )
 
 
+def test_the_matchers_still_find_citations():
+    # Positive controls: the data tests only check what the matchers return.
+    found = {
+        "Kipping (2013)": ("kipping", ("2013",)),
+        "Smith et al.\n(2019)": ("smith", ("2019",)),
+        "En\u00dflin 2009": ("ensslin", ("2009",)),
+        "van der Marel et al. 2013": ("marel", ("2013",)),
+    }
+    for text, citation in found.items():
+        assert find_citations(text) == [citation], text
+    assert find_citations("Python 3") == []
+    html = ARXIV.search("https://arxiv.org/html/2509.25433v2")
+    assert _arxiv_id(html.groups()) == "2509.25433"
+    assert DOI.search("doi.org/10.1086/444523")
+    assert BIBCODE.search("2026PASP..138e4504D")
+    assert _matches("Kammerer", "2020") and not _matches("Kammerer", "1999")
+
+
 def _used_in_symbols():
     for key, entry in REFS.items():
         for item in entry.get("used_in", []):

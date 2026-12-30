@@ -1,4 +1,4 @@
-"""Three hand-kept lists in CI settings; a stale one skips tests silently."""
+"""Hand-kept lists in CI settings; a stale one goes unnoticed."""
 
 import importlib.util
 import re
@@ -8,11 +8,16 @@ from pathlib import Path
 from tests.conftest import DTYPE_INDEPENDENT
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location(
-    "ci_matrix", ROOT / ".github" / "scripts" / "ci_matrix.py"
-)
-ci = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ci)
+
+
+def _load(path):
+    spec = importlib.util.spec_from_file_location(Path(path).stem, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ci = _load(".github/scripts/ci_matrix.py")
 
 
 def test_no_file_skipped_in_float64_carries_evidence():
@@ -30,3 +35,9 @@ def test_ci_covers_the_supported_pythons():
     named = re.findall(r"Python :: (3\.\d+)\b", str(project["classifiers"]))
     assert project["requires-python"] == f">={ci.OLDEST_PYTHON}"
     assert (min(named), max(named)) == (ci.OLDEST_PYTHON, ci.NEWEST_PYTHON)
+
+
+def test_the_release_check_wants_the_carbon_sources_that_exist():
+    check = _load(".github/scripts/release_check.py")
+    carbon = _load("scripts/dev_carbon.py")
+    assert check.CARBON_SOURCES == set(carbon.SOURCES)

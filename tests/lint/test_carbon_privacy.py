@@ -148,12 +148,35 @@ def test_committed_carbon_file_is_private_data_free(path: Path) -> None:
         assert structure_violations(json.loads(text)) == []
 
 
+# One made-up hit for each pattern, so that none can stop matching unnoticed.
+EXAMPLES = {
+    "absolute home path": "/Users/alice/x",
+    "Claude project slug": "dir -Users-alice-code",
+    "home-relative path": "~/code",
+    "transcript, database or job log": "session.jsonl",
+    "uuid (session id)": "01234567-89ab-cdef-0123-456789abcdef",
+    "email address": "alice@example.org",
+    "ssh target or user@host": "ssh bob",
+    "private host name": "node01.cluster.local",
+    "ip address": "192.0.2.1",
+    "long hex id": "0123456789abcdef0123",
+    "token": "ghp_" + "a" * 36,
+    "authorization header": "Bearer " + "a" * 24,
+    "run of short commit hashes": "abc1234 bcd2345 cde3456 def4567",
+}
+
+
 def test_the_patterns_still_catch_private_data() -> None:
-    assert carbon_files()[1:], "no committed carbon JSON was found"
-    private = "/Users/alice/x, alice@example.org, host node01.cluster.local"
-    assert set(violations(private)) >= {
-        "absolute home path",
-        "email address",
-        "private host name",
-    }
+    assert set(EXAMPLES) == set(PATTERNS) | {"run of short commit hashes"}
+    for name, text in EXAMPLES.items():
+        assert name in violations(text), name
     assert structure_violations({"sessions": []})
+
+
+def test_carbon_files_found() -> None:
+    assert {p.name for p in carbon_files()} >= {
+        "dev_carbon.md",
+        "dev_carbon.json",
+        "dev_carbon_archive.json",
+        "dev_carbon_badge.json",
+    }

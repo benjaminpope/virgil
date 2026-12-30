@@ -88,6 +88,21 @@ def test_an_inline_non_strict_xfail_fails_the_session(tmp_path):
     assert "known_issues.toml" in run.stderr + run.stdout
 
 
+def test_a_bad_entry_is_reported():
+    today = datetime.date.today()
+    late = {
+        "test": "a::b",
+        "issue": 1,
+        "reason": "r",
+        "configs": ["*"],
+        "signed_off": today,
+        "expires": today + datetime.timedelta(days=730),
+    }
+    assert problems([{"test": "a::b"}], today)
+    assert any("6 months" in p for p in problems([late], today))
+    assert any("cap" in p for p in problems([late], today, max_entries=0))
+
+
 def test_the_registry_is_valid_today():
     assert problems(_entries(), datetime.date.today()) == []
 
