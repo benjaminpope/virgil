@@ -160,8 +160,10 @@ FITS = {
     ),
     "mem_disc_10mas": lambda: softmax_fit(MaxEntropy(30.0), scale=10.0),
     "mem_ring": lambda: softmax_fit(MaxEntropy(30.0), ring=True, noise=1.0),
-    "tv_softmax": lambda: softmax_fit(TV(30.0), n=24, noise=1.0),
-    "tsv_softmax": lambda: softmax_fit(TSV(300.0), n=24, noise=1.0),
+    "tv_softmax": lambda: softmax_fit(TV(30.0, beam_mas=7.5), n=24, noise=1.0),
+    "tsv_softmax": lambda: softmax_fit(
+        TSV(300.0, beam_mas=7.5), n=24, noise=1.0
+    ),
     "tv_linear": lambda: linear_fit(TV(10.0, beam_mas=100.0)),
     "tsv_linear_precond": lambda: linear_fit(
         TSV(10.0, beam_mas=100.0), precondition=True
