@@ -509,9 +509,7 @@ def _gpu_steps(gpu):
 
         flux = {"env.flux": dist.HalfNormal(np.asarray(1.0))}
         with jax.default_device(gpu):
-            laplace_samples(
-                scene, data, 2, jax.random.key(2), priors=flux
-            )
+            laplace_samples(scene, data, 2, jax.random.key(2), priors=flux)
             fit(put(scene), put(priors), put(data), max_steps=2)
             log_evidence(scene, data, priors=put(flux))
             kkt_report(left(latent), put(priors), put(data), level=1)
