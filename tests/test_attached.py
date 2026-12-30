@@ -13,7 +13,9 @@ from virgil.models import (  # noqa: E402
     Attached,
     BinaryModelCartesian,
     ModulatedGaussianRim,
+    OrbitalBinary,
     PointSource,
+    Rotated,
     System,
     TruncatedCone,
 )
@@ -315,3 +317,122 @@ def test_gradients_through_a_disc_with_angles_bound_per_sample(bind):
 def test_attached_total_spectrum_is_its_components():
     attached = Attached(PointSource(0.1), ORBIT)
     assert onp.allclose(attached.total_spectrum(onp.array([2.0e-6])), 0.1)
+
+
+INNER = KeplerOrbit(90.0, 20.0, 0.1, 70.0, 10.0, 40.0, 4.0, t_ref=T_REF)
+TURN = 10.0  # degrees, North towards East
+
+
+def _sum(d1, d2):
+    return PointSource(0.1, *(d1 + d2))
+
+
+def _turned(d1, d2):
+    c, s = onp.cos(onp.deg2rad(TURN)), onp.sin(onp.deg2rad(TURN))
+    x, y = d1
+    return PointSource(0.1, *(onp.array([c * x + s * y, c * y - s * x]) + d2))
+
+
+def _grouped(d1, d2):
+    return System(
+        a=PointSource(), b=PointSource(0.1, *d1), dra=d2[0], ddec=d2[1]
+    )
+
+
+# Each nested component, and the static one it equals given the two offsets.
+NESTED = {
+    "attached": (Attached(Attached(PointSource(0.1), INNER), ORBIT), _sum),
+    "rotated": (
+        Attached(Rotated(Attached(PointSource(0.1), INNER), TURN), ORBIT),
+        _turned,
+    ),
+    "system": (
+        Attached(
+            System(a=PointSource(), b=Attached(PointSource(0.1), INNER)),
+            ORBIT,
+        ),
+        _grouped,
+    ),
+    "binary": (Attached(OrbitalBinary(INNER, 0.1), ORBIT), _grouped),
+}
+
+
+def _static_scene(static, mjd):
+    d1, d2 = (
+        onp.array([float(x) for x in orbit.relative(mjd)[:2]])
+        for orbit in (INNER, ORBIT)
+    )
+    return System(primary=PointSource(), comp=static(d1, d2))
+
+
+# Closure phases (deg), visibilities and image pixels, per dtype.
+ATOL = {False: 1e-3, True: 1e-6}
+DTYPES = pytest.mark.parametrize(
+    "x64", [False, True], ids=["float32", "float64"]
+)
+
+
+@DTYPES
+@pytest.mark.parametrize("case", NESTED)
+def test_nested_orbital_offsets_add(case, x64):
+    component, static = NESTED[case]
+    scene = System(primary=PointSource(), comp=component)
+    mjds = T_REF + onp.array([0.0, 40.0, 400.0])
+    assert scene.time_dependent
+    with jax.enable_x64(x64):
+        sharp = _epochs(mjds)
+        smeared = sharp.with_bandwidth(2.2e-6 / 20.0)
+        for data in (sharp, smeared):
+            vis, phi = [], []
+            for part, mjd in zip(data.split_by_epoch(), mjds):
+                snapshot = scene.at(mjd)
+                assert not snapshot.time_dependent
+                flat = _static_scene(static, mjd)
+                want = onp.asarray(part.model(flat))
+                # limit: science: 1/10 of the best closure phase (0.01 deg)
+                # and visibility (1e-3) precision; float64 far below both
+                onp.testing.assert_allclose(
+                    part.model(snapshot), want, atol=ATOL[x64]
+                )
+                vis.append(want[: part.vis.size])
+                phi.append(want[part.vis.size :])
+            # limit: science: as above
+            onp.testing.assert_allclose(
+                data.model(scene), onp.concatenate(vis + phi), atol=ATOL[x64]
+            )
+        # limit: science: smearing this wide is visible at the data's precision
+        assert not onp.allclose(
+            smeared.model(scene), sharp.model(scene), atol=1e-3
+        )
+        # limit: science: as above, in units of the total flux
+        onp.testing.assert_allclose(
+            snapshot.render(64, 64.0), flat.render(64, 64.0), atol=ATOL[x64]
+        )
+
+
+def test_gradients_through_nested_orbits():
+    data = _epochs(T_REF + onp.array([0.0, 40.0, 400.0]))
+
+    def scene(periods):
+        inner, outer = (
+            eqx.tree_at(lambda o: o.period, orbit, period)
+            for orbit, period in zip((INNER, ORBIT), periods)
+        )
+        comp = Attached(Attached(PointSource(0.1), inner), outer)
+        return System(primary=PointSource(), comp=comp)
+
+    with jax.enable_x64(True):
+        truth = jax.numpy.array([90.0, 730.0])
+        data = data.with_model(scene(truth))
+        loglike = jax.jit(lambda p: model_loglike(scene(p), data))
+        point = 0.98 * truth
+        grad = jax.jit(jax.grad(loglike))(point)
+        step = 1e-5  # days
+        numeric = [
+            (loglike(point + h) - loglike(point - h)) / (2 * step)
+            for h in step * onp.eye(2)
+        ]
+    assert onp.all(grad != 0.0)
+    # limit: science: a sampler needs a few digits; a wrong factor or sign
+    # changes a derivative by order unity
+    onp.testing.assert_allclose(grad, numeric, rtol=1e-4)

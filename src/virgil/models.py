@@ -5921,6 +5921,11 @@ def _smeared(model, u, v, wavel, bandwidth, ra0, dec0):
         u, v = rotate(u, v, -model.rotation_deg)
         ra0, dec0 = rotate(ra0, dec0, -model.rotation_deg)
         return _smeared(model.source, u, v, wavel, bandwidth, ra0, dec0)
+    if isinstance(model, _Translated):
+        ra, dec = ra0 + model.dra, dec0 + model.ddec
+        return model._shift(u, v, wavel) * _smeared(
+            model.source, u, v, wavel, bandwidth, ra, dec
+        )
     if isinstance(model, Blurred):
         # A blur commutes with the shift that the smearing multiplies by.
         q2 = (u * u + v * v) / wavel**2
@@ -6104,6 +6109,34 @@ _FRAME_ANGLES = (
 )
 
 
+class _Translated(_Wrapper):
+    """A snapshot moved bodily by ``(dra, ddec)`` mas, for a time-dependent
+    component of [`Attached`][virgil.models.Attached]."""
+
+    dra: jax.Array
+    ddec: jax.Array
+
+    def __init__(self, source, dra, ddec):
+        self.source = source
+        self.dra, self.ddec = dra, ddec
+
+    def _shift(self, u, v, wavel):
+        return offset_phase(u / wavel, v / wavel, self.dra, self.ddec)
+
+    def model(self, u, v, wavel):
+        return self.source.model(u, v, wavel) * self._shift(u, v, wavel)
+
+    def model_on_grid(self, u, v, wavel, grid):
+        return self.source.model_on_grid(u, v, wavel, grid) * self._shift(
+            u, v, wavel
+        )
+
+    def _image(self, xx, yy, pixel_scale_mas):
+        return self.source._image(
+            xx - self.dra, yy - self.ddec, pixel_scale_mas
+        )
+
+
 class Attached(SourceModel):
     """A component placed and oriented in the frame of a binary's orbit.
 
@@ -6119,10 +6152,15 @@ class Attached(SourceModel):
     one orbit between components via shared parameters in a model function
     ([`fit`][virgil.fitting.fit]).
 
+    A component that itself changes with time (another ``Attached``, or a
+    ``System`` or ``Rotated`` holding one) is evaluated at the same time, and
+    offsets from nested ``Attached`` add.
+
     Parameters
     ----------
-    component : Component
-        The component (its ``dra``, ``ddec`` and bound angles are set).
+    component : SourceModel
+        A shape or ``System``, whose own ``dra`` and ``ddec`` are replaced (and
+        bound angles set), or a time-dependent model, which is moved as a whole.
     orbit : KeplerOrbit
         The orbit of the secondary about the primary (the scene's origin).
     anchor : {"secondary", "primary"} or float, optional
@@ -6193,7 +6231,10 @@ class Attached(SourceModel):
 
     @property
     def broadcast_in_time(self):
-        return not self.bind
+        inner = self.component
+        return not self.bind and (
+            not inner.time_dependent or inner.broadcast_in_time
+        )
 
     def at(self, mjd, t_ref=0.0):
         dt = _days_since(mjd, self.orbit.t_ref - t_ref)
@@ -6202,11 +6243,8 @@ class Attached(SourceModel):
         fraction = {"primary": 0.0, "secondary": 1.0}.get(
             self.anchor, self.anchor
         )
-        out = eqx.tree_at(
-            lambda c: (c.dra, c.ddec),
-            self.component,
-            (fraction * dra, fraction * ddec),
-        )
+        offset = (fraction * dra, fraction * ddec)
+        out = self.component.at(mjd, t_ref)  # a static component: itself
         frame = self.orbit._frame(dt)
         for attr, angle in self.bind:
             value = frame[angle] + self.offsets[attr]
@@ -6220,7 +6258,13 @@ class Attached(SourceModel):
                     np.result_type(old)
                 ),
             )
-        return out
+        # A shape's or System's own offset is replaced by the anchor. Other
+        # moving models already carry a nested orbit's offset: add to it.
+        if self.component.time_dependent and not isinstance(
+            self.component, System
+        ):
+            return _Translated(out, *offset)
+        return eqx.tree_at(lambda c: (c.dra, c.ddec), out, offset)
 
     def model(self, u, v, wavel):
         raise ValueError(
