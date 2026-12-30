@@ -7,8 +7,8 @@ from pathlib import Path
 import equinox as eqx
 import jax
 import jax.numpy as np
-import lineax as lx
 import numpy as onp
+import lineax as lx
 import optimistix as optx
 import numpyro
 import numpyro.distributions as dist
@@ -303,10 +303,16 @@ _TWO_DEVICES = """
 import io, logging
 import jax, numpyro.distributions as dist
 import jax.numpy as np
-from virgil import _noise_scale, _precision, laplace_cov
+import numpy as onp
+from virgil import _noise_scale, _precision, imaging, laplace_cov, radio_clean
 from virgil._precision import cast_tree, run_in
 from virgil.detection import rescale_errors
+from virgil.fields import GaussianField
 from virgil.fitting import fit
+from virgil.imaging import log_evidence
+from virgil.models import Image, PointSource, System
+from virgil.radio_clean import clean
+from tests import test_evidence, test_radio_clean
 from tests.test_fitting import DATA, PRIORS, START, TRUTH
 
 cpu, gpu = jax.devices()
@@ -386,11 +392,60 @@ with jax.default_device(gpu):
     rescale_errors(TRUTH, committed)
 assert on(cov, gpu) and seen == [cpu]
 
+# log_evidence and clean, again with the data left on the limited device
+z = jax.random.normal(jax.random.key(1), (8, 8))
+env = Image(GaussianField(z, 1.5, 2.0), 1.0, flux=0.4)
+inputs = (
+    System(star=PointSource(), env=env),
+    test_evidence.DATA,
+    test_radio_clean._data([(1.0, 48, 48)]),
+)
+flux = {"env.flux": dist.Uniform(0.0, 1.0)}
+
+
+def images(scene, image_data, radio):
+    return (
+        log_evidence(scene, image_data),
+        log_evidence(scene, image_data, priors=flux),
+        clean(radio, 97, 40.0, niter=50).model,
+    )
+
+
+expected = images(*inputs)
+jacobians, cleaning = [], []
+singular, model_vis = imaging._singular_values, radio_clean._model_vis
+imaging._singular_values = lambda jac: (
+    jacobians.append(jac.devices()) or singular(jac)
+)
+radio_clean._model_vis = lambda *args: (
+    cleaning.append((jax.config.jax_default_device, type(args[1])))
+    or model_vis(*args)
+)
+with jax.default_device(gpu):
+    found = images(*jax.device_put(inputs, gpu))
+assert jacobians == [{cpu}]
+assert cleaning and set(cleaning) == {(cpu, onp.ndarray)}
+for a, b in zip(found, expected):
+    assert np.allclose(np.asarray(a), np.asarray(b), rtol=1e-6)
+
 for result in (single, double):
     assert on((result.model, result.values), gpu)
     assert result.values["dra"].dtype == np.float32
 for name, value in reference.values.items():
     assert double.values[name] == value, name
+
+# with no CPU backend, float32 work stays put and float64 says what to do
+_precision._cpu_device = lambda: None
+with jax.default_device(gpu):
+    alone = fit(start, priors, jax.device_put(DATA, gpu), dtype="float32")
+    assert on((alone.model, alone.values), gpu)
+    try:
+        with run_in("float64"):
+            pass
+    except RuntimeError as error:
+        assert "JAX_PLATFORMS" in str(error)
+    else:
+        raise AssertionError("float64 ran without a CPU device")
 """
 
 

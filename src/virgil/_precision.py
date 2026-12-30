@@ -36,14 +36,22 @@ def _active_device():
     return device
 
 
-def _cpu():
+def _cpu_device():
+    """The first CPU device, or None if JAX_PLATFORMS leaves the CPU out."""
     try:
         return jax.local_devices(backend="cpu")[0]
-    except RuntimeError as error:
+    except RuntimeError:
+        return None
+
+
+def _cpu():
+    device = _cpu_device()
+    if device is None:
         raise RuntimeError(
             "float64 needs a CPU device, as the active device cannot do it: "
             "include cpu in JAX_PLATFORMS, e.g. JAX_PLATFORMS=cpu,mtl."
-        ) from error
+        )
+    return device
 
 
 def _check(dtype):
@@ -58,10 +66,12 @@ def off_limited_device():
     """Make the CPU the default device if the active one cannot do float64.
 
     For code that only reads float64 input, at the ambient precision;
-    :func:`run_in` includes it.
+    :func:`run_in` includes it. With no CPU device this does nothing, as
+    float32 work can then stay where it is.
     """
-    if _lacks_float64(_active_device()):
-        with jax.default_device(_cpu()):
+    cpu = _cpu_device() if _lacks_float64(_active_device()) else None
+    if cpu is not None:
+        with jax.default_device(cpu):
             yield
     else:
         yield
@@ -77,6 +87,8 @@ def run_in(dtype):
     """
     _check(dtype)
     double = dtype == "float64"
+    if double and _lacks_float64(_active_device()):
+        _cpu()  # raises if there is nowhere to put float64
     device = off_limited_device() if double else contextlib.nullcontext()
     with jax.enable_x64(double), device:
         yield
