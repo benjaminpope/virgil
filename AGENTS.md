@@ -222,9 +222,10 @@ also run float64, so keep float64 there.
 
 **Apple GPUs run float32 only**, and jax-graft is experimental, so:
 
-1. Never report a number from one. Recompute best fits, uncertainties and
-   detections in float64 on the CPU. A simulated null distribution from
-   `injection_recovery` may set a threshold: its 3σ value moved by 0.0014 in Δχ².
+1. Never report a best fit, uncertainty or detection from one; recompute them in
+   float64 on the CPU. The one exception is a detection threshold taken from a
+   simulated null distribution of `injection_recovery` (its 3σ value moved by
+   0.0014 in Δχ²); state that it came from a float32 GPU run.
 2. From a GPU `injection_recovery` read only `delta_chi2` (within 0.09 of float64 on
    JWST data). Convergence flags, `flux_peak_steps` and the positions of
    non-detections differ from the CPU's. A GPU grid's log-likelihood was within 0.06
