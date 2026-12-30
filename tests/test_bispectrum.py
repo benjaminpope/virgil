@@ -6,15 +6,19 @@ the triangle-by-baseline matrix and a dense pseudo-inverse.
 
 import itertools
 
+import equinox as eqx
 import jax
 import jax.numpy as np
 import numpy as onp
 import pytest
 
+from virgil.imaging import diagnose
 from virgil.likelihood import inflated_errors, model_loglike
 from virgil.likelihood import whitened_residuals
-from virgil.models import BinaryModelCartesian
+from virgil.models import BinaryModelCartesian, Image
+from virgil.noise_spec import apply_noise_spec
 from virgil.oidata import OIData
+from virgil.pipeline import BinaryPipeline
 from virgil._residuals import white_blocks
 from tests._shared import tol
 
@@ -291,6 +295,71 @@ def test_refusals():
         inflated_errors(bis, bis.model(MODEL), phi_error=0.1)
     with pytest.raises(ValueError, match="Relative floors"):
         bis.with_error_floor(relative={"bispectrum": 0.1})
+
+
+def test_large_phase_errors_are_refused():
+    data = closure_data(4, d_phi=onp.where(onp.arange(8) < 2, 0.4, 0.07))
+    with pytest.raises(ValueError, match="2 triangles have T3PHIERR"):
+        data.with_bispectrum(vis="drop")
+    data.with_bispectrum(vis="drop", min_snr=2)
+
+
+def test_repeated_triangles_are_refused():
+    data = closure_data(4)
+    where = lambda d: (d.i_cps1, d.i_cps2, d.i_cps3)  # noqa: E731
+    repeated = tuple(leg.at[1].set(leg[0]) for leg in where(data))
+    with pytest.raises(ValueError, match="T3PHI repeats a triangle"):
+        eqx.tree_at(where, data, repeated).with_bispectrum(vis="drop")
+
+    (t3,) = data.extras
+    where = lambda d: (d.extras[0].i1, d.extras[0].i2, d.extras[0].i3)  # noqa: E731
+    repeated = tuple(leg.copy() for leg in (t3.i1, t3.i2, t3.i3))
+    for leg in repeated:
+        leg[1] = leg[0]
+    with pytest.raises(ValueError, match="T3AMP repeats a triangle"):
+        eqx.tree_at(where, data, repeated).with_bispectrum(vis="drop")
+
+
+def test_a_noise_spec_says_what_it_skips():
+    spec = {
+        "schema": "virgil.noise_spec/1",
+        "white": {"phi": 2.0, "bispectrum": 3.0},
+        "closure_offsets": {"triangle": 0.01},
+        "provenance": {"run": "test", "date": "2026-12-31"},
+    }
+    data = bispectrum(4)
+    with pytest.warns(UserWarning, match="white.phi, closure_offsets skipped"):
+        out = apply_noise_spec(data, spec)
+    onp.testing.assert_allclose(
+        whitened_residuals(MODEL, out),
+        whitened_residuals(MODEL, data) / 3,
+        rtol=1e-5,
+    )
+
+
+def test_pipelines_refuse_a_bispectrum(tmp_path):
+    data = bispectrum(4)
+    for given in (data, [data], {"night": {"a": data}}):
+        with pytest.raises(ValueError, match="do not support bispectrum"):
+            BinaryPipeline(given, output=tmp_path)
+
+
+def test_without_phases_nothing_fixes_the_position():
+    image = Image.from_brightness(np.ones((8, 8)), 2.0)
+    closure = closure_data(4)
+    for data in (bispectrum(4), closure.select(observables="vis")):
+        assert not diagnose(image, data).checks["anchored"]
+    absolute = closure_data(
+        4,
+        phi=onp.zeros(12),
+        d_phi=onp.full(12, 0.1),
+        cp_flag=False,
+        i_cps1=None,
+        i_cps2=None,
+        i_cps3=None,
+        t3amp=None,
+    )
+    assert diagnose(image, absolute).checks["anchored"]
 
 
 def test_a_triple_amplitude_without_a_closure_phase_is_warned_about():

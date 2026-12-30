@@ -2104,11 +2104,16 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         legs = [
             onp.asarray(i) for i in (self.i_cps1, self.i_cps2, self.i_cps3)
         ]
-        row = {
-            key: i
-            for i, key in enumerate(zip(t3.i1, t3.i2, t3.i3, strict=True))
-        }
-        match = [row.get(key) for key in zip(*legs, strict=True)]
+        amp_keys = list(zip(t3.i1, t3.i2, t3.i3, strict=True))
+        phase_keys = list(zip(*legs, strict=True))
+        for name, keys in (("T3AMP", amp_keys), ("T3PHI", phase_keys)):
+            if len(set(keys)) != len(keys):
+                raise ValueError(
+                    f"{name} repeats a triangle (the same three samples), so "
+                    "amplitudes and closure phases cannot be paired."
+                )
+        row = {key: i for i, key in enumerate(amp_keys)}
+        match = [row.get(key) for key in phase_keys]
         missing = match.count(None)
         if missing:
             raise ValueError(
@@ -2126,6 +2131,16 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 "noise model is biased; fit the closure phases, or lower "
                 "min_snr."
             )
+        d_phi = onp.asarray(self.d_phi, float)
+        # The same limit on the phase axis, whose S/N is 1 / σ_φ.
+        uncertain = int(onp.sum(d_phi * min_snr > 1))
+        if uncertain:
+            raise ValueError(
+                f"{uncertain} triangles have T3PHIERR above 1/min_snr = "
+                f"{1 / min_snr:.3g} rad (min_snr={min_snr:g}), where the "
+                "elliptical noise model is wrong; fit the closure phases, or "
+                "lower min_snr."
+            )
         unused = t3.values.size - onp.unique(match).size
         if unused:
             warnings.warn(
@@ -2135,7 +2150,6 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 stacklevel=external_stacklevel(),
             )
 
-        d_phi = onp.asarray(self.d_phi, float)
         block = BispectrumBlock(
             np.asarray(onp.concatenate([amp, 0.0 * amp])),
             np.asarray(onp.concatenate([d_amp, onp.abs(amp) * d_phi])),

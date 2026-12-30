@@ -500,6 +500,22 @@ def apply_noise_spec(data, spec, *, insname=None):
     has_gain_obs = bool(out.vis.size) or any(
         b.gain_legs() and onp.size(b.values) for b in out.extras
     )
+    if "bispectrum" in present_kinds:
+        # A warning, not an error: one spec serves several data sets.
+        ignored = [
+            f"white.{k}" for k in ("phi", "t3amp") if k in spec["white"]
+        ]
+        if gain_kwargs and not has_gain_obs:
+            ignored.append("gains")
+        if offset_kwargs:
+            ignored.append("closure_offsets")
+        if ignored:
+            warnings.warn(
+                f"{', '.join(ignored)} skipped: these do not apply to "
+                "bispectrum data, whose errors are scaled by white.bispectrum.",
+                UserWarning,
+                stacklevel=external_stacklevel(),
+            )
     if gain_kwargs and has_gain_obs:
         out = out.with_gains(**gain_kwargs)
     if offset_kwargs and out.phi.size:

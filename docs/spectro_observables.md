@@ -283,13 +283,20 @@ It can help where V² are missing or poor, and with noisy closure phases, as it
 has no phase wraps. It adds little where V² are good and the phases are
 precise. Before using it:
 
-- `T3PHIERR` must be well below 1 rad. The elliptical noise replaces the arc of
-  constant |B| by its tangent, and virgil does not check this.
+- The elliptical noise replaces the arc of constant |B| by its tangent, so the
+  offset between them, |B| σ_φ² / 2, must be small against `T3AMPERR`. Only
+  `T3PHIERR` above 1/`min_snr` radians is refused, so passing does not
+  guarantee correct error bars. In a simulation by the reviewer of this feature
+  (4 telescopes, 24 triangles, 10% `T3AMP` errors, one flux fitted), 68%
+  intervals covered the truth 66% of the time at phase errors of 0.1 and 0.2 rad,
+  56% at 0.3 rad and 36% at 0.5 rad; the closure-phase likelihood covered 67 to
+  69% throughout.
 
 - `T3AMP` must be calibrated and corrected for the photon bias of the triple
   product ([Wirnitzer 1985](references.md#wirnitzer1985)). virgil does neither.
 - The fitted amplitude is biased at low S/N. Triangles with `T3AMP` / `T3AMPERR`
-  below 3 are refused; `min_snr` lowers this.
+  below 3 are refused, as are `T3PHIERR` above 1/3 rad; `min_snr` changes both
+  limits.
 - V², `VISAMP` and correlated fluxes from the same frames as `T3AMP` count the
   same photons twice. Pass
   `vis="drop"`, or `vis="independent"` only if they are independent.
@@ -298,7 +305,8 @@ precise. Before using it:
 
 `with_bispectrum` needs closure phases, and a `T3AMP` for each of them. It
 refuses data with visibility amplitudes or correlated fluxes unless `vis` is
-given, and projected phases.
+given, repeated triangles, and projected phases. The pipelines do not take
+bispectrum data; use [`fit`][virgil.fitting.fit].
 
 Calibration gains and closure-phase offsets cannot be marginalized with it,
 and `phi_error` and `phi_scale` do not apply; scale its errors with
