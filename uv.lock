@@ -176,7 +176,7 @@ name = "casaconfig"
 version = "1.5.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "certifi", marker = "python_full_version < '3.14'" },
+    { name = "certifi" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b5/88/9a2aac7308ae07f5202c212adb7c4689e1b13fd4fe02ebccbe19f4d6236c/casaconfig-1.5.2.tar.gz", hash = "sha256:5ef83e77ccadb04405abecbbc20809925f10fb8e5b9ab098fef4eba178a324ac", size = 58339, upload-time = "2026-10-01T12:29:38.271Z" }
 wheels = [
@@ -185,20 +185,19 @@ wheels = [
 
 [[package]]
 name = "casatools"
-version = "6.7.6.14"
+version = "6.7.7.19"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "casaconfig", marker = "python_full_version < '3.14'" },
-    { name = "numpy", marker = "python_full_version < '3.14'" },
+    { name = "casaconfig" },
+    { name = "numpy" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5d/21/78c272100d930aa292b40f0e0995e6e63c3cb6e2ad120fd6b4199d786b5c/casatools-6.7.6.14-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:1e0841341f31e091b409dc28c7ac888abf1f22ef03d5ddd636986f60a6672bc9", size = 73764439, upload-time = "2026-08-07T20:28:38.05Z" },
-    { url = "https://files.pythonhosted.org/packages/93/bc/7505a42a6960d8a19b4203a221b6426f60c9899fb24fbe2b70912f8af12a/casatools-6.7.6.14-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:351ad52b43fdbd0fbc3f63543b5599d960fe6d69555e691fe68af41799951161", size = 72106311, upload-time = "2026-08-07T20:28:42.558Z" },
-    { url = "https://files.pythonhosted.org/packages/29/39/14b8d734353486a6a49095ae159727775081bf8a6474bce8c779997acd26/casatools-6.7.6.14-cp312-cp312-macosx_26_0_arm64.whl", hash = "sha256:19244f19fb84e50c7254e2229367148cf9f2278ccf11e933894f15e91fc71076", size = 73855958, upload-time = "2026-08-07T20:29:27.454Z" },
-    { url = "https://files.pythonhosted.org/packages/e3/fe/29ffbf125acd6ae63f4465ba59878627fd41221fce2ab369748d5df9a190/casatools-6.7.6.14-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:f6db5ec590fb988799a614a0143391d4987d2c0650235b56fbedbdac33295e18", size = 79331362, upload-time = "2026-08-07T20:13:22.247Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/dd/f22d5ff525891493453d3ddcbe5680a3ff8b8ed657f46d679aec75a0fd29/casatools-6.7.6.14-cp312-cp312-manylinux_2_34_x86_64.whl", hash = "sha256:9dac2c1be31ce393440786b48814db24309832a2fea4c84221e7c47068af1dea", size = 85678178, upload-time = "2026-08-07T20:24:47.357Z" },
-    { url = "https://files.pythonhosted.org/packages/3c/d4/5114a02c9dfe4b088f64ec954684209ddef3ed27d49b06b78ea8610fadcb/casatools-6.7.6.14-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:6bb3fba34fe2f7cb9c6b0c10a0f5ea85b8c2804a9fe56e054df0fc0938a70e72", size = 72106288, upload-time = "2026-08-07T20:28:47.792Z" },
-    { url = "https://files.pythonhosted.org/packages/a3/76/b9cfaa7675dd3fffa6be595f5e3fb9b4ddd74bcf92320e68416140e6a15d/casatools-6.7.6.14-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:211a618fc9fa0c8748259be285376511411655df24d729153681c1874654e979", size = 79331523, upload-time = "2026-08-07T20:24:53.166Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/f5/4805e5d19981209a5dc33e10ba8a1f80a22dfdb531b84976a2416d3a5219/casatools-6.7.7.19-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:9ae52234c3444d3ecfd5cb16fff760a8e456329d3fcb73004a2b303888873668", size = 72132425, upload-time = "2026-12-29T18:39:23.007Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/4f/c34636434e537bbe27d90d5422a552de3f14fb47558d582b1d35fd0f4bc5/casatools-6.7.7.19-cp312-cp312-macosx_26_0_arm64.whl", hash = "sha256:4985a30d2f9d5bf1f0834cffcc435755ce1ccf2e03ce93f4b6f504b04d5b29dc", size = 73948625, upload-time = "2026-12-29T18:39:28.414Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/a6/1ecaea0b8e36307a40c3274cc47a2b8e817e0cab573bcf6213bbd6499173/casatools-6.7.7.19-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:d60cc12897c8e0804920cee0cc2e24ca10f035de9855018912fe1a1a7473b92f", size = 79987013, upload-time = "2026-12-29T18:39:33.288Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/2a/c19cadc3cb291ff356b86055347e05094e0c509c3634845b585831596188/casatools-6.7.7.19-cp312-cp312-manylinux_2_34_x86_64.whl", hash = "sha256:d688707e038caf473dfd08954f5e7216850e0dda825e2461537a56ae08da5321", size = 86337898, upload-time = "2026-12-29T18:39:38.967Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/fc/d5d292b69accd7d2e9de64c041dbf3f875a3677c13849206842005951c2e/casatools-6.7.7.19-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:8cad2f9e5a3fd456afae4c32eed7c25a54868a2c70179c9e4dbb52d5498ca2bc", size = 72132348, upload-time = "2026-12-29T18:39:44.215Z" },
+    { url = "https://files.pythonhosted.org/packages/22/a6/206b5c63a173d77e7c8a1ebf5b9ac441d080e70251f37efaaad811c9f026/casatools-6.7.7.19-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:43dc6732872b1c3c5fa305f3b511ea39708c25cf9fc3a4fb3a28e1be19c8b008", size = 79357113, upload-time = "2026-12-29T18:39:49.984Z" },
 ]
 
 [[package]]
