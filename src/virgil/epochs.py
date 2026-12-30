@@ -370,18 +370,10 @@ def _stack(trees, what="orbits"):
 
 
 def _blocks(data):  # deliberate: used by pipeline/_common.py
-    """The observable blocks of ``data``'s whitened residuals, each with
-    its own error scale: ``(name, start, stop, ν, von_mises)``.
-
-    The blocks are the visibilities (``"vis"``, scaled by ``vis_scale``),
-    the phases (``"phi"``, ``phi_scale``; for correlated closure phases,
-    the independent combinations followed by the periodic penalty rows,
-    of which only the former count in ``ν``) and each extra observable
-    block (``"extra[k]"``). ``ν`` is the block's number of independent
-    observables (they add up to ``data.n_independent``), and
-    ``von_mises`` marks uncorrelated wrapping phases, whose exact
-    likelihood is a von Mises density. Empty blocks are left out.
-    """
+    """The non-empty blocks of `layout`, each with its own error scale
+    (``vis_scale``, ``phi_scale``, ...): ``(name, start, stop, ν, von_mises)``
+    with ``start:stop`` in the whitened residuals and ``ν`` the number of
+    independent observables."""
     return tuple(
         (b.name, *b.rows, b.n_independent, b.von_mises)
         for b in layout(data)

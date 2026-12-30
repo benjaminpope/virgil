@@ -1324,9 +1324,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             raise ValueError(f"Group by None or 'kind', not {by!r}.")
         rows, count = rows_by_kind([self], "white")
         if by is None:
-            total = self.n_independent
-            rows = {"all": onp.arange(total)} if total else {}
-            count = {"all": total}
+            n = self.n_independent
+            rows, count = {"all": onp.arange(n)}, {"all": n}
         return NoiseGroups(
             tuple(rows), tuple(rows.values()), tuple(count[k] for k in rows)
         ).check()

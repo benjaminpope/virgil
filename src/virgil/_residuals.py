@@ -24,29 +24,19 @@ def layout(data):
     n_vis, n_phi = int(onp.size(data.vis)), int(onp.size(data.phi))
     # Correlated closure phases: ``cp_noise.size`` independent combinations,
     # then one penalty row per phase.
-    correlated = data.cp_noise is not None
-    n_white = int(data.cp_noise.size) if correlated else n_phi
-    von_mises = bool(n_phi and data._phases_wrap and not correlated)
-    parts = [
-        ("vis", "vis", n_vis, n_vis, n_vis, 0, False),
-        ("phi", "phi", n_phi, n_white, n_white, n_phi * correlated, von_mises),
-    ]
+    cp = data.cp_noise
+    n_cp = n_phi if cp is None else int(cp.size)
+    # (name, kind, data rows, white rows, independent data)
+    parts = [("vis", "vis", n_vis, n_vis, n_vis)]
+    parts.append(("phi", "phi", n_phi, n_cp, n_cp))
     for k, block in enumerate(data.extras):
-        n = int(onp.size(block.data()))
-        parts.append(
-            (
-                f"extra[{k}]",
-                block.kind,
-                n,
-                n,
-                int(block.n_independent),
-                0,
-                False,
-            )
-        )
+        n, nu = int(onp.size(block.data())), int(block.n_independent)
+        parts.append((f"extra[{k}]", block.kind, n, n, nu))
 
     out, d, w, r = [], 0, 0, 0
-    for name, kind, n_data, n_white, n_ind, n_penalty, vm in parts:
+    for name, kind, n_data, n_white, nu in parts:
+        phase = name == "phi"
+        n_penalty = n_phi if phase and cp is not None else 0
         stop = r + n_white + n_penalty
         out.append(
             BlockRows(
@@ -56,8 +46,10 @@ def layout(data):
                 white=(w, w + n_white),
                 rows=(r, stop),
                 penalty=(r + n_white, stop) if n_penalty else None,
-                n_independent=n_ind,
-                von_mises=vm,
+                n_independent=nu,
+                von_mises=bool(
+                    phase and n_phi and cp is None and data._phases_wrap
+                ),
             )
         )
         d, w, r = d + n_data, w + n_white, stop
