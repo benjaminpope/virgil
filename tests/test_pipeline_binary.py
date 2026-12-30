@@ -390,9 +390,7 @@ def test_ruffio_limits_are_the_default_on_the_search_maps(full_run):
     onp.testing.assert_allclose(grid["limit_flux"][ok], want, rtol=1e-4)
 
 
-def test_run_folder_without_device_resumes_and_validates(
-    full_run, data, tmp_path
-):
+def test_run_folder_without_device_is_still_accepted(full_run, data, tmp_path):
     """virgil 0.4.3 wrote no ``provenance.device``."""
     pipeline, _ = full_run
     out = tmp_path / "run"
