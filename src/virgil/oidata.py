@@ -21,6 +21,7 @@ from .gains import (
 from ._noise_scale import NoiseGroups
 from .observables import (
     KINDS,
+    BispectrumBlock,
     DifferentialPhase,
     FluxSpectrum,
     TripleAmplitude,
@@ -684,7 +685,9 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             out = eqx.tree_at(
                 lambda d: d.gains, out, gains, is_leaf=lambda x: x is None
             )
-        dropped_phases = "phi" not in names and out.has_phases
+        dropped_phases = (
+            "phi" not in names and "bispectrum" not in names and out.has_phases
+        )
         if "phi" not in names:
             out = eqx.tree_at(
                 lambda d: (
@@ -833,7 +836,12 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 if flux_keep is None:
                     raise ValueError("OI_FLUX data cannot be split this way.")
                 own = onp.asarray(flux_keep(block), dtype=bool)
-            extras.append(block.subset(keep, new_index, own))
+            part = block.subset(keep, new_index, own)
+            if isinstance(part, BispectrumBlock):
+                part = part.with_noise(
+                    lambda legs, **kw: self._closure_noise(legs, keep, **kw)
+                )
+            extras.append(part)
         kept_vis = onp.zeros(self.vis.size, bool)
         kept_vis[vis_rows] = True
         gains = self._subset_gains(kept_vis, lambda b: keep[b.gain_legs()[0]])
@@ -1243,6 +1251,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     def has_phases(self):
         """Whether the data hold any phase observables. Visibility-only
         data (e.g. V² without closure phases) have an empty phase block."""
+        if any(isinstance(b, BispectrumBlock) for b in self.extras):
+            return True
         if self.vis_encoding != "split":
             return True
         return self._n_phi_samples() > 0
@@ -1583,7 +1593,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 f"No observables {unknown} in these data; they have "
                 f"{sorted(names)}."
             )
-        phases = {"phi", "visphi"} & set(relative)
+        phases = {"phi", "visphi", "bispectrum"} & set(relative)
         if phases:
             raise ValueError(
                 f"Relative floors are not defined for phases {sorted(phases)}."
@@ -1947,6 +1957,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         OIData
             The data with ``phase_offsets`` set (replacing any earlier ones).
         """
+        self._refuse_bispectrum("Closure-phase offsets")
         offsets = closure_offsets(
             self, baseline, triangle, modes, scale_penalty=scale_penalty
         )
@@ -2008,6 +2019,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         OIData
             The data with ``gains`` set (replacing any earlier ones).
         """
+        self._refuse_bispectrum("Calibration gains")
         gains = gain_modes(
             self,
             telescope,
@@ -2020,6 +2032,129 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         return eqx.tree_at(
             lambda d: d.gains, self, gains, is_leaf=lambda x: x is None
         )
+
+    def _refuse_bispectrum(self, what):
+        if any(isinstance(b, BispectrumBlock) for b in self.extras):
+            raise ValueError(
+                f"{what} cannot be marginalized with a bispectrum block."
+            )
+
+    def with_bispectrum(self, vis=None, min_snr=3.0):
+        """A copy with the closure phases and ``T3AMP`` as one bispectrum.
+
+        Experimental. ``T3AMP`` must be calibrated and corrected for photon
+        bias. See
+        [the bispectrum](../spectro_observables.md#the-bispectrum).
+
+        !!! warning "Provisional"
+            May change in any 0.4.x release without a deprecation cycle.
+
+        Parameters
+        ----------
+        vis : {None, "drop", "independent"}, optional
+            Data with visibilities (or ``"visamp"``) need ``"drop"``, to
+            remove them, or ``"independent"``, which counts the amplitudes
+            twice.
+        min_snr : float, optional
+            The smallest ``|T3AMP| / T3AMPERR`` accepted.
+
+        Returns
+        -------
+        OIData
+            With a ``"bispectrum"``
+            [block][virgil.observables.BispectrumBlock] in ``extras``.
+            Evidences are not comparable with closure-phase fits.
+
+        Raises
+        ------
+        ValueError
+            If the data cannot form the block: no closure phases or
+            ``T3AMP``, a closure phase without one, a triangle below
+            ``min_snr``, visibilities without ``vis``, gains, closure-phase
+            offsets or projected phases.
+
+        """
+        if vis not in (None, "drop", "independent"):
+            raise ValueError(
+                f"vis must be None, 'drop' or 'independent', not {vis!r}."
+            )
+        self._refuse_bispectrum("A second bispectrum")
+        if self.gains is not None or self.phase_offsets is not None:
+            raise ValueError(
+                "The bispectrum cannot yet be marginalized over calibration "
+                "gains or closure-phase offsets; build it from data without "
+                "with_gains and with_closure_offsets."
+            )
+        if self.vis_encoding != "split" or self.phi_mat is not None:
+            raise ValueError("Projected phases have no bispectrum.")
+        if not self.cp_flag or not self.phi.size:
+            raise ValueError("The bispectrum needs closure phases.")
+        amplitudes = self.vis.size or any(
+            b.kind == "visamp" and b.n_data for b in self.extras
+        )
+        if amplitudes and vis is None:
+            raise ValueError(
+                "These data have visibilities, which share noise with T3AMP: "
+                "pass vis='drop' to remove them, or vis='independent' to "
+                "count the amplitudes twice."
+            )
+        t3 = [b for b in self.extras if b.kind == "t3amp"]
+        if not t3:
+            raise ValueError(
+                "The bispectrum needs T3AMP: read the file with "
+                "extras=('t3amp',)."
+            )
+
+        # T3AMP and T3PHI are flagged separately, so match by triangle.
+        t3 = t3[0]
+        legs = [
+            onp.asarray(i) for i in (self.i_cps1, self.i_cps2, self.i_cps3)
+        ]
+        row = {
+            key: i
+            for i, key in enumerate(zip(t3.i1, t3.i2, t3.i3, strict=True))
+        }
+        match = [row.get(key) for key in zip(*legs, strict=True)]
+        missing = match.count(None)
+        if missing:
+            raise ValueError(
+                f"{missing} closure phases have no T3AMP (flagged or "
+                "missing); flag them too, or use the closure phases."
+            )
+        match = onp.asarray(match)
+        amp = onp.asarray(t3.values, float)[match]
+        d_amp = onp.asarray(t3.errors, float)[match]
+        low = int(onp.sum((onp.abs(amp) / d_amp < min_snr) | (amp == 0.0)))
+        if low:
+            raise ValueError(
+                f"{low} triangles have |T3AMP| / T3AMPERR below "
+                f"min_snr={min_snr:g} (or a zero T3AMP), where the elliptical "
+                "noise model is biased; fit the closure phases, or lower "
+                "min_snr."
+            )
+        unused = t3.values.size - onp.unique(match).size
+        if unused:
+            warnings.warn(
+                f"{unused} triple amplitudes without a closure phase are "
+                "dropped.",
+                UserWarning,
+                stacklevel=external_stacklevel(),
+            )
+
+        d_phi = onp.asarray(self.d_phi, float)
+        block = BispectrumBlock(
+            np.asarray(onp.concatenate([amp, 0.0 * amp])),
+            np.asarray(onp.concatenate([d_amp, onp.abs(amp) * d_phi])),
+            *(leg.astype(onp.int32) for leg in legs),
+            phase=self.phi,
+        ).with_noise(self._closure_noise)
+        dropped = {"phi", "t3amp"}
+        if vis == "drop":
+            dropped |= {"vis", "visamp"}
+        names = {"vis", "phi", *KINDS} - dropped
+        out = self._keep_observables(names)
+        extras = [b for b in self.extras if b.kind in names] + [block]
+        return eqx.tree_at(lambda d: d.extras, out, tuple(extras))
 
     def with_model(self, model, key=None, noise_scale=1.0):
         """Return a copy populated from a model with optional Gaussian noise.

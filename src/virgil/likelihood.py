@@ -112,8 +112,10 @@ def _whiten_with_log_norm(
     log_norm = norms["gains"] + norms["phi"]
     coupled = nuisances["gains"].members if "gains" in nuisances else ()
     for block in table[2:]:
-        if block.name not in coupled:
-            a, b = block.data
+        a, b = block.data
+        # A bispectrum has fewer white rows than data rows, and its errors
+        # depend on the data alone, so it adds nothing here.
+        if block.name not in coupled and effective[block.name].size == b - a:
             log_norm = log_norm + np.sum(
                 np.log(effective[block.name]) - np.log(errors[a:b])
             )
@@ -229,6 +231,13 @@ def inflated_errors(
     terms = (vis_error_rel, phi_error, vis_scale, phi_scale, vis_error)
     if all(term is None for term in terms):
         return errors
+    if (phi_error is not None or phi_scale is not None) and any(
+        b.kind == "bispectrum" for b in data.extras
+    ):
+        raise ValueError(
+            "phi_error and phi_scale act on closure phases, which these data "
+            "hold in a bispectrum block; they would have no effect."
+        )
     projected = data.vis_mat is not None or data.phi_mat is not None
     added = (vis_error_rel, phi_error, vis_error)
     if projected and any(term is not None for term in added):

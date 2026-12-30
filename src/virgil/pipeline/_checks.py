@@ -360,7 +360,8 @@ def divergences(fraction, *, walls=None, warn=0.0, fail=0.01, exposed=0.05):
             f"{walls['radius_sd']:g} posterior standard deviations hit a "
             "hard wall of the likelihood (a closure-phase sign flip), where "
             "NUTS rejects trajectories: a probable cause, not an excuse "
-            "(a bispectrum likelihood would remove the walls, virgil#578)"
+            "(where T3AMP is calibrated, the experimental "
+            "OIData.with_bispectrum removes the walls)"
         )
     return Check(
         "divergences",

@@ -257,6 +257,45 @@ preferable where available. The residuals are treated as linear (Gaussian),
 which holds while differential phases stay well below π. A channel flagged on
 any baseline of a frame is dropped from that frame.
 
+## The bispectrum
+
+!!! warning "Experimental"
+    Never the default. Check its results against a closure-phase fit.
+
+[`with_bispectrum`][virgil.oidata.OIData.with_bispectrum] replaces the closure
+phases and `T3AMP` of a record by the complex bispectrum:
+
+```python
+data = OIData(path, extras=("t3amp",)).with_bispectrum(vis="drop")
+```
+
+For each triangle, the model B = V_ab V_bc V*_ac is rotated by the measured
+closure phase. The real part of the difference has the error `T3AMPERR`, the
+imaginary part |`T3AMP`| × `T3PHIERR`: the elliptical noise of
+[Thiébaut & Young (2017)](references.md#thiebaut2017), Eq. 53. Both parts are
+linear in the model, so there are no phase wraps and no penalty rows.
+Triangles that share baselines are correlated as T Tᵀ/3 (imaginary parts, as
+for closure phases) and |T||T|ᵀ/3 (real parts), with T the triangle-by-baseline
+matrix. The radial correlation is virgil's own derivation from independent,
+equal baseline noise; it is not published.
+
+It can help where V² are missing or poor, and where closure phases are very
+noisy. It adds little where V² are good and the phases are precise. Before
+using it:
+
+- `T3AMP` must be calibrated and corrected for the photon bias of the triple
+  product ([Wirnitzer 1985](references.md#wirnitzer1985)). virgil does neither.
+- The fitted amplitude is biased at low S/N. Triangles with `T3AMP` / `T3AMPERR`
+  below 3 are refused; `min_snr` lowers this.
+- V² from the same frames as `T3AMP` count the same photons twice. Pass
+  `vis="drop"`, or `vis="independent"` only if they are independent.
+- Its evidence is not comparable with that of a closure-phase fit, since the
+  data are different.
+
+Calibration gains and closure-phase offsets cannot be marginalized with it,
+and `phi_error` and `phi_scale` do not apply; scale its errors with
+`with_error_scale({"bispectrum": s})`.
+
 ## Error floors
 
 [`with_error_floor`][virgil.oidata.OIData.with_error_floor] sets a minimum
