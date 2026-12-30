@@ -28,12 +28,7 @@ import numpy as onp
 from jax.flatten_util import ravel_pytree
 
 from ._deprecate import deprecated_name, external_stacklevel, old_order
-from ._precision import (
-    cast_tree,
-    off_limited_device,
-    run_in,
-    uncommit_limited,
-)
+from ._precision import cast_tree, off_limited_device, run_in
 from ._utils import concrete as _concrete
 from .likelihood import loglike
 from .models import SourceModel
@@ -266,7 +261,6 @@ def _leaf_shapes(params, model):
     if not isinstance(model, SourceModel):
         return None
     with off_limited_device():
-        model = uncommit_limited(model)
         shapes = tuple(tuple(onp.shape(model.get(p))) for p in params)
     return None if all(s == () for s in shapes) else shapes
 

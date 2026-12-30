@@ -2798,7 +2798,6 @@ def _evidence_latents(model, path, caller):
     """
     from .models import MultipoleDisk, _multipole_disks
 
-    model = uncommit_limited(model)  # model.get casts every leaf
     if path is None:
         images = _field_paths(model)
         disks = [
@@ -3203,7 +3202,6 @@ def _laplace_draws(
             "laplace_samples renders images only given both npix and fov_mas."
         )
     model = _single_model(model, "laplace_samples")
-    model, key = uncommit_limited((model, key))
     fields = tuple(
         (p, _latent_path(p))
         for p in _field_images(model, path, "laplace_samples")
