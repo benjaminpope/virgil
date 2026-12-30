@@ -494,7 +494,6 @@ def _gpu_steps(gpu):
     mem = [MaxEntropy(1.0)]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # two steps do not converge
-        latent = fit(scene, priors, data, max_steps=2)
         image = fit(
             pixels, pixel_priors, data, mem, method="lbfgsb", max_steps=2
         )
@@ -507,13 +506,12 @@ def _gpu_steps(gpu):
         )
         flux = {"env.flux": dist.HalfNormal(np.asarray(1.0))}
         with jax.default_device(gpu):
-            laplace_samples(latent, data, 2, jax.random.key(2))
+            laplace_samples(scene, data, 2, jax.random.key(2))
             fit(put(scene), put(priors), put(data), max_steps=2)
-            log_evidence(latent.model, data, priors=put(flux))
+            log_evidence(scene, data, priors=put(flux))
             args = (left, put(pixel_priors), put(data), mem)
             kkt_report(*args, level=1)
             polished = newton_polish(*args, max_steps=1)
-            polished.values["pixels"] * 2  # the caller's next operation
     return polished
 
 
@@ -594,7 +592,9 @@ def test_committed_inputs_on_an_apple_gpu():
         mtl = jax.devices("mtl")[0]
     except RuntimeError:
         pytest.skip("no Apple GPU (jax-graft)")
-    _gpu_steps(mtl)
+    polished = _gpu_steps(mtl)
+    with jax.default_device(mtl):
+        polished.values["pixels"] * 2  # the caller's next operation
 
 
 def test_fit_on_an_apple_gpu():
