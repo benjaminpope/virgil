@@ -400,6 +400,7 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 |---|---|---|
 | `BispectrumBlock` | [Meimon, Mugnier & Le Besnerais (2005)](#meimon2005), [ADS](https://ui.adsabs.harvard.edu/abs/2005JOSAA..22.2348M/abstract), [doi:10.1364/JOSAA.22.002348](https://doi.org/10.1364/JOSAA.22.002348) | after |
 | `BispectrumBlock` | [Thiébaut & Young (2017)](#thiebaut2017), [arXiv:1708.08390](https://arxiv.org/abs/1708.08390), [ADS](https://ui.adsabs.harvard.edu/abs/2017JOSAA..34..904T/abstract) | after |
+| `BispectrumBlock` | [virgil (own design) (2026)](#virgil_radial_bispectrum) | after |
 | `DifferentialPhase` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
 | `FluxSpectrum` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
 
@@ -604,7 +605,6 @@ Cited in the documentation as motivation or terminology; not a source of virgil'
 | [Rue & Held (2005)](#rue2005), [doi:10.1201/9780203492024](https://doi.org/10.1201/9780203492024) | Chapman & Hall/CRC (book) |
 | [Sallum et al. (2015)](#sallum2015), [arXiv:1511.07456](https://arxiv.org/abs/1511.07456), [ADS](https://ui.adsabs.harvard.edu/abs/2015Natur.527..342S/abstract), [doi:10.1038/nature15761](https://doi.org/10.1038/nature15761) | Nature 527, 342; motivates fitting a disk and a planet together |
 | [van Hamme (1993)](#vanhamme1993), [ADS](https://ui.adsabs.harvard.edu/abs/1993AJ....106.2096V/abstract), [doi:10.1086/116788](https://doi.org/10.1086/116788) | AJ 106, 2096; the quadratic law the square-root law is compared with |
-| [virgil (own design) (2026)](#virgil_radial_bispectrum) | Our own derivation from independent, equal baseline noise; not published |
 | [Wirnitzer (1985)](#wirnitzer1985), [ADS](https://ui.adsabs.harvard.edu/abs/1985JOSAA...2...14W/abstract), [doi:10.1364/JOSAA.2.000014](https://doi.org/10.1364/JOSAA.2.000014) | JOSA A 2, 14; photon bias of the bispectrum, which T3AMP must be corrected for (abstract read only) |
 | [Zhang (2004)](#zhang2004), [doi:10.1198/016214504000000241](https://doi.org/10.1198/016214504000000241) | J. Am. Stat. Assoc. 99, 250; under infill asymptotics only sigma^2 alpha^(2 nu) of a Matern field is consistently estimable (d <= 3); for the docs page gp_and_ift |
 

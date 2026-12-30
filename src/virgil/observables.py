@@ -345,18 +345,14 @@ class TripleAmplitude(_Block):
 class BispectrumBlock(TripleAmplitude):
     """The complex bispectrum of closure triangles (experimental).
 
-    For the model's B = V_ab V_bc V*_ac and a phase φ fixed by the data,
-    B e^{-iφ} has a real row (error ``T3AMPERR``) and an imaginary row (error
-    |T3AMP| × ``T3PHIERR``) per triangle: the elliptical noise of Thiébaut &
-    Young (2017, Eq. 53). ``values`` and ``errors`` hold all real rows, then
-    all imaginary ones. Triangles sharing baselines are correlated, as
-    T Tᵀ/3 (imaginary, as closure phases) and |T||T|ᵀ/3 (real; virgil's own
-    derivation, not published), with T the triangle-by-baseline matrix.
+    ``values``: all real then all imaginary parts of B e^{-iφ}, φ = ``phase``.
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
 
-    Source: Thiébaut & Young (2017), [references](../references.md#thiebaut2017).
+    Source: elliptical noise of Thiébaut & Young (2017, Eq. 53),
+    [references](../references.md#thiebaut2017); the real parts' correlation
+    |T||T|ᵀ/3 is virgil's own derivation.
 
     """
 
@@ -403,10 +399,7 @@ class BispectrumBlock(TripleAmplitude):
         )
 
     def with_noise(self, closure_noise):
-        """This block with the correlations of its triangles.
-
-        ``closure_noise(legs, unsigned=...)`` builds a ``ClosureNoise``.
-        """
+        """This block with its triangles' correlations."""
         if not self.i1.size:
             return self
         legs = [self.i1, self.i2, self.i3]
@@ -429,12 +422,9 @@ class BispectrumBlock(TripleAmplitude):
         return amplitude, phase, self.errors[:n], self.errors[n:] / amplitude
 
     def simulated(self, prediction, cvis, noise, key=None):
-        """These data replaced by the model plus correlated ``noise``.
-
-        The phase becomes the model's, so that the noise is drawn with the
-        ellipse the likelihood assumes.
-        """
+        """These data replaced by the model plus correlated ``noise``."""
         n = self.i1.size
+        # The phase becomes the model's, to match the likelihood's ellipse.
         b = (prediction[:n] + 1j * prediction[n:]) * np.exp(1j * self.phase)
         phase = np.angle(b)
         values = np.concatenate([np.abs(b), np.zeros(n)]).astype(

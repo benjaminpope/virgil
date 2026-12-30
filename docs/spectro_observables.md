@@ -292,6 +292,9 @@ using it:
 - Its evidence is not comparable with that of a closure-phase fit, since the
   data are different.
 
+`with_bispectrum` needs closure phases, and a `T3AMP` for each of them. It
+refuses data with visibilities unless `vis` is given, and projected phases.
+
 Calibration gains and closure-phase offsets cannot be marginalized with it,
 and `phi_error` and `phi_scale` do not apply; scale its errors with
 `with_error_scale({"bispectrum": s})`.

@@ -107,8 +107,7 @@ class ClosureNoise(eqx.Module):
         ``force`` builds it anyway for three telescopes (every group one
         triangle, whitened by its own σ), which closure-phase offsets need.
 
-        ``unsigned`` uses |T|, the correlation of the triangles' log-amplitudes
-        (virgil's derivation; see ``BispectrumBlock``).
+        ``unsigned`` uses |T|, as for the triangles' amplitudes.
         """
         i1, i2, i3 = (onp.asarray(i, dtype=int) for i in (i1, i2, i3))
         signs = None

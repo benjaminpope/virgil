@@ -2784,6 +2784,7 @@ title = "Direct maximum-entropy image reconstruction from the bispectrum"
 used_in = ["virgil.observables:BispectrumBlock"]
 note = "IAU Symp. 158, 91; fits the bispectrum assuming Gaussian noise; it gives no elliptical noise formula"
 bibcode = "1994IAUS..158...91B"
+verified = false
 role = "context"
 
 [ref.virgil_radial_bispectrum]
@@ -2792,4 +2793,4 @@ year = 2026
 title = "Correlation |T||T|^T/3 of the real (radial) bispectrum residuals of triangles sharing baselines"
 used_in = ["virgil.observables:BispectrumBlock"]
 note = "Our own derivation from independent, equal baseline noise; not published"
-role = "context"
+verified = false

@@ -2042,36 +2042,29 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     def with_bispectrum(self, vis=None, min_snr=3.0):
         """A copy with the closure phases and ``T3AMP`` as one bispectrum.
 
-        Experimental. ``T3AMP`` must be calibrated and corrected for photon
-        bias. See
+        Experimental; see
         [the bispectrum](../spectro_observables.md#the-bispectrum).
-
-        !!! warning "Provisional"
-            May change in any 0.4.x release without a deprecation cycle.
 
         Parameters
         ----------
         vis : {None, "drop", "independent"}, optional
-            Data with visibilities (or ``"visamp"``) need ``"drop"``, to
-            remove them, or ``"independent"``, which counts the amplitudes
-            twice.
+            What to do with visibilities: remove them, or keep them as
+            independent of ``T3AMP``.
         min_snr : float, optional
             The smallest ``|T3AMP| / T3AMPERR`` accepted.
 
         Returns
         -------
         OIData
-            With a ``"bispectrum"``
-            [block][virgil.observables.BispectrumBlock] in ``extras``.
-            Evidences are not comparable with closure-phase fits.
+            With a [block][virgil.observables.BispectrumBlock] in ``extras``.
 
         Raises
         ------
         ValueError
-            If the data cannot form the block: no closure phases or
-            ``T3AMP``, a closure phase without one, a triangle below
-            ``min_snr``, visibilities without ``vis``, gains, closure-phase
-            offsets or projected phases.
+            If the data cannot support a bispectrum.
+
+        Source: Thiébaut & Young (2017, Eq. 53),
+        [references](../references.md#thiebaut2017).
 
         """
         if vis not in (None, "drop", "independent"):
