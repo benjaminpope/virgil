@@ -359,9 +359,7 @@ def divergences(fraction, *, walls=None, warn=0.0, fail=0.01, exposed=0.05):
             f"; {100 * walls['exposed']:.2g} per cent of steps of "
             f"{walls['radius_sd']:g} posterior standard deviations hit a "
             "hard wall of the likelihood (a closure-phase sign flip), where "
-            "NUTS rejects trajectories: a probable cause, not an excuse "
-            "(where T3AMP is calibrated, the experimental "
-            "OIData.with_bispectrum removes the walls)"
+            "NUTS rejects trajectories: a probable cause, not an excuse"
         )
     return Check(
         "divergences",
