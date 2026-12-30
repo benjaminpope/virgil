@@ -30,7 +30,7 @@ def layout(data):
     parts = [("vis", "vis", n_vis, n_vis, n_vis)]
     parts.append(("phi", "phi", n_phi, n_cp, n_cp))
     for k, block in enumerate(data.extras):
-        n, nu = int(onp.size(block.data())), int(block.n_independent)
+        n, nu = block.n_data, int(block.n_independent)
         parts.append((f"extra[{k}]", block.kind, n, n, nu))
 
     out, d, w, r = [], 0, 0, 0

@@ -3708,7 +3708,7 @@ def _no_baselines(observations):
                 "marginalization mixes the residual rows, so a row does "
                 "not belong to one baseline."
             )
-    if not rows_by_kind(observations)[0].get("vis", ()).size:
+    if "vis" not in rows_by_kind(observations)[0]:
         return "The data have no visibilities."
     return None
 

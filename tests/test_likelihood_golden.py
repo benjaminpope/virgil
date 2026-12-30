@@ -1,14 +1,17 @@
-"""Refactor pin for the order of the likelihood's rows.
+"""Refactor pin, not evidence of correctness: the order of the likelihood's rows.
 
 ``tests/data/likelihood_golden.npz`` holds virgil's own output at commit
-97a6523c9149a379f10e84edaabb180df0ac6ee8: a pin that a refactor changes no number, not evidence that the
-numbers are right. Delete this file and the data after the 0.5.0 release.
-Regenerate with ``python -m tests.test_likelihood_golden``, only at that
-commit.
+97a6523c9149a379f10e84edaabb180df0ac6ee8. Independent tests of the same
+quantities: ``test_closure``, ``test_likelihood``, ``test_closure_offsets``
+and ``test_noise_scale``. Delete this file and the data after the 0.5.0
+release. Regenerate with ``python -m tests.test_likelihood_golden``, only at
+that commit.
 
-Correlated rows are written in an SVD basis, whose signs and rotations differ
-between linear algebra libraries. The test therefore replays the bases of the
-machine that wrote the golden values (``likelihood_golden_bases.npz``).
+Correlated closure phases and differential phases are written in an SVD basis,
+whose signs and rotations differ between linear algebra libraries. For those
+blocks the pin holds what no basis changes (the block's χ² and its penalty
+rows), and the curvature is pinned as JᵀJ. It is float64 only: float32 values
+differ between JAX versions, and other tests compare the two precisions.
 """
 
 from pathlib import Path
@@ -18,7 +21,7 @@ import numpy as onp
 import pytest
 
 from virgil._precision import run_in
-from virgil.epochs import _Surface
+from virgil.epochs import _Surface, _blocks
 from virgil.likelihood import _curvature_rows, model_loglike
 from virgil.likelihood import whitened_residuals
 from virgil.models import GaussianDisk, PointSource, System
@@ -30,24 +33,7 @@ from tests.test_observables import LINE, _scene, _tables
 
 pytestmark = pytest.mark.filterwarnings("ignore")
 GOLDEN = Path(__file__).parent / "data" / "likelihood_golden.npz"
-BASES = GOLDEN.with_name("likelihood_golden_bases.npz")
-RTOL = {"float64": 1e-12, "float32": 1e-5}
-
-
-@pytest.fixture(autouse=True)
-def _stored_bases(monkeypatch):
-    with onp.load(BASES) as stored:
-        n = len(stored.files) // 4
-        table = [[stored[f"{i}/{part}"] for part in "ausv"] for i in range(n)]
-
-    def svd(a, full_matrices=True, **kwargs):
-        assert not full_matrices and not kwargs
-        for known, u, s, vt in table:
-            if known.shape == a.shape and onp.allclose(a, known, atol=1e-8):
-                return u, s, vt
-        raise AssertionError(f"no stored basis for a {a.shape} matrix")
-
-    monkeypatch.setattr(onp.linalg, "svd", svd)
+RTOL = 1e-12
 
 
 def _disk(dra, flux):
@@ -95,9 +81,25 @@ CASES = {
 }
 
 
-def _compute(name, dtype):
+def _pinned_rows(residuals, data):
+    """The residuals block by block, without what depends on an SVD basis."""
+    out = {}
+    for name, start, stop, nu, _ in _blocks(data):
+        rows = residuals[start:stop]
+        extra = data.extras[int(name[6:-1])] if name[0] == "e" else None
+        if (name == "phi" and data.cp_noise is not None) or hasattr(
+            extra, "q"
+        ):
+            out[f"chi2 {name}"] = jax.numpy.sum(rows[:nu] ** 2)
+            out[f"penalty {name}"] = rows[nu:]
+        else:
+            out[f"rows {name}"] = rows
+    return out
+
+
+def _compute(name):
     make, (model, truth, at), noise = CASES[name]
-    with run_in(dtype):
+    with run_in("float64"):
         data = make().with_model(model(*truth), key=jax.random.PRNGKey(5))
         here = model(*at)
 
@@ -105,13 +107,18 @@ def _compute(name, dtype):
             terms = dict(zip(noise, x[len(at) :]))
             return model_loglike(model(*x[: len(at)]), data, **terms)
 
+        def curvature(x):
+            terms = dict(zip(noise, x[len(at) :]))
+            return _curvature_rows(model(*x[: len(at)]), data, terms)
+
         x = jax.numpy.asarray([*at, *noise.values()])
         value, gradient = jax.value_and_grad(loglike)(x)
+        jacobian = jax.jacfwd(curvature)(x)
         out = {
-            "residuals": whitened_residuals(here, data, **noise),
+            **_pinned_rows(whitened_residuals(here, data, **noise), data),
             "loglike": value,
             "gradient": gradient,
-            "curvature": _curvature_rows(here, data, noise),
+            "JtJ": jacobian.T @ jacobian,
         }
         # The surface fits its own scales, so takes no scale terms. It
         # refuses some data (model-dependent covariance, spanning gains).
@@ -126,30 +133,29 @@ def _compute(name, dtype):
         return {key: onp.asarray(v) for key, v in out.items()}
 
 
-@pytest.mark.parametrize("dtype", RTOL)
 @pytest.mark.parametrize("name", CASES)
-def test_likelihood_is_unchanged(name, dtype):
-    got = _compute(name, dtype)
+def test_likelihood_is_unchanged(name):
+    got = _compute(name)
     with onp.load(GOLDEN) as golden:
-        prefix = f"{name}/{dtype}/"
+        prefix = f"{name}/"
         keys = [k for k in golden.files if k.startswith(prefix)]
         assert sorted(keys) == sorted(prefix + k for k in got)
         for key, value in got.items():
             expected = golden[prefix + key]
             assert value.shape == expected.shape, key
             assert value.dtype == expected.dtype, key
-            scale = max(float(onp.max(onp.abs(expected))), 1.0)
-            worst = float(onp.max(onp.abs(value - expected)))
-            assert worst <= RTOL[dtype] * scale, (key, worst / scale)
+            scale = max(float(onp.max(onp.abs(expected), initial=0.0)), 1.0)
+            worst = float(onp.max(onp.abs(value - expected), initial=0.0))
+            # limit: rounding: float64 sums of at most a few hundred terms
+            assert worst <= RTOL * scale, (key, worst / scale)
 
 
 if __name__ == "__main__":
     onp.savez_compressed(
         GOLDEN,
         **{
-            f"{name}/{dtype}/{key}": value
+            f"{name}/{key}": value
             for name in CASES
-            for dtype in RTOL
-            for key, value in _compute(name, dtype).items()
+            for key, value in _compute(name).items()
         },
     )

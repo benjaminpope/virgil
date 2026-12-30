@@ -1,11 +1,13 @@
 """Noise groups, the white problem and group_scales (design D-N §1.2-1.4)."""
 
+import equinox as eqx
 import jax
 import numpy as onp
 import pytest
 from scipy.optimize import brentq
 
 from virgil._linear import arrow_at
+from virgil._residuals import layout
 from virgil._noise_scale import NoiseGroups, white_problem
 from virgil.coverage import VLTI_UTS, vlti_oidata
 from virgil.epochs import _blocks
@@ -1136,3 +1138,14 @@ def test_a_visibility_null_hides_no_free_parameter(
         (j * ~null, f * (~null | (flat_slope == 0))),
         (j * null, f * null * flat_slope),
     )
+
+
+def test_layout_puts_the_penalty_rows_after_the_closure_phases():
+    data = FIXTURES["4T"]()
+    n_vis, n_phi, nu = data.vis.size, data.phi.size, data.cp_noise.size
+    assert layout(data)[1].penalty == (n_vis + nu, n_vis + nu + n_phi)
+    # Phases that cannot wrap (projected) have no penalty rows.
+    projected = eqx.tree_at(
+        lambda d: d.phi_mat, data, onp.eye(n_phi), is_leaf=lambda x: x is None
+    )
+    assert layout(projected)[1].penalty is None

@@ -1292,8 +1292,10 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         per closure phase that keeps the likelihood continuous where a
         residual crosses ±π. Use ``n_independent`` for degrees of freedom.
         """
-        penalties = [b.penalty for b in layout(self) if b.penalty]
-        return self.n_independent + sum(b - a for a, b in penalties)
+        return sum(
+            b.n_independent + (b.penalty[1] - b.penalty[0] if b.penalty else 0)
+            for b in layout(self)
+        )
 
     def noise_groups(self, by="kind"):
         """The noise groups of the data rows (the white residual, without the
@@ -1325,7 +1327,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         rows, count = rows_by_kind([self], "white")
         if by is None:
             n = self.n_independent
-            rows, count = {"all": onp.arange(n)}, {"all": n}
+            rows = {"all": onp.arange(n)} if n else {}
+            count = dict.fromkeys(rows, n)
         return NoiseGroups(
             tuple(rows), tuple(rows.values()), tuple(count[k] for k in rows)
         ).check()

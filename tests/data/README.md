@@ -19,6 +19,8 @@
   https://www.cosmos.esa.int/web/gaia/dpac/consortium). Gaia data are released
   under the Creative Commons Attribution-ShareAlike 3.0 IGO licence (CC BY-SA
   3.0 IGO).
+- `likelihood_golden.npz`: virgil's own output at commit 97a6523, a temporary
+  refactor pin to delete after 0.5.0. See `tests/test_likelihood_golden.py`.
 - `pipeline_0.4.2/`: one small run folder per pipeline (binary, star, disk gp and
   rings, image, orbit), written by virgil 0.4.2 (tag `v0.4.2`) with
   `make_fixture.py`, on three-telescope data (so the data hash is the same on

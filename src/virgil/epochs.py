@@ -374,11 +374,14 @@ def _blocks(data):  # deliberate: used by pipeline/_common.py
     (``vis_scale``, ``phi_scale``, ...): ``(name, start, stop, ν, von_mises)``
     with ``start:stop`` in the whitened residuals and ``ν`` the number of
     independent observables."""
-    return tuple(
+    blocks = tuple(
         (b.name, *b.rows, b.n_independent, b.von_mises)
         for b in layout(data)
         if b.n_independent
     )
+    if not blocks:
+        raise ValueError("The data have no observables to score.")
+    return blocks
 
 
 def _dof_for(dof, data, index):
