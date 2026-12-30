@@ -548,14 +548,43 @@ for given in (inputs, doubles):
     with jax.default_device(gpu):
         found.append(_image_steps(*given))
 assert compiled and not bad, bad[:5]
+
+# committed arrays do not show in the values or the compile log, since this
+# "GPU" has float64, so record what reaches the objective
+from virgil import fitting
+
+def committed_to(tree):
+    return {
+        d
+        for x in jax.tree_util.tree_leaves(tree)
+        if isinstance(x, jax.Array) and not isinstance(x, jax.core.Tracer)
+        and x.committed
+        for d in x.devices()
+    }
+
+placed, build, start_z = [], fitting._Objective.__init__, fitting._Objective.init
+
+def spy_build(self, model, priors, *args, **kwargs):
+    placed.append(committed_to((model, priors)))
+    build(self, model, priors, *args, **kwargs)
+
+def spy_start(self, values):
+    placed.append(committed_to(values))
+    return start_z(self, values)
+
+fitting._Objective.__init__, fitting._Objective.init = spy_build, spy_start
 with jax.default_device(gpu):
     committed_inputs = _each(lambda x: jax.device_put(x, gpu), inputs)
     found.append(_image_steps(*committed_inputs))
-    fit(
+    from_gpu = fit(
         jax.device_put(start, gpu),
         jax.device_put(priors, gpu),
         committed,
     )
+fitting._Objective.__init__, fitting._Objective.init = build, start_z
+assert placed and not any(gpu in x for x in placed)
+for name, value in reference.values.items():
+    assert from_gpu.values[name] == value, name
 assert jacobians and all(x == {cpu} for x in jacobians)
 assert cleaning and set(cleaning) == {(cpu, onp.ndarray)}
 # device_put rounds the float64 NumPy leaves (the closure-phase noise) when x64
@@ -564,6 +593,11 @@ expected = _image_steps(*inputs)
 rounded = _image_steps(*_each(lambda x: jax.device_put(x, cpu), inputs))
 for steps, cpu_steps in zip(found, (expected, expected, rounded)):
     _assert_close(steps, cpu_steps, 1e-5)
+    # log_evidence and radio clean keep the tighter bound they had before
+    for i in (3, 4, 11):
+        assert onp.allclose(
+            onp.asarray(steps[i]), onp.asarray(cpu_steps[i]), rtol=1e-6
+        ), i
 assert compiled and not bad, bad[:5]
 
 for result in (single, double):
