@@ -28,8 +28,9 @@ New models are also added to
 - Parameters are addressed by zodiax dot-paths through component names
   (`"comp.flux"`); tools accept a template model plus paths anywhere they
   accept a model class (`build_model`). The argument is called `model`.
-- Grid tools that optimize a flux (`optimized_grid`, `optimized_flux_grid`, `laplace_flux_uncertainty_grid`, `absil_limits`, `injection_limits`)
-  use the one key whose last part is `flux` (`_utils.resolve_flux_param`);
+- Grid tools that optimize a flux (`optimized_grid`, `optimized_flux_grid`, `linear_flux_grid`, `laplace_flux_uncertainty_grid`, `absil_limits`, `injection_limits`)
+  use the one flux key, `flux` or a spectrum's `flux.ratio`
+  (`_utils.resolve_flux_param`);
   if there is none or more than one, the caller must pass `flux_param=`.
   Plotting uses the same rule.
 - Fluxes are non-negative. `Component`/`System` reject concrete negative

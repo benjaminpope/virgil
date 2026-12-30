@@ -79,7 +79,11 @@ Until 1.0 virgil implements published practice. Search the literature (ADS,
 arXiv) before calling anything new. A docstring cites a source in one line:
 `Source: Kammerer et al. (2020), [references](../references.md#kammerer2020).`
 Add or extend the entry in `references/provenance.toml` in the same pull request
-(`how = "ported"` when code was adapted), then run
+(`how = "ported"` when code was adapted). Each entry is cited, has a `used_in`
+list of importable `virgil.<module>:<symbol>` names, or has
+`role = "bibliography"`; `alt_years` needs an `alt_years_note`. The lint test
+also checks citations in `docs/`, `notebooks/`, `scripts/`, `README.md` and
+`CONTRIBUTING.md`. Then run
 `scripts/sync_references_page.py`. Never invent an identifier: leave the entry
 `verified = false` until it has been checked.
 

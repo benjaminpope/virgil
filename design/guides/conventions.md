@@ -61,6 +61,14 @@ Fourier transform of the rendered image must reproduce the visibilities
 (`test_render_fourier_transform_matches_model_visibilities`). Add new models
 to that test.
 
+## Fourier sign and times
+
+- V ∝ ∫ I exp[−2πi(u·dra + v·ddec)/λ], with `u`, `v` and the wavelength λ in
+  metres and offsets in radians (`offset_phase` in `_geometry`).
+- At MJD 60000 float32 steps are 5.6 minutes, so no JAX array holds an absolute
+  MJD. `OIData` and the orbits keep a static float64 `t_ref` and float32 `dt`,
+  days since `t_ref`. Write time-dependent models in terms of `dt`.
+
 ## Flux and contrast
 
 `flux` is relative to the primary (companion over primary, 0.01 for a companion

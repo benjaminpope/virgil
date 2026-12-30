@@ -18,7 +18,7 @@ JAX. It fits, searches, finds orbits and reconstructs images.
 | Search for a companion | `pipeline.BinaryPipeline`; by hand `grid_fit.likelihood_grid`, `detection.detection_statistics` | Quote a grid peak without its look-elsewhere correction (`detection.injection_recovery`) |
 | Detection limits | `limits.ruffio_upperlimit`, `limits.absil_limits` or `limits.injection_limits` ([which](docs/detection_limits.md)) | Invent a threshold |
 | Reconstruct an image | `models.Image` with `imaging.image_priors` and a regularizer in `fit`; or `pipeline.ImagingPipeline` | Tune the regularizer to get a wanted picture |
-| CLEAN (two methods, not duplicates) | `imaging.clean` for `OIData` (V², closure phases); `radio_clean.clean` for `ComplexVisData` (experimental) | Swap one for the other |
+| CLEAN (two methods) | `imaging.clean` for `OIData` (V², closure phases); `radio_clean.clean` for `ComplexVisData` (experimental) | Swap one for the other |
 | Error bars on the data | Fit them with the model: `noise=` in `fit` or `numpyro_model`. Apply a known factor: `OIData.with_error_scale`. Apply known terms to an error array: `likelihood.inflated_errors`. Estimate a factor: `imaging.error_scale` (image fit) or `detection.rescale_errors` (before a detection test); both experimental with calibration gains | Rescale until χ² looks right |
 | Orbit from several nights | `pipeline.OrbitPipeline` | Build on `orbit_cells` (provisional) |
 | Run a standard analysis | `BinaryPipeline`, `StarPipeline`, `DiskPipeline`, `ImagingPipeline`, `OrbitPipeline` in `virgil.pipeline`; `pipeline.load` reopens a run | |
@@ -30,7 +30,7 @@ Some features are provisional ([stability](docs/stability.md)).
 Never adjust code or a check just to pass; find the cause.
 
 1. **Never tune to a named target.** No heuristic, threshold, fallback or
-   grouping rule to push one past a gate. First ask whether the data
+   grouping rule to pass a gate. First ask whether the data
    determine the answer; drop a rule that breaks another case.
 2. **Every constant and `# deliberate:` comment has a general reason.**
    "Makes X pass" is never one.
@@ -40,20 +40,19 @@ Never adjust code or a check just to pass; find the cause.
    output is only a labelled refactor pin
    ([test limits](CONTRIBUTING.md#making-changes)). A known failure
    (intermittent, or one seed or case) goes only in `tests/known_issues.toml`,
-   with an issue, sign-off date and expiry. A deterministic one stays an inline
+   with an issue, sign-off date and expiry. Deterministic ones stay inline
    `xfail(strict=True)`.
 4. **Never silence a sampler or optimizer failure**, such as turning a
    `"fail"` check into `"warn"`.
 5. **A change must not alter what judges it.** Changes to gate limits,
    `tests/lint/` or CI go in their own pull request.
-6. **Commit criteria before the run** they judge, and leave held-out data unread
-   until then.
-7. **Report raw χ² per datum on the quoted errors.** A χ² near 1 after
-   rescaling the errors shows nothing.
+6. **Commit criteria before the run** they judge, and leave held-out data unread.
+7. **Report raw χ² per datum on the quoted errors.** χ² near 1 after
+   rescaling shows nothing.
 8. **A change to an orbit engine needs the paired comparison** on simulated
    systems ([orbits guide](design/guides/orbits.md)).
 9. **Every method has a traced source**, in `references/provenance.toml` and the
-   docstring. Until 1.0, nothing beyond published practice becomes a default.
+   docstring. Novel or experimental methods are never defaults until validated.
 
 Every pull request answers: does this make a test or gate pass by
 special-casing, tuning or loosening?
@@ -64,10 +63,11 @@ special-casing, tuning or loosening?
   North, image row 0 is North and column 0 is East. Position angle runs from
   North through East.
 - **Units:** offsets in mas; angles in degrees; `u`, `v` and wavelength in
-  metres; times in MJD. Phases are radians inside virgil, degrees in OIFITS.
+  metres; times in MJD, but JAX arrays hold `dt`, days since `t_ref`, never
+  raw MJD. Phases are radians inside virgil, degrees in OIFITS.
 - **Flux** is relative to the primary (0.01 means 100 times fainter).
   *Contrast* is primary over companion.
-- **Fourier sign:** V ∝ ∫ I exp[−2πi(u·dra + v·ddec)], offsets in radians.
+- **Fourier sign:** V ∝ ∫ I exp[−2πi(u·dra + v·ddec)/λ], offsets in radians.
   A baseline runs from the first station to the second, `u` East, `v` North.
 - **Closure phase:** φ_ab + φ_bc − φ_ac.
 - **Orbits:** `omega` is the secondary's (radial-velocity papers usually give
