@@ -158,8 +158,10 @@ of the `draw_batch` searches evaluated together, multiplying the working set
 by `draw_batch`.
 
 By default `draw_batch` is 1, except on an Apple GPU (JAX platform `mtl`),
-where it is the number of draws, up to 64 (and at most `chunk_size`): one draw
-at a time is slower there than on the CPU. The choice follows
+where it is up to 64 draws, and divides the chunk so that `chunk_size` is kept:
+one draw at a time is slower there than on the CPU. An explicit `batch_size`
+then applies to each of those searches; pass `draw_batch=1` if it was set to
+fit memory. The choice follows
 `jax.default_device`, not the device to which data are committed.
 
 Draw `i` of the null (or of the injections) uses

@@ -739,8 +739,9 @@ def injection_recovery(
     draw_batch, chunk_size, batch_size : int, optional
         Draws evaluated together in ``jax.lax.map``; draws per kernel call
         (default min(64, draws)); grid points per search. By default
-        ``draw_batch`` is 1, or up to 64 if the default device is an Apple
-        GPU. Data committed to another device do not change this choice, so
+        ``draw_batch`` is 1, or up to 64 (a divisor of ``chunk_size``) if the
+        default device is an Apple GPU. Data committed to another device do
+        not change this choice, so
         pass ``draw_batch`` then.
     uncertainty : bool, optional
         ``False`` skips the Laplace flux-uncertainty pass (about a third of
@@ -783,7 +784,10 @@ def injection_recovery(
         if chunk < 1:
             raise ValueError(f"chunk_size must be positive; got {chunk}.")
     if draw_batch is None:
-        draw_batch = _default_draw_batch(min(chunk, max(n_null, n_inj, 1)))
+        draws = min(
+            max(n_null, n_inj, 1), batch_size_or_default(None, template)
+        )
+        draw_batch = _default_draw_batch(draws, chunk)
     draw_batch, grid_batch = _batch_sizes(batch_size, template, draw_batch)
     chunk = -(-chunk // draw_batch) * draw_batch
     # JSON description of ``key``, to tell array jobs apart.
@@ -1060,9 +1064,14 @@ def _lookup(injections, key, name):
     )
 
 
-def _default_draw_batch(draws):
+def _default_draw_batch(draws, chunk):
     """Up to 64 draws together on an Apple GPU, where one at a time is slower than the CPU; else 1."""
-    return min(64, draws) if _active_device().platform == "mtl" else 1
+    if _active_device().platform != "mtl":
+        return 1
+    # a divisor of the chunk, so that the chunk is never rounded up
+    return max(
+        d for d in range(1, min(64, draws, chunk) + 1) if chunk % d == 0
+    )
 
 
 # deliberate: splits the grid batch size among draw batches; pinned by test_default_grid_batch_size_is_split_among_draw_batch

@@ -122,7 +122,8 @@ def provenance():
         "python": platform.python_version(),
         "platform": platform.platform(),
         "backend": jax.default_backend(),
-        # unlike backend, this follows jax.default_device
+        # the default device when the run started, which backend does not
+        # follow; float64 stages still use the CPU
         "device": _active_device().platform,
         "x64": bool(jax.config.jax_enable_x64),
     }

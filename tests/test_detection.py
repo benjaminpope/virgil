@@ -481,7 +481,7 @@ def test_draw_batch_vectorizes_the_same_draws():
     # amortise the flux optimizer's loop); draw i keeps its key.
     inj = injection_grid([60.0], [1e-2], 4, 1)
     a = _recover(key=7, n_null=4, injections=inj, draw_batch=1)
-    for draw_batch in (None, 64):
+    for draw_batch in (2, 64):
         b = _recover(key=7, n_null=4, injections=inj, draw_batch=draw_batch)
         for part in ("null", "injected"):
             for stat in STATISTICS:
@@ -499,8 +499,35 @@ def test_draw_batch_vectorizes_the_same_draws():
 def test_default_draw_batch_follows_the_device(platform, most, monkeypatch):
     device = SimpleNamespace(platform=platform)
     monkeypatch.setattr(detection, "_active_device", lambda: device)
-    assert detection._default_draw_batch(4) == min(4, most)
-    assert detection._default_draw_batch(1000) == most
+    assert detection._default_draw_batch(4, 4) == min(4, most)
+    assert detection._default_draw_batch(1000, 64) == most
+    # an explicit chunk_size of 100 is not rounded up
+    assert detection._default_draw_batch(1000, 100) == min(50, most)
+
+
+def test_default_draw_batch_on_metal_gives_the_same_draws(monkeypatch):
+    inj = injection_grid([60.0], [1e-2], 4, 1)
+    a = _recover(key=7, n_null=4, injections=inj, draw_batch=1)
+    seen = []
+    real = detection._simulated_statistics
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs["draw_batch"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(detection, "_simulated_statistics", spy)
+    metal = SimpleNamespace(platform="mtl")
+    monkeypatch.setattr(detection, "_active_device", lambda: metal)
+    b = _recover(key=7, n_null=4, injections=inj)
+    assert seen == [4, 4]
+    for part in ("null", "injected"):
+        for stat in STATISTICS:
+            onp.testing.assert_allclose(
+                getattr(b, part)[stat],
+                getattr(a, part)[stat],
+                rtol=1e-3,
+                atol=1e-3,
+            )
 
 
 def test_system_template_and_bootstrap_noise_run_through_the_driver():
