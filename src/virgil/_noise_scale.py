@@ -19,13 +19,8 @@ from scipy.sparse.linalg import lsqr
 from ._linear import arrow_problem, arrow_solve, arrow_split
 from ._deprecate import external_stacklevel
 from ._precision import cast_tree, run_in
-from .likelihood import (
-    _gain_inputs,
-    _prediction_and_errors,
-    _whiten_phases,
-    whitened_residuals,
-)
-from ._residuals import layout
+from .likelihood import _prediction_and_errors, whitened_residuals
+from ._residuals import layout, white_blocks
 from .observables import FluxSpectrum
 
 
@@ -110,75 +105,46 @@ def white_problem(model, data, **noise):
     prediction, errors, values, gain_terms, offset_terms = (
         _prediction_and_errors(model, data, noise)
     )
-    resid = prediction - values
-    n_vis = int(onp.size(data.vis))
-    n_phi = int(onp.size(data.phi))
-    nuisance, parts = {}, []
-    if data.gains is not None:
-        x_g, jac_g = _gain_inputs(data, prediction, resid, errors)
-        gains = data.gains
-        nuisance["gains"] = gains.marginal_problem(
-            x_g, jac_g, gains.widths_for(gain_terms)
-        )
-    rows, pos = {}, 0
+    problems = {}
 
-    def add(part):
-        nonlocal pos
-        parts.append(part)
-        out = onp.arange(pos, pos + part.shape[0])
-        pos += part.shape[0]
-        return out
-
-    vis_rows = add(resid[:n_vis] / errors[:n_vis])
-    r, e = resid[n_vis : n_vis + n_phi], errors[n_vis : n_vis + n_phi]
-    if data._phases_wrap and data.cp_noise is not None:
-        x_phi = data.cp_noise.whiten(np.sin(r), e)[0]
-        phi_rows = add(x_phi)
-        if data.phase_offsets is not None:
-            widths = data.phase_offsets.widths_for(offset_terms)
-            nuisance["phi"] = data.phase_offsets.marginal_problem(
-                data.cp_noise, x_phi, e, widths
-            )
-            rows["phi"] = phi_rows
-    else:
-        add(_whiten_phases(data, r, e)[0] if n_phi else r)
-    gain_rows = [vis_rows]
-    start = n_vis + n_phi
-    for k, block in enumerate(data.extras):
-        stop = start + int(onp.size(block.data()))
-        if stop == start:
-            continue
-        if (
-            data.gains is not None
-            and data.gains.n_vis != n_vis
-            and block.gain_legs()
-        ):
-            # The gains' columns (with the flux scale folded in) cover
-            # these rows; the block's own would count them twice.
-            gain_rows.append(add(resid[start:stop] / errors[start:stop]))
-            start = stop
-            continue
-        args = (prediction[start:stop], values[start:stop])
+    def whiten_extra(name, block, prediction, values, errors):
         flux = isinstance(block, FluxSpectrum)
-        if flux or (
-            getattr(block, "prior_width", None) is not None
+        if block.data().size and (
+            flux
+            or getattr(block, "prior_width", None) is not None
             or getattr(block, "modes", None) is not None
         ):
-            if flux:
-                args += (errors[start:stop],)
-            problem = block.marginal_problem(*args)
-            key = (
-                block.kind
-                if block.kind not in nuisance
-                else f"{block.kind}#{k}"
+            args = (
+                (prediction, values, errors) if flux else (prediction, values)
             )
-            nuisance[key] = problem
-            rows[key] = add(problem.x)
-        else:
-            add(block.whiten(*args, errors[start:stop])[0])
-        start = stop
-    if "gains" in nuisance:
-        rows["gains"] = onp.concatenate(gain_rows)
+            problem = block.marginal_problem(*args)
+            problems[name] = (block.kind, problem)
+            return problem.x, errors
+        return block.whiten(prediction, values, errors)
+
+    blocks, found = white_blocks(
+        data,
+        prediction,
+        values,
+        errors,
+        gain_terms,
+        offset_terms,
+        whiten_extra,
+    )
+    parts, where, start = [], {}, 0
+    for name, block in blocks.items():
+        parts.append(block.x)
+        where[name] = onp.arange(start, start + block.x.shape[0])
+        start += block.x.shape[0]
+
+    nuisance = {key: arrow_problem(*n[1:]) for key, n in found.items()}
+    rows = {
+        key: onp.concatenate([where[name] for name in n.members])
+        for key, n in found.items()
+    }
+    for name, (kind, problem) in problems.items():
+        key = f"{kind}#{name[6:-1]}" if kind in nuisance else kind
+        nuisance[key], rows[key] = problem, where[name]
     x, groups = np.concatenate(parts), data.noise_groups("kind")
     if x.shape[0] != groups.total:
         raise RuntimeError(
