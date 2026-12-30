@@ -77,4 +77,3 @@ may change in any 0.4.x release without a deprecation. See
 - [Simulate](simulate.md): a scene observed with a template's sampling, and bias tests
 - [Coverage](coverage.md): synthetic uv coverage and noise for simulations
 - [Plotting](plotting.md): figures
-- [Legacy](legacy.md): ImPlaneIA-derived OIFITS tools

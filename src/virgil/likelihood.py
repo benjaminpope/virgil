@@ -36,21 +36,15 @@ from ._utils import (
     is_flux_param,
     wrap_phase,
 )
+from ._linear import whiten_blocks
+from ._residuals import gain_jacobian as _gain_jacobian  # noqa: F401
+from ._residuals import layout, white_blocks
 from .angles import is_angle_vector, vector_angle, vector_site
 from .gains import GAIN_GROUPS, OFFSET_GROUPS
 from .models import SourceModel
 from ._deprecate import external_stacklevel
 
 __provisional__ = ("group_outlier_mixture", "group_outlier_probabilities")
-
-
-def _gain_jacobian(data, vis_prediction):
-    """dObs/dlog|V| of the model's visibility observables."""
-    if data.vis_mode == "v2":
-        return 2.0 * vis_prediction
-    if data.vis_mode == "amp":
-        return vis_prediction
-    return np.ones_like(vis_prediction)
 
 
 def _whiten(
@@ -63,26 +57,6 @@ def _whiten(
     return _whiten_with_log_norm(
         data, prediction, reference, errors, gain_terms, offset_terms
     )[:2]
-
-
-def _gain_inputs(data, prediction, resid, errors):
-    """Normalized residuals and error-scaled Jacobians for ``data.gains``."""
-    n_vis = np.asarray(data.vis).size
-    vis_err = errors[:n_vis]
-    x = resid[:n_vis] / vis_err
-    jac = _gain_jacobian(data, prediction[:n_vis]) / vis_err
-    if data.gains.n_vis == n_vis:
-        return x, jac
-    xs, jacs = [x], [jac]
-    offset = n_vis + np.asarray(data.phi).size
-    for block in getattr(data, "extras", ()):
-        end = offset + int(block.data().size)
-        if block.gain_legs() and end > offset:
-            err = errors[offset:end]
-            xs.append(resid[offset:end] / err)
-            jacs.append(prediction[offset:end] / err)
-        offset = end
-    return np.concatenate(xs), np.concatenate(jacs)
 
 
 def _whiten_with_log_norm(
@@ -111,104 +85,55 @@ def _whiten_with_log_norm(
     ``[gains', offsets']`` (the visibility and phase parts; extra blocks are left
     out), as the scale-marginalized surface needs them block by block.
     """
-    prediction = np.asarray(prediction)
-    resid = prediction - np.asarray(reference)
     errors = np.asarray(errors)
     if frozen:
         errors = jax.lax.stop_gradient(errors)
         gain_terms = jax.lax.stop_gradient(gain_terms)
         offset_terms = jax.lax.stop_gradient(offset_terms)
-    n_vis = np.asarray(data.vis).size
-    n_phase = n_vis + np.asarray(data.phi).size
-    vis, vis_errors = resid[:n_vis] / errors[:n_vis], errors[:n_vis]
-    gains_norm = np.zeros((), errors.dtype)
-    amp_whitened = amp_extra = None
-    if data.gains is not None:  # marginalize the visibility gains
-        gains = data.gains
-        x_gain, jac_gain = _gain_inputs(data, prediction, resid, errors)
-        w_gain, extra = gains.whiten(
-            x_gain, jac_gain, gains.widths_for(gain_terms)
-        )
-        gains_norm = np.sum(extra)
-        if gains.n_vis == n_vis:
-            vis, vis_errors = w_gain, vis_errors * np.exp(extra)
-        else:
-            vis = w_gain[:n_vis]
-            vis_errors = vis_errors * np.exp(extra[:n_vis])
-            amp_whitened, amp_extra = w_gain[n_vis:], extra[n_vis:]
-    phase, phase_errors, phase_norm = _whiten_phases(
-        data, resid[n_vis:n_phase], errors[n_vis:n_phase], offset_terms
+    blocks, nuisances = white_blocks(
+        data, prediction, reference, errors, gain_terms, offset_terms
     )
-    whitened, effective = [vis, phase], [vis_errors, phase_errors]
-    log_norm = gains_norm + phase_norm
-    reference = np.asarray(reference)
-    offset = n_phase
-    amp_pos = 0
-    for block in getattr(data, "extras", ()):
-        # Extra observables (OI_FLUX, T3AMP, VISAMP, VISPHI) whiten their
-        # own blocks unless already marginalized with data.gains.
-        end = offset + int(block.data().size)
-        if amp_whitened is not None and block.gain_legs() and end > offset:
-            n_b = end - offset
-            w = amp_whitened[amp_pos : amp_pos + n_b]
-            ex = amp_extra[amp_pos : amp_pos + n_b]
-            e = errors[offset:end] * np.exp(ex)
-            amp_pos += n_b
-        else:
-            w, e = block.whiten(
-                prediction[offset:end],
-                reference[offset:end],
-                errors[offset:end],
-            )
-            log_norm = log_norm + np.sum(
-                np.log(e) - np.log(errors[offset:end])
-            )
-        whitened.append(w)
-        effective.append(e)
-        offset = end
-    if split_norm:
-        log_norm = np.stack([gains_norm, phase_norm])
-    return np.concatenate(whitened), np.concatenate(effective), log_norm
+    table = layout(data)
+    white = {name: block.x for name, block in blocks.items()}
+    effective = {name: block.errors for name, block in blocks.items()}
 
-
-# deliberate: three exits (wrapped-off, von Mises, correlated with offsets) that flags would replace in _whiten_with_log_norm
-def _whiten_phases(data, resid, errors, offset_terms=None):
-    """Whitened phase residuals, their effective errors and the closure
-    offsets' log normalization (see ``_whiten_with_log_norm``)."""
     zero = np.zeros((), errors.dtype)
-    if not data._phases_wrap:
-        return resid / errors, errors, zero
-    if data.cp_noise is None:
-        von_mises = np.sqrt(2.0 * np.pi) * i0e(1.0 / errors**2)
-        return 2.0 * np.sin(0.5 * resid) / errors, von_mises, zero
-    # Correlated closure phases mix their residuals, so each sign matters,
-    # and a chord's sign flips under 2π. Whiten the (smooth, periodic) sines
-    # and append the periodic penalty 2 sin²(Δ/2)/σ = (1 - cos Δ)/σ, which
-    # removes the false minimum at Δ = π.
-    whitened, whitened_errors = data.cp_noise.whiten(np.sin(resid), errors)
-    offsets = data.phase_offsets
-    log_norm = zero
-    penalty_scale = errors
-    if offsets is not None:
-        widths = offsets.widths_for(offset_terms)
-        whitened, extra = offsets.whiten(
-            data.cp_noise,
-            whitened,
-            errors,
-            widths,
-        )
-        whitened_errors = whitened_errors * np.exp(extra)
-        log_norm = np.sum(extra)
-        if offsets.scale_penalty:
-            # Nominal widths keep penalty_scale fixed when fitting phi_offset_*.
-            penalty_scale = np.hypot(
-                errors, offsets.marginal_std(offsets.widths)
+    norms = {"gains": zero, "phi": zero}
+    for key, nuisance in nuisances.items():
+        w, extra = whiten_blocks(*nuisance[1:])
+        start = 0
+        for name in nuisance.members:
+            stop = start + blocks[name].x.shape[0]
+            white[name] = w[start:stop]
+            effective[name] = effective[name] * np.exp(extra[start:stop])
+            start = stop
+        norms[key] = np.sum(extra)
+
+    log_norm = norms["gains"] + norms["phi"]
+    coupled = nuisances["gains"].members if "gains" in nuisances else ()
+    for block in table[2:]:
+        if block.name not in coupled:
+            a, b = block.data
+            log_norm = log_norm + np.sum(
+                np.log(effective[block.name]) - np.log(errors[a:b])
             )
-    penalty = 2.0 * np.sin(0.5 * resid) ** 2 / penalty_scale
-    penalty_errors = np.full(penalty.shape, 1.0 / np.sqrt(2.0 * np.pi))
+
+    if table[1].von_mises:
+        effective["phi"] = np.sqrt(2.0 * np.pi) * i0e(
+            1.0 / blocks["phi"].errors ** 2
+        )
+    rows = blocks["phi"].penalty
+    if rows is not None:
+        constant = np.full(rows.shape, 1.0 / np.sqrt(2.0 * np.pi))
+        white["phi"] = np.concatenate([white["phi"], rows])
+        effective["phi"] = np.concatenate(
+            [effective["phi"], constant.astype(errors.dtype)]
+        )
+    if split_norm:
+        log_norm = np.stack([norms["gains"], norms["phi"]])
     return (
-        np.concatenate([whitened, penalty]),
-        np.concatenate([whitened_errors, penalty_errors.astype(errors.dtype)]),
+        np.concatenate(list(white.values())),
+        np.concatenate(list(effective.values())),
         log_norm,
     )
 
@@ -509,46 +434,28 @@ def _curvature_rows(model, data, noise):
     )[0]
     rows = [mean]
     root2 = np.sqrt(2.0)
-    n_vis = np.asarray(data.vis).size
-    n_phase = n_vis + np.asarray(data.phi).size
-    resid = np.asarray(prediction) - values
     fitted = any(
         k not in GAIN_TERMS + OFFSET_TERMS + WAVEL_TERMS + NORTH_TERMS
         for k in noise
     )
     if fitted:
-        rows.append(root2 * np.log(errors[:n_vis]))
-        phase_errors = errors[n_vis:n_phase]
-        if data._phases_wrap and data.cp_noise is not None:
-            phase_errors = data.cp_noise.whiten(
-                np.sin(resid[n_vis:n_phase]), phase_errors
-            )[1]
-        rows.append(root2 * np.log(phase_errors))
-    if gain_terms:
-        x_gain, jac_gain = _gain_inputs(
+        blocks = white_blocks(data, prediction, values, errors)[0]
+        rows.append(root2 * np.log(blocks["vis"].errors))
+        rows.append(root2 * np.log(blocks["phi"].errors))
+    if gain_terms or offset_terms:
+        # Only the widths carry a gradient.
+        nuisances = white_blocks(
             data,
             jax.lax.stop_gradient(prediction),
-            jax.lax.stop_gradient(resid),
+            values,
             jax.lax.stop_gradient(errors),
-        )
-        extra_vis = data.gains.whiten(
-            x_gain,
-            jac_gain,
-            data.gains.widths_for(gain_terms),
+            gain_terms,
+            offset_terms,
         )[1]
-        rows.append(root2 * extra_vis)
-    if offset_terms:
-        err_phi = jax.lax.stop_gradient(errors[n_vis:n_phase])
-        whitened_phi = data.cp_noise.whiten(
-            jax.lax.stop_gradient(np.sin(resid[n_vis:n_phase])), err_phi
-        )[0]
-        extra_phi = data.phase_offsets.whiten(
-            data.cp_noise,
-            whitened_phi,
-            err_phi,
-            data.phase_offsets.widths_for(offset_terms),
-        )[1]
-        rows.append(root2 * extra_phi)
+        for key, terms in (("gains", gain_terms), ("phi", offset_terms)):
+            if terms:
+                extra = whiten_blocks(*nuisances[key][1:])[1]
+                rows.append(root2 * extra)
     return np.concatenate(rows)
 
 

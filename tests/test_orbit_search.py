@@ -608,14 +608,6 @@ def test_scale_at_bound_flags_a_candidate_that_needs_inflated_errors():
     assert bounded.scale_at_bound[1].any()
 
 
-def test_the_old_data_first_order_still_works_with_a_warning():
-    epochs = _epochs()
-    new = score_orbits(OrbitalBinary, epochs, [TRUTH], s_max=None)
-    with pytest.warns(FutureWarning, match="model before the data"):
-        old = score_orbits(epochs, OrbitalBinary, [TRUTH], s_max=None)
-    assert old.score[0] == new.score[0]
-
-
 def test_scorer_scales_wrap_penalty_and_recovers_flux_with_closure_offsets():
     """At 0.1 deg photon noise and 10 deg closure-phase offsets (per-triangle +
     frame-spanning mode), _Scorer.chi2 scales the wrap penalty by hypot(σ, σ_off)

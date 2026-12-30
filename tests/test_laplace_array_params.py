@@ -1,4 +1,4 @@
-"""laplace_cov, observed_information and laplace_parameter_uncertainty with array paths.
+"""laplace_cov, observed_information and _laplace_parameter_uncertainty with array paths.
 
 ``values`` is the flat concatenation of every path's elements, so an array
 path of size k takes k entries and the covariance is over those elements.
@@ -13,7 +13,7 @@ from virgil.coverage import vlti_oidata
 from virgil.inference import (
     observed_information,
     laplace_cov,
-    laplace_parameter_uncertainty,
+    _laplace_parameter_uncertainty,
 )
 from virgil.likelihood import loglike
 
@@ -69,12 +69,12 @@ def test_array_path_of_size_two_is_flattened():
         assert cov.shape == (6, 6)
         info = observed_information(values, paths, model, data, ridge=1e-10)
         assert onp.allclose(cov, onp.linalg.inv(info + 1e-10 * onp.eye(6)))
-        sigma = laplace_parameter_uncertainty(
+        sigma = _laplace_parameter_uncertainty(
             values, paths, model, data, "rim.flux"
         )
         assert onp.allclose(sigma, info[5, 5] ** -0.5)
         with pytest.raises(ValueError, match="single scalar"):
-            laplace_parameter_uncertainty(
+            _laplace_parameter_uncertainty(
                 values, paths, model, data, "rim.az_amps"
             )
         with pytest.raises(ValueError, match="entries"):

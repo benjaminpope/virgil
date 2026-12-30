@@ -1,4 +1,3 @@
-import sys
 import warnings
 import jax
 import jax.numpy as np
@@ -9,7 +8,6 @@ import equinox as eqx
 import zodiax as zdx
 
 from ._closure import ClosureNoise
-from ._deprecate import renamed
 from ._residuals import layout, rows_by_kind
 from ._utils import inflate_errors, wrap_phase
 from .gains import (
@@ -120,27 +118,6 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     # Static on purpose: a traced t_ref would be float32, which cannot hold an
     # MJD to better than ~0.004 d, and orbits subtract it in host float64.
     t_ref: float | None = eqx.field(static=True)
-
-    @property
-    def observable_kind(self):
-        """The 0.3 name of [`vis_encoding`][virgil.oidata.OIData.vis_encoding].
-
-        Warns, from outside virgil, that it stops working in 0.5.
-        """
-        frame = sys._getframe(1)
-        while frame.f_back is not None and (
-            frame.f_globals.get("__name__", "").partition(".")[0]
-            in ("equinox", "jax", "zodiax")
-        ):  # attribute access goes through equinox's wrapper
-            frame = frame.f_back
-        if frame.f_globals.get("__name__", "").partition(".")[0] != "virgil":
-            warnings.warn(
-                "OIData.observable_kind is now OIData.vis_encoding; "
-                "observable_kind stops working in virgil 0.5.",
-                FutureWarning,
-                stacklevel=external_stacklevel(),
-            )
-        return self.vis_encoding
 
     def __init__(
         self, data, target=None, extras=(), bandwidth=False, insname=None
@@ -1447,7 +1424,6 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 phases = phases[self.phi_index]
         return self._apply_linear_operator(phases, self.phi_mat)
 
-    @renamed()
     def model(self, model):
         """
         Compute the model visibilities and phases for the given model object.
@@ -2045,7 +2021,6 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             lambda d: d.gains, self, gains, is_leaf=lambda x: x is None
         )
 
-    @renamed()
     def with_model(self, model, key=None, noise_scale=1.0):
         """Return a copy populated from a model with optional Gaussian noise.
 

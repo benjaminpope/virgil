@@ -65,11 +65,11 @@ With `frame_mjd="mean"` (the default) every sample of a frame gets the frame's m
 
 ### From a dictionary of tables {#writing}
 
-`write_oifits(tables, filename)` also writes an OIFITS2 file from a dictionary of tables in the layout of the legacy `virgil.legacy.oifits_implaneia.save`:
+`write_oifits(tables, filename)` also writes an OIFITS2 file from a dictionary of tables:
 
 - `"OI_WAVELENGTH"` (required): `EFF_WAVE` and `EFF_BAND` in metres, one value per channel.
 - At least one of `"OI_VIS2"`, `"OI_VIS"` and `"OI_T3"`, and optionally `"OI_FLUX"` (`FLUXDATA`, `FLUXERR` and a `STA_INDEX` per row). Data columns (e.g. `VIS2DATA`, `T3PHI`) have shape `(nrow,)` or `(nrow, nwave)`; **phases are in degrees**. `T3AMP` and `T3AMPERR` may be omitted (they are then NaN and flagged). The keywords `AMPTYP` and `PHITYP` of `OI_VIS` (default `'absolute'`) and `CALSTAT` of `OI_FLUX` (default `'C'`) may be given as entries of their table. `TARGET_ID`, `TIME`, `MJD` and `INT_TIME` may be scalars; `FLAG` is optional (default: nothing flagged).
 - `"OI_TARGET"` and `"OI_ARRAY"` (optional): columns of those tables. When omitted, a single target named from `info` and an array built from `info["STAXY"]` (or placeholder stations) are written.
 - `"info"` (optional): primary-header keywords (`OBJECT`, `TELESCOP`, `INSTRUME`, `DATE-OBS`) plus `INSNAME`, `ARRNAME`, `TARGET`, `MJD` and `STAXY` defaults.
 
-Unlike the legacy writer, it does not query SIMBAD: target coordinates come from `tables["OI_TARGET"]` or `info` (`RA`/`DEC` in degrees), or are zero. To add non-standard columns or keywords, build the `HDUList` with [`build_hdulist`][virgil.oifits.build_hdulist] and write it yourself.
+It does not query SIMBAD: target coordinates come from `tables["OI_TARGET"]` or `info` (`RA`/`DEC` in degrees), or are zero. To add non-standard columns or keywords, build the `HDUList` with [`build_hdulist`][virgil.oifits.build_hdulist] and write it yourself.

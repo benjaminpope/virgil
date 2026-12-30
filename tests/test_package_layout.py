@@ -47,14 +47,6 @@ def test_optional_plotting_dependencies_fail_with_install_hint(monkeypatch):
         plot_chainconsumer_diagnostics({}, columns=["dra"])
 
 
-def test_legacy_simbad_lookup_fails_with_install_hint(monkeypatch):
-    from virgil.legacy import oifits_implaneia
-
-    monkeypatch.setitem(sys.modules, "astroquery.simbad", None)
-    with pytest.raises(ImportError, match=r"virgil-astro\[legacy\]"):
-        oifits_implaneia._query_simbad("x")
-
-
 def test_limits_do_not_depend_on_grid_fit():
     # Both share the private _grid machinery instead.
     tree = ast.parse((SRC / "limits.py").read_text())

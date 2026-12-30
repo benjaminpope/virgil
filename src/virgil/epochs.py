@@ -48,12 +48,10 @@ from ._marginal import gauss_legendre, log_integral
 from ._precision import cast_tree, run_in
 from .fitting import fit
 from ._linear import arrow_at
-from ._residuals import layout
+from ._residuals import gain_inputs, layout, phase_block
 from .likelihood import (
-    _gain_inputs,
     _gaussian_loglike,
     _prediction_and_errors,
-    _whiten_phases,
     _whitened_and_errors,
     model_loglike,
     whitened_residuals,
@@ -677,7 +675,7 @@ class _Surface:
                 )
             ):
                 gains = data.gains
-                x_g, jac_g = _gain_inputs(data, prediction, resid, errors)
+                x_g, jac_g = gain_inputs(data, prediction, resid, errors)[1:]
                 problem = gains.marginal_problem(
                     x_g, jac_g, gains.widths_for(gain_terms)
                 )
@@ -710,9 +708,14 @@ class _Surface:
                 )
                 terms.append(functools.partial(_plain_term, chi2))
             elif name == "phi":
-                chi2 = lambda s, a=a, b=b: np.sum(
-                    _whiten_phases(data, resid[a:b], errors[a:b] * s)[0] ** 2
-                )
+
+                def chi2(s, a=a, b=b):
+                    block = phase_block(data, resid[a:b], errors[a:b] * s)
+                    rows = block.x
+                    if block.penalty is not None:
+                        rows = np.concatenate([rows, block.penalty])
+                    return np.sum(rows**2)
+
                 terms.append(functools.partial(_plain_term, chi2))
             else:
                 block = data.extras[i - 2]

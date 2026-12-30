@@ -25,7 +25,7 @@ import jax.numpy as np
 import numpy as onp
 
 from . import _progress
-from ._deprecate import old_order
+from ._deprecate import require_model
 from ._grid import (
     batch_size_or_default,
     coordinate_points,
@@ -75,7 +75,6 @@ STATISTICS = ("delta_chi2", "log_bayes_factor", "max_snr")
 MIN_PEAK_STEPS = 2.0
 
 
-@old_order("data", "model", "grid", data="data")
 def detection_statistics(
     model, data, grid, *, flux_param=None, batch_size=None
 ):
@@ -125,6 +124,7 @@ def detection_statistics(
     ...     jax.random.split(jax.random.PRNGKey(0), 100),
     ... )  # doctest: +SKIP
     """
+    require_model(model, "detection_statistics(model, data, grid)")
     params, coord_keys, flux_key = _resolve_keys(grid, flux_param)
     stats, success = _detection_statistics(
         data,
@@ -417,7 +417,6 @@ class _BootstrapNull(eqx.Module):
 BOOTSTRAP_METHODS = ("sign_flip", "resample")
 
 
-@old_order("template", "null_scene", data="template")
 def gaussian_null(null_scene, template, *, error_scale=1.0):
     """A simulator of the null hypothesis with Gaussian noise.
 
@@ -447,6 +446,7 @@ def gaussian_null(null_scene, template, *, error_scale=1.0):
     >>> simulate = gaussian_null(BinaryModelCartesian(0, 0, 0), template)  # doctest: +SKIP
     >>> data = simulate(jax.random.PRNGKey(0))  # doctest: +SKIP
     """
+    require_model(null_scene, "gaussian_null(null_scene, template)")
     return _GaussianNull(template, null_scene, float(error_scale))
 
 
@@ -462,7 +462,6 @@ def _nuisance_names(data):
     ] + (["extra observables"] if data.extras else [])
 
 
-@old_order("data", "null_scene", data="data")
 def rescale_errors(null_scene, data, *, priors=None, full=False):
     """Scale the errors so that the null scene has χ²_r = 1.
 
@@ -526,6 +525,7 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
         A combination of ``priors`` that the data barely see, which may make
         the scales miscount the parameters.
     """
+    require_model(null_scene, "rescale_errors(null_scene, data)")
     paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
     with run_in("float64"):
         null64, data64 = cast_tree((null_scene, data), "float64")
@@ -575,7 +575,6 @@ def _flat_columns(model, data, paths):
     return jax.jacfwd(white)(point)
 
 
-@old_order("data", "null_scene", data="data")
 def bootstrap_null(null_scene, data, *, method="sign_flip"):
     """A simulator of the null hypothesis by residual bootstrap.
 
@@ -604,6 +603,7 @@ def bootstrap_null(null_scene, data, *, method="sign_flip"):
         [`gaussian_null`][virgil.detection.gaussian_null], with ``data``'s
         errors.
     """
+    require_model(null_scene, "bootstrap_null(null_scene, data)")
     if method not in BOOTSTRAP_METHODS:
         raise ValueError(
             f"method must be one of {BOOTSTRAP_METHODS}, not {method!r}."
@@ -684,7 +684,6 @@ def injection_grid(separations, fluxes, n_pa, key):
     }
 
 
-@old_order("template", "null_scene", "model", "grid", "key", data="template")
 def injection_recovery(
     model,
     null_scene,
@@ -762,6 +761,9 @@ def injection_recovery(
     ...     grid, 0, n_null=1000,
     ... )  # doctest: +SKIP
     """
+    require_model(
+        model, "injection_recovery(model, null_scene, template, grid, key)"
+    )
     params, coord_keys, flux_key = _resolve_keys(grid, flux_param)
     names, n_null, draw_batch, match_radius = _check_arguments(
         params, coord_keys, flux_key, n_null, draw_batch, match_radius

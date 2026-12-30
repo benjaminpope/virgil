@@ -75,10 +75,6 @@ plots = [
   "pandas>=2.2.2",
   "chainconsumer>=1.1.3",
 ]
-# The ImPlaneIA-derived writers in virgil.legacy look targets up in SIMBAD.
-legacy = [
-  "astroquery>=0.4.7",
-]
 # Keplerian orbits (virgil.orbits) solve Kepler's equation with jaxoplanet.
 orbits = [
   "jaxoplanet>=0.1.0",
