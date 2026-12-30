@@ -231,7 +231,8 @@ also run float64, so keep float64 there.
    of float64 near the peak, so do not choose between grid points closer than that.
 3. Ask the maintainer before moving a float64 analysis to float32.
 4. Use a separate environment with `jax-graft` and `jax>=0.11,<0.12`; the lock
-   file's JAX is too new. In that JAX, `np.max` and `np.min` on the CPU can drop a
+   file's JAX is too new. These timings used 0.11.2; with 0.12.1,
+   `jax.random` draws fail on Metal. In 0.11, `np.max` and `np.min` on the CPU can drop a
    NaN, so test with `np.isfinite(x).all()`.
 5. Start Python with `JAX_PLATFORMS=cpu,mtl` and scope the GPU to the one call
    that needs it; run one GPU job at a time.
