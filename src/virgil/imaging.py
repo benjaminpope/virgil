@@ -5720,7 +5720,6 @@ def kkt_report(
             model=uncommit_limited(result.model),
             values=uncommit_limited(result.values),
         )
-        priors = uncommit_limited(priors)
         try:
             problem = cast_tree(
                 _Objective(

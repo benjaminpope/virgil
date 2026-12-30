@@ -546,7 +546,8 @@ logging.getLogger("jax").propagate = False
 
 
 # a committed array shows in no value or dtype here, since this "GPU" has
-# float64, so record what reaches the objective and the prior
+# float64, so record the model that reaches the objective and each prior that
+# is evaluated (priors the objective only holds are moved when it is cast)
 def watch(tree):
     placed.extend(
         x.devices()
@@ -561,7 +562,7 @@ build, log_prior = fitting._Objective.__init__, imaging._log_prior
 
 
 def spy_build(self, model, priors, *args, **kwargs):
-    watch((model, priors))
+    watch(model)
     build(self, model, priors, *args, **kwargs)
 
 
