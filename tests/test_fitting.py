@@ -562,8 +562,8 @@ assert cleaning and set(cleaning) == {(cpu, onp.ndarray)}
 # is off, so data left on a device are compared with the same data on the CPU
 expected = _image_steps(*inputs)
 rounded = _image_steps(*_each(lambda x: jax.device_put(x, cpu), inputs))
-for steps, reference in zip(found, (expected, expected, rounded)):
-    _assert_close(steps, reference, 1e-5)
+for steps, cpu_steps in zip(found, (expected, expected, rounded)):
+    _assert_close(steps, cpu_steps, 1e-5)
 assert compiled and not bad, bad[:5]
 
 for result in (single, double):
