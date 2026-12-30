@@ -279,19 +279,18 @@ for closure phases) and |T||T|ᵀ/3 (real parts), with T the triangle-by-baselin
 matrix. The radial correlation is virgil's own derivation from independent,
 equal baseline noise; it is not published.
 
-It can help where V² are missing or poor, and with noisy closure phases, as it
-has no phase wraps. It adds little where V² are good and the phases are
+It can help where V² are missing or poor and the closure phases are precise. It
+adds little where V² are good and the phases are
 precise. Before using it:
 
 - The elliptical noise replaces the arc of constant |B| by its tangent, so the
   offset between them, |B| σ_φ² / 2, must be small against `T3AMPERR`. Only
   `T3PHIERR` above 1/`min_snr` radians is refused, so passing does not
-  guarantee correct error bars. In a simulation by the reviewer of this feature
+  guarantee correct error bars. In a simulation
   (4 telescopes, 24 triangles, 10% `T3AMP` errors, one flux fitted), 68%
   intervals covered the truth 66% of the time at phase errors of 0.1 and 0.2 rad,
   56% at 0.3 rad and 36% at 0.5 rad; the closure-phase likelihood covered 67 to
   69% throughout.
-
 - `T3AMP` must be calibrated and corrected for the photon bias of the triple
   product ([Wirnitzer 1985](references.md#wirnitzer1985)). virgil does neither.
 - The fitted amplitude is biased at low S/N. Triangles with `T3AMP` / `T3AMPERR`
