@@ -17,3 +17,4 @@ amplitudes, and continuum-normalized differential phases. Read them with
         - VisibilityAmplitude
         - TripleAmplitude
         - DifferentialPhase
+        - BispectrumBlock
