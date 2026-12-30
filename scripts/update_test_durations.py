@@ -221,7 +221,9 @@ def main():
         (DURATIONS_FULL, per_file(args.reports)),
         (
             DURATIONS_GATE,
-            per_file(args.reports, marked("acceptance") | marked("integration")),
+            per_file(
+                args.reports, marked("acceptance") | marked("integration")
+            ),
         ),
     ):
         path.write_text(
