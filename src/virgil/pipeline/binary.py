@@ -10,6 +10,7 @@ import numpy as onp
 
 from .._deprecate import external_stacklevel
 from .._geometry import lattice_alias_limit, separation_pa
+from .._residuals import layout
 from .._sampling import (
     _chain_health,
     _diagnostics,
@@ -666,7 +667,9 @@ def _fit(p):
     chi2, resid = _chi2(result.model, data)
     # The periodic penalty terms of correlated closure phases are not
     # meant to be normal: test only the independent whitened residuals.
-    resid = resid[: int(data.n_independent)]
+    resid = onp.concatenate(
+        [resid[b.rows[0] :][: b.n_independent] for b in layout(data)]
+    )
     skew, kurt = _moments(resid)
     scales = _scales_of(values)
     return {

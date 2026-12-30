@@ -19,6 +19,7 @@ pytest.importorskip("nbclient")
 
 import virgil  # noqa: E402
 from tests._shared import executed_quicklook  # noqa: E402
+from tests.test_noise_spec import _multi_channel_oidata  # noqa: E402
 from virgil import BinaryModelCartesian, OIData  # noqa: E402
 from virgil.pipeline import (  # noqa: E402
     SCHEMA,
@@ -1130,3 +1131,42 @@ def test_run_progress_reaches_fit_and_is_not_a_setting(
         assert sorted(a.files) == sorted(b.files)
         for key in a.files:
             onp.testing.assert_array_equal(a[key], b[key])
+
+
+def test_residual_moments_leave_out_only_the_penalty_rows(
+    tmp_path, monkeypatch
+):
+    """The penalty rows of correlated closure phases sit before the extra
+    observables: keeping the first ``n_independent`` rows would keep them and
+    drop T3AMP."""
+    from virgil.pipeline import binary
+
+    truth = BinaryModelCartesian(4.0, 3.0, 0.05)
+    data = _multi_channel_oidata(extras=("t3amp",))
+    data = data.with_model(truth, key=jax.random.PRNGKey(3))
+    seen = {}
+    chi2, moments = binary._chi2, binary._moments
+
+    def keep_all(model, fitted):
+        out = chi2(model, fitted)
+        seen["all"] = out[1]
+        return out
+
+    def keep_tested(resid):
+        seen["tested"] = onp.asarray(resid)
+        return moments(resid)
+
+    monkeypatch.setattr(binary, "_chi2", keep_all)
+    monkeypatch.setattr(binary, "_moments", keep_tested)
+    pipeline = BinaryPipeline(
+        data, output=tmp_path / "run", quicklook_execute=False, **TINY
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        pipeline.run(through="fit")
+
+    # V², then the independent closure combinations, then one penalty row per
+    # closure phase, then T3AMP.
+    start = data.vis.size + data.cp_noise.size
+    penalty = onp.s_[start : start + data.phi.size]
+    assert onp.array_equal(seen["tested"], onp.delete(seen["all"], penalty))
