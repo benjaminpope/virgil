@@ -60,6 +60,7 @@ from ._precision import (
     cast_tree,
     off_limited_device,
     run_in,
+    commit_float64,
     uncommit_limited,
 )
 from ._flat import _base, _flat_coordinate
@@ -2797,6 +2798,7 @@ def _evidence_latents(model, path, caller):
     """
     from .models import MultipoleDisk, _multipole_disks
 
+    model = uncommit_limited(model)  # model.get casts every leaf
     if path is None:
         images = _field_paths(model)
         disks = [
@@ -3201,6 +3203,7 @@ def _laplace_draws(
             "laplace_samples renders images only given both npix and fov_mas."
         )
     model = _single_model(model, "laplace_samples")
+    model, key = uncommit_limited((model, key))
     fields = tuple(
         (p, _latent_path(p))
         for p in _field_images(model, path, "laplace_samples")
@@ -5603,7 +5606,13 @@ def newton_polish(
         loss=loss,
         certificate=certificate,
     )
-    return polished
+    # float64 whatever the caller's device, so the next operation must not
+    # follow it to a GPU
+    return dataclasses.replace(
+        polished,
+        model=commit_float64(polished.model),
+        values=commit_float64(polished.values),
+    )
 
 
 def kkt_report(
