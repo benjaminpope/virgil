@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import subprocess
 import sys
@@ -464,6 +465,143 @@ def test_float64_leaves_a_device_that_lacks_it():
         text=True,
     )
     assert run.returncode == 0, run.stderr[-3000:]
+
+
+def _gpu_steps(gpu):
+    """virgil#921's paths on small data: ``laplace_samples`` in an ordinary GPU
+    scope, then inputs committed to ``gpu``; returns ``newton_polish``'s result.
+    """
+    from tests import test_evidence
+    from virgil.fields import GaussianField
+    from virgil.imaging import (
+        MaxEntropy,
+        image_priors,
+        kkt_report,
+        laplace_samples,
+        log_evidence,
+        newton_polish,
+    )
+    from virgil.models import LinearImage
+
+    data = test_evidence.DATA
+    z = jax.random.normal(jax.random.key(1), (4, 4))
+    env = Image(GaussianField(z, 1.5, 2.0), 1.0, flux=0.4)
+    scene = System(star=PointSource(), env=env)
+    pixels = LinearImage(
+        np.full((4, 4), 0.25), 12.0, parametrization="sqrt", reference_flux=1.0
+    )
+    # a prior that holds an array, so leaving it on the GPU matters
+    flux = {"env.flux": dist.HalfNormal(np.asarray(1.0))}
+    priors = {**image_priors(scene), **flux}
+    pixel_priors = image_priors(pixels)
+    mem = [MaxEntropy(1.0)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # two steps do not converge
+        latent = fit(scene, priors, data, max_steps=2)
+        image = fit(
+            pixels, pixel_priors, data, mem, method="lbfgsb", max_steps=2
+        )
+
+        def put(tree):
+            return jax.device_put(tree, gpu)
+
+        def left(r):
+            return dataclasses.replace(
+                r, model=put(r.model), values=put(r.values)
+            )
+
+        with jax.default_device(gpu):
+            laplace_samples(scene, data, 2, jax.random.key(2), priors=flux)
+            fit(put(scene), put(priors), put(data), max_steps=2)
+            log_evidence(scene, data, priors=put(flux))
+            kkt_report(left(latent), put(priors), put(data), level=1)
+            polished = newton_polish(
+                left(image), pixel_priors, put(data), mem, max_steps=1
+            )
+    return polished
+
+
+# the second of two CPU devices stands in for one without float64
+_COMMITTED = """
+import logging
+import jax
+from virgil import _precision, fitting, imaging
+from tests.test_fitting import _gpu_steps
+
+cpu, gpu = jax.devices()
+_precision._lacks_float64 = lambda device: device == gpu
+compiled, placed = [], []
+
+
+class Spy(logging.Handler):
+    def emit(self, record):
+        message = record.getMessage()
+        if "Compiling" in message and _precision._active_device() == gpu:
+            if "float64" in message:
+                compiled.append(message[:200])
+
+
+logging.getLogger("jax").addHandler(Spy())
+logging.getLogger("jax").propagate = False
+
+
+# a committed array shows in no value or dtype here, since this "GPU" has
+# float64, so record the model that reaches the objective and each prior that
+# is evaluated (priors the objective only holds are moved when it is cast)
+def watch(tree):
+    placed.extend(
+        x.devices()
+        for x in jax.tree_util.tree_leaves(tree)
+        if isinstance(x, jax.Array)
+        and not isinstance(x, jax.core.Tracer)
+        and x.committed
+    )
+
+
+build, log_prior = fitting._Objective.__init__, imaging._log_prior
+
+
+def spy_build(self, model, priors, *args, **kwargs):
+    watch(model)
+    build(self, model, priors, *args, **kwargs)
+
+
+def spy_prior(prior, value):
+    watch(prior)
+    return log_prior(prior, value)
+
+
+fitting._Objective.__init__, imaging._log_prior = spy_build, spy_prior
+jax.config.update("jax_log_compiles", True)
+polished = _gpu_steps(gpu)
+assert not compiled, compiled[:3]
+assert not any(gpu in x for x in placed)
+# committed to the CPU, so the caller's next operation stays there
+values = polished.values["pixels"]
+assert values.committed and values.devices() == {cpu}
+"""
+
+
+def test_committed_inputs_stay_off_a_device_that_lacks_float64():
+    env = {**os.environ, "JAX_PLATFORMS": "cpu", "JAX_NUM_CPU_DEVICES": "2"}
+    run = subprocess.run(
+        [sys.executable, "-c", _COMMITTED],
+        cwd=Path(__file__).parents[1],
+        env={**env, "JAX_ENABLE_X64": "0"},
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stderr[-3000:]
+
+
+def test_committed_inputs_on_an_apple_gpu():
+    try:
+        mtl = jax.devices("mtl")[0]
+    except RuntimeError:
+        pytest.skip("no Apple GPU (jax-graft)")
+    polished = _gpu_steps(mtl)
+    with jax.default_device(mtl):
+        polished.values["pixels"] * 2  # the caller's next operation
 
 
 def test_fit_on_an_apple_gpu():
