@@ -33,7 +33,12 @@ from jax.flatten_util import ravel_pytree
 
 from ._deprecate import renamed
 from ._flat import _base, _flat_coordinate, _FlatBijection
-from ._precision import cast_tree, off_limited_device, run_in
+from ._precision import (
+    cast_tree,
+    off_limited_device,
+    run_in,
+    uncommit_limited,
+)
 from ._progress import bar
 from ._utils import _per_dataset, _reference, is_flux_param
 from .angles import is_angle_vector, vector_angle, vector_site
@@ -933,6 +938,7 @@ def fit(
     )
     budget = _Budget(time_limit, progress)
     with run_in(dtype), budget:  # the bar closes on an exception too
+        model, priors = uncommit_limited((model, priors))
         problem = cast_tree(
             _Objective(
                 model,

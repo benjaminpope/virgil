@@ -9,6 +9,7 @@ import json
 import math
 import warnings
 import shutil
+from types import SimpleNamespace
 
 import jax
 import numpy as onp
@@ -18,6 +19,7 @@ pytest.importorskip("h5py")
 pytest.importorskip("nbclient")
 
 import virgil  # noqa: E402
+from virgil import _precision  # noqa: E402
 from tests._shared import executed_quicklook  # noqa: E402
 from tests.test_noise_spec import _multi_channel_oidata  # noqa: E402
 from virgil import BinaryModelCartesian, OIData  # noqa: E402
@@ -30,6 +32,7 @@ from virgil.pipeline import (  # noqa: E402
     load,
 )
 from virgil.pipeline import cli  # noqa: E402
+from virgil.pipeline._core import provenance  # noqa: E402
 
 # The module's tests share expensive module-scoped fixtures: with
 # ``pytest -n N --dist loadgroup`` they run on one worker, which builds each
@@ -255,6 +258,7 @@ def test_run_folder_layout(full_run):
     assert run["stability"] == "provisional" and run["error"] is None
     assert list(run["stages"]) == list(STAGES)
     assert run["provenance"]["virgil"] == virgil.__version__
+    assert run["provenance"]["device"] == jax.devices()[0].platform
     assert set(run["config"]) == set(DEFAULTS)
     for name in (
         "summary.json",
@@ -388,6 +392,28 @@ def test_ruffio_limits_are_the_default_on_the_search_maps(full_run):
     assert onp.isnan(grid["limit_flux"][inside | bad]).all()
     want = truncnorm.ppf(q, -mu[ok] / s[ok], onp.inf, loc=mu[ok], scale=s[ok])
     onp.testing.assert_allclose(grid["limit_flux"][ok], want, rtol=1e-4)
+
+
+def test_provenance_device_follows_the_active_device(monkeypatch):
+    metal = SimpleNamespace(platform="mtl")
+    monkeypatch.setattr(_precision, "_active_device", lambda: metal)
+    versions = provenance()
+    assert versions["device"] == "mtl"
+    assert versions["backend"] == jax.default_backend()
+
+
+def test_run_folder_without_device_is_still_accepted(full_run, data, tmp_path):
+    """virgil 0.4.3 wrote no ``provenance.device``."""
+    pipeline, _ = full_run
+    out = tmp_path / "run"
+    shutil.copytree(pipeline.output, out)
+    run = json.loads((out / "run.json").read_text())
+    del run["provenance"]["device"]
+    (out / "run.json").write_text(json.dumps(run))
+    assert cli.main(["validate", str(out)]) == 0
+    again = BinaryPipeline(data, output=out, quicklook_execute=False, **TINY)
+    again.run()
+    assert _started(out)[0] == _started(pipeline.output)[0]  # nothing reran
 
 
 def test_limits_recompute_search_maps_missing_from_an_older_run(
