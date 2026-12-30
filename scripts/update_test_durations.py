@@ -8,6 +8,8 @@ of a run on main, or the nightly's ``junit-*`` artifacts) and writes
   reports given, without the ``acceptance`` tests (the gate and main tiers do
   not run them). ``--shard K/N`` (tests/conftest.py) packs whole files into
   shards with these, so module-scoped fixtures run once per job.
+- ``tests/test_durations_gate.json``: without the ``integration`` tests too,
+  which pull requests and pushes to main pack by (``VIRGIL_GATE_DURATIONS=1``).
 - ``tests/test_durations_full.json``: the same with the ``acceptance`` tests,
   which the full and weekly tiers pack by (``VIRGIL_FULL_DURATIONS=1``).
 
@@ -32,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DURATIONS = ROOT / "tests" / "test_durations.json"
 DURATIONS_FULL = ROOT / "tests" / "test_durations_full.json"
+DURATIONS_GATE = ROOT / "tests" / "test_durations_gate.json"
 
 
 def node_id(classname, name):
@@ -216,6 +219,10 @@ def main():
     for path, files in (
         (DURATIONS, per_file(args.reports, marked("acceptance"))),
         (DURATIONS_FULL, per_file(args.reports)),
+        (
+            DURATIONS_GATE,
+            per_file(args.reports, marked("acceptance") | marked("integration")),
+        ),
     ):
         path.write_text(
             json.dumps(

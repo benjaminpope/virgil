@@ -12,7 +12,7 @@ prints ``matrix=<json>`` for ``$GITHUB_OUTPUT``. Tiers:
 | tier    | trigger                   | jobs                                  |
 |---------|---------------------------|---------------------------------------|
 | gate    | pull request              | py3.12 float32 (4 shards) and float64 |
-|         |                           | (3), no integration tests;            |
+|         |                           | (4), no integration tests;            |
 |         |                           | pyproject.toml adds floors            |
 | main    | push to main              | the gate's jobs                       |
 |         | dispatch with `tier=main` | the same (the daily lock-upgrade PR)  |
@@ -55,7 +55,7 @@ CENSUS_PATHS = (
 
 # Gate, main and nightly tiers (the same job ids, so they share JAX caches).
 GATE_F32_SHARDS = 4
-GATE_X64_SHARDS = 3
+GATE_X64_SHARDS = 4
 FULL_F32_SHARDS = 9
 FULL_X64_SHARDS = 6
 WEEKLY_PY313_SHARDS = 6

@@ -299,9 +299,14 @@ def _shard_files(files, n):
     so each computes the same packing.
     """
     # The full and weekly tiers run the `acceptance` tests too, which the
-    # other tiers do not: they pack by their own timings.
-    full = os.environ.get("VIRGIL_FULL_DURATIONS") == "1"
-    name = "test_durations_full.json" if full else "test_durations.json"
+    # other tiers do not: they pack by their own timings, as do the gate and
+    # main tiers, which run no `integration` test either.
+    if os.environ.get("VIRGIL_FULL_DURATIONS") == "1":
+        name = "test_durations_full.json"
+    elif os.environ.get("VIRGIL_GATE_DURATIONS") == "1":
+        name = "test_durations_gate.json"
+    else:
+        name = "test_durations.json"
     known = json.loads((HERE / name).read_text())
     mean = sum(known.values()) / len(known)
     loads = [0.0] * n
