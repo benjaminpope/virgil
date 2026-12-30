@@ -39,6 +39,7 @@ from scipy.special import logsumexp
 from . import _gauss_newton
 from ._deprecate import external_stacklevel
 from ._precision import cast_tree, in_float64, run_in
+from ._residuals import layout
 from ._utils import clean_json
 from .detection import _fingerprint
 from ._geometry import fringe_scales
@@ -2678,25 +2679,25 @@ def _temper_factors(data, positions, diam, vis_amp, names):
                 )
             )
             z = {}
-            n_vis = int(onp.size(d.vis))
-            n_phi = int(onp.size(d.phi))
-            if n_vis:
+            vis, phi = layout(d)[:2]
+            if vis.n_independent:
                 # whitened (and V² amplitude profiled, as in the fit)
-                z["vis"] = r[:n_vis] / scales["vis"]
-            if n_phi and d.phase_offsets is None:
+                z["vis"] = r[slice(*vis.rows)] / scales["vis"]
+            if phi.n_independent and d.phase_offsets is None:
                 # With ``with_closure_offsets`` the likelihood marginalizes an
                 # offset that this residual would show as channel-shared:
                 # that block takes the pooled f instead.
+                independent = r[phi.rows[0] :][: phi.n_independent]
                 if d.cp_noise is None:
-                    phi_r = r[n_vis : n_vis + n_phi]
+                    phi_r = independent
                 else:
                     cp = d.cp_noise
                     flat = onp.zeros(cp.valid.size)
-                    flat[cp.keep] = r[n_vis : n_vis + cp.size]
+                    flat[cp.keep] = independent
                     proj = onp.einsum(
                         "gkm,gk->gm", cp.basis, flat.reshape(cp.valid.shape)
                     )
-                    phi_r = onp.zeros(n_phi)
+                    phi_r = onp.zeros(int(onp.size(d.phi)))
                     onp.add.at(phi_r, cp.groups, onp.where(cp.mask, proj, 0.0))
                 z["phi"] = phi_r / scales["phi"]
             residuals.append(z)

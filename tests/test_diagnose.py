@@ -280,3 +280,8 @@ def test_chi2_by_observable_warns_only_when_gains_mix_the_observables(recwarn):
     with pytest.warns(UserWarning, match="calibration gains"):
         out = chi2_by_observable(VTRUTH, coupled)
     assert out["n"]["total"] > 0
+
+
+def test_short_baseline_residual_refuses_data_with_no_visibilities():
+    with pytest.raises(ValueError, match="no visibilities"):
+        short_baseline_residual(VTRUTH, VDATA.select(observables="phi"))

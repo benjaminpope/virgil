@@ -77,6 +77,7 @@ from .fitting import (
     fit,
 )
 from .newton_cg import cg_solve_scaled, decrement_bounds, newton_cg
+from ._residuals import rows_by_kind
 from .spectra import flux_at
 from ._noise_scale import (
     NoiseGroups,
@@ -3273,43 +3274,6 @@ def _laplace_draws(
     return out, chi2_map + gamma, int(r.size)
 
 
-def _observable_blocks(datasets):
-    """The rows of the residual vector of each observable: ``(rows, counts)``,
-    dicts from ``"vis"``, ``"phi"`` and the kinds of ``extras`` to the row indices
-    in [`whitened_residuals`][virgil.likelihood.whitened_residuals] (over
-    ``datasets``) and to the number of independent data. Correlated closure
-    phases have ``cp_noise.size`` combinations (the data) followed by one penalty
-    row per phase, which is not counted.
-    """
-    rows, counts = {}, {}
-    start = 0
-
-    def add(kind, n_rows, n_independent):
-        nonlocal start
-        if n_rows:
-            rows.setdefault(kind, []).append(onp.arange(start, start + n_rows))
-            counts[kind] = counts.get(kind, 0) + n_independent
-        start += n_rows
-
-    for d in datasets:
-        first = start
-        n_vis = int(onp.size(d.vis))
-        n_phi = int(onp.size(d.phi))
-        add("vis", n_vis, n_vis)
-        if d.cp_noise is None:
-            add("phi", n_phi, n_phi)
-        else:
-            add("phi", d.cp_noise.size + n_phi, d.cp_noise.size)
-        for block in d.extras:
-            add(block.kind, int(onp.size(block.data())), block.n_independent)
-        if start - first != d.n_residuals:
-            raise RuntimeError(
-                f"The observable blocks have {start - first} rows, but the "
-                f"data have {d.n_residuals} residuals."
-            )
-    return {k: onp.concatenate(v) for k, v in rows.items()}, counts
-
-
 @eqx.filter_jit
 def _jitted_white_jacobian(model, datasets, paths, regularizers):
     """The Jacobian of the white residual of ``datasets`` (``white_problem``'s
@@ -3710,7 +3674,7 @@ def chi2_by_observable(model, data, path=None):
             UserWarning,
             stacklevel=external_stacklevel(),
         )
-    rows, counts = _observable_blocks(observations)
+    rows, counts = rows_by_kind(observations)
     r = _residual_vector(model, observations)
     chi2 = {kind: float(onp.sum(r[idx] ** 2)) for kind, idx in rows.items()}
     n = dict(counts)
@@ -3744,7 +3708,7 @@ def _no_baselines(observations):
                 "marginalization mixes the residual rows, so a row does "
                 "not belong to one baseline."
             )
-    if not _observable_blocks(observations)[0].get("vis", ()).size:
+    if "vis" not in rows_by_kind(observations)[0]:
         return "The data have no visibilities."
     return None
 
@@ -3780,7 +3744,7 @@ def short_baseline_residual(model, data, quantile=0.2):
     reason = _no_baselines(observations)
     if reason:
         raise ValueError(reason)
-    rows, _ = _observable_blocks(observations)
+    rows, _ = rows_by_kind(observations)
     r = _residual_vector(model, observations)[rows["vis"]]
     rho = []  # spatial frequency B/λ of each visibility row of the residuals
     for d in observations:

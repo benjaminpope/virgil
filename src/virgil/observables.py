@@ -226,6 +226,11 @@ class _Block(eqx.Module):
         """The data vector of this block."""
         return self.values
 
+    @property
+    def n_data(self):
+        """The size of :meth:`data`, without computing it."""
+        return int(onp.size(self.values))
+
     def data_errors(self):
         """Uncertainties of :meth:`data`, for display and normalization."""
         return self.errors
@@ -1015,6 +1020,10 @@ class DifferentialPhase(_Block):
 
     @property
     def n_independent(self):
+        return int(self.keep.size)
+
+    @property
+    def n_data(self):
         return int(self.keep.size)
 
     def _project(self, phases):

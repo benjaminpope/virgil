@@ -1,0 +1,1 @@
+`BinaryPipeline` computed the reported residual skewness and kurtosis of data with four or more telescopes and extra observables from the penalty rows of the closure phases instead of the last extra rows; fitted values are unchanged.

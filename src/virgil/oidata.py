@@ -10,6 +10,7 @@ import zodiax as zdx
 
 from ._closure import ClosureNoise
 from ._deprecate import renamed
+from ._residuals import layout, rows_by_kind
 from ._utils import inflate_errors, wrap_phase
 from .gains import (
     ClosureOffsets,
@@ -1280,10 +1281,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         [`whitened_residuals`][virgil.likelihood.whitened_residuals] is
         longer for such data; see :attr:`n_residuals`.
         """
-        n = int(np.asarray(self.vis).size) + int(np.asarray(self.phi).size)
-        if self.cp_noise is not None:
-            n += self.cp_noise.size - int(np.asarray(self.phi).size)
-        return n + sum(block.n_independent for block in self.extras)
+        return sum(block.n_independent for block in layout(self))
 
     @property
     def n_residuals(self):
@@ -1294,10 +1292,10 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         per closure phase that keeps the likelihood continuous where a
         residual crosses ±π. Use ``n_independent`` for degrees of freedom.
         """
-        n = self.n_independent
-        if self.cp_noise is not None:
-            n += int(np.asarray(self.phi).size)
-        return n
+        return sum(
+            b.n_independent + (b.penalty[1] - b.penalty[0] if b.penalty else 0)
+            for b in layout(self)
+        )
 
     def noise_groups(self, by="kind"):
         """The noise groups of the data rows (the white residual, without the
@@ -1326,37 +1324,13 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         """
         if by not in (None, "kind"):
             raise ValueError(f"Group by None or 'kind', not {by!r}.")
-        n_vis = int(np.asarray(self.vis).size)
-        n_phi = int(np.asarray(self.phi).size)
-        if self.cp_noise is not None:
-            n_phi = int(self.cp_noise.size)
-        # rows from the data's own sizes (as `_observable_blocks` does), n from
-        # the blocks' count of independent data
-        sizes = [("vis", n_vis, n_vis), ("phi", n_phi, n_phi)]
-        sizes += [
-            (b.kind, int(onp.size(b.data())), int(b.n_independent))
-            for b in self.extras
-        ]
-        rows, count, start = {}, {}, 0
-        for kind, n_rows, n in sizes:
-            if n_rows:
-                rows.setdefault(kind, []).append(
-                    onp.arange(start, start + n_rows)
-                )
-                count[kind] = count.get(kind, 0) + n
-            start += n_rows
-        if start != self.n_independent:
-            raise RuntimeError(
-                f"The noise groups have {start} rows, but the data have "
-                f"{self.n_independent} independent observables."
-            )
+        rows, count = rows_by_kind([self], "white")
         if by is None:
-            rows = {"all": [onp.arange(start)]} if start else {}
-        merged = {k: onp.concatenate(v) for k, v in rows.items()}
+            n = self.n_independent
+            rows = {"all": onp.arange(n)} if n else {}
+            count = dict.fromkeys(rows, n)
         return NoiseGroups(
-            tuple(merged),
-            tuple(merged.values()),
-            tuple(count.get(k, len(r)) for k, r in merged.items()),
+            tuple(rows), tuple(rows.values()), tuple(count[k] for k in rows)
         ).check()
 
     def flatten_data(self):
