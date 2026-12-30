@@ -32,7 +32,7 @@ A list of files is read in order and concatenated. `TARGET_ID` numbering is per 
 - `"visamp"`: `OI_VIS` `VISAMP` beside `OI_VIS2`, as the table's `AMPTYP` declares it (`'absolute'`: $|V|$; `'correlated flux'`: $|V|$ times the total flux, up to a grey scale).
 - `"visphi"`: `OI_VIS` `VISPHI` as a differential phase, whatever its `PHITYP`, beside any closure phases.
 
-`VISPHI` and `VISAMP` rows are matched to visibility samples as closure-phase legs are (below); a reversed baseline negates the phase. With `extras`, `VISPHI` is never an absolute phase, so without `OI_T3` the phase block is empty. If `OI_VIS` holds correlated fluxes and there is no `OI_VIS2`, the visibility samples are flagged and the amplitudes go in `"visamp"`.
+`VISPHI` and `VISAMP` rows are matched to the visibility samples of their own `INSNAME`, or, only if it has none, of another of the same array with identical wavelengths; a reversed baseline negates the phase. With `extras`, `VISPHI` is never an absolute phase, so without `OI_T3` the phase block is empty. If `OI_VIS` holds correlated fluxes and there is no `OI_VIS2`, the visibility samples are flagged and the amplitudes go in `"visamp"`.
 
 With `bandwidth=True` the record also holds `"bandwidth"`, each sample's channel `EFF_BAND` (matched by wavelength within the selected `insname`; absent if the file gives only zeros or marks its widths `BANDEST = T`, as virgil's own files do when the width was unknown). It is off by default, so nothing is smeared unless you ask.
 

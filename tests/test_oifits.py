@@ -633,6 +633,7 @@ def test_closure_phases_of_two_insnames_share_nothing(spec):
     n_t3 = sum(item[1] for item in spec)
     expected = onp.kron(onp.eye(n_t3), onp.kron(t @ t.T / 3, onp.eye(2)))
     assert onp.allclose(data.cp_noise.correlation(data.phi.size), expected)
+    assert onp.allclose(data.model(TRUTH), data.flatten_data()[0], atol=1e-5)
     # A frame each, so per-frame gains and closure offsets are separate too.
     legs = onp.asarray(data.i_cps1).reshape(n_t3, -1)
     frames = [set(onp.asarray(data.frame)[k].tolist()) for k in legs]
@@ -649,6 +650,24 @@ def test_a_v2_only_insname_lends_to_one_closure_table():
     n_v2 = 2 * len(PAIRS)  # two channels of P0's rows, the first samples
     assert (first < n_v2).all()
     assert (second >= n_v2).all()
+
+
+def test_extras_rows_stay_with_their_own_insname():
+    # P0 stores (1, 3) reversed in OI_VIS2; its OI_VIS row must use that
+    # sample, not P1's forward one.
+    # No OI_T3, whose reversed leg would give P0 a (1, 3) sample of its own.
+    hdul = _instrument_tables(((True, False, True, False), V2_ONLY))
+    tables = {**_tables(waves=(4.4e-6, 4.8e-6)), "OI_VIS": _vis_table()}
+    for key in ("VISAMP", "VISAMPERR", "VISPHI", "VISPHIERR"):
+        tables["OI_VIS"][key] = onp.tile(tables["OI_VIS"][key][:, None], 2)
+    for name in ("P0", "P1"):
+        vis = build_hdulist(tables)["OI_VIS"]
+        vis.header["INSNAME"] = name
+        hdul.append(vis)
+    record = read_oifits(hdul, extras=("visamp",))
+    first, second = record["visamp"]["sample"].reshape(2, -1)
+    frame = record["frame"]
+    assert not set(frame[first].tolist()) & set(frame[second].tolist())
 
 
 def test_closure_phases_never_pair_with_another_array():

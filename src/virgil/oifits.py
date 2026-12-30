@@ -391,9 +391,12 @@ class _BaselineLookup:
         nwave = [n for _, n, _, _, _ in self._order]
         return onp.repeat(onp.array(self._pairs, int).reshape(-1, 2), nwave, 0)
 
+    def set_own(self):
+        """Call once the visibility rows are in: their tables never borrow."""
+        self._own = frozenset(self._waves)
+
     def set_closure_tables(self, closure_ins):
         """Fix who may lend rows; call before any closure-phase leg."""
-        self._own = frozenset(self._waves)
         self._lenders = self._own - frozenset(closure_ins)
 
     def find_leg(self, ins, pair, mjd, wave, time=0.0):
@@ -428,11 +431,11 @@ class _BaselineLookup:
     def find(self, ins, pair, mjd, wave=None, time=0.0):
         """Return ``(start, nwave)`` of the nearest row, or None.
 
-        Tried under ``ins`` (an ``(ARRNAME, INSNAME)`` pair) first, then under
-        other ``INSNAME``s of the same array with identical wavelengths.
+        Tried under ``ins`` (an ``(ARRNAME, INSNAME)`` pair); if it has no
+        visibility rows, then under others of its array and wavelengths.
         """
         found = self._find_in(ins, pair, mjd, time)
-        if found is not None or wave is None:
+        if found is not None or wave is None or ins in self._own:
             return found
         for other in self._matching(ins, wave):
             found = self._find_in(other, pair, mjd, time)
@@ -588,6 +591,7 @@ def _read_visibilities(tables, wavelengths, target_id, extras=()):
         vis.append(values.reshape(-1))
         d_vis.append(errors.reshape(-1))
         vis_flag.append(flag.reshape(-1))
+    lookup.set_own()
 
     record = {
         "u": onp.concatenate(u),
