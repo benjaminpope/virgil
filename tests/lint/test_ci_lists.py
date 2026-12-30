@@ -31,7 +31,9 @@ def test_files_skipped_in_float32_force_float64():
         r"    with jax\.enable_x64\(True\):\n        yield\n"
     )
     for name in FORCES_FLOAT64:
-        assert fixture.search((ROOT / "tests" / name).read_text()), name
+        text = (ROOT / "tests" / name).read_text()
+        assert fixture.search(text), name
+        assert "validates(" not in text, name
 
 
 def test_the_census_paths_exist():
@@ -50,3 +52,10 @@ def test_the_release_check_wants_the_carbon_sources_that_exist():
     check = _load(".github/scripts/release_check.py")
     carbon = _load("scripts/dev_carbon.py")
     assert check.CARBON_SOURCES == set(carbon.SOURCES)
+
+
+def test_the_floor_jobs_run_every_float32_file():
+    # They have no float64 counterpart.
+    jobs = ci.choose("pull_request", pyproject=True)["include"]
+    floors = [j for j in jobs if j.get("lowest")]
+    assert floors and not any(j["skip_forced_x64"] for j in floors)

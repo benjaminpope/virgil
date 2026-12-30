@@ -212,7 +212,12 @@ def choose(
         job["timeout"] = TIMEOUTS[name]
         job["census"] = full or (name == "gate" and census)
         # Only where the float64 jobs run the same tests (tests/conftest.py).
-        job["skip_forced_x64"] = name in ("gate", "main") and job["x64"] == "0"
+        # The floor jobs are float32 only, so they run every file.
+        job["skip_forced_x64"] = (
+            name in ("gate", "main")
+            and job["x64"] == "0"
+            and not job.get("lowest")
+        )
     return {"include": include}
 
 
