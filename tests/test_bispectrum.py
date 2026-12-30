@@ -140,8 +140,10 @@ def test_matches_the_dense_covariance(n_tel, rank, x64):
     with jax.enable_x64(x64):
         data = bispectrum(n_tel)
         chi2, loglike, dense_rank = dense(n_tel, 2)
-        got = np.sum(whitened_residuals(MODEL, data) ** 2)
-        got_loglike = model_loglike(MODEL, data)
+        # Built here, so that its parameters have this case's precision.
+        model = BinaryModelCartesian(DRA, DDEC, FLUX)
+        got = np.sum(whitened_residuals(model, data) ** 2)
+        got_loglike = model_loglike(model, data)
 
     # Three, seven and twenty-five independent rows of each frame.
     assert dense_rank == 2 * rank == data.n_independent
