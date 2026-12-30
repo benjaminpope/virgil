@@ -103,9 +103,18 @@ jobs:
           shard = conftest._shard_files(files, int(n))
           print('\n'.join(sorted(f for f in files if shard[f] == int(k) - 1)))
           " | shasum -a 256 | cut -c1-8)
+          # XLA's CPU cache entries only load on the CPU model that compiled
+          # them, and GitHub's runners differ, so the model is in the key.
+          model=$(lscpu 2>/dev/null | grep 'Model name' || sysctl -n machdep.cpu.brand_string)
+          echo "$model"
+          .venv/bin/python -c "
+          import jax; from jax._src.lib import xla_client
+          print('topology', xla_client.get_topology_for_devices(jax.devices()).fingerprint())"
+          cpu=$(echo "$model" | shasum -a 256 | cut -c1-6)
+          echo "cpu=$cpu" >> "$GITHUB_OUTPUT"
           echo "jax=$jax" >> "$GITHUB_OUTPUT"
           echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
-          echo "prefix=jax-${{ matrix.id }}-jax$jax-pack$pack-" >> "$GITHUB_OUTPUT"
+          echo "prefix=jax-${{ matrix.id }}-jax$jax-cpu$cpu-pack$pack-" >> "$GITHUB_OUTPUT"
 
       # A run that will save a new key starts from nothing.
       - name: look up this week's cache
@@ -124,7 +133,7 @@ jobs:
           # trailing dash stops id "...shard1of3" matching other ids).
           restore-keys: |
             ${{ steps.key.outputs.prefix }}
-            jax-${{ matrix.id }}-jax${{ steps.key.outputs.jax }}-
+            jax-${{ matrix.id }}-jax${{ steps.key.outputs.jax }}-cpu${{ steps.key.outputs.cpu }}-
             ${{ runner.os == 'macOS' && format('jax-{0}-py{1}-x640-shard', matrix.os, matrix.python-version) || '' }}
 
       # loadgroup keeps each xdist_group module on one worker. The JUnit
@@ -156,7 +165,7 @@ jobs:
           # is native code, not worth a retry).
           # -v cancels addopts' -q so xdist's "maximum crashed workers reached"
           # line shows: after a second kill the rest of the shard is dropped.
-          .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'auto') }} --dist loadgroup -v -rs --durations=30 \
+          .venv/bin/python -m pytest -n ${{ matrix.workers || (matrix.lowest && '2' || 'logical') }} --dist loadgroup -v -rs --durations=30 \
             --timeout=${{ matrix.timeout }} --timeout-method=thread --max-worker-restart ${{ runner.os == 'macOS' && '0' || '1' }} \
             --ignore=tests/lint \
             ${{ (matrix.fast_only || !matrix.integration) && '-m "not integration"' || '' }} \
@@ -186,7 +195,7 @@ jobs:
       - name: save JAX compilation cache
         # macOS saves only from a green scheduled or dispatched run: a crashed
         # run's partial cache left every later macOS run cold.
-        if: always() && ((runner.os != 'macOS' && (github.event_name == 'push' || github.event_name == 'schedule')) || (runner.os == 'macOS' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && job.status == 'success')) && steps.lookup.outputs.cache-hit != 'true'
+        if: always() && ((runner.os != 'macOS' && (github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule')) || (runner.os == 'macOS' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && job.status == 'success')) && steps.lookup.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: {path: .jax-cache, key: "${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}"}
 
