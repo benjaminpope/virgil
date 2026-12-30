@@ -1779,10 +1779,18 @@ def plot_oidata_overview(oidata, figsize=(15, 4.5)):
 
     phi = onp.rad2deg(onp.asarray(oidata.phi))
     d_phi = onp.rad2deg(onp.asarray(oidata.d_phi))
+    legs = None
+    if oidata.cp_flag:
+        legs = [oidata.i_cps1, oidata.i_cps2, oidata.i_cps3]
+    for block in oidata.extras:
+        if block.kind == "bispectrum" and block.n_data:
+            _, phase, _, d_phase = block.closure_data()
+            phi = onp.rad2deg(onp.asarray(phase))
+            d_phi = onp.rad2deg(onp.asarray(d_phase))
+            legs = [block.i1, block.i2, block.i3]
     if oidata.phi_mat is None and phi.size:
-        if oidata.cp_flag:
-            legs = [onp.asarray(i) for i in (oidata.i_cps1, oidata.i_cps2)]
-            legs.append(onp.asarray(oidata.i_cps3))
+        if legs is not None:
+            legs = [onp.asarray(i) for i in legs]
             x = onp.max([baseline[leg] for leg in legs], axis=0)
             ax_phi.set_xlabel("Longest baseline (Mλ)")
             ax_phi.set_ylabel("Closure phase (deg)")

@@ -115,8 +115,8 @@ authors = "Meimon, Mugnier & Le Besnerais"
 year = 2005
 title = "Convex approximation to the likelihood criterion for aperture synthesis imaging"
 doi = "10.1364/JOSAA.22.002348"
-used_in = ["virgil.gains:ClosureOffsets"]
-note = "JOSA A 22, 2348"
+used_in = ["virgil.gains:ClosureOffsets", "virgil.observables:BispectrumBlock"]
+note = "JOSA A 22, 2348; also the local convex bispectrum likelihood, as described by Thiebaut & Young 2017"
 bibcode = "2005JOSAA..22.2348M"
 verified = true
 verified_via = "ads"
@@ -550,8 +550,8 @@ verified_via = "ads"
 authors = "Thiébaut & Young"
 year = 2017
 title = "Principles of image reconstruction in optical interferometry: tutorial"
-used_in = ["virgil.imaging:Laplacian", "virgil.imaging:diagnose"]
-note = "JOSA A 34, 904"
+used_in = ["virgil.imaging:Laplacian", "virgil.imaging:diagnose", "virgil.observables:BispectrumBlock"]
+note = "JOSA A 34, 904; Eq. 53 gives the elliptical bispectrum noise model"
 bibcode = "2017JOSAA..34..904T"
 arxiv = "1708.08390"
 verified = true
@@ -2751,3 +2751,46 @@ verified = true
 verified_via = "crossref"
 used_in = ["virgil.imaging:_guard"]
 note = "Numer. Math. 55, 377; the conjugate-gradient step clipped to the box and its decrease along the clipped step (a generalized Cauchy point, after Conn, Gould & Toint 1988, SIAM J. Numer. Anal. 25, 433): the box-constrained soft-mode guard of the Level 1 certificate"
+
+[ref.wirnitzer1985]
+authors = "Wirnitzer"
+year = 1985
+title = "Bispectral analysis at low light levels and astronomical speckle masking"
+doi = "10.1364/JOSAA.2.000014"
+used_in = ["virgil.observables:BispectrumBlock"]
+note = "JOSA A 2, 14; photon bias of the bispectrum, which T3AMP must be corrected for (abstract read only)"
+bibcode = "1985JOSAA...2...14W"
+verified = true
+verified_via = "ads"
+role = "context"
+
+[ref.gordon2012]
+authors = "Gordon & Buscher"
+year = 2012
+title = "Detection noise bias and variance in the power spectrum and bispectrum in optical interferometry"
+doi = "10.1051/0004-6361/201117335"
+used_in = ["virgil.observables:BispectrumBlock"]
+note = "A&A 541, A46; bias-free bispectrum estimators (abstract read only)"
+bibcode = "2012A&A...541A..46G"
+arxiv = "1106.3196"
+verified = true
+verified_via = "ads"
+role = "context"
+
+[ref.buscher1994]
+authors = "Buscher"
+year = 1994
+title = "Direct maximum-entropy image reconstruction from the bispectrum"
+used_in = ["virgil.observables:BispectrumBlock"]
+note = "IAU Symp. 158, 91; fits the bispectrum assuming Gaussian noise; it gives no elliptical noise formula"
+bibcode = "1994IAUS..158...91B"
+verified = false
+role = "context"
+
+[ref.virgil_radial_bispectrum]
+authors = "virgil (own design)"
+year = 2026
+title = "Correlation |T||T|^T/3 of the real (radial) bispectrum residuals of triangles sharing baselines"
+used_in = ["virgil.observables:BispectrumBlock"]
+note = "Our own derivation from independent, equal baseline noise; not published"
+verified = false
