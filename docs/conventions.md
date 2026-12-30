@@ -267,7 +267,7 @@ with jax.default_device(mtl):
 
 - Good for [`likelihood_grid`][virgil.grid_fit.likelihood_grid] and [`injection_recovery`][virgil.detection.injection_recovery]: on an M4 MacBook Air (2026-12-03, 24-baseline fixture) about 3–6× faster warm than its CPU at 2 threads, and within about 0.1 in log-likelihood of CPU float32 on a peak of 281.
 - Keep on the CPU: `fit`, NUTS, pipelines and anything float64. Sequential work is much slower on Metal, so do not make it the default device.
-- `fit` moves its float64 work (the default) to the CPU even inside a GPU scope, so keep `cpu` in `JAX_PLATFORMS`. Its result comes back on the GPU when the ambient precision is float32; with x64 on globally it stays on the CPU. The scope decides the device, not the data: called outside a GPU scope, `fit` runs on the CPU even if the data are on the GPU.
+- `fit` (float64 by default) and virgil's other float64 steps move to the CPU by themselves, even inside a GPU scope, so keep `cpu` in `JAX_PLATFORMS`: without it they raise an error. The result of `fit` comes back on the GPU when the ambient precision is float32; with x64 on globally it stays on the CPU. The scope decides the device, not the data: called outside a GPU scope, `fit` runs on the CPU even if the data are on the GPU.
 - Known limit (2026-12-03): with jax 0.12.1 and jax-graft 0.0.5, `jax.random.normal` fails on Metal, so `injection_recovery` cannot draw there; jax 0.12.0.1 works.
 
 Only `"gpu"` gets the accelerator batch and memory budgets (calibrated on an A100); Metal, TPU and the CPU get the CPU ones. Pass `batch_size=` or `memory_budget=` to override.
