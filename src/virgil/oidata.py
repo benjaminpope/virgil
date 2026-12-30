@@ -2083,11 +2083,12 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         if not self.cp_flag or not self.phi.size:
             raise ValueError("The bispectrum needs closure phases.")
         amplitudes = self.vis.size or any(
-            b.kind == "visamp" and b.n_data for b in self.extras
+            b.kind in ("visamp", "corrflux") and b.n_data for b in self.extras
         )
         if amplitudes and vis is None:
             raise ValueError(
-                "These data have visibilities, which share noise with T3AMP: "
+                "These data have visibility amplitudes or correlated fluxes, "
+                "which share noise with T3AMP: "
                 "pass vis='drop' to remove them, or vis='independent' to "
                 "count the amplitudes twice."
             )
@@ -2143,7 +2144,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         ).with_noise(self._closure_noise)
         dropped = {"phi", "t3amp"}
         if vis == "drop":
-            dropped |= {"vis", "visamp"}
+            dropped |= {"vis", "visamp", "corrflux"}
         names = {"vis", "phi", *KINDS} - dropped
         out = self._keep_observables(names)
         extras = [b for b in self.extras if b.kind in names] + [block]

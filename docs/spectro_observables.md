@@ -279,21 +279,26 @@ for closure phases) and |T||T|ᵀ/3 (real parts), with T the triangle-by-baselin
 matrix. The radial correlation is virgil's own derivation from independent,
 equal baseline noise; it is not published.
 
-It can help where V² are missing or poor, and where closure phases are very
-noisy. It adds little where V² are good and the phases are precise. Before
-using it:
+It can help where V² are missing or poor, and with noisy closure phases, as it
+has no phase wraps. It adds little where V² are good and the phases are
+precise. Before using it:
+
+- `T3PHIERR` must be well below 1 rad. The elliptical noise replaces the arc of
+  constant |B| by its tangent, and virgil does not check this.
 
 - `T3AMP` must be calibrated and corrected for the photon bias of the triple
   product ([Wirnitzer 1985](references.md#wirnitzer1985)). virgil does neither.
 - The fitted amplitude is biased at low S/N. Triangles with `T3AMP` / `T3AMPERR`
   below 3 are refused; `min_snr` lowers this.
-- V² from the same frames as `T3AMP` count the same photons twice. Pass
+- V², `VISAMP` and correlated fluxes from the same frames as `T3AMP` count the
+  same photons twice. Pass
   `vis="drop"`, or `vis="independent"` only if they are independent.
 - Its evidence is not comparable with that of a closure-phase fit, since the
   data are different.
 
 `with_bispectrum` needs closure phases, and a `T3AMP` for each of them. It
-refuses data with visibilities unless `vis` is given, and projected phases.
+refuses data with visibility amplitudes or correlated fluxes unless `vis` is
+given, and projected phases.
 
 Calibration gains and closure-phase offsets cannot be marginalized with it,
 and `phi_error` and `phi_scale` do not apply; scale its errors with

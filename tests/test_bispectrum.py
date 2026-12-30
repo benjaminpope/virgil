@@ -309,6 +309,69 @@ def test_simulated_data_have_unit_reduced_chi2(n_tel):
     assert np.max(np.abs(whitened_residuals(MODEL, clean))) < 1e-2
 
 
+def test_correlated_fluxes_count_as_amplitudes():
+    size = geometry(4, 2)[0].size
+    visamp = {
+        "sample": onp.arange(size),
+        "value": onp.ones(size),
+        "error": onp.full(size, 0.05),
+        "flag": onp.zeros(size, bool),
+        "amptyp": "correlated flux",
+    }
+    data = closure_data(4, visamp=visamp).select(
+        observables=("phi", "t3amp", "corrflux")
+    )
+    with pytest.raises(ValueError, match="correlated fluxes"):
+        data.with_bispectrum()
+    dropped = data.with_bispectrum(vis="drop")
+    assert [b.kind for b in dropped.extras] == ["bispectrum"]
+
+
+@pytest.mark.parametrize("n_tel", [4, 6])
+def test_whitened_baseline_noise_is_white(n_tel):
+    """Noise drawn on the baseline visibilities, not by virgil.
+
+    This checks the radial and tangential correlations of the triangles:
+    the whitened rows of many draws must have the identity covariance.
+    """
+    s, n_draw = 1e-4, 20000  # relative noise per part of each baseline
+    with jax.enable_x64(True):
+        u, v, legs, _ = geometry(n_tel, 1)
+        cvis = binary_vis(u, v)
+        b = cvis[legs[:, 0]] * cvis[legs[:, 1]] * onp.conj(cvis[legs[:, 2]])
+        data = closure_data(
+            n_tel,
+            n_frame=1,
+            noise=0.0,
+            d_phi=onp.full(len(legs), onp.sqrt(3) * s),
+            t3amp={
+                "value": onp.abs(b),
+                "error": onp.sqrt(3) * s * onp.abs(b),
+            },
+        ).with_bispectrum(vis="drop")
+        block = data.extras[0]
+        rng = onp.random.default_rng(4)
+        a, c = rng.standard_normal((2, n_draw, u.size))
+
+        def white(vis):
+            x, _ = block.whiten(
+                block.predict(None, vis), block.values, block.errors
+            )
+            return x
+
+        rows = onp.asarray(
+            jax.vmap(white)(np.asarray(cvis * (1 + s * (a + 1j * c))))
+        )
+
+    covariance = rows.T @ rows / n_draw
+    # An element's standard error is at most sqrt(2 / n_draw); five of them.
+    onp.testing.assert_allclose(
+        covariance,
+        onp.eye(data.n_independent),
+        atol=5 * onp.sqrt(2 / n_draw),
+    )
+
+
 def test_select_and_splits_keep_triangles_whole():
     data = bispectrum(4)
     parts = data.split_by_epoch()
