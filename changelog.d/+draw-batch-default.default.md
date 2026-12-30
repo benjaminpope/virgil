@@ -1,0 +1,1 @@
+On an Apple GPU, `injection_recovery` now searches up to 64 draws together without being asked (`draw_batch=None`; other devices still take one at a time), and a pipeline's `run.json` records the `device` it ran on.

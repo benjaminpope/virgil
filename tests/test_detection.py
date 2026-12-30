@@ -7,6 +7,7 @@ and small grids, so that these run on a laptop.
 import dataclasses
 import itertools
 import warnings
+from types import SimpleNamespace
 
 import equinox as eqx
 import jax
@@ -479,16 +480,27 @@ def test_draw_batch_vectorizes_the_same_draws():
     # draw_batch > 1 vmaps the search over draws (the tutorial uses it to
     # amortise the flux optimizer's loop); draw i keeps its key.
     inj = injection_grid([60.0], [1e-2], 4, 1)
-    a = _recover(key=7, n_null=4, injections=inj)
-    b = _recover(key=7, n_null=4, injections=inj, draw_batch=2)
-    for part in ("null", "injected"):
-        for stat in STATISTICS:
-            onp.testing.assert_allclose(
-                getattr(b, part)[stat],
-                getattr(a, part)[stat],
-                rtol=1e-3,
-                atol=1e-3,
-            )
+    a = _recover(key=7, n_null=4, injections=inj, draw_batch=1)
+    for draw_batch in (None, 64):
+        b = _recover(key=7, n_null=4, injections=inj, draw_batch=draw_batch)
+        for part in ("null", "injected"):
+            for stat in STATISTICS:
+                onp.testing.assert_allclose(
+                    getattr(b, part)[stat],
+                    getattr(a, part)[stat],
+                    rtol=1e-3,
+                    atol=1e-3,
+                )
+
+
+@pytest.mark.parametrize(
+    "platform, most", [("mtl", 64), ("gpu", 1), ("cpu", 1)]
+)
+def test_default_draw_batch_follows_the_device(platform, most, monkeypatch):
+    device = SimpleNamespace(platform=platform)
+    monkeypatch.setattr(detection, "_active_device", lambda: device)
+    assert detection._default_draw_batch(4) == min(4, most)
+    assert detection._default_draw_batch(1000) == most
 
 
 def test_system_template_and_bootstrap_noise_run_through_the_driver():

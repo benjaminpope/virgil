@@ -108,6 +108,8 @@ def provenance():
     """Versions and platform of this process, for ``run.json``."""
     import jax
 
+    from .._precision import _active_device
+
     return {
         "virgil": _version("virgil-astro"),
         "jax": _version("jax"),
@@ -120,6 +122,8 @@ def provenance():
         "python": platform.python_version(),
         "platform": platform.platform(),
         "backend": jax.default_backend(),
+        # unlike backend, this follows jax.default_device
+        "device": _active_device().platform,
         "x64": bool(jax.config.jax_enable_x64),
     }
 

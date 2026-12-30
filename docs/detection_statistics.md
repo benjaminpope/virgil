@@ -157,6 +157,11 @@ within one search's usual budget. An explicit `batch_size` applies to each
 of the `draw_batch` searches evaluated together, multiplying the working set
 by `draw_batch`.
 
+By default `draw_batch` is 1, except on an Apple GPU (JAX platform `mtl`),
+where it is the number of draws, up to 64 (and at most `chunk_size`): one draw
+at a time is slower there than on the CPU. The choice follows
+`jax.default_device`, not the device to which data are committed.
+
 Draw `i` of the null (or of the injections) uses
 `fold_in(fold_in(key, 0 or 1), i)`, so results do not depend on `draw_batch`
 or `chunk_size`. `chunk_size`, the draws per kernel call, is rounded up to a

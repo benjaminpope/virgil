@@ -254,6 +254,7 @@ def test_run_folder_layout(full_run):
     assert run["stability"] == "provisional" and run["error"] is None
     assert list(run["stages"]) == list(STAGES)
     assert run["provenance"]["virgil"] == virgil.__version__
+    assert run["provenance"]["device"] == jax.devices()[0].platform
     assert set(run["config"]) == set(DEFAULTS)
     for name in (
         "summary.json",
@@ -387,6 +388,22 @@ def test_ruffio_limits_are_the_default_on_the_search_maps(full_run):
     assert onp.isnan(grid["limit_flux"][inside | bad]).all()
     want = truncnorm.ppf(q, -mu[ok] / s[ok], onp.inf, loc=mu[ok], scale=s[ok])
     onp.testing.assert_allclose(grid["limit_flux"][ok], want, rtol=1e-4)
+
+
+def test_run_folder_without_device_resumes_and_validates(
+    full_run, data, tmp_path
+):
+    """virgil 0.4.3 wrote no ``provenance.device``."""
+    pipeline, _ = full_run
+    out = tmp_path / "run"
+    shutil.copytree(pipeline.output, out)
+    run = json.loads((out / "run.json").read_text())
+    del run["provenance"]["device"]
+    (out / "run.json").write_text(json.dumps(run))
+    assert cli.main(["validate", str(out)]) == 0
+    again = BinaryPipeline(data, output=out, quicklook_execute=False, **TINY)
+    again.run()
+    assert _started(out)[0] == _started(pipeline.output)[0]  # nothing reran
 
 
 def test_limits_recompute_search_maps_missing_from_an_older_run(
