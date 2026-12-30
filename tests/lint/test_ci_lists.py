@@ -25,6 +25,10 @@ def test_no_file_skipped_in_float64_carries_evidence():
         assert "validates(" not in (ROOT / "tests" / name).read_text(), name
 
 
+def test_no_file_is_skipped_in_both_precisions():
+    assert set(DTYPE_INDEPENDENT).isdisjoint(FORCES_FLOAT64)
+
+
 def test_files_skipped_in_float32_force_float64():
     fixture = re.compile(
         r"@pytest\.fixture\([^)]*autouse=True[^)]*\)\ndef \w+\(\):\n"

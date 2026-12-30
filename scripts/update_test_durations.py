@@ -94,10 +94,12 @@ def marked(marker):
     """
 
     def names(node):
+        # The decorator itself, not its arguments: a mark on one
+        # ``pytest.param`` does not mark the whole test.
         for dec in getattr(node, "decorator_list", []):
-            for part in ast.walk(dec):
-                if isinstance(part, ast.Attribute):
-                    yield part.attr
+            part = dec.func if isinstance(dec, ast.Call) else dec
+            if isinstance(part, ast.Attribute):
+                yield part.attr
 
     found = set()
     for path in sorted((ROOT / "tests").glob("test_*.py")):
