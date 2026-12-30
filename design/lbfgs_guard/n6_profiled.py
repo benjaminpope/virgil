@@ -14,7 +14,6 @@ import sys
 import warnings
 
 import jax
-import numpy as onp
 import numpyro.distributions as dist
 import yaml
 
