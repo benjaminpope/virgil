@@ -146,9 +146,11 @@ def test_matches_the_dense_covariance(n_tel, rank, x64):
     # Three, seven and twenty-five independent rows of each frame.
     assert dense_rank == 2 * rank == data.n_independent
     assert data.n_residuals == data.n_independent
-    # float32: phases of ~10 rad carry ~1e-6, over errors of 0.01.
-    onp.testing.assert_allclose(got, chi2, rtol=tol(1e-9, 1e-3))
-    onp.testing.assert_allclose(got_loglike, loglike, rtol=tol(1e-9, 1e-3))
+    # float32: phases of ~10 rad carry ~1e-6, over errors of 0.01. tol()
+    # would read the ambient precision, not this case's.
+    rtol = 1e-9 if x64 else 1e-3
+    onp.testing.assert_allclose(got, chi2, rtol=rtol)
+    onp.testing.assert_allclose(got_loglike, loglike, rtol=rtol)
 
 
 def test_three_telescopes_reduce_to_the_closure_phase_likelihood():
