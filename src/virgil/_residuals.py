@@ -24,7 +24,7 @@ def layout(data):
     n_vis, n_phi = int(onp.size(data.vis)), int(onp.size(data.phi))
     # Correlated closure phases: ``cp_noise.size`` independent combinations,
     # then one penalty row per phase.
-    cp = data.cp_noise
+    cp = data.cp_noise if data._phases_wrap else None
     n_cp = n_phi if cp is None else int(cp.size)
     # (name, kind, data rows, white rows, independent data)
     parts = [("vis", "vis", n_vis, n_vis, n_vis)]
