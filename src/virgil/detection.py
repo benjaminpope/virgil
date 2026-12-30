@@ -48,7 +48,7 @@ from ._noise_scale import (
     warn_flipped_phases,
     white_problem,
 )
-from ._precision import cast_tree, run_in
+from ._precision import cast_tree, off_limited_device, run_in
 from .likelihood import build_model, loglike
 from .limits import nsigma
 from ._deprecate import CheckWarning, external_stacklevel
@@ -545,7 +545,8 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
     factors = dict.fromkeys(kinds, 1.0)
     if report["converged"]:
         factors.update({k: g["s"] for k, g in report["groups"].items()})
-        data = data.with_error_scale(factors)
+        with off_limited_device():
+            data = data.with_error_scale(factors)
     else:
         warnings.warn(
             "rescale_errors(): the noise scales did not converge, so the "

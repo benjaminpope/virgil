@@ -28,7 +28,7 @@ import numpy as onp
 from jax.flatten_util import ravel_pytree
 
 from ._deprecate import deprecated_name, external_stacklevel, old_order
-from ._precision import cast_tree, run_in
+from ._precision import cast_tree, off_limited_device, run_in
 from ._utils import concrete as _concrete
 from .likelihood import loglike
 from .models import SourceModel
@@ -260,7 +260,8 @@ def _leaf_shapes(params, model):
     """
     if not isinstance(model, SourceModel):
         return None
-    shapes = tuple(tuple(onp.shape(model.get(p))) for p in params)
+    with off_limited_device():
+        shapes = tuple(tuple(onp.shape(model.get(p))) for p in params)
     return None if all(s == () for s in shapes) else shapes
 
 
@@ -319,9 +320,8 @@ def _hessian_then(finish, values, params, data, model, dtype):
     ambient = _ambient_dtype()
     shapes = _leaf_shapes(params, model)
     with run_in(dtype):
-        values, data, model = cast_tree(
-            (np.asarray(values, dtype=float), data, model), dtype
-        )
+        values, data, model = cast_tree((values, data, model), dtype)
+        values = np.asarray(values, dtype=float)
         hess = _neg_loglike_hessian(values, tuple(params), data, model, shapes)
         result = finish(hess)
     return cast_tree(result, ambient)
@@ -424,9 +424,8 @@ def laplace_parameter_uncertainty(
         idx = sum(sizes[:k])
     ambient = _ambient_dtype()
     with run_in(dtype):
-        values, data, model = cast_tree(
-            (np.asarray(values, dtype=float), data, model), dtype
-        )
+        values, data, model = cast_tree((values, data, model), dtype)
+        values = np.asarray(values, dtype=float)
         d2_axis = _neg_loglike_curvature(
             values, idx, tuple(params), data, model, shapes
         )

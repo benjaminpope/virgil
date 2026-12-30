@@ -232,7 +232,7 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         of a group (0.8-1.0 of the exact value).
     """
     groups = (problem.groups if groups is None else groups).check()
-    with jax.enable_x64(True):
+    with run_in("float64"):
         args = cast_tree((problem, dense, flat, prior), "float64")
         return _group_scales(args[0], groups, *args[1:])
 
@@ -312,9 +312,16 @@ def closed_triangles(data):
     )
 
 
-def flat_basis(columns, floor, datasets, caller):
+def flat_basis(columns, floor, datasets, caller, size=None):
     """`_flat_basis` of the free parameters' columns, computed on
-    `closed_triangles` data, warning where the count may still be wrong."""
+    `closed_triangles` data, warning where the count may still be wrong.
+
+    ``size`` (n,) divides the rows, and so the rounding noise in them, while
+    the columns are counted: scaling rows does not change the rank, and one
+    steep row (a phase at a visibility null) then hides no column.
+    """
+    if size is not None:
+        columns = columns / size[:, None]
     u, sv = _unit_svd(columns, floor)
     counted = sv > _FLAT_CUT * sv[0] if sv.size else sv > 0
     operator = any(d.phi_mat is not None for d in datasets)
@@ -327,7 +334,8 @@ def flat_basis(columns, floor, datasets, caller):
             "another degenerate parameter.",
             stacklevel=external_stacklevel(),
         )
-    return u[:, counted]
+    u = u[:, counted]
+    return u if size is None else np.linalg.qr(u * size[:, None])[0]
 
 
 def warn_flipped_phases(model, data, scale, caller, reference):
@@ -355,7 +363,7 @@ def warn_flipped_phases(model, data, scale, caller, reference):
         if offsets is not None and not offsets.scale_penalty:
             sigma = scaled.d_phi
             rows = rows * sigma / np.hypot(sigma, offsets.marginal_std())
-    left_out = float(np.sum(rows**2))
+        left_out = float(np.sum(rows**2))
     if left_out > 2 * n_phi:
         warnings.warn(
             f"{caller}(): closure phases are far from {reference}, which the "
@@ -391,22 +399,30 @@ def _group_scales(problem, groups, dense, flat, prior):
     flat = np.asarray(zero if flat is None else flat, float)
     if flat.size:
         # A column is invisible if a unit step of its parameter moves the
-        # residual by under 1e-12 of an error bar (or of the latents' columns,
-        # which have no units).
-        size = float(np.linalg.norm(dense, 2)) if n_z else 0.0
-        flat = _flat_basis(flat, 1e-12 * max(size, n**0.5))
+        # residual by under 1e-12 of an error bar.
+        flat = _flat_basis(flat, 1e-12 * n**0.5)
     else:
         flat = flat.reshape(n, 0)
-    cols = np.concatenate([dense, flat], axis=1)
-    pi = np.zeros((cols.shape[1],) * 2)
-    pi = pi.at[:n_z, :n_z].set(np.eye(n_z))
     if prior is not None:
         prior = np.asarray(prior, float)
         if prior.ndim != 2 or prior.shape[1] != n_z:
             raise ValueError(
                 f"prior must have shape (m, {n_z}), got {prior.shape}."
             )
-        pi = pi.at[:n_z, :n_z].add(prior.T @ prior)
+        root = np.linalg.cholesky(np.eye(n_z) + prior.T @ prior)
+        dense = np.linalg.solve(root, dense.T).T
+    if n_z:
+        # Orthogonal columns, clear of the flat ones: the same γ and r2, and
+        # one very large column (closure phases at a visibility null) cannot
+        # make the Gram matrix indefinite by rounding. Cholesky does not mind
+        # the columns' sizes, only the angles between them.
+        for _ in range(2):  # the second pass removes the first's rounding
+            dense = dense - flat @ (flat.T @ dense)
+        u, sv, _ = np.linalg.svd(dense, full_matrices=False)
+        dense = u * sv
+        n_z = dense.shape[1]
+    cols = np.concatenate([dense, flat], axis=1)
+    pi = np.diag((np.arange(cols.shape[1]) < n_z).astype(float))
     v = np.concatenate([x[:, None], cols], axis=1)
 
     def solve(beta):

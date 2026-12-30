@@ -1,10 +1,14 @@
+import os
+import subprocess
+import sys
 import warnings
+from pathlib import Path
 
 import equinox as eqx
 import jax
 import jax.numpy as np
-import lineax as lx
 import numpy as onp
+import lineax as lx
 import optimistix as optx
 import numpyro
 import numpyro.distributions as dist
@@ -289,6 +293,236 @@ def test_precision_helpers():
         with run_in("float16"):
             pass
     assert onp.asarray(cast_tree(tree, "float32")["a"]).dtype == onp.float32
+    # nothing to convert, so nothing is copied
+    single = {"a": np.ones(2, dtype=np.float32)}
+    assert cast_tree(single, "float32")["a"] is single["a"]
+
+
+# CI has no Apple GPU, so the second of two CPU devices stands in for one
+_TWO_DEVICES = """
+import io, logging
+import jax, numpyro.distributions as dist
+import jax.numpy as np
+import numpy as onp
+from virgil import _noise_scale, _precision, imaging, laplace_cov, radio_clean
+from virgil._precision import cast_tree, run_in
+from virgil.detection import rescale_errors
+from virgil.fields import GaussianField
+from virgil.fitting import fit
+from virgil.imaging import log_evidence
+from virgil.models import Image, PointSource, System
+from virgil.radio_clean import clean
+from tests import test_evidence, test_radio_clean
+from tests.test_fitting import DATA, PRIORS, START, TRUTH
+
+cpu, gpu = jax.devices()
+_precision._lacks_float64 = lambda device: device == gpu
+
+
+def on(tree, device):
+    return all(x.devices() == {device} for x in jax.tree.leaves(tree))
+
+
+with jax.enable_x64(True):
+    data, start = cast_tree((DATA, START), "float64")
+    priors = {
+        k: dist.Uniform(np.asarray(p.low, float), np.asarray(p.high, float))
+        for k, p in PRIORS.items()
+    }
+    x = np.arange(3.0)
+    pinned = (
+        jax.device_put(np.arange(3), cpu),
+        jax.device_put(jax.random.key(0), cpu),
+    )
+
+with jax.default_device(gpu):
+    try:
+        with run_in("float64"), run_in("float64"), run_in("float32"):
+            assert on(np.ones(3), cpu)
+            raise KeyError
+    except KeyError:
+        pass
+    assert jax.config.jax_default_device == gpu
+    assert not jax.config.jax_enable_x64
+
+    # a committed integer array would pull jitted code to its device
+    y, n, key = cast_tree((x, *pinned), "float32")
+    assert jax.jit(lambda a, b: a + b)(y, pinned[0]).devices() == {cpu}
+    assert jax.jit(lambda a, b: a + b)(y, n).devices() == {gpu}
+    assert on((y, n, key), gpu) and y.dtype == np.float32
+    traced = jax.jit(lambda a: cast_tree((a, x), "float32"))(y)
+    assert on(traced, gpu)
+
+    log = io.StringIO()
+    logging.getLogger("jax").addHandler(logging.StreamHandler(log))
+    with jax.log_compiles(True):
+        single = fit(start, priors, data, dtype="float32")
+    lines = [x for x in log.getvalue().splitlines() if "Compiling" in x]
+    # reading a float64 start compiles a copy and a conversion, on the CPU
+    reads = ("jit(copy)", "jit(convert_element_type)")
+    fitted = [x for x in lines if not any(r in x for r in reads)]
+    assert fitted and not any("float64" in x for x in fitted)
+    double = fit(start, priors, data)
+
+# cast_tree to float64 outside run_in keeps the array off the limited device
+with jax.enable_x64(True), jax.default_device(gpu):
+    z = cast_tree(x, "float64")
+    assert on(z, cpu) and z.dtype == np.float64
+
+# data committed to the limited device, used from a CPU scope
+committed = jax.device_put(DATA, gpu)
+reference = fit(start, priors, data)
+from_cpu = fit(start, priors, committed)
+assert on((from_cpu.model, from_cpu.values), cpu)
+for name, value in reference.values.items():
+    assert from_cpu.values[name] == value, name
+with jax.default_device("cpu"):
+    back = cast_tree(jax.device_put(np.arange(3.0), gpu), "float32")
+    assert on(back, cpu)
+
+# values left on the limited device, and the noise estimator's own block
+params, values = ["dra", "ddec", "flux"], [150.0, -80.0, 0.02]
+seen, group_scales = [], _noise_scale._group_scales
+_noise_scale._group_scales = lambda *args: (
+    seen.append(jax.config.jax_default_device) or group_scales(*args)
+)
+with jax.default_device(gpu):
+    left = jax.device_put(np.asarray(values), gpu)
+    cov = laplace_cov(left, params, TRUTH, committed)
+    rescale_errors(TRUTH, committed)
+assert on(cov, gpu) and seen == [cpu]
+
+# log_evidence and clean, again with the data left on the limited device
+z = jax.random.normal(jax.random.key(1), (8, 8))
+env = Image(GaussianField(z, 1.5, 2.0), 1.0, flux=0.4)
+inputs = (
+    System(star=PointSource(), env=env),
+    test_evidence.DATA,
+    test_radio_clean._data([(1.0, 48, 48)]),
+)
+flux = {"env.flux": dist.Uniform(0.0, 1.0)}
+
+
+def images(scene, image_data, radio):
+    return (
+        log_evidence(scene, image_data),
+        log_evidence(scene, image_data, priors=flux),
+        clean(radio, 97, 40.0, niter=50).model,
+    )
+
+
+expected = images(*inputs)
+jacobians, cleaning = [], []
+singular, model_vis = imaging._singular_values, radio_clean._model_vis
+imaging._singular_values = lambda jac: (
+    jacobians.append(jac.devices()) or singular(jac)
+)
+radio_clean._model_vis = lambda *args: (
+    cleaning.append((jax.config.jax_default_device, type(args[1])))
+    or model_vis(*args)
+)
+with jax.default_device(gpu):
+    found = images(*jax.device_put(inputs, gpu))
+assert jacobians == [{cpu}]
+assert cleaning and set(cleaning) == {(cpu, onp.ndarray)}
+for a, b in zip(found, expected):
+    assert np.allclose(np.asarray(a), np.asarray(b), rtol=1e-6)
+
+for result in (single, double):
+    assert on((result.model, result.values), gpu)
+    assert result.values["dra"].dtype == np.float32
+for name, value in reference.values.items():
+    assert double.values[name] == value, name
+
+# with no CPU backend, float32 work stays put and float64 says what to do
+_precision._cpu_device = lambda: None
+with jax.default_device(gpu):
+    alone = fit(start, priors, jax.device_put(DATA, gpu), dtype="float32")
+    assert on((alone.model, alone.values), gpu)
+    try:
+        with run_in("float64"):
+            pass
+    except RuntimeError as error:
+        assert "JAX_PLATFORMS" in str(error)
+    else:
+        raise AssertionError("float64 ran without a CPU device")
+"""
+
+
+def test_float64_leaves_a_device_that_lacks_it():
+    env = dict(
+        os.environ,
+        JAX_PLATFORMS="cpu",
+        JAX_NUM_CPU_DEVICES="2",
+        JAX_ENABLE_X64="0",
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", _TWO_DEVICES],
+        cwd=Path(__file__).parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stderr[-3000:]
+
+
+def test_fit_on_an_apple_gpu():
+    try:
+        mtl = jax.devices("mtl")[0]
+    except RuntimeError:
+        pytest.skip("no Apple GPU (jax-graft)")
+    with jax.enable_x64(True):
+        data = cast_tree(DATA, "float64")
+    with jax.default_device(mtl):
+        for dtype in ("float32", "float64"):
+            result = fit(START, PRIORS, data, dtype=dtype)
+            assert result.values["dra"].devices() == {mtl}
+            assert abs(result.values["dra"] - 150.0) < 3.0
+
+
+@pytest.mark.parametrize("where", ["float64", "committed"])
+def test_float64_steps_on_an_apple_gpu(where):
+    """Float64 inputs, or float32 ones left on the GPU, reach the CPU."""
+    from tests import test_evidence, test_radio_clean
+    from virgil.detection import rescale_errors
+    from virgil.fields import GaussianField
+    from virgil.imaging import log_evidence
+    from virgil.inference import laplace_cov
+    from virgil.models import Image, PointSource, System
+    from virgil.radio_clean import clean
+
+    try:
+        mtl = jax.devices("mtl")[0]
+    except RuntimeError:
+        pytest.skip("no Apple GPU (jax-graft)")
+    z = onp.random.default_rng(0).normal(size=(8, 8))
+    env = Image(GaussianField(z, 1.5, 2.0), 1.0, flux=0.4)
+    scene = System(star=PointSource(), env=env)
+    radio = test_radio_clean._data([(1.0, 48, 48)])
+    inputs = DATA, TRUTH, scene, test_evidence.DATA, radio
+
+    def run(data, truth, scene, image_data, radio):
+        params, values = ["dra", "ddec", "flux"], [150.0, -80.0, 0.02]
+        flux = {"env.flux": dist.Uniform(0.0, 1.0)}
+        return (
+            laplace_cov(np.asarray(values), params, truth, data),
+            rescale_errors(truth, data)[0].d_vis,
+            log_evidence(scene, image_data),
+            log_evidence(scene, image_data, priors=flux),
+            clean(radio, 97, 40.0, niter=50).model,
+        )
+
+    expected = run(*inputs)
+    if where == "float64":
+        with jax.enable_x64(True):
+            inputs = cast_tree(inputs, "float64")
+    else:
+        inputs = jax.device_put(inputs, mtl)
+    with jax.default_device(mtl):
+        found = run(*inputs)
+    for a, b in zip(found, expected):
+        a, b = onp.asarray(a), onp.asarray(b)
+        assert onp.allclose(a, b, rtol=1e-3, atol=1e-3 * abs(b).max())
 
 
 @pytest.mark.parametrize("dtype", ["float32", "float64"])

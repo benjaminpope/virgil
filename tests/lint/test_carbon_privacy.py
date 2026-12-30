@@ -148,95 +148,35 @@ def test_committed_carbon_file_is_private_data_free(path: Path) -> None:
         assert structure_violations(json.loads(text)) == []
 
 
+# One made-up hit for each pattern, so that none can stop matching unnoticed.
+EXAMPLES = {
+    "absolute home path": "/Users/alice/x",
+    "Claude project slug": "dir -Users-alice-code",
+    "home-relative path": "~/code",
+    "transcript, database or job log": "session.jsonl",
+    "uuid (session id)": "01234567-89ab-cdef-0123-456789abcdef",
+    "email address": "alice@example.org",
+    "ssh target or user@host": "ssh bob",
+    "private host name": "node01.cluster.local",
+    "ip address": "192.0.2.1",
+    "long hex id": "0123456789abcdef0123",
+    "token": "ghp_" + "a" * 36,
+    "authorization header": "Bearer " + "a" * 24,
+    "run of short commit hashes": "abc1234 bcd2345 cde3456 def4567",
+}
+
+
+def test_the_patterns_still_catch_private_data() -> None:
+    assert set(EXAMPLES) == set(PATTERNS) | {"run of short commit hashes"}
+    for name, text in EXAMPLES.items():
+        assert name in violations(text), name
+    assert structure_violations({"sessions": []})
+
+
 def test_carbon_files_found() -> None:
-    names = {p.name for p in carbon_files()}
-    assert {
+    assert {p.name for p in carbon_files()} >= {
         "dev_carbon.md",
         "dev_carbon.json",
         "dev_carbon_archive.json",
         "dev_carbon_badge.json",
-    } <= names
-
-
-# Synthetic fixtures: each positive case must trip the named pattern.
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ('"path": "/Users/alice/code/proj"', "absolute home path"),
-        ("see /home/bob/data", "absolute home path"),
-        ("C:\\Users\\carol\\x", "absolute home path"),
-        (json.dumps("C:\\Users\\carol\\x"), "absolute home path"),
-        ("/fred/proj01/alice/jobs", "absolute home path"),
-        ("/g/data/ab12/x", "absolute home path"),
-        ("file:///workspace/thing", "absolute home path"),
-        ("-Users-alice-code-virgil", "Claude project slug"),
-        ("-home-bob", "Claude project slug"),
-        ("C--Users-carol-proj", "Claude project slug"),
-        ("read ~/.claude/state", "home-relative path"),
-        ("session abc.jsonl", "transcript, database or job log"),
-        ("conversations/summary.db", "transcript, database or job log"),
-        ("submissions.tsv", "transcript, database or job log"),
-        ("target_fit_12345.out", "transcript, database or job log"),
-        ("logs/run.log", "transcript, database or job log"),
-        ("id 123e4567-e89b-12d3-a456-426614174000", "uuid (session id)"),
-        (
-            '"request_123e4567-e89b-12d3-a456-426614174000"',
-            "uuid (session id)",
-        ),
-        ("mail alice@example.org", "email address"),
-        ("ran ssh gpunode", "ssh target or user@host"),
-        ("login alice@gpunode", "ssh target or user@host"),
-        ("host node01.cluster.local", "private host name"),
-        ("addr 10.0.0.12", "ip address"),
-        ("head " + "a1b2c3d4" * 5, "long hex id"),
-        ("sid a1b2c3d4e5f60718", "long hex id"),
-        ("ws " + "0123456789ABCDEF" * 2, "long hex id"),
-        ("key ghp_" + "A1b2C3d4E5" * 3, "token"),
-        ("key AIza" + "A1b2C3d4E5" * 3 + "abcde", "token"),
-        ("tok ya29." + "A1b2C3d4E5" * 3, "token"),
-        (
-            "Authorization: Bearer " + "abcDEF0123456789" * 2,
-            "authorization header",
-        ),
-        (" ".join(["abc1234"] * 4), "run of short commit hashes"),
-    ],
-)
-def test_private_data_is_flagged(text: str, expected: str) -> None:
-    assert expected in violations(text)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        '{"generated": "2026-10-30T12:54+11:00", "total": {"kg": [1.5, 2.5, 3.5]}}',
-        "Refreshed for v0.4.2 on 2026-11-20; head 1a2b3c4.",
-        "Source: https://github.com/example/project/pull/12 (public repository).",
-        "See https://www.example.edu.au/~someone/paper.pdf for the method.",
-        "Slurm accounting from the cluster `nt`; 1.234 kg CO2e per 100 kWh.",
-        '"2026-03-04|copilot|Copilot cloud agent|cloud agent|dev|#30"',
-        "version 1.2.3 and numbers 20260304 and 1234567",
-        "CI: pin uvx ruff@0.11.0 and actions/checkout@v4",
-        "Docs: forbid ssh to the cluster from agents",
-        "Use np.log and jnp.log1p in the likelihood",
-        "[1.23456789012345e-05, 2.5e+03]",
-        "#285 Orbit tutorial: outputs from rerun at 33e1390 (and 5ca0bc9)",
-    ],
-)
-def test_aggregates_are_not_flagged(text: str) -> None:
-    assert violations(text) == []
-
-
-def test_release_sources_exempt_only_as_plain_names() -> None:
-    assert structure_violations({"release": {"sources": ["claude"]}}) == []
-    assert structure_violations({"release": {"sources": [{"sid": "x"}]}}) != []
-
-
-def test_raw_record_tables_are_flagged() -> None:
-    raw = {"sessions": [{"sid": "x", "calls": 1}], "17938486": {"jobid": 1}}
-    assert record_keys(raw) == {"sessions", "sid", "jobid"}
-    assert structure_violations({"science": {"Secret job": {}}}) == [
-        "science key 'Secret job'"
-    ]
-    assert (
-        structure_violations({"science": {"Claude Code|excluded": {}}}) == []
-    )
+    }

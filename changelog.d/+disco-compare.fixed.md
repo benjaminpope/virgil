@@ -1,1 +1,0 @@
-`DiskPipeline` no longer crashes at the compare stage on lattice or DISCO data with the default Gaussian-process model. With several wavelengths the render check cannot run on such data, and `render_consistency` warns that the image was not checked.

@@ -72,6 +72,10 @@ sessions_file = "~/.claude/carbon/virgil-science-sessions.txt"
 jobs = [
     "apep*", "elr*", "pionier*", "hr4049*", "hd206893*", "iwcar*",
     "gcp_*", "eso_*", "sweep-*", "gpu-test",
+    # 0.4.3: other work, and jobs of unclear purpose.
+    "ajp_*", "ajr_*", "w5_*", "hcov*", "rrs_*", "nc-*", "amigo*",
+    "mundey-prefetch", "halophot*", "*-halo*", "ticktack*", "exozodi*",
+    "nreduced",
 ]
 dirs = [
     "*apep*", "*nuHor*", "*hr4049*", "*hd206893*", "*iwcar*", "*elr-pavo*",

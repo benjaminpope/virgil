@@ -1,6 +1,9 @@
 # Contributing Guide
 
 virgil is an open-source package and welcomes contributions via pull requests.
+The rules that every change keeps (one route per task, scientific integrity, and the conventions
+that fail silently) are on one page, [AGENTS.md](AGENTS.md); read it first. It is written for
+coding agents and new group members alike. This guide covers setup, test limits and releases.
 
 ---
 
@@ -94,48 +97,23 @@ Locally, run the lint checks plus the tests relevant to your change, for example
 
 Do not run the full suite locally: the JAX tests are heavy, and GitHub Actions runs the rest. Call the venv interpreter directly rather than `uv run`, which resyncs the venv to the lock.
 
-Note that passing locally does not guarantee cross-platform compatibility. GitHub Actions
-(`.github/workflows/tests.yml`, with the tiers tabulated in `.github/scripts/ci_matrix.py`)
-runs the suite in tiers. Every pull request runs the tests not marked `integration` on Linux with
-Python 3.12, in float32 (split across four jobs) and in float64 (three jobs, about 0.57 times the float32 suite because they skip the
-files listed in `DTYPE_INDEPENDENT` in `tests/conftest.py`, whose results cannot depend on
-the float width), with the versions in `uv.lock`; a pull request that edits `pyproject.toml`
-also runs once with every dependency at the oldest version it allows. Pushes to main run
-the same jobs as a pull request. A nightly run
-(Monday to Saturday) runs those jobs with every `integration` test not marked `acceptance`, with a
-limit of 300 s a test (120 s on pull requests and `main`). A weekly run (Sunday) runs everything:
-the `acceptance` tests (studies and other tests over about a minute, on Python 3.12 in float32 only),
-macOS with Python 3.12, Python 3.13 and the dependency floors. Pull requests labelled `full-ci` and
-manual dispatches (the release gate) add macOS, Python 3.13 and the floors and run every
-`integration` test on Python 3.12, `acceptance` included. A pull request that changes
-`pyproject.toml` adds the floors alone, in three shards. The two census scripts' tests run on a pull
-request that changes the script or the orbit code, and weekly. The lock-upgrade pull request runs
-the main tier, so a break only on py3.13 or macOS shows in the next weekly run, and a red lock PR
-opens no issue: watch it. A failing nightly opens one issue labelled `nightly-failure`, a failing
-weekly run one labelled `weekly-failure`, and a failing push to main one labelled `red-main`; each
-lists the failing tests, and the next green run closes it. Each pull request also
-builds the wheel and sdist, checks them with `twine check --strict`, and imports the wheel in
-a clean environment. Runner images are pinned, and each job that installs the package prints the
-Python and JAX versions it got and fails if they are not the ones it asked for
-(`.github/scripts/check_versions.py`).
+GitHub Actions (`.github/workflows/tests.yml`) runs the suite in tiers. Every pull request and
+push to `main` runs the fast tests on Linux in float32 and float64. Tests marked `integration`
+run nightly, and a weekly run adds the `acceptance` studies, macOS, a second Python version and
+the oldest allowed dependencies. The label `full-ci` runs the wider set on a pull request. A
+failing run on `main` or on a schedule opens an issue that lists the failing tests.
 
-**Slow tests are not run before merging.** Pull requests and `main` run no `integration` test, so
-a change that breaks one shows up after it has merged, in the nightly run. Before you push a change
-to `src/virgil/<module>.py` or to a test file, run that file's slow tests:
+**Slow tests are not run before merging**, so before you push a change to
+`src/virgil/<module>.py` or to a test file, run that file's slow tests:
 
 ```bash
 .venv/bin/python -m pytest tests/test_<module>.py -m "integration and not acceptance"
 ```
 
-A module's tests can be spread over several files (`tests/test_<module>*.py`; a change under
-`pipeline/`, or to the orbit code, reaches the `test_pipeline_*.py` or `test_orbit*.py` files).
-The `full-ci` label runs every slow test on a pull request. Most `tests/test_pipeline_*.py` files
-need the `pipeline` extra (`dev` includes it): without h5py they are skipped whole.
-
-`pytest-timeout` ends any test that runs past the limit of its tier. Mark a test that compiles or
-runs for a long time `integration`, and one over about a minute `acceptance` as well. The jobs pack
-whole test files by the timings in `tests/test_durations.json` (a file with no timing counts as the
-mean); refresh them occasionally with `scripts/update_test_durations.py`.
+A module's tests can be spread over several files (`tests/test_<module>*.py`). The pipeline tests
+need the `pipeline` extra (`dev` includes it): without h5py they are skipped whole. Mark a test
+that compiles or runs for a long time `integration`, and one over about a minute `acceptance` as
+well. The [testing guide](design/guides/testing.md) says more about writing tests.
 
 The lint workflow only checks: fix what it reports with
 `bash scripts/lint_local.sh --fix` and push again.
@@ -169,17 +147,14 @@ assert err <= 3e-5
 
 **Saved virgil output** shows that a refactor changed nothing, not that the answer is right. Start the docstring with `Refactor pin, not evidence of correctness:`, then give the full commit hash that made the numbers and the independent test of the same quantity, or `none`. Do not give it a `validates` marker.
 
-**Keep it small**
+**Code and docstrings**
 
-Prefer deleting to adding, build only what a test system or user needs now, and keep docstrings short (a summary, parameters, returns and at most one example), putting derivations and design history in the docs or `design/` notes instead. A source cited in the code or docs needs an entry in `references/provenance.toml` (`scripts/sync_references_page.py` regenerates `docs/references.md`). The full rules, including the docstring style, are in [AGENTS.md](AGENTS.md).
-
-**Code layout**
-
-Separate the phases of a function with blank lines; write comments that say why, not what; build a result object with keyword arguments when it has more than four fields or any boolean field; and do not add `# fmt: skip` outside module-level constant tables (see "Code layout" in [AGENTS.md](AGENTS.md)).
+Keep the change small: the [code guide](design/guides/code.md) gives the style, the docstring
+format and how to add a method and record its source.
 
 **Documentation**
 
-Any changes you make should also be appropriately documented! For small API changes this shouldn't require any changes, however if you are adding new functionality you will need to add some documentation. This can be done by modifying the appropriates files in the `docs` directory.
+Any changes you make should also be appropriately documented! For small API changes this shouldn't require any changes, however if you are adding new functionality you will need to add some documentation. This can be done by modifying the appropriate files in the `docs` directory.
 
 Tutorial pages are notebook-synced: for every notebook listed in `MAPPINGS` in `scripts/sync_tutorial_docs.py`, edit the notebook first, then regenerate the corresponding docs markdown with:
 
@@ -250,7 +225,7 @@ Releases go to PyPI as `virgil-astro` (the import name is `virgil`) through `.gi
    That run's `release-gate` job passes only if every job it needs (the matrix, lint, the docs build, the wheel and the x64 evidence) ran and succeeded, the matrix is the full tier and every leg ran tests; `publish.yml` refuses to build unless it passed on exactly the tagged commit, so a skipped job can never let a release through. A red `main` opens an issue labelled `red-main`; close it first.
    Check the last nightly and weekly runs with `gh run list --workflow tests.yml --event schedule --branch main --limit 8`. A red one is a finding to fix, or to record under the release notes' known issues; it is not waited out.
 4. **Evidence gate** ([M5], [M11], [M12]; [virgil-validation](https://github.com/benjaminpope/virgil-validation), its method page "Release gate"). Tier A is `pytest -m "not slow"` there, with virgil installed from the release commit. Regenerate the evidence (`trust/evidence/*.jsonl`), pin it to that single commit, check it with `scripts/check_evidence_pin.py --release --expect <sha>` there, and push it (a branch will do).
-5. **GPU and long runs** ([M6]; maintainer, on OzSTAR): the docs-examples run on a GPU passes (ozstar_scripts job `docs_examples_prof`). The Gl 229 Ba–Bb period-alias search was a release gate through 0.4.1 and was dropped as a release gate on 2026-10-23, so the Gl 229 result is now unverified at later releases: the alias-search regressions are guarded by the CI tests listed in the "Binary orbits: solved problems" table (linked from AGENTS.md), and a maintainer may still run the cold search (ozstar_scripts job `orbit_aliases`, `virgil.aliases.fit_orbit_aliases` with `--no-init`; the N = 34 band, P ≈ 12.134 d, should rank first) when the search code changes.
+5. **GPU and long runs** ([M6]; maintainer, on OzSTAR): the docs-examples run on a GPU passes (ozstar_scripts job `docs_examples_prof`). No real-target orbit search blocks a release; when the search code changes, the [orbit guide](design/guides/orbits.md) lists what guards it.
 6. Check the build locally:
    ```bash
    uv build && uvx twine check --strict dist/*

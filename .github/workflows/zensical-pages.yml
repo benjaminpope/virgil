@@ -10,8 +10,6 @@ on:
   workflow_dispatch:
   # Called by tests.yml (release-gate), which only needs the build.
   workflow_call:
-    outputs:
-      docs_ok: {value: "${{ jobs.build-zensical.outputs.ok }}"}
 
 permissions:
   contents: read
@@ -29,7 +27,6 @@ concurrency:
 jobs:
   build-zensical:
     runs-on: ubuntu-26.04
-    outputs: {ok: "${{ steps.ok.outputs.ok }}"}
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -52,9 +49,6 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
-
-      - id: ok
-        run: echo ok=true >> "$GITHUB_OUTPUT"
 
   deploy-zensical-pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ZENSICAL_DEPLOY_ENABLED == 'true'
