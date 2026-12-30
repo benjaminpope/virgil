@@ -326,10 +326,10 @@ def _evidence_grid(p, spec, star, draw=None):
 
 
 def _load(p):
-    from ..imaging import _observable_blocks
+    from .._residuals import rows_by_kind
 
     data = p.processed
-    _, counts = _observable_blocks([data])
+    _, counts = rows_by_kind([data])
     quoted = {}
     for key, values in (("vis", data.d_vis), ("phi", data.d_phi)):
         if onp.size(values):

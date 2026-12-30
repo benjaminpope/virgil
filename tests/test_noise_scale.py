@@ -9,7 +9,7 @@ from virgil._linear import arrow_at
 from virgil._noise_scale import NoiseGroups, white_problem
 from virgil.coverage import VLTI_UTS, vlti_oidata
 from virgil.epochs import _blocks
-from virgil.imaging import _observable_blocks
+from virgil._residuals import rows_by_kind as _observable_blocks
 from virgil.models import GaussianDisk, PointSource, System
 from virgil.observables import FluxSpectrum
 from virgil.oidata import OIData

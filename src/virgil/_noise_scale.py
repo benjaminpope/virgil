@@ -25,6 +25,7 @@ from .likelihood import (
     _whiten_phases,
     whitened_residuals,
 )
+from ._residuals import layout
 from .observables import FluxSpectrum
 
 
@@ -346,7 +347,7 @@ def warn_flipped_phases(model, data, scale, caller, reference):
     independent rows see only the sine of the phase error, so the noise scale
     ``scale`` cannot show a flip. ``model`` and ``data`` are float64.
     """
-    if not (data._phases_wrap and data.cp_noise is not None):
+    if layout(data)[1].penalty is None:
         return
     # deliberate: at error σ a phase 180° out adds 4/σ² to the penalty rows
     # and a good one about 3σ²/4, so 2 per phase tells them apart for σ up to
@@ -356,9 +357,9 @@ def warn_flipped_phases(model, data, scale, caller, reference):
     # they are not scaled, and count here even with ``scale_penalty=False``.
     with run_in("float64"):
         scaled = data.with_error_scale({"phi": max(scale, 1.0)})
-        start = scaled.vis.size + scaled.cp_noise.size
-        n_phi = scaled.phi.size
-        rows = whitened_residuals(model, scaled)[start : start + n_phi]
+        start, stop = layout(scaled)[1].penalty
+        n_phi = stop - start
+        rows = whitened_residuals(model, scaled)[start:stop]
         offsets = scaled.phase_offsets
         if offsets is not None and not offsets.scale_penalty:
             sigma = scaled.d_phi
