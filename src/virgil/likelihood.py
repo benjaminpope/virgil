@@ -38,7 +38,7 @@ from ._utils import (
 )
 from ._linear import whiten_blocks
 from ._residuals import gain_jacobian as _gain_jacobian  # noqa: F401
-from ._residuals import layout, penalty_rows, white_blocks
+from ._residuals import layout, white_blocks
 from .angles import is_angle_vector, vector_angle, vector_site
 from .gains import GAIN_GROUPS, OFFSET_GROUPS
 from .models import SourceModel
@@ -122,9 +122,8 @@ def _whiten_with_log_norm(
         effective["phi"] = np.sqrt(2.0 * np.pi) * i0e(
             1.0 / blocks["phi"].errors ** 2
         )
-    penalty = blocks["phi"].penalty
-    if penalty is not None:
-        rows = penalty_rows(penalty)
+    rows = blocks["phi"].penalty
+    if rows is not None:
         constant = np.full(rows.shape, 1.0 / np.sqrt(2.0 * np.pi))
         white["phi"] = np.concatenate([white["phi"], rows])
         effective["phi"] = np.concatenate(

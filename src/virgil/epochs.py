@@ -48,7 +48,7 @@ from ._marginal import gauss_legendre, log_integral
 from ._precision import cast_tree, run_in
 from .fitting import fit
 from ._linear import arrow_at
-from ._residuals import gain_inputs, layout, penalty_rows, phase_block
+from ._residuals import gain_inputs, layout, phase_block
 from .likelihood import (
     _gaussian_loglike,
     _prediction_and_errors,
@@ -713,8 +713,7 @@ class _Surface:
                     block = phase_block(data, resid[a:b], errors[a:b] * s)
                     rows = block.x
                     if block.penalty is not None:
-                        penalty = penalty_rows(block.penalty)
-                        rows = np.concatenate([rows, penalty])
+                        rows = np.concatenate([rows, block.penalty])
                     return np.sum(rows**2)
 
                 terms.append(functools.partial(_plain_term, chi2))

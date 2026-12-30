@@ -100,7 +100,7 @@ class WhiteBlock(NamedTuple):
 
     x: jax.Array
     errors: jax.Array  # Gaussian errors of ``x``
-    penalty: tuple | None = None  # (2 sin²(Δ/2), σ, offset width or None)
+    penalty: jax.Array | None = None  # periodic-penalty rows, after the data
 
 
 def gain_jacobian(data, vis_prediction):
@@ -148,19 +148,12 @@ def phase_block(data, resid, errors):
     # and append the periodic penalty 2 sin²(Δ/2)/σ = (1 - cos Δ)/σ, which
     # removes the false minimum at Δ = π.
     x, white_errors = data.cp_noise.whiten(np.sin(resid), errors)
-    offsets, width = data.phase_offsets, None
+    offsets, sigma = data.phase_offsets, errors
     if offsets is not None and offsets.scale_penalty:
         # Nominal widths keep the penalty's σ fixed when fitting
         # phi_offset_*.
-        width = offsets.marginal_std(offsets.widths)
-    penalty = (2.0 * np.sin(0.5 * resid) ** 2, errors, width)
-    return WhiteBlock(x, white_errors, penalty)
-
-
-def penalty_rows(penalty):
-    """The periodic-penalty rows of ``WhiteBlock.penalty``."""
-    chord2, sigma, width = penalty
-    return chord2 / (sigma if width is None else np.hypot(sigma, width))
+        sigma = np.hypot(errors, offsets.marginal_std(offsets.widths))
+    return WhiteBlock(x, white_errors, 2.0 * np.sin(0.5 * resid) ** 2 / sigma)
 
 
 def white_blocks(
