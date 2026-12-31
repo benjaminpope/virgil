@@ -116,8 +116,9 @@ def _check_mjd_without_t_ref(orbit_t_ref, dt):
         raise ValueError(
             "The orbit has t_ref = 0 but is evaluated at times that look "
             f"like MJDs (up to {onp.max(onp.abs(days)):.0f} d): its "
-            "dt_peri is then counted from MJD 0. Give the orbit a t_ref "
-            "near the data (e.g. KeplerOrbit(..., t_ref=60500.0))."
+            "dt_peri is then counted from MJD 0. Set t_ref near the data "
+            "and subtract it from dt_peri (e.g. KeplerOrbit(..., "
+            "t_ref=60500.0, dt_peri=dt_peri - 60500.0))."
         )
 
 

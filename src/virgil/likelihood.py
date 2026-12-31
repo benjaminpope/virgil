@@ -360,6 +360,15 @@ def _whitened_and_errors(model, data, noise):
     return _whitened_errors_and_log_norm(model, data, noise)[:2]
 
 
+def _check_noise_terms(noise):
+    """Raise ``TypeError`` for a keyword that is not an error term."""
+    unknown = set(noise) - set(NOISE_TERMS)
+    if unknown:
+        raise TypeError(
+            f"Unknown error terms {sorted(unknown)}; use {NOISE_TERMS}."
+        )
+
+
 def _prediction_and_errors(model, data, noise):
     """The model prediction and the diagonal errors of ``data``.
 
@@ -367,11 +376,7 @@ def _prediction_and_errors(model, data, noise):
     prediction with the wavelength and North-angle terms applied, the errors of
     ``inflated_errors``, the data vector, and the gain and offset widths.
     """
-    unknown = set(noise) - set(NOISE_TERMS)
-    if unknown:
-        raise TypeError(
-            f"Unknown error terms {sorted(unknown)}; use {NOISE_TERMS}."
-        )
+    _check_noise_terms(noise)
     gain_terms = {k: v for k, v in noise.items() if k in GAIN_TERMS}
     if gain_terms and data.gains is None:
         raise ValueError(
@@ -694,6 +699,7 @@ def numpyro_model(
     """
     import numpyro
 
+    _check_noise_terms(set(options) - {"reject_unphysical"})
     paths = list(priors)
     for path in paths:
         if is_flux_param(path):
