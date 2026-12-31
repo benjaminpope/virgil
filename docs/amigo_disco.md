@@ -3,7 +3,7 @@
 
 The AMIGO pipeline writes filter-keyed mixed-DISCO products. `virgil.amigo.load_oi_data` loads each filter into an `OIData` whose model vector uses the stored log-amplitude and phase projection operators.
 
-This notebook is short on purpose: once loaded, these data use the same `joint_loglike` and `joint_prediction` interfaces as the hierarchical inference tutorial.
+This notebook is short on purpose: once loaded, these data are combined in the same way as in the hierarchical inference tutorial: one model per dataset, predictions concatenated and log likelihoods added.
 
 ## Load the product
 
@@ -18,7 +18,7 @@ The product is the file `calibrated_visibility.npy`, in the [`data/` folder of t
     import jax.numpy as jnp
 
     from virgil.amigo import load_oi_data
-    from virgil.likelihood import joint_prediction, whitened_residuals
+    from virgil.likelihood import whitened_residuals
     from virgil.models import BinaryModelCartesian
 
     warnings.filterwarnings("ignore", category=SyntaxWarning)  # upstream zodiax docstrings
@@ -107,7 +107,7 @@ def binary_model(values, observation_index):
 for i, name in enumerate(filter_names):
     r = whitened_residuals(binary_model(params, i), observations[i])
     print(f"{name}: chi2/N = {float(jnp.sum(r**2) / r.size):.1f} on the quoted errors (N = {r.size})")
-print("joint prediction:", joint_prediction(params, binary_model, observations).shape)
+print("joint prediction:", jnp.concatenate([o.model(binary_model(params, i)) for i, o in enumerate(observations)]).shape)
 ```
 
 ```text

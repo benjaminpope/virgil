@@ -61,7 +61,7 @@ from .orbits import (
     _PHASE_COHERENCE,
     PositionData,
     _phase_drift,
-    _warn_if_mjd_without_t_ref,
+    _check_mjd_without_t_ref,
     starting_orbits,
 )
 from ._deprecate import external_stacklevel
@@ -252,7 +252,7 @@ class Epochs:
                 scene, is_leaf=lambda x: hasattr(x, "_relative")
             ):
                 if hasattr(orbit, "_relative"):
-                    _warn_if_mjd_without_t_ref(orbit.t_ref, times)
+                    _check_mjd_without_t_ref(orbit.t_ref, times)
             # One vmap over the times: one Kepler solve and one copy of the
             # scene graph for all datasets. The offsets from the mean time
             # (a float64 ``t_ref``) keep the phase in float32.

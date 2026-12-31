@@ -422,24 +422,6 @@ def test_unboxed_fit_with_a_uniform_prior_has_no_box_in_the_certificate(
     assert report["converged"], report
 
 
-def test_old_fitting_names_still_resolve():
-    from virgil import fitting, imaging
-
-    for name in (
-        "kkt_report",
-        "KKT_TOL",
-        "KKT_W_TOL",
-        "BAND_TOL",
-        "NUISANCE_TOL",
-    ):
-        assert getattr(fitting, name) is getattr(imaging, name)
-    from virgil.fitting import kkt_report as old
-
-    assert old is kkt_report
-    with pytest.raises(AttributeError):
-        fitting.no_such_name
-
-
 def test_threshold_is_patched_in_its_new_home(monkeypatch):
     # The noiseless optimum of the bounded-linear test, built directly (#674):
     # z is rounding, so converged flips only if Z_TOL is read from imaging.
@@ -581,17 +563,6 @@ def test_z_is_invariant_to_the_image_parametrization(parametrization):
     for name in ("z_max", "z_rms"):
         assert got[name] == pytest.approx(ref[name], rel=1e-8)
     assert got["z_max"] > Z_TOL  # not an optimum
-
-
-def test_start_is_ignored_and_warns():
-    result, priors, data, disc = _optimum()
-    plain = kkt_report(result, priors, data)
-    with pytest.warns(FutureWarning, match="start"):
-        with_start = kkt_report(
-            result, priors, data, start={"env.pixels": disc * 0.5}
-        )
-    assert with_start["z_max"] == plain["z_max"]
-    assert with_start["converged"] == plain["converged"]
 
 
 def test_a_zeroed_lit_pixel_fails_with_a_dead_fraction():

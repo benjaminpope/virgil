@@ -787,7 +787,7 @@ def test_scorer_chi2_is_unchanged_when_every_width_is_positive():
     errors = os_.inflated_errors(plain, prediction)
     r = os_._whiten(plain, prediction, plain.flatten_data()[0], errors)[0]
     n_vis = sc.n_vis
-    jac = os_._gain_jacobian(plain, prediction[:n_vis]) / errors[:n_vis]
+    jac = os_.gain_jacobian(plain, prediction[:n_vis]) / errors[:n_vis]
     local, spanning = gains._columns(jac, np.ones_like(gains.widths))
     r = r.at[:n_vis].set(os_._profile(r[:n_vis], gains.rows, local, spanning))
     stop = n_vis + offsets.n_out

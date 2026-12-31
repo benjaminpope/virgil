@@ -6,11 +6,7 @@ import jax
 import jax.numpy as np
 
 from virgil.inference import expected_fisher
-from virgil.likelihood import (
-    joint_loglike,
-    joint_prediction,
-    model_loglike,
-)
+from virgil.likelihood import model_loglike
 
 
 MODULE_PATH = (
@@ -27,13 +23,13 @@ SPEC.loader.exec_module(WORKFLOW)
 
 def test_joint_loglike_and_filter_specific_parameter_coupling():
     observations, truth = WORKFLOW.simulate_observations(noise_scale=0.0)
-    joint = joint_loglike(truth, WORKFLOW.binary_model, observations)
+    joint = WORKFLOW.joint_loglike(truth, WORKFLOW.binary_model, observations)
     individual = sum(
         model_loglike(WORKFLOW.binary_model(truth, index), observation)
         for index, observation in enumerate(observations)
     )
     jacobian = jax.jacrev(
-        lambda log_flux: joint_prediction(
+        lambda log_flux: WORKFLOW.joint_prediction(
             {**truth, "log10_flux": log_flux},
             WORKFLOW.binary_model,
             observations,
@@ -55,7 +51,7 @@ def test_joint_loglike_and_filter_specific_parameter_coupling():
 
 def test_joint_expected_fisher_shape_and_shared_geometry():
     observations, truth = WORKFLOW.simulate_observations(noise_scale=0.0)
-    prediction = lambda params: joint_prediction(
+    prediction = lambda params: WORKFLOW.joint_prediction(
         params, WORKFLOW.binary_model, observations
     )
     fmat, _ = expected_fisher(

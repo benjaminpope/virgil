@@ -55,7 +55,7 @@ from ._geometry import (
     smearing_scale,
 )
 from ._utils import FWHM_PER_SIGMA, _per_dataset, _reference, mas2rad
-from ._deprecate import external_stacklevel, keyword_only, renamed
+from ._deprecate import external_stacklevel
 from ._precision import (
     cast_tree,
     off_limited_device,
@@ -1038,7 +1038,6 @@ def _pad_brightness(brightness, npix):
     return np.pad(brightness, margin)
 
 
-@keyword_only("star", "oversample", "largest_mas", "start", "hole_mas")
 def starting_image(
     data,
     *,
@@ -3517,7 +3516,6 @@ def error_scale(
     return (s, report) if full else s
 
 
-@renamed()
 def l_curve(
     model,
     priors,
@@ -3907,7 +3905,6 @@ def _has_absolute_phases(data):
     )
 
 
-@renamed()
 def diagnose(model, data, regularizers=()):
     """Check a model and its data for common imaging pitfalls.
 
@@ -5593,7 +5590,6 @@ def kkt_report(
     *,
     noise=None,
     likelihoods=(),
-    start=None,
     weight=None,
     band_tol=None,
     level=1,
@@ -5671,14 +5667,6 @@ def kkt_report(
     """
     if level not in (1, 2):
         raise ValueError(f"level must be 1 or 2, not {level!r}.")
-    if start is not None:
-        warnings.warn(
-            "kkt_report(start=) is ignored: the certificate is in absolute "
-            "units and does not depend on the start; start= stops working in "
-            "virgil 0.5.",
-            FutureWarning,
-            stacklevel=external_stacklevel(),
-        )
     if result.info.get("function_model") and isinstance(
         result.model, SourceModel
     ):

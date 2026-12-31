@@ -26,7 +26,7 @@ import jax.numpy as np
 import numpy as onp
 from jax.scipy.special import i0e
 
-from ._deprecate import old_order, renamed
+from ._deprecate import require_model
 from ._flat import flat_sampled
 from ._utils import (
     _per_dataset,
@@ -37,7 +37,6 @@ from ._utils import (
     wrap_phase,
 )
 from ._linear import whiten_blocks
-from ._residuals import gain_jacobian as _gain_jacobian  # noqa: F401
 from ._residuals import layout, white_blocks
 from .angles import is_angle_vector, vector_angle, vector_site
 from .gains import GAIN_GROUPS, OFFSET_GROUPS
@@ -174,7 +173,6 @@ NOISE_TERMS = (
 )
 
 
-@renamed()
 def inflated_errors(
     data,
     prediction,
@@ -468,7 +466,6 @@ def _curvature_rows(model, data, noise):
     return np.concatenate(rows)
 
 
-@renamed()
 def whitened_residuals(model, data, **noise):
     """Residuals of a model divided by the data uncertainties.
 
@@ -500,7 +497,6 @@ def whitened_residuals(model, data, **noise):
     return _whitened_and_errors(model, data, noise)[0]
 
 
-@renamed()
 def model_loglike(model, data, *, reject_unphysical=False, **noise):
     """Evaluate the log likelihood for an instantiated model object.
 
@@ -531,50 +527,6 @@ def model_loglike(model, data, *, reject_unphysical=False, **noise):
     return logl
 
 
-@old_order("params", "data", "model", data="data")
-def joint_prediction(params, model, data):
-    """Concatenate predictions for a parameter pytree and multiple data.
-
-    ``model(params, index)`` defines which parameters are shared and which
-    are specific to each observation.
-    """
-    return np.concatenate(
-        [
-            observation.model(model(params, index))
-            for index, observation in enumerate(data)
-        ]
-    )
-
-
-@renamed()
-def joint_data(data):
-    """Concatenate observed vectors in the same order as ``joint_prediction``."""
-    return np.concatenate(
-        [observation.flatten_data()[0] for observation in data]
-    )
-
-
-@renamed()
-def joint_errors(data):
-    """Concatenate uncertainty vectors in the same order as ``joint_prediction``."""
-    return np.concatenate(
-        [observation.flatten_data()[1] for observation in data]
-    )
-
-
-@old_order("params", "data", "model", data="data")
-def joint_loglike(params, model, data, **options):
-    """Sum independent Gaussian log likelihoods over multiple data.
-
-    ``options`` (error terms and ``reject_unphysical``) are
-    passed to [`model_loglike`][virgil.likelihood.model_loglike].
-    """
-    return sum(
-        model_loglike(model(params, index), observation, **options)
-        for index, observation in enumerate(data)
-    )
-
-
 def build_model(model, params, values):
     """Build a model from parameter names and values.
 
@@ -588,7 +540,6 @@ def build_model(model, params, values):
     return model(**dict(pairs))
 
 
-@old_order("values", "params", "data", "model", data="data")
 def loglike(values, params, model, data, **options):
     """
     Gaussian log-likelihood of a model with the given parameter values, assuming Gaussian errors.
@@ -615,6 +566,7 @@ def loglike(values, params, model, data, **options):
         Log-likelihood value.
     """
 
+    require_model(model, "loglike(values, params, model, data)")
     return model_loglike(build_model(model, params, values), data, **options)
 
 
@@ -682,7 +634,6 @@ def _warn_zero_size_for_parallel_chains(observations):
         )
 
 
-@renamed()
 def numpyro_model(
     model,
     priors,
@@ -886,7 +837,6 @@ def chain_init_params(model, starts, key=None, mass=None):
     return jax.tree_util.tree_map(lambda *z: np.stack(z), *unconstrained)
 
 
-@renamed()
 def posterior_predictive_summary(samples, model, data, params=None):
     """Mean and spread of the model observables over posterior samples.
 
@@ -940,7 +890,6 @@ def posterior_predictive_summary(samples, model, data, params=None):
     }
 
 
-@renamed()
 def flux_scale_posterior(model, data, kinds=None):
     """The grey scales of the extra spectra, given a model.
 

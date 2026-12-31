@@ -437,7 +437,7 @@ written as a script for OzSTAR and marked so.
    * snapshot and per-sample log likelihoods agree (exactly for one time
      per dataset; for a 2 h night of noiseless data, the loss is
      within the bound ½Δχ² derived from the companion's motion);
-   * the t_ref warning fires with MJDs and t_ref = 0, and not otherwise;
+   * the t_ref error is raised for MJDs with t_ref = 0, and not otherwise;
    * a cone bound to `towards_primary` + skew and `line_tilt`, under
      `jit` with traced Ω and skew, has the right angles and a finite,
      non-zero gradient, and gives identical visibilities at ±tilt;
@@ -504,8 +504,9 @@ Decided by Ben, 2026-10-06.
 1. **Snapshots by default.** The orbit tutorial switches to `Epochs`
    snapshots by default in stage 2; the per-sample path stays available
    for scenes that move within an observation.
-2. **t_ref.** `KeplerOrbit` warns about a default `t_ref` with MJD-like
-   times in 0.4 (stage 1); `t_ref` becomes required in 0.5.
+2. **t_ref.** `KeplerOrbit` warned about a default `t_ref` with MJD-like
+   times in 0.4 (stage 1); in 0.5 this is a `ValueError`. Times counted from
+   zero may still use the default.
 3. **Scene origin.** The origin stays the primary. `anchor=` to either
    star (or a fraction between them) is enough; there is no photocentre
    option.

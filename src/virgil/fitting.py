@@ -31,7 +31,6 @@ import optax
 import optimistix as optx
 from jax.flatten_util import ravel_pytree
 
-from ._deprecate import renamed
 from ._flat import _base, _flat_coordinate, _FlatBijection
 from ._precision import (
     cast_tree,
@@ -60,24 +59,6 @@ from ._deprecate import external_stacklevel
 
 
 __provisional__ = ("gauss_newton_diag",)
-
-# Names moved to ``imaging`` in 0.4.3; served lazily (``imaging`` imports
-# ``fitting``) and without a warning, as they are provisional. Removed in 0.5.
-_MOVED_TO_IMAGING = (
-    "kkt_report",
-    "KKT_TOL",
-    "KKT_W_TOL",
-    "BAND_TOL",
-    "NUISANCE_TOL",
-)
-
-
-def __getattr__(name):
-    if name in _MOVED_TO_IMAGING:
-        from . import imaging
-
-        return getattr(imaging, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _bijection(distribution):
@@ -810,7 +791,6 @@ def _check_options(
     return precondition, dtype
 
 
-@renamed()
 def fit(
     model,
     priors,

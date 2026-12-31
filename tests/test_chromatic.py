@@ -22,7 +22,6 @@ from virgil import (
 )
 from virgil._utils import is_flux_param, resolve_flux_param
 from virgil.likelihood import (
-    joint_loglike,
     model_loglike,
     numpyro_model,
 )
@@ -107,7 +106,7 @@ def test_several_files_read_as_one(tmp_path):
     assert joined.wavel.shape == joined.u.shape
     assert np.allclose(
         model_loglike(TRUTH, joined),
-        joint_loglike(None, lambda params, index: TRUTH, singles),
+        sum(model_loglike(TRUTH, single) for single in singles),
         rtol=1e-6,
     )
 

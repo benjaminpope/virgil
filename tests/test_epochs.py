@@ -249,10 +249,10 @@ def test_vmapped_snapshots_match_one_at_per_dataset(name):
                 onp.testing.assert_allclose(a, b, rtol=1e-10)
 
 
-def test_vmapped_snapshots_still_warn_about_mjds_without_a_t_ref():
+def test_vmapped_snapshots_still_reject_mjds_without_a_t_ref():
     epochs = Epochs({"a": _night(T_REF), "b": _night(T_REF + 50.0)})
     with jax.enable_x64(True):
-        with pytest.warns(UserWarning, match="t_ref"):
+        with pytest.raises(ValueError, match="t_ref"):
             epochs.snapshots(OrbitalBinary(KeplerOrbit(**TRUTH), FLUX))
 
 
@@ -309,12 +309,12 @@ def test_snapshots_approximate_a_slowly_moving_scene_within_a_night():
     assert 0.5 * dchi2 < 0.1  # the approximation is tight here
 
 
-def test_mjd_times_with_a_default_t_ref_warn():
+def test_mjd_times_with_a_default_t_ref_raise():
     orbit = KeplerOrbit(**TRUTH)  # t_ref = 0
     with jax.enable_x64(True):
-        with pytest.warns(UserWarning, match="t_ref"):
+        with pytest.raises(ValueError, match="t_ref"):
             OrbitalBinary(orbit, FLUX).at(T_REF)
-        with pytest.warns(UserWarning, match="t_ref"):
+        with pytest.raises(ValueError, match="t_ref"):
             orbit.relative(T_REF)
         with warnings.catch_warnings():
             warnings.simplefilter("error")

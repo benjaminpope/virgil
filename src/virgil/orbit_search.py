@@ -50,7 +50,8 @@ from .epochs import (
     _stack,
     _Surface,
 )
-from .likelihood import _gain_jacobian, _whiten, inflated_errors
+from ._residuals import gain_jacobian
+from .likelihood import _whiten, inflated_errors
 from .models import SourceModel
 from .orbits import _Term
 
@@ -482,7 +483,7 @@ class _Scorer:
         n_vis = self.n_vis
         if gains is not None:
             jacobian = (
-                _gain_jacobian(plain, prediction[:n_vis]) / errors[:n_vis]
+                gain_jacobian(plain, prediction[:n_vis]) / errors[:n_vis]
             )
             local, spanning = gains._columns(
                 jacobian, (gains.widths > 0).astype(gains.widths.dtype)
