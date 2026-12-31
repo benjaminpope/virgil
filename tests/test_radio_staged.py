@@ -296,11 +296,8 @@ def _stage(radio, scene, n, scale, **fit_kw):
     )
 
 
-def test_stage_three_is_certified(monkeypatch):
-    # F29, design D-I 1.4: Stage 3's kkt_report once took a `start`, dividing
-    # the gain gradient by a post-optimisation gradient (grad_rel 1.10 at a
-    # stationary joint solution). The certificate reads converged on the
-    # stage-three result.
+def test_stage_three_is_certified():
+    # The stage-three gain passes its z test and the certificate converges.
     staged = _stage(*_gain_scene(), max_steps=1500, gtol=8e-7)
     assert staged.kkt["nuisances"]["cal.gain"]["z"] < Z_TOL
     assert staged.kkt["converged"] is True
