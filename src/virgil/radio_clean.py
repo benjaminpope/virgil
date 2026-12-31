@@ -107,6 +107,7 @@ def fit_beam(psf, pixel_scale_mas, psfcutoff=0.35):
         if best is None or fit.cost < best.cost:
             best = fit
     a, b, pa = best.x[2:]
+    a, b = abs(a), abs(b)  # the Gaussian is even in its widths
     if b > a:
         a, b, pa = b, a, pa + 90.0
     return (
