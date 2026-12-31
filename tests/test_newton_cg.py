@@ -1417,3 +1417,42 @@ def test_dtol_does_not_certify_on_the_loose_solve():
     assert res.reason == "converged" and res.steps > 0
     # limit: science: the dtol asked of newton_cg
     assert decrement(res.f) < dtol
+
+
+def test_dtol_is_not_certified_on_a_badly_conditioned_underestimate():
+    """A stiff and a soft mode, condition number 1e8: CG meets its floor after
+    one iteration, having barely seen the soft mode, which holds nearly all of
+    the decrement."""
+    n, a, stiff = 24, 1e-2, 1e6
+    u = onp.full(n, 1 / onp.sqrt(n))  # soft: only the entropy holds it
+    v = onp.tile([1.0, -1.0], n // 2) / onp.sqrt(n)
+    H = stiff * (onp.eye(n) - onp.outer(u, u))
+    g0 = v + 5e-4 * u
+    Hj, gj = np.asarray(H), np.asarray(g0)
+    vg = lambda f: (
+        0.5 * (f - 1) @ Hj @ (f - 1) + gj @ (f - 1),
+        Hj @ (f - 1) + gj,
+    )  # noqa: E731
+    decrement = (
+        lambda f: 0.5
+        * (  # noqa: E731
+            g := H @ (f - 1) + g0 + a * onp.log(f)
+        )
+        @ onp.linalg.solve(H + onp.diag(a / f), g)
+    )
+    dtol = 3e-6
+    # limit: science: the first step's stiff part alone would pass, the whole does not
+    assert 0.5 / stiff < dtol < decrement(onp.ones(n))
+    res = newton_cg(
+        vg,
+        lambda x: Hj @ x,
+        onp.ones(n),
+        weight=a * n,
+        flux=float(n),
+        hessian_diag=onp.diag(H),
+        dtol=dtol,
+        max_steps=20,
+    )
+    assert res.reason == "converged" and res.steps > 0
+    # limit: science: the dtol asked of newton_cg
+    assert decrement(res.f) < dtol

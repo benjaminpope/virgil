@@ -725,7 +725,7 @@ def newton_cg(
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
     max_steps, dtol, gtol : int, float, float
-        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol`` and ``max_i ½ g_i² / (w/(F q) + H_ii) < dtol`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
+        Step cap; stop (optional) when a converged step's decrement ``−½ g·df``, and its float64 upper bound from the CG residual (`decrement_bounds`, one more ``hvp``), are below ``dtol`` and ``max_i ½ g_i² / (w/(F q) + H_ii) < dtol`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
     context : pytree, optional
@@ -754,6 +754,8 @@ def newton_cg(
     ------
     ValueError
         For an unknown ``line_search``, ``cg_precision`` or ``positivity``, ``cg_precision="float32"`` without ``hvp_lowprec`` or ``cg_device``, ``cg_device`` with ``cg_precision="float64"``, ``relinearize`` with ``line_search="quadratic"``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
+    TypeError
+        With ``dtol`` or ``stop``, if ``hvp`` returns float32: the bound needs float64.
     """
     if line_search not in ("exact", "quadratic"):
         raise ValueError(f"bad line_search {line_search!r}")
@@ -800,7 +802,7 @@ def newton_cg(
         None if cg_device is not None else lowprec,
         context is not None,
         warm,
-        quadratic or stop is not None or cg_device is not None,
+        quadratic or stop is not None or cg_device is not None or bool(dtol),
         cg_device is None,  # the device brings its own solver
     )
     hv = exact
@@ -864,15 +866,15 @@ def newton_cg(
         )
         counts["hvps"] += k
         decrement = -0.5 * float(g @ df)
-        # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor;
+        # CG gives the decrement from below: certify only a converged solve at the floor that the bound confirms;
         # faint pixels barely move it (share ~ f g²), so it also needs a small unit-free gradient
         near = dtol and decrement < dtol and _gap(g, a, q, diag) < dtol
         sure = ok and eta <= forcing.floor
         if near and stale:
             refresh_gradient()
             continue
-        if near and cg_device is not None:
-            # one float64 product bounds the decrement, whatever the device returned
+        if near and (sure or cg_device is not None):
+            # one float64 product bounds the decrement: CG, at its floor or on a device, can leave it far below
             Hx = 0.5 * onp.asarray(exact(np.asarray(df), context))
             counts["hvps"] += 1
             x = 0.5 * df / onp.sqrt(f)
