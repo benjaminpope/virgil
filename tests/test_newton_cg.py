@@ -1332,15 +1332,22 @@ def test_cg_device_on_an_apple_gpu(line_search):
     assert _rel(res.f, base.f) < 1e-6
 
 
-def test_dtol_certifies_a_finished_image():
-    """At the optimum the residual is rounding noise, so "ew" alone stays loose."""
-    T, r, flux = _problem()
+def _dense_optimum(T, r, flux):
+    """The optimum of `_problem` by damped Newton with dense solves, in NumPy,
+    with its gradient function."""
     q, a = flux / N, W / flux
     grad = lambda f: T @ f - r + a * onp.log(f / q)  # noqa: E731
     f = onp.full(N, q)
-    for _ in range(60):  # damped Newton with a dense solve, in NumPy
+    for _ in range(60):
         df = -onp.linalg.solve(T + onp.diag(a / f), grad(f))
         f = f + _boundary_step(f, df) * df
+    return f, grad
+
+
+def test_dtol_certifies_a_finished_image():
+    """At the optimum the residual is rounding noise, so "ew" alone stays loose."""
+    T, r, flux = _problem()
+    f, grad = _dense_optimum(T, r, flux)
     g = grad(f)
     # limit: rounding: the image is finished, to float64
     assert onp.max(onp.abs(g)) < 1e-10
@@ -1380,3 +1387,33 @@ def test_log_quadratic_step_makes_one_line_search_product():
     exact = _run(T, r, flux, **kw)[0]
     quad = _run(T, r, flux, line_search="quadratic", **kw)[0]
     assert quad.hvps == exact.hvps + 1
+
+
+def test_dtol_does_not_certify_on_the_loose_solve():
+    """Just off the optimum the first, loose solve puts the decrement below
+    ``dtol`` although it is above: the solve at the floor must be the judge."""
+    T, r, flux = _problem()
+    opt, grad = _dense_optimum(T, r, flux)
+    a, q = W / flux, flux / N
+    f = opt * (1 + 1e-3 * onp.random.default_rng(0).normal(size=N))
+    g = grad(f)
+    decrement = (
+        lambda x: 0.5
+        * grad(x)
+        @ onp.linalg.solve(  # noqa: E731
+            T + onp.diag(a / x), grad(x)
+        )
+    )
+    dtol = 0.9 * decrement(f)
+    Tj, rj = np.asarray(T), np.asarray(r)
+    hv = lambda v: Tj @ v  # noqa: E731
+    kw = dict(weight=W, flux=flux, hessian_diag=np.diag(Tj))
+    delta = cg_solve_scaled(hv, f, g, rtol=0.5, maxit=300, **kw)[0]
+    # limit: science: both tests pass on the loose solve, not on the true value
+    assert -g @ (onp.sqrt(f) * delta) < dtol < decrement(f)
+    assert _gap(g, a, q, onp.diag(T)) < dtol
+    vg = lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj)  # noqa: E731
+    res = newton_cg(vg, hv, f, dtol=dtol, max_steps=10, **kw)
+    assert res.reason == "converged" and res.steps > 0
+    # limit: science: the dtol asked of newton_cg
+    assert decrement(res.f) < dtol
