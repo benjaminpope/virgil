@@ -19,7 +19,7 @@ its width. The modes come in groups, with one width each:
 * ``modes``: shapes supplied from outside, per 1σ, e.g. from a calibrator
   PCA (as virgil-vlti makes), whose width scales them (1 = as given).
 
-For small gains (τ ≲ 0.2) the observable changes linearly, by
+The observable is linearized in the gains, changing by
 J m_j with J = dObs/dlog|V| = 2V² for squared visibilities, |V| for
 amplitudes, 1 for log-amplitudes and T3amp (summed over the triangle's three
 legs) for triple amplitudes, taken from the *model* (so the
@@ -33,6 +33,13 @@ covariance becomes
 with D the diagonal of squared errors. Modes that share no sample are
 independent, so C is block diagonal, one block per connected group of
 modes (one per frame, for the built-in groups).
+
+**Safe widths.** The linearization is only good for narrow gains. Where
+visibilities are the only information, keep telescope widths at 0.05 or
+below: baseline gains already bias fits by half a quoted error at 0.05, and
+at 0.1 neither group gives reliable errors. A width stated too large biases
+fits towards faint or resolved models. See
+[the tested cases](gains.md#safe-widths).
 
 **Whitening.** Each block is whitened by successive rank-one steps, the
 shared machinery for linear marginalization in ``virgil._linear``

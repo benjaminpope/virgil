@@ -1,0 +1,1 @@
+The guidance on calibration-gain widths was too generous: it said the linearized marginalization is good to about 0.2. With V² alone, baseline gains already bias fits at 0.05, neither group is reliable at 0.1, and a width stated too large biases fits towards faint models ([safe widths](https://benjaminpope.github.io/virgil/api/gains/#safe-widths)). No results change.

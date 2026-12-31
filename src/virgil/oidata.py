@@ -1993,6 +1993,10 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         (log-uniform priors on stated bounds). The covariance then depends on
         the model, so fits use L-BFGS.
 
+        The gains are linearized, so widths of 0.1 or more can bias fits and
+        understate errors, and a width stated too large biases them towards
+        faint models; see [safe widths](gains.md#safe-widths).
+
         Parameters
         ----------
         telescope, baseline, chromatic : float, optional
