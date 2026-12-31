@@ -65,5 +65,8 @@ Within the provisional radio imaging, four pieces are **experimental**: the pre-
 
 ## Experimental outside radio imaging
 
-One more piece is **experimental**: `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or extra observables. Do not rely on their scales there without an independent check.
+Two more pieces are **experimental**:
+
+- `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or extra observables: do not rely on their scales there without an independent check;
+- the `cg_device` argument of [`newton_cg`][virgil.newton_cg.newton_cg] (CG in float32 on an Apple GPU), whose GPU path CI cannot test.
 
