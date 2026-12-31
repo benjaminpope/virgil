@@ -11,18 +11,28 @@ frame's mean ``|V|²``:
 
 * ``R = J Jᵀ``, plus what is needed to put 1 on the diagonal;
 * ``C = W R Wᵀ``, where ``W`` stretches each triangle's noise to
-  ``σ_along = T3AMPERR`` along the reference bispectrum B_ref and to ``σ``
-  across it, ``σ² = σ_along² + (σ_across² − σ_along²) |B_ref|²
-  (|B_ref|² + 2σ_along²)/(|B_ref|² + σ_along²)²``, with ``σ_across =
-  |B_ref| T3PHIERR``; the noise is circular where ``B_ref = 0``.
+  ``σ_along`` along the reference bispectrum B_ref and to ``σ`` across it,
+  ``σ² = σ_along² + (σ_across² − σ_along²) |B_ref|²
+  (|B_ref|² + 2σ_along²)/(|B_ref|² + σ_along²)²``; the noise is circular
+  where ``B_ref = 0``.
 
-The constant covariance taken from a reference model, and the correlation
-set by ``q``, are virgil's own derivation. The elliptical noise along and
+``σ_along`` and ``σ_across`` are ``T3AMPERR`` and ``|T3AMP| T3PHIERR``
+smoothed: errors estimated from the frames that were averaged move with the
+data, and weighting by them biases a fit. Each squared, divided by the size
+of additive noise at the reference (the square of J's row divisor), is
+replaced by a product of one factor per exposure, per channel and per
+triangle of telescopes, and multiplied by the size again.
+
+The constant covariance taken from a reference model, the correlation set by
+``q`` and the smoothing of the errors are virgil's own derivation. The elliptical noise along and
 across a bispectrum follows Thiébaut & Young (2017, Eq. 53), who take the
 axes from the measured phase.
 
 The scale ``s`` enters linearly and is marginalized analytically under
-``s ~ N(1, scale_sd²)``, one per exposure.
+``s ~ N(1, scale_sd²)``, one per exposure, without the marginal's
+determinant (at unit error factor), which would favour faint models once per
+exposure. The log-likelihood so lacks a constant per exposure, the same for
+all models of the same data, reference and settings.
 
 Source: virgil (own design), [references](../references.md#virgil_bispectrum);
 Thiébaut & Young (2017), [references](../references.md#thiebaut2017).
@@ -63,20 +73,51 @@ def _baselines(legs, stations, frame, wavel):
     return base, flip
 
 
+def _noise_size(v, base, q):
+    """``Σ|V_b V_c|² + p Σ|V_b|² + p²`` of the triangles of one frame and
+    channel, for legs' visibilities ``v`` (n, 3): the size of additive noise
+    on each triple product."""
+    _, first = onp.unique(base, return_index=True)
+    a = onp.abs(v) ** 2
+    # deliberate: the floor only keeps a frame with no flux at all finite
+    p = max(q * a.reshape(-1)[first].mean(), onp.finfo(float).tiny ** 0.25)
+    pairs = a[:, 1] * a[:, 2] + a[:, 0] * a[:, 2] + a[:, 0] * a[:, 1]
+    return pairs + p * a.sum(1) + p**2
+
+
+def _smoothed(variance, size, labels):
+    """``size`` times one factor per label of each of ``labels``, fitted to
+    ``variance / size`` by iterative proportional fitting. On a complete grid
+    this is the product of the means over each label (over the overall mean,
+    squared); flagged or missing triangles do not bias it."""
+    ratio = variance / size
+    factors = [onp.ones(k.max() + 1) for k in labels]
+    model = onp.ones_like(ratio)
+    for _ in range(200):
+        before = model
+        for k, label in enumerate(labels):
+            others = onp.ones_like(ratio)
+            for j, other in enumerate(labels):
+                if j != k:
+                    others *= factors[j][other]
+            top = onp.bincount(label, ratio)
+            bottom = onp.bincount(label, others)
+            factors[k] = top / onp.where(bottom > 0, bottom, 1)
+        model = others * factors[-1][labels[-1]]
+        if onp.allclose(model, before, rtol=1e-10, atol=0):
+            break
+    return size * model
+
+
 def _correlation(v, base, flip, q):
     """R of the triangles of one frame and channel (real parts, then
     imaginary), for legs' reference visibilities ``v`` (n, 3)."""
     n = len(v)
     labels, col = onp.unique(base, return_inverse=True)
     col, n_base = col.reshape(base.shape), labels.size
-    power = onp.zeros(n_base)
-    power[col] = onp.abs(v) ** 2
-    # deliberate: the floor only keeps a frame with no flux at all finite
-    p = max(q * power.mean(), onp.finfo(float).tiny ** 0.25)
     v1, v2, v3 = v.T
     others = (v2 * v3.conj(), v1 * v3.conj(), v1 * v2)  # dB/dV of each leg
-    size = sum(onp.abs(g) ** 2 for g in others)
-    size = onp.sqrt(size + p * (onp.abs(v) ** 2).sum(1) + p**2)
+    size = onp.sqrt(_noise_size(v, base, q))
     J = onp.zeros((2 * n, 2 * n_base))
     row = onp.arange(n)
     for leg, g in enumerate(others):
@@ -92,10 +133,10 @@ def _correlation(v, base, flip, q):
     return R
 
 
-def _stretch(b_ref, sigma_along, sigma_phase):
+def _stretch(b_ref, sigma_along, sigma_across):
     """W: the 2n × 2n matrix setting each triangle's errors about ``b_ref``."""
     m2 = onp.abs(b_ref) ** 2
-    across2 = m2 * sigma_phase**2
+    across2 = sigma_across**2
     fade = m2 * (m2 + 2 * sigma_along**2) / (m2 + sigma_along**2) ** 2
     across = onp.sqrt(sigma_along**2 + fade * (across2 - sigma_along**2))
     along = onp.where(m2 > 0, b_ref / onp.sqrt(onp.where(m2 > 0, m2, 1)), 1)
@@ -137,6 +178,8 @@ class BispectrumBlock(_Block):
     exposure: onp.ndarray  # (n,) label sharing one amplitude scale
     amp_error: onp.ndarray  # T3AMPERR
     phase_error: onp.ndarray  # T3PHIERR, radians
+    sigma_along: onp.ndarray  # smoothed errors along and across B_ref
+    sigma_across: onp.ndarray
     reference: onp.ndarray  # (n, 3) reference visibilities of the legs
     ref_scale: onp.ndarray  # (n,) reference amplitude scale
     # Cholesky factors of C per frame and channel, and their data rows
@@ -207,6 +250,30 @@ class BispectrumBlock(_Block):
             exposure = onp.zeros(len(legs), int)
             for label, g in enumerate(_groups(*base.T)):
                 exposure[g] = label
+        amplitude = onp.asarray(amplitude, float)
+        amp_error = onp.asarray(amp_error, float)
+        phase_error = onp.asarray(phase_error, float)
+        reference = onp.asarray(cvis, complex)[legs]
+        sigma_along, sigma_across = amp_error, onp.abs(amplitude) * phase_error
+        if len(legs):
+            size = onp.zeros(len(legs))
+            for g in _groups(*base.T):
+                size[g] = _noise_size(reference[g], base[g], q)
+            key = onp.broadcast_to(
+                onp.asarray(wavel, float).reshape(-1), onp.size(cvis)
+            )[legs[:, 0]]
+            names = [exposure, onp.round(onp.log(key) * 1e10)]
+            if stations is not None:  # the three telescopes of each triangle
+                ends = onp.sort(onp.asarray(stations)[legs].reshape(-1, 6))
+                names.append(ends[:, ::2])
+            labels = [
+                onp.unique(k, axis=0, return_inverse=True)[1].reshape(-1)
+                for k in names
+            ]
+            sigma_along, sigma_across = (
+                onp.sqrt(_smoothed(s**2, size, labels))
+                for s in (sigma_along, sigma_across)
+            )
         fields = dict(
             values=onp.concatenate(
                 [amplitude * onp.cos(phase), amplitude * onp.sin(phase)]
@@ -215,9 +282,11 @@ class BispectrumBlock(_Block):
             base=base,
             flip=flip,
             exposure=exposure,
-            amp_error=onp.asarray(amp_error, float),
-            phase_error=onp.asarray(phase_error, float),
-            reference=onp.asarray(cvis, complex)[legs],
+            amp_error=amp_error,
+            phase_error=phase_error,
+            sigma_along=sigma_along,
+            sigma_across=sigma_across,
+            reference=reference,
             q=q,
             scale_sd=scale_sd,
             factor=factor,
@@ -241,6 +310,8 @@ class BispectrumBlock(_Block):
         exposure,
         amp_error,
         phase_error,
+        sigma_along,
+        sigma_across,
         reference,
         ref_scale,
         q,
@@ -253,7 +324,7 @@ class BispectrumBlock(_Block):
         errors = onp.zeros(2 * n)
         chols, rows = [], []
         for g in _groups(*base.T) if n else []:
-            W = _stretch(b_ref[g], amp_error[g], phase_error[g])
+            W = _stretch(b_ref[g], sigma_along[g], sigma_across[g])
             C = W @ _correlation(reference[g], base[g], flip[g], q) @ W.T
             index = onp.concatenate([g, g + n])
             errors[index] = factor * onp.sqrt(onp.diag(C))
@@ -280,6 +351,8 @@ class BispectrumBlock(_Block):
             exposure=exposure,
             amp_error=amp_error,
             phase_error=phase_error,
+            sigma_along=sigma_along,
+            sigma_across=sigma_across,
             reference=reference,
             ref_scale=ref_scale,
             chol=chol,
@@ -306,6 +379,8 @@ class BispectrumBlock(_Block):
             exposure=self.exposure[keep],
             amp_error=self.amp_error[keep],
             phase_error=self.phase_error[keep],
+            sigma_along=self.sigma_along[keep],
+            sigma_across=self.sigma_across[keep],
             reference=self.reference[keep],
             ref_scale=self.ref_scale[keep],
             q=self.q,
@@ -380,16 +455,24 @@ class BispectrumBlock(_Block):
         diag = self._diagonal(x.dtype)
         if self.scale_sd is None:
             return x, diag
-        u = self._solve(prediction) * self.scale_sd
-        x, extra = whiten_blocks(x, self.scale_rows, self._columns(u))
-        return x, diag * np.exp(extra)
+        columns = self._columns(self._solve(prediction) * self.scale_sd)
+        x = whiten_blocks(x, self.scale_rows, columns)[0]
+        # The marginal's determinant at this error factor, less that at 1
+        power = np.sum(columns**2, axis=(1, 2))
+        extra = 0.5 * np.sum(
+            np.log1p(power) - np.log1p(power * self.factor**2)
+        )
+        return x, diag * np.exp(extra / x.size)
 
     def marginal_problem(self, prediction, data, errors=None):
         """The scale's marginal as a ``_linear.arrow_problem``, to be
         evaluated at any factor on the covariance."""
         x = self._solve(prediction - data)
-        u = self._solve(prediction) * self.scale_sd
-        return arrow_problem(x, self.scale_rows, self._columns(u))
+        columns = self._columns(self._solve(prediction) * self.scale_sd)
+        power = np.sum(columns**2, axis=(1, 2)) * self.factor**2
+        return arrow_problem(x, self.scale_rows, columns)._replace(
+            norm0=0.5 * np.sum(np.log1p(power))
+        )
 
     def with_errors(self, errors):
         """The block with ``T3AMPERR`` and ``T3PHIERR`` times one factor."""

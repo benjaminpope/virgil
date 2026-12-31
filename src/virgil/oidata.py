@@ -2051,8 +2051,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         Parameters
         ----------
         reference : SourceModel, optional
-            The model whose visibilities set the noise's axes, its error
-            across them and the triangles' correlation; a point source by
+            The model whose visibilities set the noise's axes, the smoothing
+            of its errors and the triangles' correlation; a point source by
             default. Call again with a fitted model to rebuild the covariance.
         q : float, optional
             Noise power per baseline in one short frame, relative to ``|V|²``;

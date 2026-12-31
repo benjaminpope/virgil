@@ -13,6 +13,7 @@ import jax.numpy as np
 import numpy as onp
 import pytest
 
+from virgil._linear import arrow_at
 from virgil.detection import rescale_errors
 from virgil.epochs import marginal_loglike
 from virgil.likelihood import model_loglike, whitened_residuals
@@ -118,7 +119,7 @@ def bispectrum(n_tel=4, **kw):
     return closure_data(n_tel, **kw).with_bispectrum(vis="drop")
 
 
-def dense_group(v, legs, baseline, flip, d_amp, d_phi, scale, q):
+def dense_group(v, legs, baseline, flip, d_amp, d_across, scale, q):
     """C of one frame and channel, with J by automatic differentiation."""
     n, n_base = len(legs), baseline.max() + 1
     base_v = onp.zeros(n_base, complex)
@@ -149,7 +150,7 @@ def dense_group(v, legs, baseline, flip, d_amp, d_phi, scale, q):
     W = onp.zeros((2 * n, 2 * n))
     for k in range(n):
         m2, along = abs(b[k]) ** 2, d_amp[k]
-        across = onp.sqrt(m2) * d_phi[k]
+        across = d_across[k]
         sigma = onp.sqrt(
             along**2
             + (across**2 - along**2)
@@ -163,6 +164,29 @@ def dense_group(v, legs, baseline, flip, d_amp, d_phi, scale, q):
             rotation @ onp.diag([along, sigma]) @ rotation.T
         )
     return W @ R @ W.T
+
+
+def smooth(variance, v, legs, baseline, group, exposure, channel, q):
+    """The errors of a complete grid, smoothed: the size of additive noise
+    at ``v`` times the mean of variance/size over the exposure, over the
+    channel and over the triangle, over the overall mean squared."""
+    size = onp.zeros(len(legs))
+    for g in onp.unique(group):
+        rows = onp.flatnonzero(group == g)
+        samples = onp.unique(legs[rows])
+        samples = samples[onp.unique(baseline[samples], return_index=True)[1]]
+        p = q * onp.mean(onp.abs(v[samples]) ** 2)
+        a = onp.abs(v[legs[rows]]) ** 2
+        pairs = a[:, 1] * a[:, 2] + a[:, 0] * a[:, 2] + a[:, 0] * a[:, 1]
+        size[rows] = pairs + p * a.sum(1) + p**2
+    n_tri = int(onp.sum(group == group[0]))
+    ratio = (variance / size).reshape(len(set(exposure)), -1, n_tri)
+    factors = (
+        ratio.mean((1, 2), keepdims=True)
+        * ratio.mean((0, 2), keepdims=True)
+        * ratio.mean((0, 1), keepdims=True)
+    )
+    return onp.sqrt(size * (factors / ratio.mean() ** 2).reshape(-1))
 
 
 def dense(data, geom, reference, scale_sd, q=0.3, factor=1.0):
@@ -191,6 +215,11 @@ def dense(data, geom, reference, scale_sd, q=0.3, factor=1.0):
     def split(z, rows):
         return onp.concatenate([z[rows].real, z[rows].imag])
 
+    exposure, channel = frame[legs[:, 0]], wavel[legs[:, 0]]
+    d_along, d_across = (
+        smooth(s**2, cvis, legs, baseline, group, exposure, channel, q)
+        for s in (d_amp, amp * d_phi)
+    )
     total = 0.0
     for f in onp.unique(frame):
         keys = onp.unique(group[frame[legs[:, 0]] == f])
@@ -210,8 +239,8 @@ def dense(data, geom, reference, scale_sd, q=0.3, factor=1.0):
                         legs[r],
                         index,
                         flip,
-                        d_amp[r],
-                        d_phi[r],
+                        d_along[r],
+                        d_across[r],
                         scale,
                         q,
                     )
@@ -226,6 +255,14 @@ def dense(data, geom, reference, scale_sd, q=0.3, factor=1.0):
             used, scale = scale, abs(top / bottom)
             if _ == 2:
                 scale = used
+        # virgil leaves the marginal's determinant at factor 1 out
+        determinant = 0.0
+        if scale_sd:
+            power = sum(
+                split(model, r) @ onp.linalg.solve(C, split(model, r))
+                for r, C in zip(rows, covs)
+            )
+            determinant = 0.5 * onp.log1p(scale_sd**2 * power)
         covs = [factor**2 * C for C in covs]
         s = onp.linspace(-4, 6, 20001) if scale_sd else onp.array([1.0])
         log_p = onp.zeros(s.size)
@@ -238,7 +275,7 @@ def dense(data, geom, reference, scale_sd, q=0.3, factor=1.0):
             log_p -= onp.log(scale_sd * onp.sqrt(2 * onp.pi))
             peak = log_p.max()
             log_p = onp.log(onp.trapezoid(onp.exp(log_p - peak), s)) + peak
-        total += float(onp.sum(log_p))
+        total += float(onp.sum(log_p) + determinant)
     return total
 
 
@@ -263,7 +300,25 @@ def test_matches_the_dense_covariance(
     )
     expected = dense(data, geometry(**kw), reference, scale_sd, factor=factor)
     if factor != 1.0:
-        data = data.with_error_scale({"bispectrum": factor})
+        unscaled, data = (
+            data,
+            data.with_error_scale({"bispectrum": factor}),
+        )
+        # the same from the marginal at any error factor, as the noise-scale
+        # fits evaluate it
+        block = unscaled.extras[-1]
+        problem = block.marginal_problem(
+            block.predict(model, unscaled._cvis(model)), block.values
+        )
+        (chi2_1, norm_1, _), (chi2_f, norm_f, _) = (
+            arrow_at(problem, s**2) for s in (1.0, factor)
+        )
+        change = -0.5 * (chi2_f - chi2_1) - (norm_f - norm_1)
+        change -= block.values.size * onp.log(factor)
+        assert change == pytest.approx(
+            float(model_loglike(model, data) - model_loglike(model, unscaled)),
+            rel=1e-8,
+        )
     assert model_loglike(model, data) == pytest.approx(expected, rel=1e-8)
     assert data.has_model_covariance == (scale_sd is not None)
 
@@ -386,16 +441,43 @@ def test_covariance_matches_the_scatter_of_noisy_frames(reverse, x64):
     )
 
 
+def test_smoothing_is_exact_for_separable_errors_with_flags():
+    """Errors that are the size of additive noise times a factor per
+    exposure, channel and triangle come back unchanged, also when triangles
+    are flagged."""
+    u, v, wavel, legs, stations, frame = geometry(4, 3, 3)
+    kept = onp.ones(len(legs), bool)
+    kept[[0, 5, 6, 17, 30]] = False
+    exposure = onp.repeat(onp.arange(3), 12)
+    channel = onp.tile(onp.repeat(onp.arange(3), 4), 3)
+    triangle = onp.tile(onp.arange(4), 9)
+    size = 3.0  # |V| = 1 at every baseline of the point-source reference
+    size = size + 0.3 * 3 + 0.3**2
+    factor = onp.array([1.0, 2.0, 0.5])[exposure]
+    factor = factor * onp.array([1.0, 3.0, 1.5])[channel]
+    factor = factor * onp.array([0.7, 1.0, 1.3, 2.0])[triangle]
+    along = 0.02 * onp.sqrt(size * factor)
+    across = 0.03 * onp.sqrt(size * factor[::-1])
+    amp = 0.4 + 0.01 * onp.arange(len(legs))
+    geom = (u, v, wavel, legs[kept], stations, frame)
+    data = record(
+        geom,
+        amp[kept],
+        onp.zeros(kept.sum()),
+        along[kept],
+        across[kept] / amp[kept],
+    ).with_bispectrum(vis="drop")
+    block = data.extras[-1]
+    onp.testing.assert_allclose(block.sigma_along, along[kept], rtol=1e-6)
+    onp.testing.assert_allclose(block.sigma_across, across[kept], rtol=1e-6)
+
+
 def test_companion_flux_is_unbiased_with_honest_errors():
-    """Averaged noisy bispectra of many channels, lowest S/N about 2: fit
-    with a point-source reference, refit once. The error bars are those of a
-    very long run, not of the frames averaged: errors estimated from the same
-    few frames follow the data and bias any likelihood that weights by them.
-    100 draws, so the pull's mean has a standard error of 0.1 and the 68 %
+    """Averaged noisy bispectra of many channels, lowest S/N about 2, with
+    errors estimated from the same 50 frames: fit with a point-source
+    reference, refit once. 100 draws, so the pull's mean has a standard error of 0.1 and the 68 %
     coverage one of 0.047; the limits are three of those."""
     geom = geometry(4, 4, 20)
-    long = averaged(geom, FLUX, 20000, 0.7, onp.random.default_rng(7))
-    errors = [e * onp.sqrt(20000 / 50) for e in long[2:]]
     flux = onp.linspace(0.15, 0.45, 241)
     loglikes = jax.jit(
         lambda data: jax.lax.map(
@@ -415,8 +497,8 @@ def test_companion_flux_is_unbiased_with_honest_errors():
     rng = onp.random.default_rng(20311)
     pulls = []
     for _ in range(100):
-        measured = averaged(geom, FLUX, 50, 0.7, rng)[:2]
-        data = record(geom, *measured, *errors).with_bispectrum(vis="drop")
+        data = record(geom, *averaged(geom, FLUX, 50, 0.7, rng))
+        data = data.with_bispectrum(vis="drop")
         first, _ = posterior(data)
         refit = data.with_bispectrum(BinaryModelCartesian(DRA, DDEC, first))
         mean, sd = posterior(refit)

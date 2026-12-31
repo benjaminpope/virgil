@@ -284,19 +284,28 @@ result = fit(first.model, priors, data)
 
 A poor reference costs correct error bars rather than a bias (in simulation,
 0.6 to 1.4 times the true scatter with a point source). To compare the evidence
-of several models, use one reference for all of them.
+of several models, use the same data, reference, `q` and `scale_sd` for all of
+them.
 
 **What is fitted.** For each frame and channel, the residual is
 `T3AMP` exp(i `T3PHI`) − s B, the real and imaginary parts of every triangle
 together, with B = V_ab V_bc V*_ac of the model. It is Gaussian with a
-covariance fixed by the reference: errors of size `T3AMPERR` along the
-reference bispectrum and |B_ref| × `T3PHIERR` across it
+covariance fixed by the reference: errors along the reference bispectrum and
+across it, taken from `T3AMPERR` and |`T3AMP`| × `T3PHIERR`
 ([Thiébaut & Young 2017](references.md#thiebaut2017), Eq. 53, who take the
 axes from the measured phase), circular at a null, and correlated between
 triangles that share baselines as independent baseline noise would make them,
 with `q` the noise power per baseline in one short frame relative to |V|².
-The fixed covariance from a reference and the correlation from `q` are
-virgil's own derivation.
+
+The errors are smoothed, not used triangle by triangle. Errors estimated from
+the frames that were averaged move with the data, so weighting by them biases
+a fit. virgil divides each squared error by the size that additive noise would
+give it at the reference, fits one factor per exposure, per channel and per
+triangle of telescopes to what is left, and multiplies the size back. Noise
+that differs between exposures, channels or telescopes is kept.
+
+The fixed covariance from a reference, the correlation from `q` and the
+smoothing are virgil's own derivation.
 
 The amplitude scale s, one per exposure, is marginalized analytically under
 s ~ N(1, `scale_sd`²). It absorbs losses of coherence and calibration errors
@@ -307,17 +316,22 @@ so that the data set s, and narrow enough that s < 0 has little prior weight
 which reverses every bispectrum of an exposure. Simulated data draw s above 0
 only. `scale_sd=None` fixes s at 1.
 
+The marginal's determinant (at unit error scale) is left out, because it
+favours faint models once per exposure. The log-likelihood therefore lacks a
+constant per exposure, the same for every model of the same data, reference,
+`q` and `scale_sd`.
+
 **Limits.**
 
 - For averaged, calibrated bispectra only. A single frame with strong phase
   jitter is not Gaussian in the complex plane, and uncalibrated coherence loss
   that differs between triangles biases the fit.
-- `T3AMPERR` and `T3PHIERR` are taken as known. Errors estimated from the same
-  frames as the data follow their noise, and bias a fit that weights by them,
-  more so the fewer the frames and the more data share a parameter. In a
-  simulation (4 telescopes, 80 frames × channels, one flux fitted, lowest
-  signal-to-noise ratio about 2, error bars from 50 frames) the bias was 0.4
-  to 0.7 quoted errors, and 2.2 with the scale fixed.
+- The smoothing of the errors needs several exposures or channels, and some
+  bias remains. In simulations (4 telescopes, 80 frames × channels, one flux
+  fitted) it was up to 0.2 quoted errors with the scale free, and about 0.5
+  with the scale fixed and only one channel or 10 frames per average.
+- Channels are taken as independent. Errors that all channels share, such as
+  piston, make the error bars too small.
 - Error bars are up to about 20% too small in the worst cases near a null.
 - `T3AMP` must be calibrated and corrected for the photon bias of the triple
   product ([Wirnitzer 1985](references.md#wirnitzer1985)). virgil does neither.
