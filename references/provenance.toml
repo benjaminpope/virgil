@@ -104,7 +104,7 @@ verified_via = "ads"
 authors = "Kammerer et al."
 year = 2020
 title = "Increasing the achievable contrast of infrared interferometry with an error correlation model"
-used_in = ["virgil._closure:ClosureNoise", "virgil.detection:rescale_errors"]
+used_in = ["virgil._closure:ClosureNoise", "virgil.detection:rescale_errors", "virgil.observables:TripleAmplitude"]
 bibcode = "2020A&A...644A.110K"
 arxiv = "2011.01209"
 verified = true
@@ -2794,3 +2794,13 @@ title = "Bispectrum likelihood with a constant covariance from a reference model
 used_in = ["virgil.bispectrum:BispectrumBlock"]
 note = "Our own derivation: the covariance taken from a reference model, the correlation of triple products from baseline noise (q), the smoothing of errors estimated from the averaged frames, and the marginalized amplitude scale without its determinant; not published"
 verified = false
+
+[ref.gudbjartsson1995]
+authors = "Gudbjartsson & Patz"
+year = 1995
+title = "The Rician distribution of noisy MRI data"
+doi = "10.1002/mrm.1910340618"
+used_in = ["virgil.observables:TripleAmplitude"]
+note = "Magn. Reson. Med. 34, 910; noise bias of a complex modulus (abstract read only: the sqrt(m^2 + sigma^2) form is derived in TripleAmplitude.expected)"
+verified = true
+verified_via = "crossref"

@@ -47,8 +47,8 @@ from ._grid import batch_size_or_default, batch_visibilities
 from ._marginal import gauss_legendre, log_integral
 from ._precision import cast_tree, run_in
 from .fitting import fit
-from ._linear import arrow_at
-from ._residuals import gain_inputs, layout, phase_block
+from ._linear import arrow_at, arrow_problem
+from ._residuals import gain_columns, gain_inputs, layout, phase_block
 from .likelihood import (
     _gaussian_loglike,
     _prediction_and_errors,
@@ -682,8 +682,9 @@ class _Surface:
             ):
                 gains = data.gains
                 x_g, jac_g = gain_inputs(data, prediction, resid, errors)[1:]
-                problem = gains.marginal_problem(
-                    x_g, jac_g, gains.widths_for(gain_terms)
+                widths = gains.widths_for(gain_terms)
+                problem = arrow_problem(
+                    x_g, *gain_columns(data, jac_g, widths)
                 )
                 terms.append(functools.partial(_arrow_term, problem, None))
             elif (

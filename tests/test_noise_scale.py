@@ -16,6 +16,7 @@ from virgil.models import GaussianDisk, PointSource, System
 from virgil.observables import FluxSpectrum
 from virgil.oidata import OIData
 from virgil.oifits import build_hdulist, read_oifits
+from tests._shared import triangle_correlation
 from tests.test_observables import ALL, LINE, SCALE_PRIOR, _scene, _tables
 
 
@@ -146,7 +147,7 @@ def _data_rows(data):
 
 def _check_white_residual(wp, data, model):
     """wp.x against (model - data)/sigma written out here, by row."""
-    from virgil.observables import DifferentialPhase
+    from virgil.observables import DifferentialPhase, TripleAmplitude
 
     pred = onp.asarray(data.model(model), float)
     values, errors = (onp.asarray(a, float) for a in data.flatten_data())
@@ -180,6 +181,26 @@ def _check_white_residual(wp, data, model):
         ]
     )
     got = onp.asarray(wp.x, float)
+    offset = n_vis + x_phi.size
+    for block in data.extras:
+        rows = slice(offset, offset + block.n_independent)
+        offset += block.n_independent
+        if not isinstance(block, TripleAmplitude):
+            continue
+        # Noise-biased mean and correlated triangles, written out densely:
+        # the basis of the whitened rows is free, so compare chi-squared.
+        first = n_vis + n_phi
+        start = first + sum(
+            int(b.data().size) for b in data.extras[: data.extras.index(block)]
+        )
+        sl = slice(start, start + block.values.size)
+        sig = errors[sl]
+        model_amp = pred[sl]
+        res = onp.hypot(model_amp, sig) - values[sl]
+        cov = triangle_correlation(data, block) * onp.outer(sig, sig)
+        chi2 = res @ onp.linalg.pinv(cov, rtol=1e-10) @ res
+        onp.testing.assert_allclose(onp.sum(got[rows] ** 2), chi2, rtol=1e-9)
+        skip[rows] = True
     onp.testing.assert_allclose(
         got[~skip], expected[~skip], rtol=1e-9, atol=1e-12
     )
