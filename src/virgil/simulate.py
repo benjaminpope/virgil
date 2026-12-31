@@ -37,7 +37,8 @@ def simulate(scene, template, key=None, noise_scale=1.0, shift_days=None):
         closure-phase correlations and projections.
     key : jax.random.PRNGKey, optional
         Gaussian noise with the template's errors and closure-phase
-        correlations; noiseless without it.
+        correlations; noiseless without it, except that ``T3AMP`` always
+        carries the noise bias of its errors.
     noise_scale : float, optional
         Multiplies the noise (not the stored errors).
     shift_days : float, optional

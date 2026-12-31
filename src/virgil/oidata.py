@@ -1261,10 +1261,10 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     def n_independent(self):
         """Number of independent observables, for degrees of freedom.
 
-        Equal to the size of :meth:`flatten_data`, except for closure phases
-        from four or more telescopes, where only the independent
-        combinations count (three of the four triangles of a frame and
-        channel, for four telescopes). The residual vector of
+        Equal to the size of :meth:`flatten_data`, except where triangles
+        share baselines and only the independent combinations count: closure
+        phases from four or more telescopes (three of four), triple amplitudes
+        from six or more. The residual vector of
         [`whitened_residuals`][virgil.likelihood.whitened_residuals] is
         longer for such data; see :attr:`n_residuals`.
         """
@@ -1274,8 +1274,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     def n_residuals(self):
         """Length of [`whitened_residuals`][virgil.likelihood.whitened_residuals].
 
-        Equal to ``n_independent``, except for correlated closure phases
-        (four or more telescopes), which add one periodic penalty residual
+        Equal to ``n_independent`` (correlated triple amplitudes included),
+        except for correlated closure phases (four or more telescopes), which add one periodic penalty residual
         per closure phase that keeps the likelihood continuous where a
         residual crosses ±π. Use ``n_independent`` for degrees of freedom.
         """
@@ -2170,7 +2170,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         Sampling, uncertainties, conventions, closure indices, and linear
         observable operators are preserved from this object. With ``key``,
         marginalized gains and extra-observable nuisance modes are drawn
-        along with diagonal noise.
+        along with diagonal noise. ``T3AMP`` carries the noise bias of its
+        errors, with or without ``key`` and at any ``noise_scale``.
         """
         noise_scale = float(noise_scale)
         if noise_scale < 0.0:
@@ -2229,8 +2230,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             block_key = None
             if key is not None:
                 block_key = jax.random.fold_in(key, 10 + i)
-                noise = noise_scale * jax.random.normal(
-                    jax.random.fold_in(block_key, 0), block.values.shape
+                noise = noise_scale * block.draw(
+                    jax.random.fold_in(block_key, 0)
                 )
             sim_key = (
                 None

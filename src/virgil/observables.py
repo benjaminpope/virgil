@@ -278,13 +278,16 @@ class _Block(eqx.Module):
         """Sample index arrays contributing ``+δ log |V|`` to each row, or ``()``."""
         return ()
 
-    def simulated(self, prediction, cvis, noise, key=None):
-        """These data replaced by ``prediction`` plus ``noise`` × errors.
+    def draw(self, key):
+        """Unit-variance noise for :meth:`simulated`, one per value."""
+        return jax.random.normal(key, self.values.shape)
 
-        ``noise`` is a standard normal draw shaped like ``values`` (or
-        ``None``).
+    def simulated(self, prediction, cvis, noise, key=None):
+        """These data replaced by :meth:`expected` plus ``noise`` × errors.
+
+        ``noise`` is a scaled :meth:`draw` (or ``None``).
         """
-        values = prediction
+        values = self.expected(prediction)
         if noise is not None:
             values = values + self.errors * noise
         return eqx.tree_at(lambda b: b.values, self, values)
@@ -324,7 +327,9 @@ class TripleAmplitude(_Block):
     compared with √(m² + σ²), m the model's triple amplitude and σ the error
     as read: scaling or flooring errors leaves this bias alone.
 
-    Source: Kammerer et al. (2020), [references](../references.md#kammerer2020).
+    Source: Kammerer et al. (2020), [references](../references.md#kammerer2020);
+    Rician noise bias of Gudbjartsson & Patz (1995),
+    [references](../references.md#gudbjartsson1995).
     """
 
     i1: onp.ndarray
@@ -411,16 +416,12 @@ class TripleAmplitude(_Block):
             is_leaf=lambda x: x is None,
         )
 
-    def simulated(self, prediction, cvis, noise, key=None):
-        """The biased model amplitudes plus correlated ``noise``."""
-        values = self.expected(prediction)
-        if noise is not None and self.noise is not None:
-            values = values + self.noise.colour(
-                noise[: self.noise.size], self.errors, self.i1.size
-            )
-        return eqx.tree_at(
-            lambda b: b.values, self, values.astype(self.values.dtype)
-        )
+    def draw(self, key):
+        """Noise drawn per baseline, so correlated as the likelihood has it."""
+        if self.noise is None:
+            return super().draw(key)
+        n = self.i1.size
+        return self.noise.sample(key, np.ones(n), n)
 
 
 class BispectrumBlock(TripleAmplitude):
@@ -441,6 +442,8 @@ class BispectrumBlock(TripleAmplitude):
     radial: ClosureNoise | None = None  # None only with no triangle
     tangential: ClosureNoise | None = None
     kind: str = eqx.field(static=True, default="bispectrum")
+
+    draw = _Block.draw  # one per value, coloured in `simulated`
 
     def gain_legs(self):
         return ()  # gains are refused with a bispectrum

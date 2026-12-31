@@ -148,14 +148,14 @@ def test_matches_the_dense_covariance(n_tel, rank, gains):
 @pytest.mark.parametrize("n_tel", [4, 6])
 def test_simulated_data_follow_the_likelihood(n_tel):
     data = observed(n_tel, gains=True)
-    keys = jax.random.split(jax.random.PRNGKey(0), 200)
-    chi2 = [
-        np.sum(
-            whitened_residuals(binary(), data.with_model(binary(), key=k)) ** 2
-        )
-        for k in keys
-    ]
-    # The sd of the mean is √(2 / (200 n)) < 1 % for n ≥ 20: a 5 sd limit.
+
+    @jax.jit
+    def chi2_of(key):
+        drawn = data.with_model(binary(), key=key)
+        return np.sum(whitened_residuals(binary(), drawn) ** 2)
+
+    chi2 = [chi2_of(k) for k in jax.random.split(jax.random.PRNGKey(0), 2000)]
+    # The sd of the mean is √(2 / (2000 n)) < 0.8 % for n ≥ 20: over 6 sd.
     assert abs(onp.mean(chi2) / data.n_independent - 1) < 0.05
 
 

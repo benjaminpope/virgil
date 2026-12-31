@@ -2757,7 +2757,7 @@ authors = "Wirnitzer"
 year = 1985
 title = "Bispectral analysis at low light levels and astronomical speckle masking"
 doi = "10.1364/JOSAA.2.000014"
-used_in = ["virgil.observables:BispectrumBlock", "virgil.observables:TripleAmplitude"]
+used_in = ["virgil.observables:BispectrumBlock"]
 note = "JOSA A 2, 14; photon bias of the bispectrum, which T3AMP must be corrected for (abstract read only)"
 bibcode = "1985JOSAA...2...14W"
 verified = true
@@ -2794,3 +2794,13 @@ title = "Correlation |T||T|^T/3 of the real (radial) bispectrum residuals of tri
 used_in = ["virgil.observables:BispectrumBlock"]
 note = "Our own derivation from independent, equal baseline noise; not published"
 verified = false
+
+[ref.gudbjartsson1995]
+authors = "Gudbjartsson & Patz"
+year = 1995
+title = "The Rician distribution of noisy MRI data"
+doi = "10.1002/mrm.1910340618"
+used_in = ["virgil.observables:TripleAmplitude"]
+note = "Magn. Reson. Med. 34, 910; noise bias of a complex modulus (abstract read only: the sqrt(m^2 + sigma^2) form is derived in TripleAmplitude.expected)"
+verified = true
+verified_via = "crossref"
