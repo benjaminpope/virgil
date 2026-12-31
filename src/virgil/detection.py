@@ -1330,7 +1330,8 @@ class DetectionMC:
         fap, lower, upper : numpy.ndarray
             ``fap = (k + 1) / (n + 1)`` for ``k`` of ``n`` null draws at or
             above ``value`` (never 0); ``lower`` and ``upper`` are the exact
-            Clopper–Pearson bounds on P(null >= value).
+            Clopper–Pearson bounds on P(null >= value). All NaN where
+            ``value`` is NaN.
         """
         from scipy import stats as sstats
 
@@ -1346,7 +1347,11 @@ class DetectionMC:
             upper = onp.where(
                 k < n, sstats.beta.ppf(1 - alpha / 2, k + 1, n - k), 1.0
             )
-        return (k + 1.0) / (n + 1.0), lower, upper
+        # searchsorted puts NaN above every draw: k = 0, the smallest FAP
+        return tuple(
+            onp.where(onp.isnan(value), onp.nan, x)
+            for x in ((k + 1.0) / (n + 1.0), lower, upper)
+        )
 
     def threshold(self, stat, fap, *, n_boot=200, seed=0):
         """Threshold of ``stat`` at false-alarm probability ``fap``.

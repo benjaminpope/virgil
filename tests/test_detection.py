@@ -1451,3 +1451,10 @@ def test_detection_ignores_a_host_value_whose_null_fails():
     onp.testing.assert_allclose(
         float(bad["delta_chi2"]), float(good["delta_chi2"]), rtol=1e-4
     )
+
+
+def test_a_nan_statistic_has_a_nan_false_alarm_probability():
+    mc = _synthetic(onp.arange(10.0))
+    p, lower, upper = mc.false_alarm_probability("delta_chi2", [onp.nan, 9.0])
+    assert all(onp.isnan(x[0]) for x in (p, lower, upper))
+    assert p[1] == 2 / 11 and lower[1] < p[1] < upper[1]
