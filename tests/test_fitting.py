@@ -2001,10 +2001,12 @@ def _bfgs(pairs, g):
     return H @ g
 
 
+# A memory of 2 has wrapped around by the time the bad pair arrives.
+@pytest.mark.parametrize("memory", [2, 5])
 @pytest.mark.parametrize("bad_y", [[-1.0, -0.5, 0.0], [0.0, 0.0, 0.0]])
-def test_lbfgs_skips_a_pair_without_positive_curvature(bad_y):
+def test_lbfgs_skips_a_pair_without_positive_curvature(bad_y, memory):
     with jax.enable_x64(True):
-        optimizer = _scale_by_guarded_lbfgs(5)
+        optimizer = _scale_by_guarded_lbfgs(memory)
         x = onp.array([0.0, 0.0, 0.0])
         g = onp.array([-1.0, -2.0, 0.5])
         state = optimizer.init(np.asarray(x))
@@ -2021,7 +2023,8 @@ def test_lbfgs_skips_a_pair_without_positive_curvature(bad_y):
             if onp.dot(s, y) > 0:
                 pairs.append((onp.array(s), onp.array(y)))
             step, _ = optimizer.update(np.asarray(g), state, np.asarray(x))
-            onp.testing.assert_allclose(step, _bfgs(pairs, g), rtol=1e-10)
+            expected = _bfgs(pairs[-memory:], g)
+            onp.testing.assert_allclose(step, expected, rtol=1e-10)
 
 
 def test_lbfgs_with_only_a_bad_pair_steps_along_the_gradient():
@@ -2066,6 +2069,7 @@ def test_lbfgs_profiled_scale_from_a_poor_flux_start_does_not_crawl(seed):
         {**nuisance.priors(), **{r: dist.Uniform(0.0, 10.0) for r in names}},
         (),
         likelihoods=[data.term(lambda v: model(**v), nuisance, chi2="direct")],
+        method="lbfgs",
         init={
             **nuisance.defaults(),
             "cal.flux": 1.0,
