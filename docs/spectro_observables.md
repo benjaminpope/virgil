@@ -303,7 +303,9 @@ s ~ N(1, `scale_sd`²). It absorbs losses of coherence and calibration errors
 shared by the triangles of an exposure. The default width 0.5 is meant to be
 weakly informative: wide enough for a coherence loss of some tens of per cent,
 so that the data set s, and narrow enough that s < 0 has little prior weight
-(2%). `scale_sd=None` fixes s at 1.
+(2%). Keep `scale_sd` well below 1: a wider prior gives weight to s < 0,
+which reverses every bispectrum of an exposure. Simulated data draw s above 0
+only. `scale_sd=None` fixes s at 1.
 
 **Limits.**
 

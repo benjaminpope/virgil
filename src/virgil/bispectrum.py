@@ -424,12 +424,15 @@ class BispectrumBlock(_Block):
 
     def simulated(self, prediction, cvis, noise, key=None):
         """These data replaced by the model with the likelihood's noise: a
-        scale per exposure drawn from its prior (with ``key``) and noise of
-        covariance ``C``."""
+        scale per exposure drawn from its prior, cut at zero (with ``key``),
+        and noise of covariance ``C``."""
         values = prediction
         if key is not None and self.scale_sd is not None and self.i1.size:
             labels, index = onp.unique(self.exposure, return_inverse=True)
-            z = jax.random.normal(key, labels.shape, values.dtype)
+            # no instrument reverses a bispectrum: draw s > 0 only
+            z = jax.random.truncated_normal(
+                key, -1 / self.scale_sd, np.inf, labels.shape, values.dtype
+            )
             scales = (1 + self.scale_sd * z)[index.reshape(-1)]
             values = values * np.concatenate([scales, scales])
         if noise is not None and self.i1.size:

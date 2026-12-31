@@ -2792,5 +2792,5 @@ authors = "virgil (own design)"
 year = 2026
 title = "Bispectrum likelihood with a constant covariance from a reference model"
 used_in = ["virgil.bispectrum:BispectrumBlock"]
-note = "Our own derivation: the covariance taken from a reference model, the correlation of triple products from baseline noise (q), and the marginalized amplitude scale; not published; design/bispectrum_likelihood.md"
+note = "Our own derivation: the covariance taken from a reference model, the correlation of triple products from baseline noise (q), and the marginalized amplitude scale; not published"
 verified = false

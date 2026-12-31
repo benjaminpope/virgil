@@ -343,6 +343,49 @@ def averaged(geom, flux, frames, noise, rng):
     return onp.abs(mean), onp.angle(mean), d_amp, d_phi
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_covariance_matches_the_scatter_of_noisy_frames(reverse, x64):
+    """Circular noise on each baseline, frame by frame: C of the true model,
+    with q that noise relative to |V|², is the covariance of the mean
+    bispectrum. Nothing here uses virgil's formulae. 200 000 frames give each
+    correlation to 0.0022."""
+    geom = geometry(4, 1, 1, reverse=reverse)
+    u, v, wavel, legs, _, _ = geom
+    cvis = binary_vis(u, v, wavel)
+    noise, frames = 0.7, 200_000
+    rng = onp.random.default_rng(31)
+    shape = (frames, u.size)
+    n = rng.standard_normal(shape) + 1j * rng.standard_normal(shape)
+    z = cvis + noise * n / onp.sqrt(2)
+    if reverse:  # sample 6 is sample 0 seen from the other end
+        z[:, 6] = z[:, 0].conj()
+    b = z[:, legs[:, 0]] * z[:, legs[:, 1]] * onp.conj(z[:, legs[:, 2]])
+    mean = b.mean(0)
+    rotated = b * onp.exp(-1j * onp.angle(mean))
+    scatter = onp.cov(onp.hstack([b.real, b.imag]).T) / frames
+    d_amp = rotated.real.std(0) / onp.sqrt(frames)
+    d_phi = rotated.imag.std(0) / onp.sqrt(frames) / onp.abs(mean)
+    q = noise**2 / onp.mean(onp.abs(cvis[:6]) ** 2)
+    data = record(
+        geom, onp.abs(mean), onp.angle(mean), d_amp, d_phi
+    ).with_bispectrum(
+        BinaryModelCartesian(DRA, DDEC, FLUX),
+        q=q,
+        vis="drop",
+        scale_sd=None,
+    )
+    block = data.extras[-1]
+    rows = onp.asarray(block.rows)[0]
+    chol = onp.asarray(block.chol)[0]
+    C = onp.zeros((8, 8))
+    C[onp.ix_(rows, rows)] = chol @ chol.T
+    sd = onp.sqrt(onp.diag(scatter))
+    onp.testing.assert_allclose(onp.sqrt(onp.diag(C)), sd, rtol=0.02)
+    onp.testing.assert_allclose(
+        C / onp.outer(sd, sd), scatter / onp.outer(sd, sd), atol=0.02
+    )
+
+
 def test_companion_flux_is_unbiased_with_honest_errors():
     """Averaged noisy bispectra of many channels, lowest S/N about 2: fit
     with a point-source reference, refit once. The error bars are those of a
@@ -458,18 +501,31 @@ def test_refusals(tmp_path):
         data.with_gains(0.1)
 
 
-def test_limits_and_epoch_scores_run():
-    star = PointSource(1.0)
-    template = System(star=star, comp=PointSource(0.01))
+def test_limits_follow_the_fitted_scale():
+    """Amplitudes and their errors all times 0.7 are a fitted scale of 0.7:
+    the contrast limit must not change, which holds only if the injected
+    companion is scaled too."""
+    template = System(star=PointSource(1.0), comp=PointSource(0.01))
     grid = {
         "comp.dra": np.linspace(-8, 8, 3),
         "comp.ddec": np.linspace(-8, 8, 3),
         "comp.flux": np.array([0.01]),
     }
-    data = closure_data(4, 3, 4).with_bispectrum(vis="drop")
-    data = data.with_model(star, key=jax.random.key(1))
-    limit = onp.asarray(injection_limits(template, data, grid, 3.0))
-    assert onp.all(onp.isfinite(limit) & (limit > 0))
+    geom = geometry(4, 3, 4)
+    n = len(geom[3])
+    z = onp.random.default_rng(5).standard_normal((2, n))
+    limits = []
+    for gain in (1.0, 0.7):
+        data = record(
+            geom,
+            gain * (1 + D_AMP * z[1]),
+            D_PHI * z[0],
+            onp.full(n, gain * D_AMP),
+            onp.full(n, D_PHI),
+        ).with_bispectrum(vis="drop")
+        limits.append(onp.asarray(injection_limits(template, data, grid, 3.0)))
+    assert onp.all(limits[0] > 0)
+    onp.testing.assert_allclose(limits[1], limits[0], rtol=0.05)
     assert onp.isfinite(marginal_loglike(MODEL, data))
 
 
@@ -489,6 +545,15 @@ def test_simulated_data_have_unit_reduced_chi2():
     ]
     # the marginal χ² has n degrees of freedom: 3 standard errors of the mean
     assert onp.mean(chi2) == pytest.approx(n, abs=3 * onp.sqrt(2 * n / 20))
+    # a wide prior still draws no negative scale
+    wide = closure_data(4, 50, 1).with_bispectrum(vis="drop", scale_sd=10.0)
+    block = wide.with_model(MODEL, key=jax.random.key(3)).extras[-1]
+    amplitude, phase = block.closure_data()[:2]
+    clean = wide.with_model(MODEL).extras[-1].closure_data()[1]
+    bright = onp.asarray(amplitude) > 0.5
+    turn = onp.angle(onp.exp(1j * onp.asarray(phase - clean)))
+    assert bright.sum() > 100 and onp.all(onp.abs(turn[bright]) < 1.0)
+
     noiseless = data.with_model(MODEL)
     assert np.sum(whitened_residuals(MODEL, noiseless) ** 2) < 1e-6 * n
 
