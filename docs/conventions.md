@@ -253,7 +253,7 @@ Float32 is why absolute times are stored as `dt`. Matrix products and Fourier tr
 
 ### Apple GPUs (experimental)
 
-Experimental: not tested in CI, and it relies on the third-party alpha backend [jax-graft](https://github.com/dfm/jax-graft), which supports float32 and complex64 only. Install `jax-graft` (with `jax` below 0.12), start Python with `JAX_PLATFORMS=cpu,mtl`, and scope the GPU around one call:
+Experimental: not tested in CI, and it relies on the third-party alpha backend [jax-graft](https://github.com/dfm/jax-graft), which supports float32 and complex64 only. Use a separate environment with `jax` below 0.12 and `jax-graft`: virgil's lock file has `jax` 0.12, and with 0.12.1 random draws fail on Metal. Start Python with `JAX_PLATFORMS=cpu,mtl`, and scope the GPU around one call:
 
 ```python
 import jax
@@ -265,6 +265,7 @@ with jax.default_device(jax.devices("mtl")[0]):
 ```
 
 - It pays for large repeated [`likelihood_grid`][virgil.grid_fit.likelihood_grid] and [`injection_recovery`][virgil.detection.injection_recovery] calls, and for [`newton_cg`][virgil.newton_cg.newton_cg] on large images (`cg_device=`). Keep `fit`, NUTS and pipelines on the CPU.
+- The scope, not where the data are, decides the device. Don't make the GPU the default device.
 - Keep `cpu` in `JAX_PLATFORMS`: `fit`, `laplace_cov`, `rescale_errors`, `error_scale`, `log_evidence`, `laplace_samples`, `kkt_report`, `newton_polish` and the radio `clean` move their float64 work there by themselves, even inside a GPU scope. Other float64 steps are not tested inside one.
 - The result of `fit` comes back on the GPU when the ambient precision is float32. Report numbers computed in float64 on the CPU.
 

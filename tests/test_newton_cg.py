@@ -1,6 +1,7 @@
 """Tests for virgil.newton_cg against a host-numpy reference of the virgil-validation solver (alma_optim 2500710)."""
 
 import contextlib
+import warnings
 
 import jax
 import jax.numpy as np
@@ -1113,17 +1114,22 @@ def test_cg_device_converges_only_on_a_float64_gradient(test):
 
 
 @pytest.mark.parametrize("line_search", ["exact", "quadratic"])
-def test_cg_device_non_finite_products_never_converge(line_search):
-    res, T, r, flux = _on_device(
-        jax.devices("cpu")[0],
-        line_search,
-        lambda v, ctx: np.nan * v,
-        dtol=1e9,  # any finite solve would pass
-    )
+@pytest.mark.parametrize("bad", [np.nan, -np.inf])
+def test_cg_device_non_finite_products_never_converge(line_search, bad):
+    with pytest.warns(UserWarning, match="float32 solve failed") as caught:
+        res, T, r, flux = _on_device(
+            jax.devices("cpu")[0],
+            line_search,
+            lambda v, ctx: bad * v,
+            dtol=1e9,  # any finite solve would pass
+        )
+    assert len(caught) == 1  # once, not once per step
     assert res.reason in ("max_steps", "stalled")
     assert onp.isfinite(res.f).all() and onp.isfinite(res.value)
     if line_search == "exact":
         assert res.steps > 0  # the steepest-descent fallback
+    else:
+        assert res.steps == 0  # no non-finite product passes the line search
 
 
 @pytest.mark.parametrize(
@@ -1190,7 +1196,8 @@ def test_cg_device_grows_a_pixel_below_float32():
     assert _rel(res.f, base.f) < 1e-6
 
 
-def test_cg_device_step_too_small_is_not_certified():
+@pytest.mark.parametrize("test", ["dtol", "stop"])
+def test_cg_device_step_too_small_is_not_certified(test):
     """A device whose products are far too stiff returns a tiny step and decrement; the float64 bound refuses them."""
     T, r, flux = _problem()
     best = _run(T, r, flux, max_steps=60, dtol=1e-12)[0].f
@@ -1216,12 +1223,91 @@ def test_cg_device_step_too_small_is_not_certified():
         cg_device=jax.devices("cpu")[0],
         hvp_lowprec=lambda v, ctx: ctx[0] @ v + 1e3 * v,
         cg_forcing="fixed",
-        dtol=dtol,
         max_steps=1,
+        **(
+            dict(dtol=dtol)
+            if test == "dtol"
+            else dict(
+                stop=lambda f, g, upper: upper < dtol,
+                line_search="quadratic",
+            )
+        ),
     )
     assert res.reason == "max_steps"
-    # the device's decrement alone would have certified: the float64 bound refused it
+    # the device's decrement alone would have certified: a float64 product refused it
     assert res.decrement < dtol
+
+
+def test_cg_device_stale_gradient_is_refreshed_before_a_strike(monkeypatch):
+    """Two failed line searches in a row, the first on an updated gradient, cost one strike, not two."""
+    import virgil.newton_cg as module
+
+    calls, search = [], module._armijo
+
+    def flaky(*args):
+        calls.append(None)
+        return None if len(calls) in (2, 3) else search(*args)
+
+    monkeypatch.setattr(module, "_armijo", flaky)
+    res, *_ = _on_device(jax.devices("cpu")[0], "quadratic", dtol=1e-12)
+    assert res.reason == "converged"
+
+
+@pytest.mark.parametrize("unit", [1e-25, 1e25])
+def test_cg_device_solves_at_unit_scale(unit):
+    """An objective in other units: without rescaling the gradient, CG's squared norms leave float32."""
+    T, r, flux = _problem()
+    vg, hvp, _ = _ctx_problem()
+
+    def run(k, **kw):
+        return newton_cg(
+            vg,
+            hvp,
+            onp.full(N, flux / N),
+            weight=W * k,
+            flux=flux,
+            hessian_diag=k * onp.diag(T),
+            context=(np.asarray(k * T), np.asarray(k * r)),
+            dtol=k * 1e-12,
+            max_steps=60,
+            **kw,
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # a healthy device run warns of nothing
+        res = run(
+            unit, cg_precision="float32", cg_device=jax.devices("cpu")[0]
+        )
+    assert res.reason == "converged"
+    # limit: science: pixels equal to 1e-6 of the peak, far below any noise
+    assert _rel(res.f, run(1.0).f) < 1e-6
+
+
+def test_cg_device_two_alternating_problems_compile_once():
+    """Both problems' kernels stay cached: later rounds trace nothing new."""
+    problems = [_ctx_problem(), _ctx_problem()]
+    T, r, flux = _problem()
+
+    def round_():
+        for vg, hvp, _ in problems:
+            newton_cg(
+                vg,
+                hvp,
+                onp.full(N, flux / N),
+                weight=W,
+                flux=flux,
+                hessian_diag=onp.diag(T),
+                context=(np.asarray(T), np.asarray(r)),
+                cg_precision="float32",
+                cg_device=jax.devices("cpu")[0],
+                line_search="quadratic",
+                max_steps=3,
+            )
+        return [dict(traces) for _, _, traces in problems]
+
+    first = round_()
+    round_()
+    assert round_() == first
 
 
 def test_cg_device_needs_float32_and_context():
