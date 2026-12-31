@@ -1481,12 +1481,13 @@ def test_position_angle_grid_without_the_repeated_endpoint_has_no_seam():
 
 
 def test_a_log_flux_axis_too_coarse_above_a_weak_peak_warns():
-    """One point a decade: fine at the best flux (1e-4), but nine times wider
-    just above it, inside a peak of width 1e-3."""
+    """One point a decade, nodes at 2e-5 and 2e-4: the best flux (near 1e-4)
+    is in an interval that resolves the peak (width 1e-3), but the peak runs
+    into the next one, ten times wider."""
     data = _data(0.0, 2)
 
     def run(n):
-        flux = np.concatenate([np.zeros(1), np.geomspace(1e-6, 1.0, n)])
+        flux = np.concatenate([np.zeros(1), np.geomspace(2e-6, 2.0, n)])
         grid = {
             "dra": np.array([30.0, 60.0, 90.0]),
             "ddec": np.array([-70.0, -40.0, -10.0]),
@@ -1498,6 +1499,6 @@ def test_a_log_flux_axis_too_coarse_above_a_weak_peak_warns():
         coarse = run(7)
     fine = run(385)  # 64 points a decade: the same log-uniform prior
     # the premise: the local spacing at the best flux alone would pass
-    assert float(coarse["flux"]) <= 1e-4
+    assert 3e-5 < float(coarse["flux"]) < 1.7e-4
     assert float(coarse["flux_peak_steps"]) < 2.0
     assert abs(coarse["log_bayes_factor"] - fine["log_bayes_factor"]) > 0.05
