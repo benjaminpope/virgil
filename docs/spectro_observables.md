@@ -369,7 +369,13 @@ so those points would get too much weight and the fit would be biased. virgil
 divides each squared error by the size that additive noise would give it at
 the reference, fits one factor per exposure, per channel and per triangle of
 telescopes to what is left, and multiplies the size back. Noise that differs
-between exposures, channels or telescopes is kept.
+between exposures, channels or telescopes is kept. Channels are matched between
+exposures whose wavelength grids differ a little; other bands and spectral
+resolutions have channel factors of their own.
+
+[`select`][virgil.oidata.OIData.select] and splits keep the errors as smoothed
+over the full data. Calling `with_bispectrum` again smooths over what is left,
+which in two examples differed by 0.25 to 0.3 quoted errors.
 
 The fixed covariance from a reference, the correlation from `q` and the
 smoothing are virgil's own derivation.
@@ -385,9 +391,11 @@ only. `scale_sd=None` fixes s at 1.
 
 The marginal's determinant (at unit error scale) is left out, because it
 favours faint models once per exposure. The prior on s is then in effect flat
-in ln s, and held near 1 by `scale_sd`. The log-likelihood lacks a constant
-per exposure, the same for every model of the same data, reference,
-`q` and `scale_sd`.
+in ln s, and held near 1 by `scale_sd`. The log-likelihood lacks a term per
+exposure that is nearly the same for every model of the same data, reference,
+`q` and `scale_sd`: in binaries of flux ratio 0 to 0.9 it varied by 0.04 to
+0.06 in ln L per exposure. Over many exposures this adds up, so treat a small
+difference in evidence between models with caution.
 
 **Limits.**
 

@@ -14,7 +14,8 @@ import numpy as onp
 import pytest
 
 from virgil._linear import arrow_at
-from virgil.detection import rescale_errors
+from virgil.bispectrum import _channels
+from virgil.detection import injection_recovery, rescale_errors
 from virgil.epochs import marginal_loglike
 from virgil.likelihood import model_loglike, whitened_residuals
 from virgil.limits import injection_limits
@@ -472,6 +473,59 @@ def test_smoothing_is_exact_for_separable_errors_with_flags():
     onp.testing.assert_allclose(block.sigma_across, across[kept], rtol=1e-6)
 
 
+def test_exposures_with_slightly_shifted_grids_share_channels():
+    u, v, wavel, legs, stations, frame = geometry(4, 4, 5)
+    z = onp.random.default_rng(13).standard_normal((2, len(legs)))
+    errors = D_AMP * onp.exp(0.3 * z[0]), D_PHI * onp.exp(0.3 * z[1])
+    smoothed = []
+    for shift in (0.0, 1e-4):
+        geom = (u, v, wavel * (1 + shift * frame), legs, stations, frame)
+        data = record(geom, onp.full(len(legs), 0.3), 0 * z[0], *errors)
+        block = data.with_bispectrum(vis="drop").extras[-1]
+        smoothed.append((block.sigma_along, block.sigma_across))
+    onp.testing.assert_allclose(smoothed[1], smoothed[0], rtol=1e-6)
+
+
+def test_bands_and_resolutions_are_not_pooled():
+    h = onp.array([1.6, 1.7, 1.8]) * 1e-6
+    k = onp.array([2.1, 2.2, 2.3]) * 1e-6
+    low = onp.array([1.62, 1.86]) * 1e-6  # within the range of h
+    grids = [h, h * 1.0001, k, k * 0.9999, low]
+    exposure = onp.repeat(onp.arange(5), [3, 3, 3, 3, 2])
+    labels = _channels(onp.concatenate(grids), exposure)
+    for a, b in ((0, 1), (2, 3)):
+        onp.testing.assert_array_equal(
+            labels[exposure == a], labels[exposure == b]
+        )
+    groups = [set(labels[exposure == e]) for e in (0, 2, 4)]
+    assert [len(g) for g in groups] == [3, 3, 2]
+    assert len(set.union(*groups)) == 8
+    # single-channel exposures: a wavelength drift, then another filter
+    single = _channels(onp.array([2.12, 2.1202, 2.17]) * 1e-6, onp.arange(3))
+    assert single[0] == single[1] != single[2]
+
+
+def test_injection_recovery_draws_under_jit():
+    grid = {
+        "dra": np.linspace(-8, 8, 5),
+        "ddec": np.linspace(-8, 8, 5),
+        "flux": np.array([0.1, 0.3]),
+    }
+    null = PointSource(1.0)
+    result = injection_recovery(
+        BinaryModelCartesian,
+        null,
+        bispectrum(),
+        grid,
+        jax.random.key(0),
+        n_null=3,
+        injections={"dra": [DRA], "ddec": [DDEC], "flux": [FLUX]},
+        progress=False,
+    )
+    for part in (result.null, result.injected):
+        assert onp.all(onp.isfinite(onp.asarray(part["delta_chi2"])))
+
+
 def test_companion_flux_is_unbiased_with_honest_errors():
     """Averaged noisy bispectra of many channels, lowest S/N about 2, with
     errors estimated from the same 50 frames: fit with a point-source
@@ -567,6 +621,10 @@ def test_refusals(tmp_path):
     where = lambda d: (d.i_cps1, d.i_cps2, d.i_cps3)  # noqa: E731
     given = closure_data()
     repeated = tuple(leg.at[1].set(leg[0]) for leg in where(given))
+    with pytest.raises(ValueError, match="reference.*not finite"):
+        closure_data().with_bispectrum(
+            BinaryModelCartesian(onp.nan, DDEC, FLUX), **drop
+        )
     with pytest.raises(ValueError, match="T3PHI repeats a triangle"):
         eqx.tree_at(where, given, repeated).with_bispectrum(**drop)
 

@@ -19,7 +19,9 @@ The design, its evidence and the alternatives that failed are in
   prepared.
 - `s`: one amplitude scale per exposure, marginalized analytically under
   `N(1, 0.5²)`, without the marginal's determinant at unit error scale (which
-  favours faint models), so the log-likelihood lacks a constant per exposure.
+  favours faint models), so the log-likelihood lacks a term per exposure that
+  is nearly the same for all models. Channels are matched between exposures
+  whose wavelength grids differ a little (`_channels`).
 - The reference is a point source first, then the first fit (refit once).
 - No signal-to-noise cut.
 

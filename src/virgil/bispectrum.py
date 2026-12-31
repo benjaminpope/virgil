@@ -20,8 +20,9 @@ frame's mean ``|V|²``:
 smoothed: errors estimated from the frames that were averaged move with the
 data, and weighting by them biases a fit. Each squared, divided by the size
 of additive noise at the reference (the square of J's row divisor), is
-replaced by a product of one factor per exposure, per channel and per
-triangle of telescopes, and multiplied by the size again.
+replaced by a product of one factor per exposure, per channel (matched
+between exposures whose wavelength grids differ a little) and per triangle of
+telescopes, and multiplied by the size again.
 
 The constant covariance taken from a reference model, the correlation set by
 ``q`` and the smoothing of the errors are virgil's own derivation. The elliptical noise along and
@@ -31,8 +32,8 @@ axes from the measured phase.
 The scale ``s`` enters linearly and is marginalized analytically under
 ``s ~ N(1, scale_sd²)``, one per exposure, without the marginal's
 determinant (at unit error factor), which would favour faint models once per
-exposure. The log-likelihood so lacks a constant per exposure, the same for
-all models of the same data, reference and settings.
+exposure. The log-likelihood so lacks a term per exposure that is nearly, not
+exactly, the same for all models of the same data, reference and settings.
 
 Source: virgil (own design), [references](../references.md#virgil_bispectrum);
 Thiébaut & Young (2017), [references](../references.md#thiebaut2017).
@@ -83,6 +84,52 @@ def _noise_size(v, base, q):
     p = max(q * a.reshape(-1)[first].mean(), onp.finfo(float).tiny ** 0.25)
     pairs = a[:, 1] * a[:, 2] + a[:, 0] * a[:, 2] + a[:, 0] * a[:, 1]
     return pairs + p * a.sum(1) + p**2
+
+
+def _channels(wavel, exposure):
+    """A channel label for each triangle, so that exposures whose wavelength
+    grids differ a little share their channels.
+
+    The grid of the exposure with the most channels is taken first. A triangle
+    joins its nearest channel if at the same wavelength, or within half that
+    grid's local spacing and from an exposure whose spacing is within a factor
+    1.5 of the grid's. A single-channel grid takes single-channel exposures
+    within 0.1 per cent. The rest (other bands and resolutions) are labelled the
+    same way among themselves.
+    """
+    x = onp.log(wavel)
+    labels = onp.zeros(x.size, int)
+    left, first = onp.arange(x.size), 0
+    while left.size:
+        grids = {
+            e: onp.unique(onp.round(x[left[exposure[left] == e]] * 1e10))
+            / 1e10
+            for e in onp.unique(exposure[left])
+        }
+        spacing = {
+            e: onp.diff(g).min() if g.size > 1 else None
+            for e, g in grids.items()
+        }
+        most = max(grids, key=lambda e: grids[e].size)
+        grid = grids[most]
+        half = onp.full(grid.size, 1e-3)  # one channel: 0.1 per cent
+        if grid.size > 1:
+            gaps = onp.concatenate([[onp.inf], onp.diff(grid), [onp.inf]])
+            half = 0.5 * onp.minimum(gaps[:-1], gaps[1:])
+        near = onp.abs(x[left, None] - grid[None]).argmin(1)
+        off = onp.abs(x[left] - grid[near])
+        alike = [
+            e
+            for e, s in spacing.items()
+            if s is None
+            or (spacing[most] is not None and 2 / 3 < s / spacing[most] < 1.5)
+        ]
+        joins = (off < 2e-10) | (
+            onp.isin(exposure[left], alike) & (off < half[near])
+        )
+        labels[left[joins]] = first + near[joins]
+        left, first = left[~joins], first + grid.size
+    return labels
 
 
 def _smoothed(variance, size, labels):
@@ -254,6 +301,13 @@ class BispectrumBlock(_Block):
         amp_error = onp.asarray(amp_error, float)
         phase_error = onp.asarray(phase_error, float)
         reference = onp.asarray(cvis, complex)[legs]
+        bad = onp.unique(legs[~onp.isfinite(reference)]).size
+        if bad:
+            raise ValueError(
+                f"The reference model's visibility is not finite at {bad} "
+                "samples; give a reference with finite parameters that is "
+                "defined at every baseline and wavelength."
+            )
         sigma_along, sigma_across = amp_error, onp.abs(amplitude) * phase_error
         if len(legs):
             size = onp.zeros(len(legs))
@@ -262,7 +316,7 @@ class BispectrumBlock(_Block):
             key = onp.broadcast_to(
                 onp.asarray(wavel, float).reshape(-1), onp.size(cvis)
             )[legs[:, 0]]
-            names = [exposure, onp.round(onp.log(key) * 1e10)]
+            names = [exposure, _channels(key, exposure)]
             if stations is not None:  # the three telescopes of each triangle
                 ends = onp.sort(onp.asarray(stations)[legs].reshape(-1, 6))
                 names.append(ends[:, ::2])
@@ -427,20 +481,9 @@ class BispectrumBlock(_Block):
         out = out.at[self.scale_rows].set(scales[:, None], mode="drop")
         return out[:n]
 
-    def gain_legs(self):
-        return ()  # gains are refused with a bispectrum
-
     @property
     def model_dependent_covariance(self):
         return self.scale_sd is not None
-
-    @property
-    def n_independent(self):
-        return 2 * self.i1.size
-
-    @property
-    def n_white(self):
-        return 2 * self.i1.size
 
     def predict(self, model, cvis):
         b = cvis[self.i1] * cvis[self.i2] * np.conj(cvis[self.i3])
@@ -511,13 +554,18 @@ class BispectrumBlock(_Block):
         and noise of covariance ``C``."""
         values = prediction
         if key is not None and self.scale_sd is not None and self.i1.size:
-            labels, index = onp.unique(self.exposure, return_inverse=True)
-            # no instrument reverses a bispectrum: draw s > 0 only
+            # no instrument reverses a bispectrum: draw s > 0 only.
+            # One per row of scale_rows: the exposure labels are traced here.
             z = jax.random.truncated_normal(
-                key, -1 / self.scale_sd, np.inf, labels.shape, values.dtype
+                key,
+                -1 / self.scale_sd,
+                np.inf,
+                self.scale_rows.shape[:1],
+                values.dtype,
             )
-            scales = (1 + self.scale_sd * z)[index.reshape(-1)]
-            values = values * np.concatenate([scales, scales])
+            scales = np.ones_like(values).at[self.scale_rows]
+            scales = scales.set((1 + self.scale_sd * z)[:, None], mode="drop")
+            values = values * scales
         if noise is not None and self.i1.size:
             chol = np.asarray(self.chol, values.dtype)
             z = noise.astype(values.dtype)
