@@ -1,5 +1,6 @@
 """linear_flux_grid: closed-form linearized flux map (fouriever ``lincmap``)."""
 
+import math
 import warnings
 
 import jax
@@ -539,3 +540,27 @@ def test_iterated_bayes_factor_matches_the_integrated_likelihood(prior):
         ln_prior = stats.norm.logpdf(f, *prior)
     brute = logsumexp(ratio + ln_prior) + onp.log(f[1] - f[0])
     assert float(res.log_bayes_factor[0, 0]) == pytest.approx(brute, abs=0.05)
+
+
+@pytest.mark.parametrize("f_hat", [1.5, 1e-3])
+def test_log_uniform_evidence_over_many_decades_in_float32(f_hat):
+    """f_max - f_min rounds to f_max: compare with quadrature in ln f."""
+    from scipy.integrate import quad
+
+    from virgil.grid_fit import _log_uniform_evidence
+
+    sigma, f_min, f_max = 0.2, 1e-8, 1.0
+
+    def h(u):
+        return -((math.exp(u) - f_hat) ** 2 - f_hat**2) / (2 * sigma**2)
+
+    lo, hi = math.log(f_min), math.log(f_max)
+    shift = h(min(hi, math.log(f_hat)))
+    area = quad(lambda u: math.exp(h(u) - shift), lo, hi, limit=200)[0]
+    with jax.enable_x64(False):
+        args = (np.float32(x) for x in (f_hat, sigma, f_min, f_max))
+        log_b, mean, sd = _log_uniform_evidence(*args)
+    assert float(log_b) == pytest.approx(
+        shift + math.log(area / (hi - lo)), abs=1e-3
+    )
+    assert 0.0 < float(mean) < f_max and 0.0 < float(sd) < f_max

@@ -762,3 +762,20 @@ def test_plot_residual_map_is_symmetric_and_east_left():
     left, right, bottom, top = image.get_extent()
     assert left > 0 and top > 0  # column 0 is East, row 0 is North
     plt.close(fig)
+
+
+@pytest.mark.parametrize("x64", [False, True])
+def test_chi2ppf_is_finite_at_tiny_degrees_of_freedom(x64):
+    """Quantiles that underflow are 0, as SciPy's are, not NaN."""
+    df = onp.array([1e-3, 0.01, 0.1, 0.5])
+    p = onp.array([1e-3, 0.5, 0.9, 0.999])[:, None]
+    want = stats.chi2.ppf(p, df)
+    with jax.enable_x64(x64):
+        q = onp.asarray(chi2ppf(np.asarray(p), np.asarray(df)))
+    assert onp.all(onp.isfinite(q))
+    tiny = onp.finfo(onp.float64 if x64 else onp.float32).tiny
+    zero = want < tiny
+    assert onp.all(q[zero] < tiny)
+    # dln x / dln p = 2/df, so float32's ~1e-4 in gammainc is larger here
+    rel = 1e-8 if x64 else 1e-3
+    assert q[~zero] == pytest.approx(want[~zero], rel=rel)

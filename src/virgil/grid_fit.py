@@ -405,10 +405,17 @@ def _log_uniform_evidence(f_hat, sigma, f_min, f_max):
     tail = np.minimum(width, f_max - f_min)
     f0 = np.where(above, f_max, lo)
     sgn = np.where(above, -1.0, 1.0)
-    span = np.where(
-        outside,
-        np.where(above, -np.log1p(-tail / f_max), np.log1p(tail / f_min)),
-        np.log(hi) - np.log(lo),
+    # capped at the whole prior: in float32, over about 7 decades,
+    # f_max - f_min rounds to f_max and the first form is infinite
+    span = np.minimum(
+        np.where(
+            outside,
+            np.where(
+                above, -np.log1p(-tail / f_max), np.log1p(tail / f_min)
+            ),
+            np.log(hi) - np.log(lo),
+        ),
+        np.log(f_max) - np.log(f_min),
     )
     x, w = gauss_legendre(_N_NODES)
     delta = 0.5 * span * (x + 1.0)

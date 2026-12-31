@@ -194,7 +194,8 @@ def _gammaincinv(a, p):
         halley = u / (1.0 - 0.5 * np.minimum(1.0, u * ((a - 1.0) / x - 1.0)))
         new = x - halley
         new = np.where(new <= 0.0, 0.5 * x, new)
-        converged = (density == 0.0) | ~np.isfinite(u)
+        # an infinite density is x = 0: a quantile below the smallest float
+        converged = (density == 0.0) | ~np.isfinite(density) | ~np.isfinite(u)
         return np.where(converged, x, new)
 
     # starting point: Numerical Recipes 3rd ed. 6.2.1
@@ -210,7 +211,8 @@ def _gammaincinv(a, p):
     a_small = np.clip(a, tiny, 1.0)
     t = 1.0 - a_small * (0.253 + a_small * 0.12)
     lower = np.exp(np.log(np.maximum(p, tiny) / t) / a_small)
-    upper = 1.0 - np.log1p(-np.minimum((p - t) / (1.0 - t), 1.0 - 1e-16))
+    eps = np.finfo(p.dtype).eps
+    upper = 1.0 - np.log1p(-np.minimum((p - t) / (1.0 - t), 1.0 - eps))
     small = np.where(p < t, lower, upper)
     guess = np.where(a > 1.0, wh, small)
 
