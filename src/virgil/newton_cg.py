@@ -702,7 +702,8 @@ def newton_cg(
         Experimental: with ``cg_precision="float32"`` and a ``context`` (or ``relinearize``), run CG and the line search's products in
         float32 on this device (e.g. an Apple GPU), using ``hvp_lowprec``, or else ``hvp``. ``value_and_grad`` stays float64, and
         ``"converged"`` rests on a float64 gradient (with ``dtol``, on a float64 bound of the decrement). If the context or flux does
-        not fit in float32, this warns and runs in float64 without the device. Worth trying only for large images (see the GPU guide).
+        not fit in float32, this warns and runs in float64 without the device. Tested on one Apple GPU.
+        Worth trying for images about 128 pixels across with around 1e5 visibilities; use ``cg_precision="float32"`` alone for small ones.
     line_search, refresh : {"exact", "quadratic"}, int
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
@@ -781,7 +782,9 @@ def newton_cg(
     hv = exact
     if cg_device is not None:
         low = hvp if lowprec is None else lowprec
-        solver, product = _device_kernels(low, cg_device, warm, flux, quadratic)
+        solver, product = _device_kernels(
+            low, cg_device, warm, flux, quadratic
+        )
         hv = product if quadratic else exact
     counts = dict(hvps=0, vgs=0)
 
