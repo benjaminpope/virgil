@@ -1846,7 +1846,7 @@ def _summary(problem, z, scale, grad_norm=None):
     reported in ``FitResult.info``.
 
     ``grad_norm`` is the gradient norm if the optimizer already holds it (L-BFGS
-    does, see ``_final_gradient``). Left as ``None`` (LM, Adam), it is computed by
+    does, in its loop's carry). Left as ``None`` (LM, Adam), it is computed by
     differentiating the whole model, which is costly to compile.
     """
     loss, chi2 = _forward_summary(problem, z)
@@ -1859,27 +1859,6 @@ def _loss_and_gradient(problem, z, scale, grad_norm=None):
     """The loss and gradient norm at ``z``, as ``_summary`` reports them."""
     loss, _, grad_norm = _summary(problem, z, scale, grad_norm)
     return float(loss), float(grad_norm)
-
-
-def _final_gradient(carry, metric=None):
-    """The gradient norm at the point an L-BFGS carry holds, without a new gradient.
-
-    The carry's own gradient is that of the step's start, one step behind its
-    point. The line search leaves the gradient at the new point in the optimizer
-    state, from which the next step would reuse it. Before any step the carry's
-    gradient is the one at the start.
-    """
-    count, _, state, _, gradient, _ = carry
-    if int(count) == 0:
-        return gradient
-    return _state_gradient_norm(state, metric)
-
-
-@jax.jit
-# deliberate: jit boundary
-def _state_gradient_norm(state, metric=None):
-    gradient = optax.tree_utils.tree_get(state, "grad")
-    return _largest(gradient if metric is None else metric.gradient(gradient))
 
 
 def _largest(tree):
@@ -2620,8 +2599,65 @@ def _metric(problem, z, scale, round=0):
     return _Metric(z, width, _gauge_masks(problem)), stats
 
 
+def _scale_by_guarded_lbfgs(memory):
+    """optax's ``scale_by_lbfgs``, skipping pairs that carry no curvature.
+
+    A pair (s, y) is skipped, leaving the memory as it was, unless
+    y·s > ε (−g·s), with g the gradient at the start of the step: the test of
+    L-BFGS-B's ``mainlb``. optax drops only y·s = 0, and a negative one makes
+    the next direction point uphill.
+
+    Source: [Byrd et al. (1995)](../references.md#byrd1995), [Zhu et al. (1997)](../references.md#zhu1997).
+    """
+    inner = optax.scale_by_lbfgs(memory_size=memory)
+
+    def update(grad, state, params):
+        s = jax.tree.map(np.subtract, params, state.params)
+        y = jax.tree.map(np.subtract, grad, state.updates)
+        ys = optax.tree_utils.tree_vdot(y, s)
+        slope = -optax.tree_utils.tree_vdot(state.updates, s)
+        floor = np.finfo(ys.dtype).eps * np.maximum(slope, 0.0)
+        skip = (state.count > 0) & ~(ys > floor)
+        # To skip, ask optax for the previous step again: the last stored pair,
+        # in its own slot (at count 0, its first step, a scaled gradient).
+        last = (state.count - 2) % memory
+        last_s, last_y = (
+            jax.tree.map(lambda m: m[last], stored)
+            for stored in (
+                state.diff_params_memory,
+                state.diff_updates_memory,
+            )
+        )
+        again = state._replace(
+            count=state.count - 1,
+            params=jax.tree.map(np.zeros_like, params),
+            updates=jax.tree.map(np.subtract, grad, last_y),
+        )
+        pick = lambda a, b: jax.tree.map(  # noqa: E731
+            lambda u, v: np.where(skip, u, v), a, b
+        )
+        updates, new = inner.update(
+            grad, pick(again, state), pick(last_s, params)
+        )
+        new = new._replace(
+            params=params,
+            updates=grad,
+            diff_params_memory=pick(
+                state.diff_params_memory, new.diff_params_memory
+            ),
+            diff_updates_memory=pick(
+                state.diff_updates_memory, new.diff_updates_memory
+            ),
+            weights_memory=pick(state.weights_memory, new.weights_memory),
+        )
+        return updates, new
+
+    return optax.GradientTransformation(inner.init, update)
+
+
 def _capped_lbfgs(max_step_size, memory, metric=None):
-    """optax's L-BFGS, with no coordinate moving more than ``max_step_size``.
+    """optax's L-BFGS (see ``_scale_by_guarded_lbfgs``), with no coordinate
+    moving more than ``max_step_size``.
 
     The whole direction is scaled down to the cap before the zoom line search (so
     the quasi-Newton direction is kept and the line search evaluates the points
@@ -2635,7 +2671,7 @@ def _capped_lbfgs(max_step_size, memory, metric=None):
         return jax.tree.map(lambda u: u * factor, updates), state
 
     return optax.chain(
-        optax.scale_by_lbfgs(memory_size=memory),
+        _scale_by_guarded_lbfgs(memory),
         optax.scale(-1.0),
         optax.GradientTransformation(lambda params: optax.EmptyState(), cap),
         optax.scale_by_zoom_linesearch(
@@ -2652,10 +2688,14 @@ def _lbfgs_loop(
 ):
     """L-BFGS steps from ``carry`` until step ``stop_at`` or a stop.
 
-    ``carry`` is ``(count, z, optimizer state, loss, gradient, moved)``. Stops at
-    ``stop_at`` steps, within ``tolerance``, when a step no longer moves the
-    parameters, or when the loss or gradient is not finite (a non-finite step is
-    not taken: ``z`` stays the last finite point). ``stop_at`` is traced,
+    ``carry`` is ``(count, z, optimizer state, loss, gradient, moved,
+    behind)``, with ``gradient`` the largest gradient component at ``z`` and
+    ``behind`` and ``loss`` those of the last step's start. Stops at
+    ``stop_at`` steps, when the last step started within ``tolerance`` (so a
+    step is taken past the first point that passes), when a step no longer
+    moves the parameters, or when the loss or gradient is not finite (a
+    non-finite step is not taken: ``z`` stays the last finite point, and the
+    loss is NaN). ``stop_at`` is traced,
     so chunked fits compile the loop once. With a ``metric``, ``z`` is in its
     scaled coordinates, and ``gradient`` is still the unscaled one.
     """
@@ -2666,20 +2706,19 @@ def _lbfgs_loop(
     value_and_grad = optax.value_and_grad_from_state(loss)
 
     def keep_going(carry):
-        count, _, _, value, gradient, moved = carry
-        running = (count < stop_at) & (gradient > tolerance) & moved
-        return running & np.isfinite(value)
+        count, _, _, value, gradient, moved, behind = carry
+        running = (count < stop_at) & (behind > tolerance) & moved
+        return running & np.isfinite(value) & np.isfinite(gradient)
 
     def step(carry):
-        count, z, state, _, _, _ = carry
+        count, z, state, *_ = carry
         value, grad = value_and_grad(z, state=state)
         updates, proposed = optimizer.update(
             grad, state, z, value=value, grad=grad, value_fn=loss
         )
         new = optax.apply_updates(z, updates)
         # A non-finite iterate is not accepted: keep the last finite point
-        # and its optimizer state (so the reported gradient is at that
-        # point), and flag the stop through a NaN gradient size.
+        # and its optimizer state, and flag the stop through a NaN loss.
         sound = jax.tree.reduce(
             np.logical_and,
             jax.tree.map(lambda a: np.all(np.isfinite(a)), new),
@@ -2692,9 +2731,16 @@ def _lbfgs_loop(
             np.logical_or,
             jax.tree.map(lambda a, b: np.any(a != b), new, z),
         )
-        size = _largest(grad if metric is None else metric.gradient(grad))
-        size = np.where(sound, size, np.nan)
-        return count + 1, new, state, value, size, moved
+        # The gradient at the new point, which the line search holds (after
+        # a rejected step, at the point kept).
+        there = optax.tree_utils.tree_get(state, "grad")
+        there = jax.tree.map(lambda a, b: np.where(sound, a, b), there, grad)
+        size, behind = (
+            _largest(g if metric is None else metric.gradient(g))
+            for g in (there, grad)
+        )
+        value = np.where(sound, value, np.nan)
+        return count + 1, new, state, value, size, moved, behind
 
     return jax.lax.while_loop(keep_going, step, carry)
 
@@ -2735,7 +2781,8 @@ def _lbfgs_run(
     if metric is not None:
         z0 = jax.tree.map(np.zeros_like, z0)
     state = _capped_lbfgs(max_step_size, memory, metric).init(z0)
-    start = (0, z0, state, value, _largest(gradient), np.asarray(True))
+    size = _largest(gradient)
+    start = (0, z0, state, value, size, np.asarray(True), size)
     carry = _lbfgs_loop(
         problem,
         start,
@@ -3336,19 +3383,18 @@ def _lbfgs_round(
     to_z = (lambda x: x) if metric is None else metric.to_z
     done = 0
     while budget.chunked:
-        count, _, _, value, gradient, moved = carry
+        count, _, _, value, gradient, moved, behind = carry
         count, value, gradient = int(count), float(value), float(gradient)
         pace.end(count - done)
         done = count
-        running = count < limit and gradient > tolerance and bool(moved)
-        if not (running and math.isfinite(value)):
+        behind = float(behind)
+        running = count < limit and behind > tolerance and bool(moved)
+        if not (running and math.isfinite(value) and math.isfinite(gradient)):
             break
         z = to_z(carry[1])
         if budget.check(
             offset + count,
-            lambda: _loss_and_gradient(
-                problem, z, scale, _final_gradient(carry, metric)
-            ),
+            lambda: _loss_and_gradient(problem, z, scale, gradient),
             # the loss the step started from, as Adam's report is
             value * float(scale) + float(problem.loss_constant),
         ):
@@ -3364,10 +3410,10 @@ def _lbfgs_round(
             memory,
             metric,
         )
-    count, z, _, value, gradient, moved = carry
+    count, z, _, value, gradient, moved, behind = carry
     z = to_z(z)
     count, value, gradient = int(count), float(value), float(gradient)
-    grad_norm = _final_gradient(carry, metric)
+    grad_norm = gradient  # at z: see _lbfgs_loop
     if budget.chunked:
         budget.finish(
             offset + count,
@@ -3378,7 +3424,9 @@ def _lbfgs_round(
     finite = math.isfinite(tolerance) and math.isfinite(value)
     if not finite or (count > 0 and not math.isfinite(gradient)):
         return z, count, False, "non-finite", tolerance, grad_norm
-    if gradient <= tolerance:
+    # Either end of the last step: the loop stops one step after the first
+    # point that passes, and the step limit can fall on that point.
+    if min(gradient, float(behind)) <= tolerance:
         return z, count, True, None, tolerance, grad_norm
     if stop == "time":
         return z, count, False, "time", tolerance, grad_norm
