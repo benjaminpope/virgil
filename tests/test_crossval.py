@@ -2,6 +2,7 @@ import json
 import warnings
 
 import equinox as eqx
+import jax
 import jax.numpy as np
 import numpy as onp
 import numpyro.distributions as dist
@@ -441,3 +442,40 @@ def test_cv_task_profiled_term_needs_a_sigma_keyword():
         1.0, 0, fold, **_task_kwargs(x, y), fit_options={"method": "lm"}
     )
     assert plain["sigma_train"] is None
+
+
+def test_antenna_gains_with_negligible_widths_match_no_gains():
+    """Gain priors of width 1e-6 pin every gain to 1, so the held-out score
+    and raw χ² are those of the term without gains; the gain prior rows do
+    not count as data."""
+    from tests.test_radio_gains import _data, _nuis, _scene
+
+    with jax.enable_x64(True):
+        scene = _scene("disk")
+        data = _data(scene, {"x": 0.3}, gains=False, n_time=6)[0]
+        fold = onp.arange(len(data)) % 2
+
+        def run(**kw):
+            nuis = _nuis(data, **kw)
+            return cv_task(
+                1.0,
+                0,
+                fold,
+                fit_kwargs=lambda _: dict(
+                    model=lambda **v: v,
+                    priors={**nuis.priors(), "x": dist.Uniform(-3.0, 3.0)},
+                    data=(),
+                ),
+                make_term=lambda mask: data.term(scene, nuis, mask=mask),
+                init={**nuis.defaults(), "x": 0.0},
+                unit_scale=lambda values: values,
+            )
+
+        plain = run()
+        gains = run(
+            antenna_gains=True, gain_amp_width=1e-6, gain_phase_width=1e-6
+        )
+
+    assert gains["score"] == pytest.approx(plain["score"], rel=1e-4)
+    assert gains["chi2"] == pytest.approx(plain["chi2"], rel=1e-4)
+    assert gains["n_test"] == plain["n_test"]
