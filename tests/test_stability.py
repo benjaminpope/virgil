@@ -97,7 +97,7 @@ EXPECTED = {
         "kkt_report",
         "newton_polish",
     },
-    "virgil.observables": {"BispectrumBlock"},
+    "virgil.bispectrum": {"BispectrumBlock"},
     "virgil.fitting": {"gauss_newton_diag"},
     "virgil.plotting": {"plot_field_draws"},
     "virgil.likelihood": {

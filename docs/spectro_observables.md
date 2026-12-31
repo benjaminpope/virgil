@@ -260,55 +260,76 @@ any baseline of a frame is dropped from that frame.
 ## The bispectrum
 
 !!! warning "Experimental"
-    Never the default. Check its results against a closure-phase fit.
+    Never the default. Check its results against a closure-phase fit. It has
+    not been tested on real data.
 
 [`with_bispectrum`][virgil.oidata.OIData.with_bispectrum] replaces the closure
-phases and `T3AMP` of a record by the complex bispectrum:
+phases and `T3AMP` of a record by the complex bispectrum.
+
+**When to use it.** Where closure phases, with `T3AMP` beside them, are enough,
+use those. The bispectrum is for data near visibility nulls, where the lowest
+signal-to-noise ratio of a bispectrum is below about 2: there the phase wraps
+and the amplitude is biased, while the mean of the complex bispectrum stays
+Gaussian and unbiased. No gain in image quality has been shown.
+
+**Fit, then refit once.** The noise is described from a *reference* model, a
+point source by default. Fit, then build the covariance again with the result:
 
 ```python
 data = OIData(path, extras=("t3amp",)).with_bispectrum(vis="drop")
+first = fit(model, priors, data)
+data = data.with_bispectrum(reference=first.model)
+result = fit(first.model, priors, data)
 ```
 
-For each triangle, the model B = V_ab V_bc V*_ac is rotated by the measured
-closure phase. The real part of the difference has the error `T3AMPERR`, the
-imaginary part |`T3AMP`| × `T3PHIERR`: the elliptical noise of
-[Thiébaut & Young (2017)](references.md#thiebaut2017), Eq. 53. Both parts are
-linear in the model, so there are no phase wraps and no penalty rows.
-Triangles that share baselines are correlated as T Tᵀ/3 (imaginary parts, as
-for closure phases) and |T||T|ᵀ/3 (real parts), with T the triangle-by-baseline
-matrix. The radial correlation is virgil's own derivation from independent,
-equal baseline noise; it is not published.
+A poor reference costs correct error bars rather than a bias (in simulation,
+0.6 to 1.4 times the true scatter with a point source). To compare the evidence
+of several models, use one reference for all of them.
 
-It can help where V² are missing or poor and the closure phases are precise. It
-adds little where V² are good and the phases are
-precise. Before using it:
+**What is fitted.** For each frame and channel, the residual is
+`T3AMP` exp(i `T3PHI`) − s B, the real and imaginary parts of every triangle
+together, with B = V_ab V_bc V*_ac of the model. It is Gaussian with a
+covariance fixed by the reference: errors of size `T3AMPERR` along the
+reference bispectrum and |B_ref| × `T3PHIERR` across it
+([Thiébaut & Young 2017](references.md#thiebaut2017), Eq. 53, who take the
+axes from the measured phase), circular at a null, and correlated between
+triangles that share baselines as independent baseline noise would make them,
+with `q` the noise power per baseline in one short frame relative to |V|².
+The fixed covariance from a reference and the correlation from `q` are
+virgil's own derivation.
 
-- The elliptical noise replaces the arc of constant |B| by its tangent, so the
-  offset between them, |B| σ_φ² / 2, must be small against `T3AMPERR`. Only
-  `T3PHIERR` above 1/`min_snr` radians is refused, so passing does not
-  guarantee correct error bars. In a simulation
-  (4 telescopes, 24 triangles, 10% `T3AMP` errors, one flux fitted), 68%
-  intervals covered the truth 66% of the time at phase errors of 0.1 and 0.2 rad,
-  56% at 0.3 rad and 36% at 0.5 rad; the closure-phase likelihood covered 67 to
-  69% throughout.
+The amplitude scale s, one per exposure, is marginalized analytically under
+s ~ N(1, `scale_sd`²). It absorbs losses of coherence and calibration errors
+shared by the triangles of an exposure. The default width 0.5 is much wider
+than such errors (0.15 rad of jitter loses 3%) and narrow enough that s is
+seldom negative; `scale_sd=None` fixes s at 1.
+
+**Limits.**
+
+- For averaged, calibrated bispectra only. A single frame with strong phase
+  jitter is not Gaussian in the complex plane, and uncalibrated coherence loss
+  that differs between triangles biases the fit.
+- `T3AMPERR` and `T3PHIERR` are taken as known. Errors estimated from the same
+  frames as the data follow their noise, and bias a fit that weights by them,
+  more so the fewer the frames and the more data share a parameter. In a
+  simulation (4 telescopes, 80 frames × channels, one flux fitted, lowest
+  signal-to-noise ratio about 2, error bars from 50 frames) the bias was 0.4
+  to 0.7 quoted errors, and 2.2 with the scale fixed.
+- Error bars are up to about 20% too small in the worst cases near a null.
 - `T3AMP` must be calibrated and corrected for the photon bias of the triple
   product ([Wirnitzer 1985](references.md#wirnitzer1985)). virgil does neither.
-- The fitted amplitude is biased at low S/N. Triangles with `T3AMP` / `T3AMPERR`
-  below 3 are refused, as are `T3PHIERR` above 1/3 rad; `min_snr` changes both
-  limits.
 - V², `VISAMP` and correlated fluxes from the same frames as `T3AMP` count the
-  same photons twice. Pass
-  `vis="drop"`, or `vis="independent"` only if they are independent.
+  same photons twice; `vis="drop"` removes them.
 - Its evidence is not comparable with that of a closure-phase fit, since the
   data are different.
 
-`with_bispectrum` needs closure phases, and a `T3AMP` for each of them. It
-refuses data with visibility amplitudes or correlated fluxes unless `vis` is
-given, repeated triangles, and projected phases. The pipelines do not take
-bispectrum data; use [`fit`][virgil.fitting.fit].
-
-Calibration gains and closure-phase offsets cannot be marginalized with it,
-and `phi_error` and `phi_scale` do not apply; scale its errors with
+**Refused:** data without closure phases, or without a `T3AMP` for each; `T3AMP`
+that is all zero (as AMICAL writes it) or lacks a positive, finite error;
+visibility amplitudes without `vis="drop"`; repeated triangles; projected
+phases; calibration gains and closure-phase offsets. There is no
+signal-to-noise cut, since cutting on measured values selects on the noise.
+The pipelines do not take bispectrum data; use [`fit`][virgil.fitting.fit].
+`phi_error` and `phi_scale` do not apply; scale its errors with
 `with_error_scale({"bispectrum": s})`.
 
 ## Error floors

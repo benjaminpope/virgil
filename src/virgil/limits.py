@@ -677,7 +677,13 @@ def _injection_limits(
                 and data.gains is not None
                 and data.gains.n_vis != n_vis
             )
-            if not coupled:
+            if getattr(block, "scale_sd", None) is not None:
+                # likewise the bispectrum's amplitude scales
+                scales = block._fitted_scales(null_prediction[offset:end])
+                factor = np.asarray(
+                    onp.concatenate([scales, scales]), factor.dtype
+                )
+            elif not coupled:
                 mean, _ = block.posterior(
                     null_prediction[offset:end], block.values, block.errors
                 )
