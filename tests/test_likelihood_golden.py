@@ -7,7 +7,10 @@ and ``test_noise_scale``. Delete this file and the data after the 0.5.0
 release. Regenerate with ``python -m tests.test_likelihood_golden``, only at
 that commit.
 
-Correlated closure phases and differential phases are written in an SVD basis,
+The five cases with ``T3AMP`` were regenerated when its likelihood changed
+(correlated triangles, noise bias): they pin the output of that change.
+
+Correlated closure phases, triple amplitudes and differential phases are written in an SVD basis,
 whose signs and rotations differ between linear algebra libraries. For those
 blocks the pin holds what no basis changes (the block's χ² and its penalty
 rows), and the curvature is pinned as JᵀJ. It is float64 only: float32 values
@@ -87,8 +90,10 @@ def _pinned_rows(residuals, data):
     for name, start, stop, nu, _ in _blocks(data):
         rows = residuals[start:stop]
         extra = data.extras[int(name[6:-1])] if name[0] == "e" else None
-        if (name == "phi" and data.cp_noise is not None) or hasattr(
-            extra, "q"
+        if (
+            (name == "phi" and data.cp_noise is not None)
+            or hasattr(extra, "q")
+            or getattr(extra, "noise", None) is not None
         ):
             out[f"chi2 {name}"] = jax.numpy.sum(rows[:nu] ** 2)
             out[f"penalty {name}"] = rows[nu:]

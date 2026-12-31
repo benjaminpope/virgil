@@ -23,7 +23,7 @@ from virgil.oidata import OIData, cp_indices
 from virgil.oifits import build_hdulist, read_oifits, write_oifits
 from virgil.spectra import GaussianLine, PowerLaw, Sum
 from virgil._utils import mas2rad
-from tests._shared import PAIRS, TRIANGLES  # noqa: E402
+from tests._shared import triangle_correlation, PAIRS, TRIANGLES  # noqa: E402
 
 STATIONS = onp.array([[0.0, 0.0], [32.0, 2.0], [14.0, 26.0], [-11.0, 18.0]])
 WAVES = onp.linspace(2.150e-6, 2.180e-6, 12)
@@ -1081,6 +1081,7 @@ def test_gains_propagate_to_visamp_and_t3amp_with_exact_cross_covariance(
             row[r] = 2.0 * pred[r]
             op_rows.append(row)
         offset = n_phase
+        t3_noise = []  # (first row of [vis, *amp], off-diagonal covariance)
         for block in d64.extras:
             end = offset + int(block.data().size)
             if block.kind == "visamp":
@@ -1092,34 +1093,48 @@ def test_gains_propagate_to_visamp_and_t3amp_with_exact_cross_covariance(
                 d_amp.append(errs[offset:end])
                 j_amp.append(pred[offset:end])
             elif block.kind == "t3amp":
+                # The noise-biased mean, and correlated triangles.
+                mean = onp.hypot(pred[offset:end], errs[offset:end])
+                slope = pred[offset:end] ** 2 / mean
+                t3_noise.append(
+                    (
+                        len(op_rows),
+                        (
+                            triangle_correlation(d64, block)
+                            - onp.eye(end - offset)
+                        )
+                        * onp.outer(errs[offset:end], errs[offset:end]),
+                    )
+                )
                 for k, (i1, i2, i3) in enumerate(
                     zip(block.i1, block.i2, block.i3)
                 ):
                     row = onp.zeros(n_u)
                     for leg in (int(i1), int(i2), int(i3)):
-                        row[leg] += pred[offset + k]
+                        row[leg] += slope[k]
                     op_rows.append(row)
-                r_amp.append(pred[offset:end] - vals[offset:end])
+                r_amp.append(mean - vals[offset:end])
                 d_amp.append(errs[offset:end])
-                j_amp.append(pred[offset:end])
+                j_amp.append(slope)
             offset = end
         op = onp.stack(op_rows, axis=0)
         r_vec = onp.concatenate(r_amp)
         d_vec = onp.concatenate(d_amp)
         j_vec = onp.concatenate(j_amp)
-        cov = onp.diag(d_vec**2) + op @ cov_logv @ op.T
+        noise = onp.diag(d_vec**2)
+        for a, extra in t3_noise:
+            noise[a : a + len(extra), a : a + len(extra)] += extra
+        cov = noise + op @ cov_logv @ op.T
 
+        # covariance() takes a diagonal noise; add the triangles' correlations
         got_cov = onp.asarray(
             d64.gains.covariance(d_vec, j_vec, d64.gains.widths)
-        )
+        ) + (noise - onp.diag(d_vec**2))
         onp.testing.assert_allclose(got_cov, cov, rtol=1e-12, atol=1e-12)
 
         chi2_gain = r_vec @ onp.linalg.solve(cov, r_vec)
-        chi2_plain = onp.sum((r_vec / d_vec) ** 2)
-        logdet = onp.linalg.slogdet(
-            onp.eye(d_vec.size)
-            + (op / d_vec[:, None]) @ cov_logv @ (op / d_vec[:, None]).T
-        )[1]
+        chi2_plain = r_vec @ onp.linalg.solve(noise, r_vec)
+        logdet = onp.linalg.slogdet(cov)[1] - onp.linalg.slogdet(noise)[1]
         expected = -0.5 * (chi2_gain - chi2_plain) - 0.5 * logdet
         got = float(model_loglike(o64, d64) - model_loglike(o64, p64))
         assert got == pytest.approx(expected, rel=1e-11, abs=1e-11)

@@ -837,7 +837,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                     raise ValueError("OI_FLUX data cannot be split this way.")
                 own = onp.asarray(flux_keep(block), dtype=bool)
             part = block.subset(keep, new_index, own)
-            if isinstance(part, BispectrumBlock):
+            if isinstance(part, TripleAmplitude):
                 part = part.with_noise(
                     lambda legs, **kw: self._closure_noise(legs, keep, **kw)
                 )
@@ -2358,13 +2358,12 @@ def _build_extras(data, obj, legs):
                 f"t3amp has {value.size} values for {len(legs[0])} closure "
                 "phases; give one per closure phase."
             )
-        blocks.append(
-            TripleAmplitude(
-                np.asarray(value[good]),
-                np.asarray(error[good]),
-                *(onp.asarray(leg)[good].astype(onp.int32) for leg in legs),
-            )
+        t3 = TripleAmplitude(
+            np.asarray(value[good]),
+            np.asarray(error[good]),
+            *(onp.asarray(leg)[good].astype(onp.int32) for leg in legs),
         )
+        blocks.append(t3.with_noise(obj._closure_noise))
     record = data.get("visphi")
     if record is not None:
         if frame is None:

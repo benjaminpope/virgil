@@ -405,6 +405,7 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 | `BispectrumBlock` | [virgil (own design) (2026)](#virgil_radial_bispectrum) | after |
 | `DifferentialPhase` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
 | `FluxSpectrum` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
+| `TripleAmplitude` | [Kammerer et al. (2020)](#kammerer2020), [arXiv:2011.01209](https://arxiv.org/abs/2011.01209), [ADS](https://ui.adsabs.harvard.edu/abs/2020A&A...644A.110K/abstract) | after |
 
 ### `virgil.oidata`
 
