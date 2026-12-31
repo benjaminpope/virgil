@@ -1190,6 +1190,24 @@ def test_cg_device_grows_a_pixel_below_float32():
     assert _rel(res.f, base.f) < 1e-6
 
 
+def test_cg_device_resolve_after_a_refresh_keeps_the_forcing_history(
+    monkeypatch,
+):
+    """A re-solve at the same iterate must not advance Eisenstat-Walker (it would loosen eta to its maximum)."""
+    from virgil.newton_cg import ForcingTerm
+
+    norms, advance = [], ForcingTerm.next
+
+    def count(self, bnorm):
+        norms.append(bnorm)
+        return advance(self, bnorm)
+
+    monkeypatch.setattr(ForcingTerm, "next", count)
+    res, *_ = _on_device(jax.devices("cpu")[0], "quadratic", dtol=1e-6)
+    assert res.reason == "converged"
+    assert len(norms) == res.steps + 1  # one per iterate
+
+
 def test_cg_device_step_too_small_is_not_certified():
     """A device whose products are far too stiff returns a tiny step and decrement; the float64 bound refuses them."""
     T, r, flux = _problem()
@@ -1220,6 +1238,8 @@ def test_cg_device_step_too_small_is_not_certified():
         max_steps=1,
     )
     assert res.reason == "max_steps"
+    # the device's decrement alone would have certified: the float64 bound refused it
+    assert res.decrement < dtol
 
 
 def test_cg_device_needs_float32_and_context():

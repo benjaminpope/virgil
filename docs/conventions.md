@@ -265,7 +265,8 @@ with jax.default_device(jax.devices("mtl")[0]):
 ```
 
 - It pays for large repeated [`likelihood_grid`][virgil.grid_fit.likelihood_grid] and [`injection_recovery`][virgil.detection.injection_recovery] calls, and for [`newton_cg`][virgil.newton_cg.newton_cg] on large images (`cg_device=`). Keep `fit`, NUTS and pipelines on the CPU.
-- Keep `cpu` in `JAX_PLATFORMS`: float64 work, such as `fit`, moves there by itself even inside a GPU scope. Report numbers computed in float64 on the CPU.
+- Keep `cpu` in `JAX_PLATFORMS`: `fit`, `laplace_cov`, `rescale_errors`, `error_scale`, `log_evidence`, `laplace_samples`, `kkt_report`, `newton_polish` and the radio `clean` move their float64 work there by themselves, even inside a GPU scope. Other float64 steps are not tested inside one.
+- The result of `fit` comes back on the GPU when the ambient precision is float32. Report numbers computed in float64 on the CPU.
 
 Only `"gpu"` gets the accelerator batch and memory budgets (calibrated on an A100); Metal, TPU and the CPU get the CPU ones. Pass `batch_size=` or `memory_budget=` to override.
 

@@ -801,6 +801,7 @@ def newton_cg(
     steps, strikes, accepted, eta, fstate = 0, 0, 0, None, forcing.state()
     reason, decrement = "max_steps", float("nan")
     stale = False  # gd carries float32 products: re-evaluate before it decides
+    forced = -1  # the step whose forcing term is set
 
     def refresh_gradient():
         nonlocal d, gd, J, stale
@@ -827,13 +828,13 @@ def newton_cg(
         ):
             reason = "budget"
             break
-        # a retry after a failed line search solves at the floor and does not advance the history
-        fresh = eta is None or strikes == 0
-        eta = (
-            forcing.next(float(onp.linalg.norm(2 * onp.sqrt(f) * g)))
-            if fresh
-            else forcing.floor
-        )
+        # the history advances once per iterate: a retry after a failed line search solves at the floor,
+        # and a re-solve after a gradient refresh keeps eta
+        if strikes:
+            eta = forcing.floor
+        elif forced != steps:
+            eta = forcing.next(float(onp.linalg.norm(2 * onp.sqrt(f) * g)))
+            forced = steps
         df, k, ok = _direction(
             solver, f, g, diag, eta, cg_maxit, shift, context
         )
