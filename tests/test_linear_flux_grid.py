@@ -7,6 +7,8 @@ import jax.numpy as np
 import numpy as onp
 import numpyro.distributions as dist
 import pytest
+from scipy import stats
+from scipy.special import logsumexp
 
 from virgil.grid_fit import (
     Gaussian,
@@ -18,7 +20,11 @@ from virgil.grid_fit import (
     optimized_flux_grid,
     optimized_grid,
 )
-from virgil.likelihood import build_model, whitened_residuals
+from virgil.likelihood import (
+    build_model,
+    model_loglike,
+    whitened_residuals,
+)
 from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData
 from tests._test_data import oidata
@@ -502,3 +508,34 @@ def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
     assert onp.all(
         got[:, 1] > 10.0
     )  # ~10³ here: the scale is not left at zero
+
+
+@pytest.mark.parametrize(
+    "prior", [Gaussian(0.0, 0.5), LogUniform(1e-4, 1.0)]
+)
+def test_iterated_bayes_factor_matches_the_integrated_likelihood(prior):
+    """A bright companion: the model is not linear in f from 0, but the peak
+    is narrow, so integrating the true likelihood gives the Bayes factor."""
+    with jax.enable_x64(True):
+        data = _simulate(0.3, noise_scale=1.0)
+        grid = {**_grid(), "dra": np.array([TRUE_POS[0]])}
+        grid["ddec"] = np.array([TRUE_POS[1]])
+        res = linear_flux_grid(
+            BinaryModelCartesian, data, grid, n_iter=8, prior=prior
+        )
+        f_hat = float(res.flux[0, 0])
+        half = 12.0 * float(res.flux_error[0, 0])
+        f = onp.linspace(f_hat - half, f_hat + half, 4001)
+
+        def ln_like(flux):
+            return model_loglike(BinaryModelCartesian(*TRUE_POS, flux), data)
+
+        ratio = onp.asarray(
+            jax.lax.map(ln_like, np.asarray(f), batch_size=500) - ln_like(0.0)
+        )
+    if isinstance(prior, LogUniform):
+        ln_prior = -onp.log(f * onp.log(prior.f_max / prior.f_min))
+    else:
+        ln_prior = stats.norm.logpdf(f, *prior)
+    brute = logsumexp(ratio + ln_prior) + onp.log(f[1] - f[0])
+    assert float(res.log_bayes_factor[0, 0]) == pytest.approx(brute, abs=0.05)

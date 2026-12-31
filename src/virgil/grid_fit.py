@@ -477,6 +477,8 @@ def _linear_flux_grid(
         return whitened_residuals(build_model(model, params, values), data)
 
     def solve(coord_vals):
+        null = residuals(np.zeros(()), coord_vals)
+
         def linearize(flux):
             # r(f_n) and g = dr/df at f_n, exactly (forward mode).
             r, g = jax.jvp(
@@ -486,14 +488,21 @@ def _linear_flux_grid(
             )
             curvature = np.sum(g * g)
             # Gauss-Newton step: the minimizer of the model linear about f_n.
-            return flux - np.sum(g * r) / curvature, curvature
+            best = flux - np.sum(g * r) / curvature
+            # ln L of that linear model at its peak over ln L(f = 0) is
+            # curvature * best² / 2 plus this offset, which is 0 at f_n = 0.
+            offset = 0.5 * (
+                np.sum((null - r) * (null + r))
+                + curvature * flux * (flux - 2.0 * best)
+            )
+            return best, curvature, offset
 
         # Start at f = 0: the closed-form result is exact only for faint companions.
-        flux, curvature = linearize(np.zeros(()))
+        state = linearize(np.zeros(()))
         # Relinearize at the current estimate; a fixed trip count keeps this
         # jit- and vmap-friendly. The last g is the one sigma_f comes from.
-        flux, curvature = jax.lax.fori_loop(
-            0, n_iter, lambda _, c: linearize(c[0]), (flux, curvature)
+        flux, curvature, offset = jax.lax.fori_loop(
+            0, n_iter, lambda _, c: linearize(c[0]), state
         )
         ok = curvature > 0.0
         flux = np.where(ok, flux, np.nan)
@@ -510,10 +519,10 @@ def _linear_flux_grid(
                 sigma,
                 np.where(ok, post_mean, np.nan),
                 np.where(ok, post_sd, np.nan),
-                np.where(ok, log_bf, np.nan),
+                np.where(ok, log_bf + offset, np.nan),
             )
         # Gaussian: the likelihood is exp(-curvature (f - flux)^2 / 2) up to a
-        # constant in the linear model about the final point. With a
+        # constant (``offset``) in the linear model about the final point. With a
         # N(mean, sd^2) prior the precisions add (Luger et al. 2017).
         mean, sd = prior
         precision = curvature + 1.0 / sd**2
@@ -529,7 +538,7 @@ def _linear_flux_grid(
             sigma,
             np.where(ok, post_mean, np.nan),
             np.where(ok, precision**-0.5, np.nan),
-            np.where(ok, log_bf, np.nan),
+            np.where(ok, log_bf + offset, np.nan),
         )
 
     out = map_points(solve, coords, batch_size=batch_size)
