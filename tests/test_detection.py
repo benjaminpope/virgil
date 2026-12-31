@@ -1497,5 +1497,7 @@ def test_a_log_flux_axis_too_coarse_above_a_weak_peak_warns():
     with pytest.warns(RuntimeWarning, match="does not resolve"):
         coarse = run(7)
     fine = run(385)  # 64 points a decade: the same log-uniform prior
+    # the premise: the local spacing at the best flux alone would pass
+    assert float(coarse["flux"]) <= 1e-4
     assert float(coarse["flux_peak_steps"]) < 2.0
     assert abs(coarse["log_bayes_factor"] - fine["log_bayes_factor"]) > 0.05

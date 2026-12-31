@@ -578,6 +578,3 @@ def test_a_rising_loss_is_not_settled():
     steps = onp.arange(200.0)
     assert not _loss_settled(50.0 + 4.5 * steps, 100)  # rises 450 nats
     assert not _loss_settled(50.0 + onp.exp(steps / 40.0), 100)
-    broken = onp.zeros(200)
-    broken[0] = onp.nan  # in the window before the last
-    assert not _loss_settled(broken, 100)

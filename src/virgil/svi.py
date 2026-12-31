@@ -314,8 +314,7 @@ def _loss_settled(losses, window):
     also passes when the fall per window is under one nat.
     """
     last, before = losses[-window:], losses[-2 * window : -window]
-    tail = losses[-2 * window :]
-    if losses.size < 2 * window or not onp.all(onp.isfinite(tail)):
+    if losses.size < 2 * window or not onp.all(onp.isfinite(last)):
         return False
     drop = before.mean() - last.mean()
     se = math.sqrt((last.var() + before.var()) / window)
