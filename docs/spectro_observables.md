@@ -257,6 +257,60 @@ preferable where available. The residuals are treated as linear (Gaussian),
 which holds while differential phases stay well below π. A channel flagged on
 any baseline of a frame is dropped from that frame.
 
+## The bispectrum
+
+!!! warning "Experimental"
+    Never the default. Check its results against a closure-phase fit.
+
+[`with_bispectrum`][virgil.oidata.OIData.with_bispectrum] replaces the closure
+phases and `T3AMP` of a record by the complex bispectrum:
+
+```python
+data = OIData(path, extras=("t3amp",)).with_bispectrum(vis="drop")
+```
+
+For each triangle, the model B = V_ab V_bc V*_ac is rotated by the measured
+closure phase. The real part of the difference has the error `T3AMPERR`, the
+imaginary part |`T3AMP`| × `T3PHIERR`: the elliptical noise of
+[Thiébaut & Young (2017)](references.md#thiebaut2017), Eq. 53. Both parts are
+linear in the model, so there are no phase wraps and no penalty rows.
+Triangles that share baselines are correlated as T Tᵀ/3 (imaginary parts, as
+for closure phases) and |T||T|ᵀ/3 (real parts), with T the triangle-by-baseline
+matrix. The radial correlation is virgil's own derivation from independent,
+equal baseline noise; it is not published.
+
+It can help where V² are missing or poor and the closure phases are precise. It
+adds little where V² are good and the phases are
+precise. Before using it:
+
+- The elliptical noise replaces the arc of constant |B| by its tangent, so the
+  offset between them, |B| σ_φ² / 2, must be small against `T3AMPERR`. Only
+  `T3PHIERR` above 1/`min_snr` radians is refused, so passing does not
+  guarantee correct error bars. In a simulation
+  (4 telescopes, 24 triangles, 10% `T3AMP` errors, one flux fitted), 68%
+  intervals covered the truth 66% of the time at phase errors of 0.1 and 0.2 rad,
+  56% at 0.3 rad and 36% at 0.5 rad; the closure-phase likelihood covered 67 to
+  69% throughout.
+- `T3AMP` must be calibrated and corrected for the photon bias of the triple
+  product ([Wirnitzer 1985](references.md#wirnitzer1985)). virgil does neither.
+- The fitted amplitude is biased at low S/N. Triangles with `T3AMP` / `T3AMPERR`
+  below 3 are refused, as are `T3PHIERR` above 1/3 rad; `min_snr` changes both
+  limits.
+- V², `VISAMP` and correlated fluxes from the same frames as `T3AMP` count the
+  same photons twice. Pass
+  `vis="drop"`, or `vis="independent"` only if they are independent.
+- Its evidence is not comparable with that of a closure-phase fit, since the
+  data are different.
+
+`with_bispectrum` needs closure phases, and a `T3AMP` for each of them. It
+refuses data with visibility amplitudes or correlated fluxes unless `vis` is
+given, repeated triangles, and projected phases. The pipelines do not take
+bispectrum data; use [`fit`][virgil.fitting.fit].
+
+Calibration gains and closure-phase offsets cannot be marginalized with it,
+and `phi_error` and `phi_scale` do not apply; scale its errors with
+`with_error_scale({"bispectrum": s})`.
+
 ## Error floors
 
 [`with_error_floor`][virgil.oidata.OIData.with_error_floor] sets a minimum

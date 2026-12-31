@@ -3895,6 +3895,18 @@ def _chi2(model, observations):
     return [float(c) for c in _jitted_chi2(model, tuple(observations))]
 
 
+def _has_absolute_phases(data):
+    """Whether ``data`` has baseline phases, which fix the position."""
+    kinds = {b.kind for b in data.extras if b.n_data}
+    return (
+        data.vis_encoding == "split"
+        and not data.cp_flag
+        and data.phi_mat is None
+        and bool(data.phi.size or "visphi" in kinds)
+        and "bispectrum" not in kinds  # closure phases, blind to a shift
+    )
+
+
 @renamed()
 def diagnose(model, data, regularizers=()):
     """Check a model and its data for common imaging pitfalls.
@@ -3970,10 +3982,7 @@ def diagnose(model, data, regularizers=()):
     checks["anchored"] = (
         any(isinstance(part, PointSource) for _, part in parts)
         or any(isinstance(r, Centroid) for r in regularizers)
-        or any(
-            d.vis_encoding == "split" and not d.cp_flag and d.phi_mat is None
-            for d in observations
-        )
+        or any(map(_has_absolute_phases, observations))
     )
     if images and not checks["anchored"]:
         warns.append(
