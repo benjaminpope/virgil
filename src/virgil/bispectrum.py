@@ -234,9 +234,10 @@ class BispectrumBlock(_Block):
     chol: onp.ndarray
     rows: onp.ndarray
     scale_rows: onp.ndarray
+    # () on every error: an array, so that a rescale does not recompile
+    factor: onp.ndarray
     q: float = eqx.field(static=True)
     scale_sd: float | None = eqx.field(static=True)
-    factor: float = eqx.field(static=True, default=1.0)  # on every error
     kind: str = eqx.field(static=True, default="bispectrum")
 
     @classmethod
@@ -373,6 +374,7 @@ class BispectrumBlock(_Block):
         factor,
     ):
         n = len(legs)
+        factor = float(factor)
         v1, v2, v3 = reference.T
         b_ref = ref_scale * v1 * v2 * v3.conj()
         errors = onp.zeros(2 * n)
@@ -416,7 +418,7 @@ class BispectrumBlock(_Block):
             ),
             q=q,
             scale_sd=scale_sd,
-            factor=factor,
+            factor=onp.asarray(factor),
         )
 
     def _rebuild(self, keep=None, legs=None, factor=1.0):
@@ -502,9 +504,8 @@ class BispectrumBlock(_Block):
         x = whiten_blocks(x, self.scale_rows, columns)[0]
         # The marginal's determinant at this error factor, less that at 1
         power = np.sum(columns**2, axis=(1, 2))
-        extra = 0.5 * np.sum(
-            np.log1p(power) - np.log1p(power * self.factor**2)
-        )
+        factor = np.asarray(self.factor, power.dtype)
+        extra = 0.5 * np.sum(np.log1p(power) - np.log1p(power * factor**2))
         return x, diag * np.exp(extra / x.size)
 
     def marginal_problem(self, prediction, data, errors=None):
@@ -512,7 +513,8 @@ class BispectrumBlock(_Block):
         evaluated at any factor on the covariance."""
         x = self._solve(prediction - data)
         columns = self._columns(self._solve(prediction) * self.scale_sd)
-        power = np.sum(columns**2, axis=(1, 2)) * self.factor**2
+        power = np.sum(columns**2, axis=(1, 2))
+        power = power * np.asarray(self.factor, power.dtype) ** 2
         return arrow_problem(x, self.scale_rows, columns)._replace(
             norm0=0.5 * np.sum(np.log1p(power))
         )

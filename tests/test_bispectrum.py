@@ -526,6 +526,19 @@ def test_injection_recovery_draws_under_jit():
         assert onp.all(onp.isfinite(onp.asarray(part["delta_chi2"])))
 
 
+def test_error_rescale_does_not_recompile():
+    traces = []
+
+    @eqx.filter_jit
+    def loglike(data):
+        traces.append(None)
+        return model_loglike(MODEL, data)
+
+    data = bispectrum()
+    values = [loglike(data.with_error_scale(f)) for f in (1.3, 1.7)]
+    assert len(traces) == 1 and values[0] != values[1]
+
+
 def test_companion_flux_is_unbiased_with_honest_errors():
     """Averaged noisy bispectra of many channels, lowest S/N about 2, with
     errors estimated from the same 50 frames: fit with a point-source
