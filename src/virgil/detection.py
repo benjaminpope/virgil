@@ -105,8 +105,8 @@ def detection_statistics(
         ``log_bayes_factor`` (companion somewhere on the grid against none),
         ``max_snr`` (best flux over its Laplace uncertainty), one entry per
         ``grid`` key (where ``delta_chi2`` peaks) and ``flux_peak_steps``
-        (peak FWHM over flux spacing; below about 2 the Bayes factor is
-        inaccurate).
+        (peak FWHM over the widest flux spacing within it; below about 2
+        the Bayes factor is inaccurate).
 
     Warns
     -----
@@ -156,7 +156,9 @@ def detection_statistics(
                 "detection_statistics(): the flux axis does not resolve the "
                 f"likelihood peak ({float(steps):.2g} steps across its FWHM, "
                 f"under {MIN_PEAK_STEPS:g}), so log_bayes_factor is "
-                "inaccurate; refine the flux axis near the best flux.",
+                "inaccurate; use more points over the whole flux axis, with "
+                "the same spacing law (points added only near the best flux "
+                "change the prior, and so the Bayes factor).",
                 check="flux_axis_resolution",
                 steps=float(steps),
             ),
@@ -311,16 +313,20 @@ def _detection_statistics(
             stats[key] = best_flux
         else:
             stats[key] = coords[best, coord_keys.index(key)]
-    # spacing of the flux axis around the best flux (0 for a single point)
+    fwhm = FWHM_PER_SIGMA * sigma.reshape(-1)[best]
+    # widest spacing of the flux axis within the peak's FWHM (0 for a single
+    # point): a log axis is coarser above the best flux than at it
     axis = np.sort(np.asarray(grid[flux_key]).reshape(-1))
     if axis.size < 2:
         flux_step = np.zeros((), axis.dtype)
     else:
         i = np.clip(np.searchsorted(axis, best_flux), 1, axis.size - 1)
-        flux_step = axis[i] - axis[i - 1]
-    stats["flux_peak_steps"] = (
-        FWHM_PER_SIGMA * sigma.reshape(-1)[best] / flux_step
-    )
+        within = (axis[1:] > best_flux - fwhm / 2) & (
+            axis[:-1] < best_flux + fwhm / 2
+        )
+        within = within.at[i - 1].set(True)
+        flux_step = np.max(np.where(within, np.diff(axis), 0.0))
+    stats["flux_peak_steps"] = fwhm / flux_step
     return stats, converged
 
 

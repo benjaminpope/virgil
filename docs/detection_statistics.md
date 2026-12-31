@@ -35,7 +35,11 @@ compiles once, as Monte Carlo false-alarm rates need.
 The prior weights sum to 1 and follow each axis's spacing, with trapezoid
 weights in the grid index (1 inside, ½ at the ends). So the prior is uniform
 over the searched box for evenly spaced coordinates, and uniform in log flux
-for a log-spaced flux axis (in flux for a linear one). The trapezoid weights
+for a log-spaced flux axis (in flux for a linear one). Points added to only
+part of an axis therefore move prior weight there, and change the Bayes
+factor: refine a whole axis, keeping its spacing law. A position-angle axis
+that stops one step short of 360° has no ends, so its weights are equal. The
+trapezoid weights
 make the Bayes factor converge as the grid is refined; equal weights would put
 the prior's edges half a step beyond the axes and, since $L/L_0 \approx 1$
 far from a companion, change the result at first order in the step.
@@ -51,8 +55,8 @@ its null distribution is simulated, but not an accurate evidence.
 A strong detection has a narrow peak, of relative width (FWHM over flux)
 about $2.4/\mathrm{SNR}$. Two steps across it at SNR 10 need a step of 0.12 in
 $\ln f$, about 20 points per decade. Check the diagnostic `flux_peak_steps`,
-that FWHM (2.355 times the Laplace uncertainty) over the local flux spacing:
-below about 2 the axis does not resolve the peak and `log_bayes_factor` is
+that FWHM (2.355 times the Laplace uncertainty) over the widest flux spacing
+within the peak: below about 2 the axis does not resolve the peak and `log_bayes_factor` is
 inaccurate. A grid sum over a Gaussian of width $\sigma$ with spacing $s$ is
 off by about $2\exp(-2\pi^2\sigma^2/s^2)$ relative: $10^{-6}$ at
 $s = 1.18\sigma$, but 20% at $s = 3\sigma$.
