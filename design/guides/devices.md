@@ -15,7 +15,7 @@ on every device: for numbers you report, load the data and make the call inside
 | `injection_recovery`, about 250 draws or more, with `draw_batch=64` (the default on an Apple GPU; pass it on CUDA) | GPU | about 7× once compiled; 1–2.5× for one run of 256 draws including compilation; slower for one run of 64 |
 | The same with `draw_batch=1` (the default elsewhere) | CPU | the GPU is slower |
 | `fit`, small images, radio imaging | CPU | small image fits started on the GPU took 1.3–3× longer |
-| `newton_cg(cg_device=)`, images about 128 pixels across with 10⁵ visibilities | GPU, worth trying | 14–16× once compiled (5–7× against `cg_precision="float32"`), on 2 CPU threads |
+| `newton_cg(cg_device=)`, images about 128 pixels across with 10⁵ visibilities | GPU, worth trying | 5–7× against `cg_precision="float32"` on 2 CPU threads (not float64), once compiled |
 | NUTS | CPU | at 100 observables the GPU was 5–37× slower |
 | Pipelines, SMC, orbits | CPU | not tested on an Apple GPU |
 
@@ -29,7 +29,7 @@ also run float64, so keep float64 there.
 experimental and tested on one Mac (M4, jax 0.11.2), on two simulated images with a
 Fourier-transform operator. Its `"converged"` still rests on float64 results from the
 CPU. For small images use `cg_precision="float32"` alone: at 32 pixels and 400
-visibilities the GPU was no faster, and up to 2× slower. A stored dense matrix
+visibilities where both converged, the GPU was up to 2× slower. A stored dense matrix
 at 128 pixels was not timed with the final code (an earlier version that moved less to
 the GPU was slower than the CPU option).
 
