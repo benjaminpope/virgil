@@ -2457,8 +2457,10 @@ def test_a_fit_stuck_at_zero_visibility_is_not_certified():
     assert report["z_max"] <= Z_TOL and report["guard"] != "fired"
     assert report["chi2_red_raw"] > 100
     assert not report["certified"] and not report["converged"]
+    # The fit at weight 10 now steps out of this trap (the L-BFGS curvature
+    # guard); at weight 100 it stays in it.
     with pytest.warns(RuntimeWarning, match="almost zero"):
-        result = fit(model, priors, data, reg, method="lbfgs")
+        result = fit(model, priors, data, [MaxEntropy(100.0)], method="lbfgs")
     verdict = result.info["certificate"]
     assert verdict["certified"] is False and not result.info["converged"]
     assert verdict["reason"] == report["reason"]

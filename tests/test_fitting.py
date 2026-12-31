@@ -16,7 +16,7 @@ import numpyro.distributions as dist
 import pytest
 
 from virgil._precision import cast_tree, run_in
-from virgil.coverage import ami_grid_record, vlti_oidata
+from virgil.coverage import ami_grid_record, nrm_oidata, vlti_oidata
 from virgil.fitting import (
     _gn_diagonal,
     _gn_params_diagonal,
@@ -24,6 +24,7 @@ from virgil.fitting import (
     _hessian_diagonal,
     _lm_residuals,
     _Objective,
+    _scale_by_guarded_lbfgs,
     _shrunk_image,
     fit,
 )
@@ -49,6 +50,7 @@ from virgil.models import (
     System,
 )
 from virgil.oidata import OIData
+from virgil.radio import CalibrationNuisance, ComplexVisData
 from virgil.scenes import gaussian_blob
 
 from ._compiles import count_compiles
@@ -732,7 +734,8 @@ def test_lbfgs_warning_says_why_it_stopped_early(
     import virgil.fitting
 
     def stopped(problem, z0, *_):
-        return (7, z0, {"grad": z0}, loss, gradient, moved), 1e-3
+        # The loop's carry, with the same gradient at both ends of the step.
+        return (7, z0, {"grad": z0}, loss, gradient, moved, gradient), 1e-3
 
     monkeypatch.setattr(virgil.fitting, "_lbfgs_run", stopped)
     with pytest.warns(RuntimeWarning, match=message):
@@ -1986,17 +1989,128 @@ def test_summary_matches_a_full_gradient_recomputation(
         )
 
 
-def test_final_gradient_is_the_carrys_before_any_step():
-    # Before a step the optimizer state holds no gradient yet (the line
-    # search has not run), so the carry's own, at the start, is the answer;
-    # after one, the state's, at the new point.
-    from virgil.fitting import _final_gradient
+def _bfgs(pairs, g):
+    """H g, with H the BFGS inverse Hessian of ``pairs`` from γI, γ from the
+    newest pair (Nocedal & Wright 2006, eq. 7.19 and 7.20)."""
+    s, y = pairs[-1]
+    H = (s @ y) / (y @ y) * onp.eye(g.size)
+    for s, y in pairs:
+        rho = 1.0 / (y @ s)
+        V = onp.eye(g.size) - rho * onp.outer(y, s)
+        H = V.T @ H @ V + rho * onp.outer(s, s)
+    return H @ g
 
-    state = {"grad": np.array([3.0, -4.0])}
-    at_start = (0, None, state, 1.0, np.asarray(0.5), True)
-    assert float(_final_gradient(at_start)) == 0.5
-    after = (2, None, state, 1.0, np.asarray(0.5), True)
-    assert float(_final_gradient(after)) == 4.0
+
+# A memory of 2 has wrapped around by the time the bad pair arrives.
+@pytest.mark.parametrize("memory", [2, 5])
+@pytest.mark.parametrize("bad_y", [[-1.0, -0.5, 0.0], [0.0, 0.0, 0.0]])
+def test_lbfgs_skips_a_pair_without_positive_curvature(bad_y, memory):
+    with jax.enable_x64(True):
+        optimizer = _scale_by_guarded_lbfgs(memory)
+        x = onp.array([0.0, 0.0, 0.0])
+        g = onp.array([-1.0, -2.0, 0.5])
+        state = optimizer.init(np.asarray(x))
+        pairs = []
+        # Good, good, bad (y along -s, or none), good.
+        for s, y in [
+            ([0.3, 0.1, 0.0], [0.6, 0.1, 0.0]),
+            ([0.1, 0.2, -0.1], [0.2, 0.5, -0.1]),
+            ([0.2, 0.1, 0.0], bad_y),
+            ([0.0, 0.1, 0.3], [0.1, 0.2, 0.4]),
+        ]:
+            _, state = optimizer.update(np.asarray(g), state, np.asarray(x))
+            x, g = x + onp.array(s), g + onp.array(y)
+            if onp.dot(s, y) > 0:
+                pairs.append((onp.array(s), onp.array(y)))
+            step, _ = optimizer.update(np.asarray(g), state, np.asarray(x))
+            expected = _bfgs(pairs[-memory:], g)
+            onp.testing.assert_allclose(step, expected, rtol=1e-10)
+
+
+def test_lbfgs_with_only_a_bad_pair_steps_along_the_gradient():
+    optimizer = _scale_by_guarded_lbfgs(5)
+    x, g = np.zeros(2), np.array([3.0, 4.0])
+    _, state = optimizer.update(g, optimizer.init(x), x)
+    # y·s < 0: the direction is the first step's, g scaled to unit length.
+    step, _ = optimizer.update(2.0 * g, state, x - 0.1 * g)
+    onp.testing.assert_allclose(step, onp.array([0.6, 0.8]), rtol=1e-6)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_lbfgs_profiled_scale_from_a_poor_flux_start_does_not_crawl(seed):
+    # 20 point sources, the total flux started ten times too low: the
+    # profiled likelihood is concave there, so the first pair has y·s < 0.
+    mas = onp.pi / 180 / 3600e3
+    east, north = (
+        a.ravel() * 40.0
+        for a in onp.meshgrid(onp.arange(5) - 2.0, onp.arange(4) - 1.5)
+    )
+    rng = onp.random.default_rng(seed)
+    u, v = rng.uniform(-4e6, 4e6, (2, 450))
+    phase = onp.outer(u, east) + onp.outer(v, north)
+    design = onp.exp(-2j * onp.pi * mas * phase)
+    noise = rng.standard_normal(450) + 1j * rng.standard_normal(450)
+    vis = design @ onp.full(20, 0.5) + 0.5 * noise
+    data = ComplexVisData.from_arrays(u, v, vis, 4.0, onp.full(450, 230e9))
+    nuisance = CalibrationNuisance(data, sigmas="profile", alpha=False)
+    names = [f"ratio{i}" for i in range(1, 20)]
+
+    def model(**p):
+        fluxes = [1.0] + [p[name] for name in names]
+        return System(
+            **{
+                f"s{i}": PointSource(flux=f, dra=e, ddec=n)
+                for i, (f, e, n) in enumerate(zip(fluxes, east, north))
+            }
+        )
+
+    result = fit(
+        model,
+        {**nuisance.priors(), **{r: dist.Uniform(0.0, 10.0) for r in names}},
+        (),
+        likelihoods=[data.term(lambda v: model(**v), nuisance, chi2="direct")],
+        method="lbfgs",
+        init={
+            **nuisance.defaults(),
+            "cal.flux": 1.0,
+            **{r: 0.7 for r in names},
+        },
+    )
+    assert result.info["converged"]
+    # 20 fluxes, fewer than the memory holds: tens of steps. A tenth of one
+    # restart round leaves room for platforms.
+    assert result.info["steps"] < 200
+    # Profiling the error scale leaves the fluxes' maximum likelihood at
+    # linear least squares. 1e-3 is about a tenth of their standard error.
+    ml = onp.linalg.lstsq(
+        onp.vstack([design.real, design.imag]),
+        onp.concatenate([vis.real, vis.imag]),
+        rcond=None,
+    )[0]
+    ratios = onp.array([1.0] + [float(result.values[r]) for r in names])
+    fluxes = float(result.values["cal.flux"]) * ratios / ratios.sum()
+    onp.testing.assert_allclose(fluxes, ml, rtol=0, atol=1e-3)
+
+
+def test_lbfgs_stop_test_judges_the_returned_point():
+    data = nrm_oidata().with_model(
+        BinaryModelCartesian(80.0, 40.0, 0.05), key=jax.random.PRNGKey(0)
+    )
+    priors = {
+        "dra": dist.Uniform(-200.0, 200.0),
+        "ddec": dist.Uniform(-200.0, 200.0),
+        "flux": dist.LogUniform(1e-3, 1.0),
+    }
+    start = BinaryModelCartesian(70.0, 50.0, 0.02)
+    # The starting gradient per datum is far above 0.1, so the tolerance is
+    # gtol itself. No step here rises back above it, so a fit cut at any
+    # step is converged just when the returned point is within it.
+    for steps in range(1, 40):
+        result = fit(start, priors, data, method="lbfgs", max_steps=steps)
+        assert result.info["converged"] == (result.info["grad_norm"] <= 1e-4)
+        if result.info["converged"]:
+            return
+    pytest.fail("the fit never converged")
 
 
 def test_lm_rejects_a_step_that_raises_the_loss():
