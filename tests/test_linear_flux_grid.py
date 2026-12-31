@@ -1,5 +1,6 @@
 """linear_flux_grid: closed-form linearized flux map (fouriever ``lincmap``)."""
 
+import math
 import warnings
 
 import jax
@@ -7,6 +8,8 @@ import jax.numpy as np
 import numpy as onp
 import numpyro.distributions as dist
 import pytest
+from scipy import stats
+from scipy.special import logsumexp
 
 from virgil.grid_fit import (
     Gaussian,
@@ -16,9 +19,13 @@ from virgil.grid_fit import (
     likelihood_grid,
     linear_flux_grid,
     optimized_flux_grid,
-    optimized_likelihood_grid,
+    optimized_grid,
 )
-from virgil.likelihood import build_model, whitened_residuals
+from virgil.likelihood import (
+    build_model,
+    model_loglike,
+    whitened_residuals,
+)
 from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData
 from tests._test_data import oidata
@@ -265,11 +272,11 @@ def test_grid_tools_take_flux_param_and_batch_size_by_keyword():
     with pytest.raises(TypeError):
         linear_flux_grid(BinaryModelCartesian, data, grid, "flux")
     with pytest.raises(TypeError):
-        optimized_likelihood_grid(BinaryModelCartesian, data, grid, "flux")
+        optimized_grid(BinaryModelCartesian, data, grid, "flux")
     with pytest.raises(TypeError):
         likelihood_grid(BinaryModelCartesian, data, grid, 10**6)
     # data and grid are keyword-only in likelihood_grid
-    with pytest.raises(TypeError, match="by keyword"):
+    with pytest.raises(TypeError, match="positional argument"):
         likelihood_grid(BinaryModelCartesian, data, grid)
 
 
@@ -502,3 +509,56 @@ def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
     assert onp.all(
         got[:, 1] > 10.0
     )  # ~10³ here: the scale is not left at zero
+
+
+@pytest.mark.parametrize("prior", [Gaussian(0.0, 0.5), LogUniform(1e-4, 1.0)])
+def test_iterated_bayes_factor_matches_the_integrated_likelihood(prior):
+    """A bright companion: the model is not linear in f from 0, but the peak
+    is narrow, so integrating the true likelihood gives the Bayes factor."""
+    with jax.enable_x64(True):
+        data = _simulate(0.3, noise_scale=1.0)
+        grid = {**_grid(), "dra": np.array([TRUE_POS[0]])}
+        grid["ddec"] = np.array([TRUE_POS[1]])
+        res = linear_flux_grid(
+            BinaryModelCartesian, data, grid, n_iter=8, prior=prior
+        )
+        f_hat = float(res.flux[0, 0])
+        half = 12.0 * float(res.flux_error[0, 0])
+        f = onp.linspace(f_hat - half, f_hat + half, 4001)
+
+        def ln_like(flux):
+            return model_loglike(BinaryModelCartesian(*TRUE_POS, flux), data)
+
+        ratio = onp.asarray(
+            jax.lax.map(ln_like, np.asarray(f), batch_size=500) - ln_like(0.0)
+        )
+    if isinstance(prior, LogUniform):
+        ln_prior = -onp.log(f * onp.log(prior.f_max / prior.f_min))
+    else:
+        ln_prior = stats.norm.logpdf(f, *prior)
+    brute = logsumexp(ratio + ln_prior) + onp.log(f[1] - f[0])
+    assert float(res.log_bayes_factor[0, 0]) == pytest.approx(brute, abs=0.05)
+
+
+@pytest.mark.parametrize("f_hat", [1.5, 1e-3])
+def test_log_uniform_evidence_over_many_decades_in_float32(f_hat):
+    """f_max - f_min rounds to f_max: compare with quadrature in ln f."""
+    from scipy.integrate import quad
+
+    from virgil.grid_fit import _log_uniform_evidence
+
+    sigma, f_min, f_max = 0.2, 1e-8, 1.0
+
+    def h(u):
+        return -((math.exp(u) - f_hat) ** 2 - f_hat**2) / (2 * sigma**2)
+
+    lo, hi = math.log(f_min), math.log(f_max)
+    shift = h(min(hi, math.log(f_hat)))
+    area = quad(lambda u: math.exp(h(u) - shift), lo, hi, limit=200)[0]
+    with jax.enable_x64(False):
+        args = (np.float32(x) for x in (f_hat, sigma, f_min, f_max))
+        log_b, mean, sd = _log_uniform_evidence(*args)
+    assert float(log_b) == pytest.approx(
+        shift + math.log(area / (hi - lo)), abs=1e-3
+    )
+    assert 0.0 < float(mean) < f_max and 0.0 < float(sd) < f_max

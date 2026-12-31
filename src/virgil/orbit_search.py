@@ -36,7 +36,6 @@ import jax
 import jax.numpy as np
 import numpy as onp
 
-from ._deprecate import old_order
 from ._precision import cast_tree, run_in
 from ._marginal import gauss_legendre, log_quadrature
 from .epochs import (
@@ -51,7 +50,8 @@ from .epochs import (
     _stack,
     _Surface,
 )
-from .likelihood import _gain_jacobian, _whiten, inflated_errors
+from ._residuals import gain_jacobian
+from .likelihood import _whiten, inflated_errors
 from .models import SourceModel
 from .orbits import _Term
 
@@ -483,7 +483,7 @@ class _Scorer:
         n_vis = self.n_vis
         if gains is not None:
             jacobian = (
-                _gain_jacobian(plain, prediction[:n_vis]) / errors[:n_vis]
+                gain_jacobian(plain, prediction[:n_vis]) / errors[:n_vis]
             )
             local, spanning = gains._columns(
                 jacobian, (gains.widths > 0).astype(gains.widths.dtype)
@@ -940,7 +940,6 @@ def _score_kernel(
     return jax.lax.map(one, stacked, batch_size=p.batch_size)
 
 
-@old_order("epochs", "model", data="epochs")
 def score_orbits(
     model,
     epochs,

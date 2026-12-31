@@ -71,7 +71,7 @@ from ._geometry import (
     undo_elliptical_transf_spat_freq,
 )
 from . import _elr
-from ._deprecate import external_stacklevel, renamed
+from ._deprecate import external_stacklevel
 from .harmonics import cone_coefficients, rim_coefficients
 from ._utils import (
     FWHM_PER_SIGMA,
@@ -81,7 +81,7 @@ from ._utils import (
     dtor,
     mas2rad,
 )
-from .orbits import _days_since, _warn_if_mjd_without_t_ref
+from .orbits import _days_since, _check_mjd_without_t_ref
 from .spectra import Spectrum, _planck_ratio, flux_at
 
 __provisional__ = (
@@ -2298,11 +2298,6 @@ class _BrightnessImage(Component):
             )
         return self.rotation_deg
 
-    @property
-    def smooth_fwhm_mas(self):
-        """Deprecated alias of ``blur_fwhm_mas``."""
-        return self.blur_fwhm_mas
-
     def smoothed(self):
         """The pixels convolved with the Gaussian of ``blur_fwhm_mas``.
 
@@ -2403,8 +2398,6 @@ class Image(_BrightnessImage):
         Compounds with ``CalibrationNuisance.blur_fwhm_mas``. Source: MPoL's
         Gaussian base layer, Czekala et al. (2025),
         [references](../references.md#mpol).
-    smooth_fwhm_mas : float, optional
-        Deprecated alias of ``blur_fwhm_mas``.
 
     Examples
     --------
@@ -2419,7 +2412,6 @@ class Image(_BrightnessImage):
     ft: str = eqx.field(static=True)
     blur_fwhm_mas: float | None = eqx.field(static=True)
 
-    @renamed({"smooth_fwhm_mas": "blur_fwhm_mas"})
     def __init__(
         self,
         log_brightness,
@@ -5929,6 +5921,11 @@ def _smeared(model, u, v, wavel, bandwidth, ra0, dec0):
         u, v = rotate(u, v, -model.rotation_deg)
         ra0, dec0 = rotate(ra0, dec0, -model.rotation_deg)
         return _smeared(model.source, u, v, wavel, bandwidth, ra0, dec0)
+    if isinstance(model, _Translated):
+        ra, dec = ra0 + model.dra, dec0 + model.ddec
+        return model._shift(u, v, wavel) * _smeared(
+            model.source, u, v, wavel, bandwidth, ra, dec
+        )
     if isinstance(model, Blurred):
         # A blur commutes with the shift that the smearing multiplies by.
         q2 = (u * u + v * v) / wavel**2
@@ -6112,6 +6109,34 @@ _FRAME_ANGLES = (
 )
 
 
+class _Translated(_Wrapper):
+    """A snapshot moved bodily by ``(dra, ddec)`` mas, for a component of
+    [`Attached`][virgil.models.Attached] whose own offset cannot be set."""
+
+    dra: jax.Array
+    ddec: jax.Array
+
+    def __init__(self, source, dra, ddec):
+        self.source = source
+        self.dra, self.ddec = dra, ddec
+
+    def _shift(self, u, v, wavel):
+        return offset_phase(u / wavel, v / wavel, self.dra, self.ddec)
+
+    def model(self, u, v, wavel):
+        return self.source.model(u, v, wavel) * self._shift(u, v, wavel)
+
+    def model_on_grid(self, u, v, wavel, grid):
+        return self.source.model_on_grid(u, v, wavel, grid) * self._shift(
+            u, v, wavel
+        )
+
+    def _image(self, xx, yy, pixel_scale_mas):
+        return self.source._image(
+            xx - self.dra, yy - self.ddec, pixel_scale_mas
+        )
+
+
 class Attached(SourceModel):
     """A component placed and oriented in the frame of a binary's orbit.
 
@@ -6127,10 +6152,16 @@ class Attached(SourceModel):
     one orbit between components via shared parameters in a model function
     ([`fit`][virgil.fitting.fit]).
 
+    A component that itself changes with time (another ``Attached``, or a
+    ``System`` or ``Rotated`` holding one) is evaluated at the same time, and
+    offsets from nested ``Attached`` add.
+
     Parameters
     ----------
-    component : Component
-        The component (its ``dra``, ``ddec`` and bound angles are set).
+    component : SourceModel
+        A shape or ``System``, whose own ``dra`` and ``ddec`` are replaced. A
+        model without them (such as ``Rotated`` or ``Blurred``) or that changes
+        with time is moved as a whole. Bound angles are set on either.
     orbit : KeplerOrbit
         The orbit of the secondary about the primary (the scene's origin).
     anchor : {"secondary", "primary"} or float, optional
@@ -6201,20 +6232,20 @@ class Attached(SourceModel):
 
     @property
     def broadcast_in_time(self):
-        return not self.bind
+        inner = self.component
+        return not self.bind and (
+            not inner.time_dependent or inner.broadcast_in_time
+        )
 
     def at(self, mjd, t_ref=0.0):
         dt = _days_since(mjd, self.orbit.t_ref - t_ref)
-        _warn_if_mjd_without_t_ref(self.orbit.t_ref, dt)
+        _check_mjd_without_t_ref(self.orbit.t_ref, dt)
         dra, ddec, _ = self.orbit._relative(dt)
         fraction = {"primary": 0.0, "secondary": 1.0}.get(
             self.anchor, self.anchor
         )
-        out = eqx.tree_at(
-            lambda c: (c.dra, c.ddec),
-            self.component,
-            (fraction * dra, fraction * ddec),
-        )
+        offset = (fraction * dra, fraction * ddec)
+        out = self.component.at(mjd, t_ref)  # a static component: itself
         frame = self.orbit._frame(dt)
         for attr, angle in self.bind:
             value = frame[angle] + self.offsets[attr]
@@ -6228,7 +6259,16 @@ class Attached(SourceModel):
                     np.result_type(old)
                 ),
             )
-        return out
+        # A shape's or System's own offset is replaced by the anchor. Any other
+        # model is moved as a whole: a static one has no offset to set, and a
+        # moving one already carries a nested orbit's, so the two add.
+        as_a_whole = not hasattr(out, "dra") or (
+            self.component.time_dependent
+            and not isinstance(self.component, System)
+        )
+        if as_a_whole:
+            return _Translated(out, *offset)
+        return eqx.tree_at(lambda c: (c.dra, c.ddec), out, offset)
 
     def model(self, u, v, wavel):
         raise ValueError(
@@ -6305,7 +6345,7 @@ class OrbitalBinary(SourceModel):
 
     def at(self, mjd, t_ref=0.0):
         dt = _days_since(mjd, self.orbit.t_ref - t_ref)
-        _warn_if_mjd_without_t_ref(self.orbit.t_ref, dt)
+        _check_mjd_without_t_ref(self.orbit.t_ref, dt)
         dra, ddec, _ = self.orbit._relative(dt)
         return BinaryModelCartesian(dra, ddec, self.flux)
 
@@ -6593,7 +6633,6 @@ def cvis_binary(u, v, dra, ddec, flux):
     return primary + companion * offset_phase(u, v, dra, ddec)
 
 
-@renamed()
 def cvis_uniform_disk(u, v, diam, dra=0.0, ddec=0.0):
     """Compute complex visibilities for a uniform (tophat) disk.
 
@@ -6675,67 +6714,6 @@ def cvis_limb_darkened_disk(u, v, diam, coeffs, powers, dra=0.0, ddec=0.0):
         total = total + coeffs[i] * scale * bessel_jv_over_xv(nu / 2 + 1, x)
         norm = norm + coeffs[i] / (nu + 2)
     return (total / norm + 0j) * offset_phase(u, v, dra, ddec)
-
-
-def cvis_radial_dirac_delta_modulated(u, v, r0, az_amps, az_phis):
-    r"""Complex visibility of an azimuthally modulated radial Dirac-delta ring.
-
-    The intensity is $I(r, \theta) \propto \delta(r-r_0)(1 + \sum_m A_m
-    \cos[m(\theta - \phi_m)])$ with $\theta$ counter-clockwise from North to
-    East. Rotation and inclination are not applied: transform the $uv$
-    coordinates separately. One first-order modulation with phase 0 is bright
-    to the North and faint to the South; with phase 90, bright to the East.
-
-    Parameters
-    ----------
-    u, v : array-like
-        Baseline coordinates in wavelength units (cycles / rad).
-    r0 : float or array-like
-        Radial position of the ring in mas.
-    az_amps, az_phis : array-like
-        1D amplitudes $A_m$ of the cosine modulations, and their offset angles
-        $\phi_m$ in degrees relative to the position angle of the projected
-        major axis, first order first.
-
-    Returns
-    -------
-    array-like
-        Complex visibility samples.
-    """
-    # Add radially symmetric component (order m=0) to beginning of the order arrays.
-    az_amps = np.concatenate([np.array([1.0]), az_amps])
-    az_phis = np.concatenate([np.array([0.0]), az_phis])
-    az_orders = np.arange(az_amps.size)
-
-    r0_rad = r0 * mas2rad
-    az_phis_rad = az_phis * dtor
-
-    # Get length of baseline and baseline projection angle (i.e. counterclockwise
-    # angle in uv-plane, turning from top, i.e. positive v, to left, i.e. positive u).
-    # At u = v = 0 (e.g. flagged samples) hypot and arctan2 have undefined
-    # derivatives; the double where keeps gradients finite there, where the
-    # visibility is exactly 1.
-    origin = (u == 0) & (v == 0)
-    u_safe, v_safe = np.where(origin, 1.0, u), np.where(origin, 1.0, v)
-    base_norm = np.where(origin, 0.0, np.hypot(u_safe, v_safe))
-    base_proj_ang_rad = np.where(origin, 0.0, np.arctan2(u_safe, v_safe))
-
-    az_order_max = np.size(az_orders) - 1
-    xbes = 2.0 * np.pi * base_norm * r0_rad
-    bessel_vals = bessel_jn(az_order_max, xbes)
-
-    azmod_cvis_terms = jax.vmap(
-        lambda amp, phi, order: (
-            amp
-            * np.exp(-0.5j * np.pi * order)
-            * np.cos(order * (base_proj_ang_rad - phi))
-            * bessel_vals[order]
-        ),
-        in_axes=(0, 0, 0),
-        out_axes=0,
-    )(az_amps, az_phis_rad, az_orders)
-
-    return np.sum(azmod_cvis_terms, axis=0)
 
 
 def _cvis_gaussian_envelope(u, v, fwhm):

@@ -25,7 +25,7 @@ import jax.numpy as np
 import numpy as onp
 
 from . import _progress
-from ._deprecate import old_order
+from ._deprecate import require_model
 from ._grid import (
     batch_size_or_default,
     coordinate_points,
@@ -48,7 +48,7 @@ from ._noise_scale import (
     warn_flipped_phases,
     white_problem,
 )
-from ._precision import cast_tree, off_limited_device, run_in
+from ._precision import _active_device, cast_tree, off_limited_device, run_in
 from .likelihood import build_model, loglike
 from .limits import nsigma
 from ._deprecate import CheckWarning, external_stacklevel
@@ -75,7 +75,6 @@ STATISTICS = ("delta_chi2", "log_bayes_factor", "max_snr")
 MIN_PEAK_STEPS = 2.0
 
 
-@old_order("data", "model", "grid", data="data")
 def detection_statistics(
     model, data, grid, *, flux_param=None, batch_size=None
 ):
@@ -95,6 +94,7 @@ def detection_statistics(
         Coordinate axes (``dra``/``ddec`` in mas, or ``sep`` in mas and ``pa``
         in degrees) and a non-negative, usually log-spaced flux axis, which
         must [resolve the peak](../detection_statistics.md#grid-resolution).
+        The flux axis, its range and its spacing, sets the flux prior.
     flux_param, batch_size : optional
         Key of ``grid`` holding the flux (default: the key ending in ``flux``),
         and grid points evaluated at once, as for ``likelihood_grid``.
@@ -106,8 +106,8 @@ def detection_statistics(
         ``log_bayes_factor`` (companion somewhere on the grid against none),
         ``max_snr`` (best flux over its Laplace uncertainty), one entry per
         ``grid`` key (where ``delta_chi2`` peaks) and ``flux_peak_steps``
-        (peak FWHM over flux spacing; below about 2 the Bayes factor is
-        inaccurate).
+        (peak FWHM over the widest flux spacing within it; below about 2
+        the Bayes factor may be inaccurate).
 
     Warns
     -----
@@ -125,6 +125,7 @@ def detection_statistics(
     ...     jax.random.split(jax.random.PRNGKey(0), 100),
     ... )  # doctest: +SKIP
     """
+    require_model(model, "detection_statistics(model, data, grid)")
     params, coord_keys, flux_key = _resolve_keys(grid, flux_param)
     stats, success = _detection_statistics(
         data,
@@ -155,8 +156,10 @@ def detection_statistics(
             CheckWarning(
                 "detection_statistics(): the flux axis does not resolve the "
                 f"likelihood peak ({float(steps):.2g} steps across its FWHM, "
-                f"under {MIN_PEAK_STEPS:g}), so log_bayes_factor is "
-                "inaccurate; refine the flux axis near the best flux.",
+                f"under {MIN_PEAK_STEPS:g}), so log_bayes_factor may be "
+                "inaccurate; use more points over the whole flux axis, with "
+                "the same spacing law (points added only near the best flux "
+                "change the prior, and so the Bayes factor).",
                 check="flux_axis_resolution",
                 steps=float(steps),
             ),
@@ -267,11 +270,20 @@ def _detection_statistics(
             np.isnan(loglike_im),
             -np.inf,
             loglike_im
-            + _log_prior_weights(loglike_im.shape, loglike_im.dtype),
+            + _log_prior_weights(
+                loglike_im.shape,
+                loglike_im.dtype,
+                [_closes_circle(k, grid[k]) for k in params],
+            ),
         )
     )
     log_null = jax.nn.logsumexp(
-        loglike0 + _log_prior_weights(loglike0.shape, loglike0.dtype)
+        loglike0
+        + _log_prior_weights(
+            loglike0.shape,
+            loglike0.dtype,
+            [_closes_circle(k, grid[k]) for k in coord_keys],
+        )
     )
     log_bayes_factor = log_alt - log_null
 
@@ -302,16 +314,20 @@ def _detection_statistics(
             stats[key] = best_flux
         else:
             stats[key] = coords[best, coord_keys.index(key)]
-    # spacing of the flux axis around the best flux (0 for a single point)
+    fwhm = FWHM_PER_SIGMA * sigma.reshape(-1)[best]
+    # widest spacing of the flux axis within the peak's FWHM (0 for a single
+    # point): a log axis is coarser above the best flux than at it
     axis = np.sort(np.asarray(grid[flux_key]).reshape(-1))
     if axis.size < 2:
         flux_step = np.zeros((), axis.dtype)
     else:
         i = np.clip(np.searchsorted(axis, best_flux), 1, axis.size - 1)
-        flux_step = axis[i] - axis[i - 1]
-    stats["flux_peak_steps"] = (
-        FWHM_PER_SIGMA * sigma.reshape(-1)[best] / flux_step
-    )
+        within = (axis[1:] > best_flux - fwhm / 2) & (
+            axis[:-1] < best_flux + fwhm / 2
+        )
+        within = within.at[i - 1].set(True)
+        flux_step = np.max(np.where(within, np.diff(axis), 0.0))
+    stats["flux_peak_steps"] = fwhm / flux_step
     return stats, converged
 
 
@@ -335,19 +351,34 @@ def _constrained_profile(
     )
 
 
+def _closes_circle(key, axis):
+    """Whether ``axis`` is evenly spaced position angles one step short of
+    360 degrees, as from ``linspace(0, 360, n, endpoint=False)``."""
+    axis = np.asarray(axis).reshape(-1)
+    if key.split(".")[-1] != "pa" or axis.size < 2:
+        return False
+    step = (axis[-1] - axis[0]) / (axis.size - 1)
+    even = np.all(np.isclose(np.diff(axis), step, rtol=1e-3))
+    return even & np.isclose(np.abs(step) * axis.size, 360.0, rtol=1e-4)
+
+
 # deliberate: grid prior weights; test_grid_prior_weights_integrate_to_one checks they sum to one on a bare shape
-def _log_prior_weights(shape, dtype):
+def _log_prior_weights(shape, dtype, periodic=None):
     """Log trapezoid weights in the grid index, normalized to sum to 1.
 
     Along each axis the weights are 1 inside and ½ at the two ends (1 for
-    an axis of one point); the grid's weight is their outer product.
+    an axis of one point, or where ``periodic`` is true: the axis has no
+    ends); the grid's weight is their outer product.
     """
     log_w = np.zeros(shape, dtype)
     for axis, n in enumerate(shape):
-        w = onp.ones(n)
+        w = np.ones(n, dtype)
         if n > 1:
-            w[[0, -1]] = 0.5
-        w = onp.log(w / w.sum())
+            end = 0.5
+            if periodic is not None:
+                end = np.where(periodic[axis], 1.0, 0.5)
+            w = w.at[np.array([0, n - 1])].set(end)
+        w = np.log(w / w.sum())
         log_w = log_w + w.reshape((-1,) + (1,) * (len(shape) - axis - 1))
     return log_w
 
@@ -417,7 +448,6 @@ class _BootstrapNull(eqx.Module):
 BOOTSTRAP_METHODS = ("sign_flip", "resample")
 
 
-@old_order("template", "null_scene", data="template")
 def gaussian_null(null_scene, template, *, error_scale=1.0):
     """A simulator of the null hypothesis with Gaussian noise.
 
@@ -447,6 +477,7 @@ def gaussian_null(null_scene, template, *, error_scale=1.0):
     >>> simulate = gaussian_null(BinaryModelCartesian(0, 0, 0), template)  # doctest: +SKIP
     >>> data = simulate(jax.random.PRNGKey(0))  # doctest: +SKIP
     """
+    require_model(null_scene, "gaussian_null(null_scene, template)")
     return _GaussianNull(template, null_scene, float(error_scale))
 
 
@@ -462,7 +493,6 @@ def _nuisance_names(data):
     ] + (["extra observables"] if data.extras else [])
 
 
-@old_order("data", "null_scene", data="data")
 def rescale_errors(null_scene, data, *, priors=None, full=False):
     """Scale the errors so that the null scene has χ²_r = 1.
 
@@ -526,6 +556,7 @@ def rescale_errors(null_scene, data, *, priors=None, full=False):
         A combination of ``priors`` that the data barely see, which may make
         the scales miscount the parameters.
     """
+    require_model(null_scene, "rescale_errors(null_scene, data)")
     paths = (priors,) if isinstance(priors, str) else tuple(priors or ())
     with run_in("float64"):
         null64, data64 = cast_tree((null_scene, data), "float64")
@@ -575,7 +606,6 @@ def _flat_columns(model, data, paths):
     return jax.jacfwd(white)(point)
 
 
-@old_order("data", "null_scene", data="data")
 def bootstrap_null(null_scene, data, *, method="sign_flip"):
     """A simulator of the null hypothesis by residual bootstrap.
 
@@ -604,6 +634,7 @@ def bootstrap_null(null_scene, data, *, method="sign_flip"):
         [`gaussian_null`][virgil.detection.gaussian_null], with ``data``'s
         errors.
     """
+    require_model(null_scene, "bootstrap_null(null_scene, data)")
     if method not in BOOTSTRAP_METHODS:
         raise ValueError(
             f"method must be one of {BOOTSTRAP_METHODS}, not {method!r}."
@@ -684,7 +715,6 @@ def injection_grid(separations, fluxes, n_pa, key):
     }
 
 
-@old_order("template", "null_scene", "model", "grid", "key", data="template")
 def injection_recovery(
     model,
     null_scene,
@@ -697,7 +727,7 @@ def injection_recovery(
     noise="gaussian",
     match_radius=None,
     flux_param=None,
-    draw_batch=1,
+    draw_batch=None,
     chunk_size=None,
     batch_size=None,
     uncertainty=True,
@@ -738,7 +768,10 @@ def injection_recovery(
         within this of the injected one (needs position keys).
     draw_batch, chunk_size, batch_size : int, optional
         Draws evaluated together in ``jax.lax.map``; draws per kernel call
-        (default min(64, draws)); grid points per search.
+        (default min(64, draws)); grid points per search. By default
+        ``draw_batch`` is 1, or up to 64 (a divisor of ``chunk_size``) if the
+        default device is an Apple GPU. Data committed to another device do
+        not change this choice, so pass ``draw_batch`` then.
     uncertainty : bool, optional
         ``False`` skips the Laplace flux-uncertainty pass (about a third of
         the cost): ``max_snr`` and ``flux_peak_steps`` are then NaN, the
@@ -759,6 +792,9 @@ def injection_recovery(
     ...     grid, 0, n_null=1000,
     ... )  # doctest: +SKIP
     """
+    require_model(
+        model, "injection_recovery(model, null_scene, template, grid, key)"
+    )
     params, coord_keys, flux_key = _resolve_keys(grid, flux_param)
     names, n_null, draw_batch, match_radius = _check_arguments(
         params, coord_keys, flux_key, n_null, draw_batch, match_radius
@@ -773,13 +809,18 @@ def injection_recovery(
     )
     inj_values = _injection_values(injections, params, names)
     n_inj = inj_values.shape[0]
-    draw_batch, grid_batch = _batch_sizes(batch_size, template, draw_batch)
     if chunk_size is None:
         chunk = min(64, max(n_null, n_inj, 1))
     else:
         chunk = int(chunk_size)
         if chunk < 1:
             raise ValueError(f"chunk_size must be positive; got {chunk}.")
+    if draw_batch is None:
+        # from the chunk, not the draw counts, so that an explicit chunk_size
+        # compiles once whatever the counts
+        most = batch_size_or_default(None, template)
+        draw_batch = _default_draw_batch(most, chunk)
+    draw_batch, grid_batch = _batch_sizes(batch_size, template, draw_batch)
     chunk = -(-chunk // draw_batch) * draw_batch
     # JSON description of ``key``, to tell array jobs apart.
     if isinstance(key, (int, onp.integer)):
@@ -882,9 +923,10 @@ def _check_arguments(
     n_null = int(n_null)
     if n_null < 0:
         raise ValueError(f"n_null must be non-negative; got {n_null}.")
-    draw_batch = int(draw_batch)
-    if draw_batch < 1:
-        raise ValueError(f"draw_batch must be positive; got {draw_batch}.")
+    if draw_batch is not None:
+        draw_batch = int(draw_batch)
+        if draw_batch < 1:
+            raise ValueError(f"draw_batch must be positive; got {draw_batch}.")
     if match_radius is not None:
         match_radius = float(match_radius)
         if not (onp.isfinite(match_radius) and match_radius >= 0.0):
@@ -1052,6 +1094,14 @@ def _lookup(injections, key, name):
         f"injections has no {key!r} (or {name!r}); it has "
         f"{sorted(injections)}."
     )
+
+
+def _default_draw_batch(most, chunk):
+    """Up to 64 draws together on an Apple GPU, where one at a time is slower than the CPU; else 1."""
+    if _active_device().platform != "mtl":
+        return 1
+    # a divisor of the chunk, so that the chunk is never rounded up
+    return max(d for d in range(1, min(64, most, chunk) + 1) if chunk % d == 0)
 
 
 # deliberate: splits the grid batch size among draw batches; pinned by test_default_grid_batch_size_is_split_among_draw_batch
@@ -1311,7 +1361,8 @@ class DetectionMC:
         fap, lower, upper : numpy.ndarray
             ``fap = (k + 1) / (n + 1)`` for ``k`` of ``n`` null draws at or
             above ``value`` (never 0); ``lower`` and ``upper`` are the exact
-            Clopper–Pearson bounds on P(null >= value).
+            Clopper–Pearson bounds on P(null >= value). All NaN where
+            ``value`` is NaN.
         """
         from scipy import stats as sstats
 
@@ -1327,7 +1378,12 @@ class DetectionMC:
             upper = onp.where(
                 k < n, sstats.beta.ppf(1 - alpha / 2, k + 1, n - k), 1.0
             )
-        return (k + 1.0) / (n + 1.0), lower, upper
+        # searchsorted puts NaN above every draw: k = 0, the smallest FAP
+        fap, lower, upper = (
+            onp.where(onp.isnan(value), onp.nan, x)
+            for x in ((k + 1.0) / (n + 1.0), lower, upper)
+        )
+        return fap[()], lower, upper  # [()]: a scalar for a scalar value
 
     def threshold(self, stat, fap, *, n_boot=200, seed=0):
         """Threshold of ``stat`` at false-alarm probability ``fap``.

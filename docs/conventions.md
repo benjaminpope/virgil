@@ -165,7 +165,7 @@ To treat nights separately, [`OIData.epochs`][virgil.oidata.OIData.epochs] label
 
 For orbit fits, [`Epochs`][virgil.epochs.Epochs] groups datasets into named epochs and evaluates a moving scene once per dataset, at the mean time of its samples (a **snapshot**). That is exact for one time per dataset, and excellent whenever the scene moves much less than $\lambda/B$ within a dataset, as a binary with a period of months does over a night. [`Epochs.spread_days`][virgil.epochs.Epochs] says how far each dataset's samples lie from its snapshot. Each snapshot is a static model, so a binary on its orbit ([`OrbitalBinary`][virgil.models.OrbitalBinary]) keeps the fast binary path.
 
-An orbit's `t_ref` is the zero of its `dt_peri`. Set it near the data (e.g. `KeplerOrbit(..., t_ref=60500.0)`): with the default `t_ref=0` and MJD times, `dt_peri` counts from MJD 0, and virgil warns.
+An orbit's `t_ref` is the zero of its `dt_peri`. Set it near the data and subtract it from `dt_peri` (e.g. `KeplerOrbit(..., t_ref=60500.0, dt_peri=dt_peri - 60500.0)`): with the default `t_ref=0` and MJD times, `dt_peri` counts from MJD 0, so virgil raises a `ValueError`.
 
 ## Orbits
 
@@ -253,22 +253,21 @@ Float32 is why absolute times are stored as `dt`. Matrix products and Fourier tr
 
 ### Apple GPUs (experimental)
 
-Experimental: not tested in CI, and it relies on the third-party alpha backend [jax-graft](https://github.com/dfm/jax-graft), which supports float32 and complex64 only. Install `jax-graft`, start Python with `JAX_PLATFORMS=cpu,mtl` so the CPU stays the default device, and scope the GPU around a batched float32 call:
+Experimental: not tested in CI, and it relies on the third-party alpha backend [jax-graft](https://github.com/dfm/jax-graft), which supports float32 and complex64 only. Use a separate environment with `jax` below 0.12 and `jax-graft`: virgil's lock file has `jax` 0.12, and with 0.12.1 random draws fail on Metal. Start Python with `JAX_PLATFORMS=cpu,mtl`, and scope the GPU around one call:
 
 ```python
 import jax
 from virgil.grid_fit import likelihood_grid
 from virgil.models import BinaryModelCartesian
 
-mtl = jax.devices("mtl")[0]
-with jax.default_device(mtl):
+with jax.default_device(jax.devices("mtl")[0]):
     log_like = likelihood_grid(BinaryModelCartesian, data=data, grid=grid)
 ```
 
-- Good for [`likelihood_grid`][virgil.grid_fit.likelihood_grid] and [`injection_recovery`][virgil.detection.injection_recovery]: on an M4 MacBook Air (2026-12-03, 24-baseline fixture) about 3–6× faster warm than its CPU at 2 threads, and within about 0.1 in log-likelihood of CPU float32 on a peak of 281.
-- Keep on the CPU: `fit`, NUTS, pipelines and anything float64. Sequential work is much slower on Metal, so do not make it the default device.
-- `fit` (float64 by default) and virgil's other float64 steps move to the CPU by themselves, even inside a GPU scope, so keep `cpu` in `JAX_PLATFORMS`: without it they raise an error. The result of `fit` comes back on the GPU when the ambient precision is float32; with x64 on globally it stays on the CPU. The scope decides the device, not the data: called outside a GPU scope, `fit` runs on the CPU even if the data are on the GPU.
-- Known limit (2026-12-03): with jax 0.12.1 and jax-graft 0.0.5, `jax.random.normal` fails on Metal, so `injection_recovery` cannot draw there; jax 0.12.0.1 works.
+- It pays for large repeated [`likelihood_grid`][virgil.grid_fit.likelihood_grid] and [`injection_recovery`][virgil.detection.injection_recovery] calls, and for [`newton_cg`][virgil.newton_cg.newton_cg] on large images (`cg_device=`). Keep `fit`, NUTS and pipelines on the CPU.
+- The scope, not where the data are, decides the device. Don't make the GPU the default device.
+- Keep `cpu` in `JAX_PLATFORMS`: `fit`, `laplace_cov`, `rescale_errors`, `error_scale`, `log_evidence`, `laplace_samples`, `kkt_report`, `newton_polish` and the radio `clean` move their float64 work there by themselves, even inside a GPU scope. Other float64 steps are not tested inside one.
+- The result of `fit` comes back on the GPU when the ambient precision is float32. Report numbers computed in float64 on the CPU.
 
 Only `"gpu"` gets the accelerator batch and memory budgets (calibrated on an A100); Metal, TPU and the CPU get the CPU ones. Pass `batch_size=` or `memory_budget=` to override.
 
@@ -328,7 +327,7 @@ Every unit conversion happens once, in the emitter:
 | --- | --- | --- |
 | `schema` | `"virgil.noise_spec/1"` (major-versioned; unknown keys outside `provenance` raise `ValueError` so newer terms are never silently dropped) | checked by `validate_noise_spec` |
 | `instrument` | non-empty string or `null` | compared by case-insensitive delimiter-bounded prefix against `insname`, which `apply_noise_spec` requires via `insname=` when the spec names an instrument (`OIData` does not record it); `UserWarning` on mismatch |
-| `white` | finite scales $> 0$ on the quoted uncertainties, keyed by [`OIData.with_error_scale`][virgil.oidata.OIData.with_error_scale] names (`"vis"`, `"phi"`, `"flux"`, `"nflux"`, `"corrflux"`, `"visamp"`, `"t3amp"`, `"visphi"`); missing keys mean `1` | `data.with_error_scale(...)` on the observables present in `data` |
+| `white` | finite scales $> 0$ on the quoted uncertainties, keyed by [`OIData.with_error_scale`][virgil.oidata.OIData.with_error_scale] names (`"vis"`, `"phi"`, `"flux"`, `"nflux"`, `"corrflux"`, `"visamp"`, `"t3amp"`, `"visphi"`, `"bispectrum"`); missing keys mean `1` | `data.with_error_scale(...)` on the observables present in `data` |
 | `gains` | $1\sigma$ widths on $\ln \lvert V \rvert$ (`telescope`, `baseline`, `chromatic`), `null` or in $[0, 1]$ (half of a fractional $V^2$ gain width; warns above `0.1`) | [`data.with_gains(...)`][virgil.oidata.OIData.with_gains] when any width is positive and amplitude/visibility observables are present in `data` |
 | `closure_offsets` | $1\sigma$ widths in **radians** (`triangle`, `baseline`), `null` or in $[0, 0.3]$ rad (warns above `0.02` rad) | [`data.with_closure_offsets(...)`][virgil.oidata.OIData.with_closure_offsets] when any width is positive and closure phases are present in `data` |
 | `common_mode` | optional `{"visphi": width}` in **radians**, `null` or in $[0, 0.5]$ rad (warns above `0.05` rad) | validated in `/1`; `OIData` application on `"visphi"` currently raises `NotImplementedError` pending `DifferentialPhase` mode marginalization |

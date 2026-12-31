@@ -94,6 +94,38 @@ def run_in(dtype):
         yield
 
 
+def uncommit_limited(tree):
+    """Copy off a device without float64 the float arrays committed to it.
+
+    A committed array pulls computation to its device, whatever the default.
+    Dtypes are kept, and every other leaf is returned as it is.
+    """
+
+    def move(leaf):
+        if (
+            isinstance(leaf, jax.Array)
+            and not isinstance(leaf, jax.core.Tracer)
+            and np.issubdtype(leaf.dtype, np.inexact)
+            and leaf.committed
+            and any(map(_lacks_float64, leaf.devices()))
+        ):
+            return np.asarray(onp.asarray(leaf))
+        return leaf
+
+    return jax.tree_util.tree_map(move, tree)
+
+
+def commit_float64(tree):
+    """Keep float64 results on the CPU if the active device cannot hold them.
+
+    Uncommitted, they would follow that device in the caller's next operation.
+    """
+    if not _lacks_float64(_active_device()):
+        return tree
+    with jax.enable_x64(True):
+        return cast_tree(tree, "float64")
+
+
 def cast_tree(tree, dtype):
     """Cast every float and complex array in a pytree to ``dtype`` (complex to the matching type); leave the rest.
 

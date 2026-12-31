@@ -37,7 +37,7 @@ Docstrings cite these where they are used. The [References](references.md) page 
 **Data and observables**
 
 - OIFITS: [Pauls et al. (2005)](https://doi.org/10.1086/444523) and OIFITS 2, [Duvert, Young & Hummel (2017)](https://arxiv.org/abs/1510.04556).
-- Legacy OIFITS tools (`virgil.legacy`): from [ImPlaneIA](https://github.com/anand0xff/ImPlaneIA) by Anand Sivaramakrishnan and collaborators.
+- Early OIFITS tools (`virgil.legacy`, removed in virgil 0.5): from [ImPlaneIA](https://github.com/anand0xff/ImPlaneIA) by Anand Sivaramakrishnan and collaborators.
 - NIRISS mask geometry: [Sivaramakrishnan et al. (2023)](https://arxiv.org/abs/2210.17434).
 - Kernel phase: [Martinache (2010)](https://arxiv.org/abs/1009.3933).
 - Correlated closure phases: [Kammerer et al. (2020)](https://arxiv.org/abs/2011.01209). Closure phases that share a baseline are correlated (±1/3 for equal noise), so virgil keeps only the independent combinations and uses their covariance in the likelihood.

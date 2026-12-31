@@ -30,9 +30,9 @@ from ._grid import (
     warn_unconverged,
 )
 from . import _gauss_newton
-from ._deprecate import external_stacklevel, old_order, renamed
+from ._deprecate import external_stacklevel, require_model
 from ._marginal import gauss_legendre
-from .inference import _ambient_dtype, laplace_parameter_uncertainty
+from .inference import _ambient_dtype, _laplace_parameter_uncertainty
 from .likelihood import build_model, loglike, whitened_residuals
 
 __provisional__ = ("optimized_grid",)
@@ -209,12 +209,10 @@ def _refine_flux_grid(
     )
 
 
-@old_order("data", "model", "grid", data="data", keywords=("data", "grid"))
 def likelihood_grid(model, *, data, grid, batch_size=None):
     """Evaluate the log likelihood at every point of a parameter grid.
 
-    Only ``model`` may be positional: ``likelihood_grid(model, data=data, grid=grid)``
-    (the 0.3 order warns until 0.5).
+    Only ``model`` may be positional: ``likelihood_grid(model, data=data, grid=grid)``.
 
     Parameters
     ----------
@@ -282,8 +280,8 @@ def optimized_grid(model, data, grid, *, flux_param=None, batch_size=None):
     """Best flux and log likelihood at every grid position.
 
     The best grid flux is refined by BFGS with the coordinates held fixed; the
-    flux is not constrained to be positive. Unlike `optimized_flux_grid` and
-    `optimized_likelihood_grid` it never warns on non-convergence.
+    flux is not constrained to be positive. Unlike `optimized_flux_grid` it
+    never warns on non-convergence.
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
@@ -323,37 +321,10 @@ def optimized_grid(model, data, grid, *, flux_param=None, batch_size=None):
     )
 
 
-@old_order("data", "model", "grid", data="data")
-def optimized_likelihood_grid(
-    model, data, grid, *, flux_param=None, batch_size=None
-):
-    _, best_loglike, success = optimized_grid(
-        model, data, grid, flux_param=flux_param, batch_size=batch_size
-    )
-    warn_unconverged(success, "optimized_likelihood_grid")
-    return best_loglike
-
-
-optimized_likelihood_grid.__doc__ = (
-    """Find the maximum log likelihood over flux at every grid position.
-
-    The best grid flux is refined by BFGS with the coordinates held fixed;
-    a ``RuntimeWarning`` flags non-convergence.
-"""
-    + _OPTIMIZED_PARAMS_DOC
-    + """
-    Returns
-    -------
-    array-like
-        Log likelihood at the optimized flux, one axis per coordinate key.
-    """
-)
-
-
-@old_order("data", "model", "grid", data="data")
 def optimized_flux_grid(
     model, data, grid, *, flux_param=None, batch_size=None
 ):
+    require_model(model, "optimized_flux_grid(model, data, grid)")
     best_flux, _, success = optimized_grid(
         model, data, grid, flux_param=flux_param, batch_size=batch_size
     )
@@ -434,10 +405,15 @@ def _log_uniform_evidence(f_hat, sigma, f_min, f_max):
     tail = np.minimum(width, f_max - f_min)
     f0 = np.where(above, f_max, lo)
     sgn = np.where(above, -1.0, 1.0)
-    span = np.where(
-        outside,
-        np.where(above, -np.log1p(-tail / f_max), np.log1p(tail / f_min)),
-        np.log(hi) - np.log(lo),
+    # capped at the whole prior: in float32, over about 7 decades,
+    # f_max - f_min rounds to f_max and the first form is infinite
+    span = np.minimum(
+        np.where(
+            outside,
+            np.where(above, -np.log1p(-tail / f_max), np.log1p(tail / f_min)),
+            np.log(hi) - np.log(lo),
+        ),
+        np.log(f_max) - np.log(f_min),
     )
     x, w = gauss_legendre(_N_NODES)
     delta = 0.5 * span * (x + 1.0)
@@ -506,6 +482,8 @@ def _linear_flux_grid(
         return whitened_residuals(build_model(model, params, values), data)
 
     def solve(coord_vals):
+        null = residuals(np.zeros(()), coord_vals)
+
         def linearize(flux):
             # r(f_n) and g = dr/df at f_n, exactly (forward mode).
             r, g = jax.jvp(
@@ -515,14 +493,21 @@ def _linear_flux_grid(
             )
             curvature = np.sum(g * g)
             # Gauss-Newton step: the minimizer of the model linear about f_n.
-            return flux - np.sum(g * r) / curvature, curvature
+            best = flux - np.sum(g * r) / curvature
+            # ln L of that linear model at its peak over ln L(f = 0) is
+            # curvature * best² / 2 plus this offset, which is 0 at f_n = 0.
+            offset = 0.5 * (
+                np.sum((null - r) * (null + r))
+                + curvature * flux * (flux - 2.0 * best)
+            )
+            return best, curvature, offset
 
         # Start at f = 0: the closed-form result is exact only for faint companions.
-        flux, curvature = linearize(np.zeros(()))
+        state = linearize(np.zeros(()))
         # Relinearize at the current estimate; a fixed trip count keeps this
         # jit- and vmap-friendly. The last g is the one sigma_f comes from.
-        flux, curvature = jax.lax.fori_loop(
-            0, n_iter, lambda _, c: linearize(c[0]), (flux, curvature)
+        flux, curvature, offset = jax.lax.fori_loop(
+            0, n_iter, lambda _, c: linearize(c[0]), state
         )
         ok = curvature > 0.0
         flux = np.where(ok, flux, np.nan)
@@ -539,10 +524,10 @@ def _linear_flux_grid(
                 sigma,
                 np.where(ok, post_mean, np.nan),
                 np.where(ok, post_sd, np.nan),
-                np.where(ok, log_bf, np.nan),
+                np.where(ok, log_bf + offset, np.nan),
             )
         # Gaussian: the likelihood is exp(-curvature (f - flux)^2 / 2) up to a
-        # constant in the linear model about the final point. With a
+        # constant (``offset``) in the linear model about the final point. With a
         # N(mean, sd^2) prior the precisions add (Luger et al. 2017).
         mean, sd = prior
         precision = curvature + 1.0 / sd**2
@@ -558,7 +543,7 @@ def _linear_flux_grid(
             sigma,
             np.where(ok, post_mean, np.nan),
             np.where(ok, precision**-0.5, np.nan),
-            np.where(ok, log_bf, np.nan),
+            np.where(ok, log_bf + offset, np.nan),
         )
 
     out = map_points(solve, coords, batch_size=batch_size)
@@ -567,7 +552,6 @@ def _linear_flux_grid(
     return LinearFluxGrid(flux, sigma, flux / sigma, *out[2:])
 
 
-@old_order("data", "model", "grid", data="data")
 def linear_flux_grid(
     model,
     data,
@@ -618,6 +602,7 @@ def linear_flux_grid(
     >>> grid = {"dra": axis, "ddec": axis, "flux": np.array([1e-3])}
     >>> res = linear_flux_grid(BinaryModelCartesian, data, grid)  # doctest: +SKIP
     """
+    require_model(model, "linear_flux_grid(model, data, grid)")
     if getattr(data, "has_model_covariance", False):
         warnings.warn(
             "linear_flux_grid treats the covariance as model-independent, "
@@ -671,7 +656,6 @@ def linear_flux_grid(
     )
 
 
-@old_order("data", "model", "grid", data="data")
 def laplace_flux_uncertainty_grid(
     model,
     data,
@@ -701,6 +685,9 @@ def laplace_flux_uncertainty_grid(
         One-sigma flux uncertainty per coordinate-key point; NaN where the
         curvature is not positive.
     """
+    require_model(
+        model, "laplace_flux_uncertainty_grid(model, data, grid, flux)"
+    )
     params, coord_keys, flux_key = resolve_grid_keys(grid, flux_param)
     if flux is None:
         flux = optimized_flux_grid(
@@ -740,7 +727,7 @@ def _laplace_flux_uncertainty_grid(
         values = np.stack(
             ordered_values(flux, coord_vals, params, coord_keys, flux_key)
         )
-        return laplace_parameter_uncertainty(
+        return _laplace_parameter_uncertainty(
             values=values,
             params=params,
             data=data,
@@ -755,7 +742,6 @@ def _laplace_flux_uncertainty_grid(
     ).reshape(shape)
 
 
-@renamed()
 def best_grid_point(loglike_grid, grid):
     """Return the grid point with the highest log likelihood.
 

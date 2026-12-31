@@ -13,7 +13,7 @@ from virgil.inference import (
     hessian_matrix,
     regularized_inverse,
 )
-from virgil.likelihood import joint_loglike, joint_prediction
+from virgil.likelihood import model_loglike
 from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData
 
@@ -89,6 +89,22 @@ def simulate_observations(seed=7, noise_scale=1.0):
         for index, observation in enumerate(templates)
     )
     return observations, truth
+
+
+def joint_prediction(params, model, observations):
+    """Concatenate the predictions for every dataset; ``model(params, i)``
+    says which parameters dataset ``i`` shares."""
+    return np.concatenate(
+        [obs.model(model(params, i)) for i, obs in enumerate(observations)]
+    )
+
+
+def joint_loglike(params, model, observations):
+    """Sum the log likelihoods of independent datasets."""
+    return sum(
+        model_loglike(model(params, i), obs)
+        for i, obs in enumerate(observations)
+    )
 
 
 def observation_errors(observations):

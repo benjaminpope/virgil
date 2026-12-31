@@ -11,6 +11,8 @@ from virgil.likelihood import (
     model_loglike,
     posterior_predictive_summary,
     whitened_residuals,
+    loglike,
+    numpyro_model,
 )
 from virgil.models import BinaryModelCartesian
 from virgil.oidata import OIData
@@ -258,3 +260,20 @@ def test_posterior_predictive_phases_are_averaged_on_the_circle():
     onp.testing.assert_allclose(
         std[clear], draws.std(axis=0)[clear], rtol=1e-4, atol=1e-6
     )
+
+
+@pytest.mark.parametrize("with_data", [False, True])
+def test_numpyro_model_rejects_unknown_keywords(with_data):
+    data = nrm_oidata() if with_data else ()
+    with pytest.raises(TypeError, match="regularisers"):
+        numpyro_model(BinaryModelCartesian, {}, data, regularisers=())
+
+
+def test_grad_of_loglike_in_the_values():
+    data = nrm_oidata().with_model(
+        BinaryModelCartesian(60.0, -40.0, 5e-3), key=jax.random.PRNGKey(0)
+    )
+    values = np.array([61.0, -39.0, 6e-3])
+    params = ["dra", "ddec", "flux"]
+    grad = jax.grad(loglike)(values, params, BinaryModelCartesian, data)
+    assert onp.all(onp.isfinite(grad)) and onp.any(grad != 0.0)

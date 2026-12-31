@@ -18,6 +18,7 @@ from virgil.epochs import (  # noqa: E402
     CPU_MEMORY_BUDGET,
     Epochs,
     OrbitStart,
+    _Surface,
     _loss_order,
     _warn_if_coarse,
     chain_starts,
@@ -41,6 +42,8 @@ from virgil.models import (  # noqa: E402
     TruncatedCone,
     UniformDisk,
 )
+from virgil.oidata import OIData  # noqa: E402
+from virgil.oifits import build_hdulist, read_oifits  # noqa: E402
 from virgil.orbits import (  # noqa: E402
     KeplerOrbit,
     PositionData,
@@ -48,6 +51,7 @@ from virgil.orbits import (  # noqa: E402
 )
 from virgil.simulate import simulate  # noqa: E402
 from tests._shared import vlti_night  # noqa: E402
+from tests.test_observables import _tables  # noqa: E402
 
 T_REF = 60500.0
 TRUTH = dict(
@@ -245,10 +249,10 @@ def test_vmapped_snapshots_match_one_at_per_dataset(name):
                 onp.testing.assert_allclose(a, b, rtol=1e-10)
 
 
-def test_vmapped_snapshots_still_warn_about_mjds_without_a_t_ref():
+def test_vmapped_snapshots_still_reject_mjds_without_a_t_ref():
     epochs = Epochs({"a": _night(T_REF), "b": _night(T_REF + 50.0)})
     with jax.enable_x64(True):
-        with pytest.warns(UserWarning, match="t_ref"):
+        with pytest.raises(ValueError, match="t_ref"):
             epochs.snapshots(OrbitalBinary(KeplerOrbit(**TRUTH), FLUX))
 
 
@@ -305,12 +309,12 @@ def test_snapshots_approximate_a_slowly_moving_scene_within_a_night():
     assert 0.5 * dchi2 < 0.1  # the approximation is tight here
 
 
-def test_mjd_times_with_a_default_t_ref_warn():
+def test_mjd_times_with_a_default_t_ref_raise():
     orbit = KeplerOrbit(**TRUTH)  # t_ref = 0
     with jax.enable_x64(True):
-        with pytest.warns(UserWarning, match="t_ref"):
+        with pytest.raises(ValueError, match="t_ref"):
             OrbitalBinary(orbit, FLUX).at(T_REF)
-        with pytest.warns(UserWarning, match="t_ref"):
+        with pytest.raises(ValueError, match="t_ref"):
             orbit.relative(T_REF)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -1075,3 +1079,14 @@ def test_the_alias_reason_mentions_low_gap_only_when_it_applies():
         "low-gap"
         not in _one_night_flags(wide, gap=6.0, alias_nats=8.0)[0].reason
     )
+
+
+def test_data_with_no_observables_are_refused():
+    data = OIData(read_oifits(build_hdulist(_tables()), extras=("visphi",)))
+    # The line window holds no channel, so differential phases keep no rows.
+    data = data.select(observables="visphi").with_continuum(
+        lines=[(1e-6, 1.1e-6)]
+    )
+    with pytest.raises(ValueError, match="no observables"):
+        _Surface(data)
+    assert not data.noise_groups(by=None).labels

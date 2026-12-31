@@ -569,3 +569,12 @@ def test_progress_bar_does_not_change_the_result(monkeypatch):
         onp.testing.assert_array_equal(
             quiet.samples[name], shown.samples[name]
         )
+
+
+def test_a_rising_loss_is_not_settled():
+    """An ELBO loss climbing by hundreds of nats has diverged, not settled."""
+    from virgil.svi import _loss_settled
+
+    steps = onp.arange(200.0)
+    assert not _loss_settled(50.0 + 4.5 * steps, 100)  # rises 450 nats
+    assert not _loss_settled(50.0 + onp.exp(steps / 40.0), 100)

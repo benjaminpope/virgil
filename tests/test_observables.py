@@ -605,7 +605,7 @@ def test_error_scales_per_observable_cover_the_extras():
     # with_error_scale takes a factor per kind, extras included, and the
     # residual rows error_scale(by_observable=True) assigns to each kind
     # are the ones that scale with it.
-    from virgil.imaging import _observable_blocks
+    from virgil._residuals import rows_by_kind as _observable_blocks
 
     data = (
         OIData(read_oifits(build_hdulist(_tables()), extras=ALL))

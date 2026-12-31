@@ -27,7 +27,7 @@ import jax.numpy as np
 import numpy as onp
 from jax.flatten_util import ravel_pytree
 
-from ._deprecate import deprecated_name, external_stacklevel, old_order
+from ._deprecate import external_stacklevel, require_model
 from ._precision import cast_tree, off_limited_device, run_in
 from ._utils import concrete as _concrete
 from .likelihood import loglike
@@ -38,7 +38,6 @@ __all__ = [
     "fisher_projection",
     "hessian_matrix",
     "laplace_cov",
-    "laplace_parameter_uncertainty",
     "objective_laplace_covariance",
     "observed_information",
     "regularized_inverse",
@@ -327,7 +326,6 @@ def _hessian_then(finish, values, params, data, model, dtype):
     return cast_tree(result, ambient)
 
 
-@old_order("values", "params", "data", "model", data="data")
 def laplace_cov(values, params, model, data, *, dtype="float64"):
     """Compute the full Laplace covariance matrix for all model parameters jointly.
 
@@ -337,8 +335,8 @@ def laplace_cov(values, params, model, data, *, dtype="float64"):
     concatenation of every path's elements (each flattened C-order), ``N`` is
     the total number of elements, and the template must be a
     [`SourceModel`][virgil.models.SourceModel] whose leaves give the sizes. For
-    the uncertainty of one parameter with the others held fixed, use
-    [`laplace_parameter_uncertainty`][virgil.inference.laplace_parameter_uncertainty].
+    a grid of flux uncertainties with the other parameters held fixed, use
+    [`laplace_flux_uncertainty_grid`][virgil.grid_fit.laplace_flux_uncertainty_grid].
 
     Parameters
     ----------
@@ -363,6 +361,7 @@ def laplace_cov(values, params, model, data, *, dtype="float64"):
     array-like
         ``N x N`` covariance matrix over the flattened parameter elements.
     """
+    require_model(model, "laplace_cov(values, params, model, data)")
     return _hessian_then(
         lambda hess: regularized_inverse(hess, ridge=1e-10),
         values,
@@ -373,8 +372,7 @@ def laplace_cov(values, params, model, data, *, dtype="float64"):
     )
 
 
-@old_order("values", "params", "data", "model", data="data")
-def laplace_parameter_uncertainty(
+def _laplace_parameter_uncertainty(
     values, params, model, data, target_param, *, dtype="float64"
 ):
     """Compute scalar Laplace uncertainty for one parameter with all others fixed.
@@ -433,7 +431,6 @@ def laplace_parameter_uncertainty(
     return cast_tree(sigma, ambient)
 
 
-@old_order("values", "params", "data", "model", data="data")
 def observed_information(
     values, params, model, data, ridge=0.0, *, dtype="float64"
 ):
@@ -469,6 +466,7 @@ def observed_information(
         of parameter elements.
     """
 
+    require_model(model, "observed_information(values, params, model, data)")
     return _hessian_then(
         lambda hess: _add_ridge(hess, ridge),
         values,
@@ -477,11 +475,3 @@ def observed_information(
         model,
         dtype,
     )
-
-
-# Names before 0.4 (released in 0.3.0); they stop working in 0.5.
-fisher = deprecated_name("fisher", observed_information)
-gaussian_fisher = deprecated_name("gaussian_fisher", expected_fisher)
-laplace_covariance = deprecated_name(
-    "laplace_covariance", objective_laplace_covariance
-)

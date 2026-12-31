@@ -35,7 +35,11 @@ compiles once, as Monte Carlo false-alarm rates need.
 The prior weights sum to 1 and follow each axis's spacing, with trapezoid
 weights in the grid index (1 inside, ½ at the ends). So the prior is uniform
 over the searched box for evenly spaced coordinates, and uniform in log flux
-for a log-spaced flux axis (in flux for a linear one). The trapezoid weights
+for a log-spaced flux axis (in flux for a linear one). Points added to only
+part of an axis therefore move prior weight there, and change the Bayes
+factor: refine a whole axis, keeping its spacing law. A position-angle axis
+that stops one step short of 360° has no ends, so its weights are equal. The
+trapezoid weights
 make the Bayes factor converge as the grid is refined; equal weights would put
 the prior's edges half a step beyond the axes and, since $L/L_0 \approx 1$
 far from a companion, change the result at first order in the step.
@@ -49,11 +53,12 @@ position (not checked). A coarse grid still gives a valid test statistic once
 its null distribution is simulated, but not an accurate evidence.
 
 A strong detection has a narrow peak, of relative width (FWHM over flux)
-about $2.4/\mathrm{SNR}$. Two steps across it at SNR 10 need a step of 0.12 in
-$\ln f$, about 20 points per decade. Check the diagnostic `flux_peak_steps`,
-that FWHM (2.355 times the Laplace uncertainty) over the local flux spacing:
-below about 2 the axis does not resolve the peak and `log_bayes_factor` is
-inaccurate. A grid sum over a Gaussian of width $\sigma$ with spacing $s$ is
+about $2.4/\mathrm{SNR}$. Two steps across it at SNR 10, counting the widest
+spacing within the peak, need a step of 0.10 in $\ln f$, about 25 points per
+decade. Check the diagnostic `flux_peak_steps`,
+that FWHM (2.355 times the Laplace uncertainty) over the widest flux spacing
+within the peak: below about 2 the axis does not resolve the peak and
+`log_bayes_factor` may be inaccurate. A grid sum over a Gaussian of width $\sigma$ with spacing $s$ is
 off by about $2\exp(-2\pi^2\sigma^2/s^2)$ relative: $10^{-6}$ at
 $s = 1.18\sigma$, but 20% at $s = 3\sigma$.
 
@@ -156,6 +161,13 @@ no `vmap` over grid × draws). The default grid `batch_size` is divided by
 within one search's usual budget. An explicit `batch_size` applies to each
 of the `draw_batch` searches evaluated together, multiplying the working set
 by `draw_batch`.
+
+By default `draw_batch` is 1, except on an Apple GPU (JAX platform `mtl`),
+where it is the largest divisor of the chunk up to 64, so that `chunk_size` is kept:
+one draw at a time is slower there than on the CPU. An explicit `batch_size`
+then applies to each of those searches; pass `draw_batch=1` if it was set to
+fit memory. The choice follows
+`jax.default_device`, not the device to which data are committed.
 
 Draw `i` of the null (or of the injections) uses
 `fold_in(fold_in(key, 0 or 1), i)`, so results do not depend on `draw_batch`

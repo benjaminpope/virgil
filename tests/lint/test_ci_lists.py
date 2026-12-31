@@ -5,7 +5,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from tests.conftest import DTYPE_INDEPENDENT
+from tests.conftest import DTYPE_INDEPENDENT, FORCES_FLOAT64
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +25,21 @@ def test_no_file_skipped_in_float64_carries_evidence():
         assert "validates(" not in (ROOT / "tests" / name).read_text(), name
 
 
+def test_no_file_is_skipped_in_both_precisions():
+    assert set(DTYPE_INDEPENDENT).isdisjoint(FORCES_FLOAT64)
+
+
+def test_files_skipped_in_float32_force_float64():
+    fixture = re.compile(
+        r"@pytest\.fixture\([^)]*autouse=True[^)]*\)\ndef \w+\(\):\n"
+        r"    with jax\.enable_x64\(True\):\n        yield\n"
+    )
+    for name in FORCES_FLOAT64:
+        text = (ROOT / "tests" / name).read_text()
+        assert fixture.search(text), name
+        assert "validates(" not in text, name
+
+
 def test_the_census_paths_exist():
     # A renamed file would stop a pull request running the census tests.
     assert [p for p in ci.CENSUS_PATHS if not (ROOT / p).is_file()] == []
@@ -41,3 +56,10 @@ def test_the_release_check_wants_the_carbon_sources_that_exist():
     check = _load(".github/scripts/release_check.py")
     carbon = _load("scripts/dev_carbon.py")
     assert check.CARBON_SOURCES == set(carbon.SOURCES)
+
+
+def test_the_floor_jobs_run_every_float32_file():
+    # They have no float64 counterpart.
+    jobs = ci.choose("pull_request", pyproject=True)["include"]
+    floors = [j for j in jobs if j.get("lowest")]
+    assert floors and not any(j["skip_forced_x64"] for j in floors)

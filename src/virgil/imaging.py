@@ -55,8 +55,14 @@ from ._geometry import (
     smearing_scale,
 )
 from ._utils import FWHM_PER_SIGMA, _per_dataset, _reference, mas2rad
-from ._deprecate import external_stacklevel, keyword_only, renamed
-from ._precision import cast_tree, off_limited_device, run_in
+from ._deprecate import external_stacklevel
+from ._precision import (
+    cast_tree,
+    off_limited_device,
+    run_in,
+    commit_float64,
+    uncommit_limited,
+)
 from ._flat import _base, _flat_coordinate
 from .angles import is_angle_vector
 from .fitting import (
@@ -77,6 +83,7 @@ from .fitting import (
     fit,
 )
 from .newton_cg import cg_solve_scaled, decrement_bounds, newton_cg
+from ._residuals import rows_by_kind
 from .spectra import flux_at
 from ._noise_scale import (
     NoiseGroups,
@@ -1031,7 +1038,6 @@ def _pad_brightness(brightness, npix):
     return np.pad(brightness, margin)
 
 
-@keyword_only("star", "oversample", "largest_mas", "start", "hole_mas")
 def starting_image(
     data,
     *,
@@ -2892,6 +2898,7 @@ def log_evidence(model, data, path="env", *, priors=None, regularizers=()):
     log_norm = _log_norm(model, data)
     with run_in("float64"):
         double = cast_tree(model, "float64")
+        priors = uncommit_limited(priors)
         latents = [onp.asarray(double.get(p), float) for p in latent_paths]
     z2 = sum(onp.sum(z**2) for z in latents)
     if not extra_paths:
@@ -3183,6 +3190,7 @@ def laplace_samples(
     return out
 
 
+@off_limited_device()  # reads float64 leaves and slices a float64 Jacobian
 def _laplace_draws(
     model, data, n, key, path, npix, fov_mas, priors, regularizers
 ):
@@ -3271,43 +3279,6 @@ def _laplace_draws(
             _render_latents(model, where, values, int(npix), float(fov_mas))
         )
     return out, chi2_map + gamma, int(r.size)
-
-
-def _observable_blocks(datasets):
-    """The rows of the residual vector of each observable: ``(rows, counts)``,
-    dicts from ``"vis"``, ``"phi"`` and the kinds of ``extras`` to the row indices
-    in [`whitened_residuals`][virgil.likelihood.whitened_residuals] (over
-    ``datasets``) and to the number of independent data. Correlated closure
-    phases have ``cp_noise.size`` combinations (the data) followed by one penalty
-    row per phase, which is not counted.
-    """
-    rows, counts = {}, {}
-    start = 0
-
-    def add(kind, n_rows, n_independent):
-        nonlocal start
-        if n_rows:
-            rows.setdefault(kind, []).append(onp.arange(start, start + n_rows))
-            counts[kind] = counts.get(kind, 0) + n_independent
-        start += n_rows
-
-    for d in datasets:
-        first = start
-        n_vis = int(onp.size(d.vis))
-        n_phi = int(onp.size(d.phi))
-        add("vis", n_vis, n_vis)
-        if d.cp_noise is None:
-            add("phi", n_phi, n_phi)
-        else:
-            add("phi", d.cp_noise.size + n_phi, d.cp_noise.size)
-        for block in d.extras:
-            add(block.kind, int(onp.size(block.data())), block.n_independent)
-        if start - first != d.n_residuals:
-            raise RuntimeError(
-                f"The observable blocks have {start - first} rows, but the "
-                f"data have {d.n_residuals} residuals."
-            )
-    return {k: onp.concatenate(v) for k, v in rows.items()}, counts
 
 
 @eqx.filter_jit
@@ -3545,7 +3516,6 @@ def error_scale(
     return (s, report) if full else s
 
 
-@renamed()
 def l_curve(
     model,
     priors,
@@ -3710,7 +3680,7 @@ def chi2_by_observable(model, data, path=None):
             UserWarning,
             stacklevel=external_stacklevel(),
         )
-    rows, counts = _observable_blocks(observations)
+    rows, counts = rows_by_kind(observations)
     r = _residual_vector(model, observations)
     chi2 = {kind: float(onp.sum(r[idx] ** 2)) for kind, idx in rows.items()}
     n = dict(counts)
@@ -3744,7 +3714,7 @@ def _no_baselines(observations):
                 "marginalization mixes the residual rows, so a row does "
                 "not belong to one baseline."
             )
-    if not _observable_blocks(observations)[0].get("vis", ()).size:
+    if "vis" not in rows_by_kind(observations)[0]:
         return "The data have no visibilities."
     return None
 
@@ -3780,7 +3750,7 @@ def short_baseline_residual(model, data, quantile=0.2):
     reason = _no_baselines(observations)
     if reason:
         raise ValueError(reason)
-    rows, _ = _observable_blocks(observations)
+    rows, _ = rows_by_kind(observations)
     r = _residual_vector(model, observations)[rows["vis"]]
     rho = []  # spatial frequency B/λ of each visibility row of the residuals
     for d in observations:
@@ -3923,7 +3893,18 @@ def _chi2(model, observations):
     return [float(c) for c in _jitted_chi2(model, tuple(observations))]
 
 
-@renamed()
+def _has_absolute_phases(data):
+    """Whether ``data`` has baseline phases, which fix the position."""
+    kinds = {b.kind for b in data.extras if b.n_data}
+    return (
+        data.vis_encoding == "split"
+        and not data.cp_flag
+        and data.phi_mat is None
+        and bool(data.phi.size or "visphi" in kinds)
+        and "bispectrum" not in kinds  # closure phases, blind to a shift
+    )
+
+
 def diagnose(model, data, regularizers=()):
     """Check a model and its data for common imaging pitfalls.
 
@@ -3998,10 +3979,7 @@ def diagnose(model, data, regularizers=()):
     checks["anchored"] = (
         any(isinstance(part, PointSource) for _, part in parts)
         or any(isinstance(r, Centroid) for r in regularizers)
-        or any(
-            d.vis_encoding == "split" and not d.cp_flag and d.phi_mat is None
-            for d in observations
-        )
+        or any(map(_has_absolute_phases, observations))
     )
     if images and not checks["anchored"]:
         warns.append(
@@ -5372,6 +5350,11 @@ def _polish_setup(result, priors, data, regularizers, noise, likelihoods):
     """What the polish keeps fixed: the objective at ``result``, its pixel block,
     the start ``f`` and the data term's callables; raises where unsupported."""
     boxed = result.info.get("method", "lbfgsb") == "lbfgsb"
+    result = dataclasses.replace(
+        result,
+        model=uncommit_limited(result.model),
+        values=uncommit_limited(result.values),
+    )
     problem = cast_tree(
         _Objective(
             result.model,
@@ -5590,7 +5573,13 @@ def newton_polish(
         loss=loss,
         certificate=certificate,
     )
-    return polished
+    # float64 whatever the caller's device, so the next operation must not
+    # follow it to a GPU
+    return dataclasses.replace(
+        polished,
+        model=commit_float64(polished.model),
+        values=commit_float64(polished.values),
+    )
 
 
 def kkt_report(
@@ -5601,7 +5590,6 @@ def kkt_report(
     *,
     noise=None,
     likelihoods=(),
-    start=None,
     weight=None,
     band_tol=None,
     level=1,
@@ -5679,14 +5667,6 @@ def kkt_report(
     """
     if level not in (1, 2):
         raise ValueError(f"level must be 1 or 2, not {level!r}.")
-    if start is not None:
-        warnings.warn(
-            "kkt_report(start=) is ignored: the certificate is in absolute "
-            "units and does not depend on the start; start= stops working in "
-            "virgil 0.5.",
-            FutureWarning,
-            stacklevel=external_stacklevel(),
-        )
     if result.info.get("function_model") and isinstance(
         result.model, SourceModel
     ):
@@ -5696,6 +5676,11 @@ def kkt_report(
             "model=<the fitted function>)."
         )
     with run_in("float64"):
+        result = dataclasses.replace(
+            result,
+            model=uncommit_limited(result.model),
+            values=uncommit_limited(result.values),
+        )
         try:
             problem = cast_tree(
                 _Objective(

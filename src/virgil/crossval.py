@@ -177,7 +177,8 @@ def cv_task(
         Starting values for the fit, the same for every task.
     groups : (N,) int array, optional
         A label per point (uv annulus, spectral window): the record breaks the
-        held-out sums down by group.
+        held-out sums down by group. Not with antenna gains, which the points
+        of a fold share.
     unit_scale : callable, optional
         ``unit_scale(values)`` returns the fitted values with every error
         scale set to 1, for the raw χ²; ``chi2`` is ``None`` without it. A
@@ -204,7 +205,8 @@ def cv_task(
     -------
     dict
         JSON-friendly record: ``setting``, ``fold``, ``score`` (−ln L of the
-        held-out points), ``chi2`` (raw, s = 1), ``n_test``, ``n_train``,
+        held-out points; antenna gains are solved anew on them, under their
+        priors), ``chi2`` (raw, s = 1, of the data rows), ``n_test``, ``n_train``,
         ``loss``, ``converged``, ``steps``, ``stop``, ``sigma_train`` (the training
         fold's ŝ, for a profiled term; else ``None``), and with ``groups``
         ``group_labels``, ``group_score``, ``group_chi2``, ``group_n``.
@@ -216,6 +218,11 @@ def cv_task(
     # deliberate: fits stay direct under chi2="auto" (a precompute per fold)
     with _ft({"toeplitz_min_points": float("inf"), **(fit_ft or {})}):
         train_term = make_term(train)
+        # antenna gains add one prior row per solved amplitude and phase
+        gain_index = getattr(train_term, "gain_index", None)
+        n_prior = 0 if gain_index is None else 2 * math.prod(gain_index)
+        if n_prior and groups is not None:
+            raise ValueError("groups are not defined with antenna gains.")
         profiled = (
             getattr(getattr(train_term, "nuisance", None), "sigmas", None)
             == "profile"
@@ -254,18 +261,21 @@ def cv_task(
                 "profiles σ: it must fix the error scales at `sigma`."
             )
         residual, log_norm = evaluate(held_out, values)
-        if residual.size % n:
+        n_data = residual.size - n_prior
+        if n_data % n:
             raise ValueError(
-                f"the term returned {residual.size} residuals for {n} "
+                f"the term returned {n_data} data residuals for {n} "
                 "points; they must be whole blocks of N."
             )
         r2 = float(onp.sum(residual.astype(onp.float64) ** 2))
         raw = None
         if profiled:
             raw_residual, _ = evaluate(make_raw(test), values)
+            raw_residual = raw_residual[:n_data]
             raw = float(onp.sum(raw_residual.astype(onp.float64) ** 2))
         elif unit_scale is not None:
             raw_residual, _ = evaluate(held_out, unit_scale(values))
+            raw_residual = raw_residual[:n_data]
             raw = float(onp.sum(raw_residual.astype(onp.float64) ** 2))
         record = {
             "setting": _jsonable(setting),

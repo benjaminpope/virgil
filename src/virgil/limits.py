@@ -18,7 +18,7 @@ import jax.numpy as np
 import jax.scipy as jsp
 import numpy as onp
 
-from ._deprecate import old_order
+from ._deprecate import require_model
 from ._grid import (
     batch_size_or_default,
     coordinate_points,
@@ -194,7 +194,8 @@ def _gammaincinv(a, p):
         halley = u / (1.0 - 0.5 * np.minimum(1.0, u * ((a - 1.0) / x - 1.0)))
         new = x - halley
         new = np.where(new <= 0.0, 0.5 * x, new)
-        converged = (density == 0.0) | ~np.isfinite(u)
+        # an infinite density is x = 0: a quantile below the smallest float
+        converged = (density == 0.0) | ~np.isfinite(density) | ~np.isfinite(u)
         return np.where(converged, x, new)
 
     # starting point: Numerical Recipes 3rd ed. 6.2.1
@@ -210,7 +211,8 @@ def _gammaincinv(a, p):
     a_small = np.clip(a, tiny, 1.0)
     t = 1.0 - a_small * (0.253 + a_small * 0.12)
     lower = np.exp(np.log(np.maximum(p, tiny) / t) / a_small)
-    upper = 1.0 - np.log1p(-np.minimum((p - t) / (1.0 - t), 1.0 - 1e-16))
+    eps = np.finfo(p.dtype).eps
+    upper = 1.0 - np.log1p(-np.minimum((p - t) / (1.0 - t), 1.0 - eps))
     small = np.where(p < t, lower, upper)
     guess = np.where(a > 1.0, wh, small)
 
@@ -318,7 +320,6 @@ def ruffio_upperlimit(mean, sigma, percentile):
     return np.maximum(mean + sigma * z, 0.0)
 
 
-@old_order("data", "model", "grid", data="data")
 def absil_limits(
     model,
     data,
@@ -368,6 +369,7 @@ def absil_limits(
         Flux limit (companion/primary), one axis per coordinate key; convert
         with `flux_to_contrast` or `flux_to_delta_mag`.
     """
+    require_model(model, "absil_limits(model, data, grid, sigma)")
     return _limits(
         "absil_limits",
         _absil_limits,
@@ -381,7 +383,6 @@ def absil_limits(
     )
 
 
-@old_order("data", "model", "grid", data="data")
 def injection_limits(
     model,
     data,
@@ -426,6 +427,7 @@ def injection_limits(
     ... }
     >>> limits = injection_limits(template, data, grid, 3.0)  # doctest: +SKIP
     """
+    require_model(model, "injection_limits(model, data, grid, sigma)")
     return _limits(
         "injection_limits",
         _injection_limits,

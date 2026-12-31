@@ -17,7 +17,7 @@ from typing import Callable
 
 import numpy as onp
 
-from .._deprecate import CheckWarning, external_stacklevel
+from .._deprecate import CheckWarning
 from . import _io
 from ._checks import stage_warning_checks, worst_status
 
@@ -108,6 +108,8 @@ def provenance():
     """Versions and platform of this process, for ``run.json``."""
     import jax
 
+    from .._precision import _active_device
+
     return {
         "virgil": _version("virgil-astro"),
         "jax": _version("jax"),
@@ -120,6 +122,9 @@ def provenance():
         "python": platform.python_version(),
         "platform": platform.platform(),
         "backend": jax.default_backend(),
+        # the default device when the run started, which backend does not
+        # follow; float64 stages still use the CPU
+        "device": _active_device().platform,
         "x64": bool(jax.config.jax_enable_x64),
     }
 
@@ -127,6 +132,19 @@ def provenance():
 def _normalize(settings):
     """Settings as JSON would return them (tuples become lists)."""
     return json.loads(json.dumps(_io.clean_json(settings)))
+
+
+def _refuse_bispectrum(data):
+    """Raise if ``data``, or anything nested in it, has a bispectrum."""
+    if isinstance(data, (dict, list, tuple)):
+        for item in data.values() if isinstance(data, dict) else data:
+            _refuse_bispectrum(item)
+    elif any(b.kind == "bispectrum" for b in getattr(data, "extras", ())):
+        raise ValueError(
+            "The pipelines do not support bispectrum data "
+            "(OIData.with_bispectrum): fit it with virgil.fitting.fit, or give "
+            "the pipeline the closure-phase data."
+        )
 
 
 class _Pipeline:
@@ -143,20 +161,13 @@ class _Pipeline:
     # The config key that fills the second argument of ``from_oifits`` when
     # that is not the model (the orbit pipeline's ``metadata``).
     _SECOND_KEY = None
-    _IGNORED = {}  # removed settings: name -> what to do (warn, then drop)
 
     def __init__(self, data, model=None, *, output="run", **settings):
+        _refuse_bispectrum(data)
         self.data = data
         self.model = self._default_model() if model is None else model
         self.output = Path(output)
         self._processed = None
-        for name in sorted(set(settings) & set(self._IGNORED)):
-            warnings.warn(
-                f"The {name!r} setting is ignored: {self._IGNORED[name]}",
-                FutureWarning,
-                stacklevel=external_stacklevel(),
-            )
-            del settings[name]
         unknown = sorted(set(settings) - set(self._DEFAULTS))
         if unknown:
             raise TypeError(

@@ -117,8 +117,7 @@ Neither number is tuned. A draw with a non-finite χ² also warns. The check
 costs one forward model per draw. The draws then
 misfit by more than the approximation allows (the model is too nonlinear at
 the MAP's scale), and pixel uncertainties from them are unreliable.
-`evidence_weights` and the hyperparameter weights built on it
-([`hyper_weights`][virgil.ensemble.hyper_weights]) are experimental: they
+`evidence_weights` is experimental: it
 failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in
 virgil-validation).
 

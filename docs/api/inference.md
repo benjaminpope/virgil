@@ -4,7 +4,6 @@
     options:
       members:
         - laplace_cov
-        - laplace_parameter_uncertainty
         - observed_information
         - hessian_matrix
         - regularized_inverse

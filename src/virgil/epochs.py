@@ -48,11 +48,10 @@ from ._marginal import gauss_legendre, log_integral
 from ._precision import cast_tree, run_in
 from .fitting import fit
 from ._linear import arrow_at
+from ._residuals import gain_inputs, layout, phase_block
 from .likelihood import (
-    _gain_inputs,
     _gaussian_loglike,
     _prediction_and_errors,
-    _whiten_phases,
     _whitened_and_errors,
     model_loglike,
     whitened_residuals,
@@ -62,7 +61,7 @@ from .orbits import (
     _PHASE_COHERENCE,
     PositionData,
     _phase_drift,
-    _warn_if_mjd_without_t_ref,
+    _check_mjd_without_t_ref,
     starting_orbits,
 )
 from ._deprecate import external_stacklevel
@@ -253,7 +252,7 @@ class Epochs:
                 scene, is_leaf=lambda x: hasattr(x, "_relative")
             ):
                 if hasattr(orbit, "_relative"):
-                    _warn_if_mjd_without_t_ref(orbit.t_ref, times)
+                    _check_mjd_without_t_ref(orbit.t_ref, times)
             # One vmap over the times: one Kepler solve and one copy of the
             # scene graph for all datasets. The offsets from the mean time
             # (a float64 ``t_ref``) keep the phase in float32.
@@ -369,41 +368,18 @@ def _stack(trees, what="orbits"):
 
 
 def _blocks(data):  # deliberate: used by pipeline/_common.py
-    """The observable blocks of ``data``'s whitened residuals, each with
-    its own error scale: ``(name, start, stop, ν, von_mises)``.
-
-    The blocks are the visibilities (``"vis"``, scaled by ``vis_scale``),
-    the phases (``"phi"``, ``phi_scale``; for correlated closure phases,
-    the independent combinations followed by the periodic penalty rows,
-    of which only the former count in ``ν``) and each extra observable
-    block (``"extra[k]"``). ``ν`` is the block's number of independent
-    observables (they add up to ``data.n_independent``), and
-    ``von_mises`` marks uncorrelated wrapping phases, whose exact
-    likelihood is a von Mises density. Empty blocks are left out.
-    """
-    n_vis = int(onp.asarray(data.vis).size)
-    n_phi = int(onp.asarray(data.phi).size)
-    blocks = []
-    if n_vis:
-        blocks.append(("vis", 0, n_vis, n_vis, False))
-    if n_phi:
-        correlated = data._phases_wrap and data.cp_noise is not None
-        nu = int(data.cp_noise.size) if correlated else n_phi
-        rows = nu + n_phi if correlated else nu
-        von_mises = bool(data._phases_wrap and data.cp_noise is None)
-        blocks.append(("phi", n_vis, n_vis + rows, nu, von_mises))
-    stop = blocks[-1][2] if blocks else 0
-    for k, block in enumerate(data.extras):
-        nu = int(block.n_independent)
-        if nu:
-            blocks.append((f"extra[{k}]", stop, stop + nu, nu, False))
-            stop += nu
-    if stop != data.n_residuals or not blocks:
-        raise ValueError(
-            "Cannot split the whitened residuals into observable blocks "
-            f"({stop} rows for n_residuals = {data.n_residuals})."
-        )
-    return tuple(blocks)
+    """The non-empty blocks of `layout`, each with its own error scale
+    (``vis_scale``, ``phi_scale``, ...): ``(name, start, stop, ν, von_mises)``
+    with ``start:stop`` in the whitened residuals and ``ν`` the number of
+    independent observables."""
+    blocks = tuple(
+        (b.name, *b.rows, b.n_independent, b.von_mises)
+        for b in layout(data)
+        if b.n_independent
+    )
+    if not blocks:
+        raise ValueError("The data have no observables to score.")
+    return blocks
 
 
 def _dof_for(dof, data, index):
@@ -558,10 +534,7 @@ class _Surface:
             s_max = _NUMERIC_S_MAX
         # Observables per block of errors: the visibilities, the phases and
         # each extra block (their errors, not their residual rows).
-        self.sizes = (
-            int(onp.asarray(data.vis).size),
-            int(onp.asarray(data.phi).size),
-        ) + tuple(int(b.data().size) for b in extras)
+        self.sizes = tuple(b.data[1] - b.data[0] for b in layout(data))
         self.blocks = _blocks(data)
         self.names = tuple(b[0] for b in self.blocks)
         self.nu = onp.array([b[3] for b in self.blocks], dtype=float)
@@ -687,14 +660,12 @@ class _Surface:
         ``arrow_at``); the other blocks whiten their own observables again.
         """
         n_vis = np.asarray(data.vis).size  # traced data: size is static
-        resid, edges = prediction - values, onp.cumsum((0,) + self.sizes)
-        labels = ["vis", "phi"] + [
-            f"extra[{k}]" for k in range(len(edges) - 3)
-        ]
+        resid, table = prediction - values, layout(data)
+        labels = [block.name for block in table]
         terms = []
         for name in self.names:
             i = labels.index(name)
-            a, b = int(edges[i]), int(edges[i + 1])
+            a, b = table[i].data
             if data.gains is not None and (
                 name == "vis"
                 or (
@@ -704,7 +675,7 @@ class _Surface:
                 )
             ):
                 gains = data.gains
-                x_g, jac_g = _gain_inputs(data, prediction, resid, errors)
+                x_g, jac_g = gain_inputs(data, prediction, resid, errors)[1:]
                 problem = gains.marginal_problem(
                     x_g, jac_g, gains.widths_for(gain_terms)
                 )
@@ -737,9 +708,14 @@ class _Surface:
                 )
                 terms.append(functools.partial(_plain_term, chi2))
             elif name == "phi":
-                chi2 = lambda s, a=a, b=b: np.sum(
-                    _whiten_phases(data, resid[a:b], errors[a:b] * s)[0] ** 2
-                )
+
+                def chi2(s, a=a, b=b):
+                    block = phase_block(data, resid[a:b], errors[a:b] * s)
+                    rows = block.x
+                    if block.penalty is not None:
+                        rows = np.concatenate([rows, block.penalty])
+                    return np.sum(rows**2)
+
                 terms.append(functools.partial(_plain_term, chi2))
             else:
                 block = data.extras[i - 2]
@@ -1578,8 +1554,7 @@ def default_memory_budget():
 def _whitening_floats(data):
     """The floats one whitening of ``data`` holds: observables plus the
     gain, offset, and extra-observable mode columns."""
-    n = int(onp.size(data.vis) + onp.size(data.phi))
-    n += sum(int(b.data().size) for b in data.extras)
+    n = layout(data)[-1].data[1]
     for modes, names in (
         (data.gains, ("shapes", "spanning")),
         (data.phase_offsets, ("values", "spanning")),

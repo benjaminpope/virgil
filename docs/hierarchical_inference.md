@@ -36,13 +36,7 @@ Here we fit a binary to three interferometric observations at three wavelengths 
         hessian_matrix,
         regularized_inverse,
     )
-    from virgil.likelihood import (
-        joint_data,
-        joint_errors,
-        joint_loglike,
-        joint_prediction,
-        posterior_predictive_summary,
-    )
+    from virgil.likelihood import model_loglike, posterior_predictive_summary
     from virgil.models import BinaryModelCartesian
     from virgil.oidata import OIData
     from virgil.plotting import (
@@ -123,6 +117,25 @@ params = {
 def binary_model(values, observation_index):
     return BinaryModelCartesian(values["dra"],values["ddec"],
                                 10.0 ** values["log10_flux"][observation_index])
+
+
+def joint_prediction(params, model, observations):
+    """Predictions for every dataset; ``model(params, i)`` shares parameters."""
+    return jnp.concatenate(
+        [obs.model(model(params, i)) for i, obs in enumerate(observations)])
+
+
+def joint_data(observations):
+    return jnp.concatenate([obs.flatten_data()[0] for obs in observations])
+
+
+def joint_errors(observations):
+    return jnp.concatenate([obs.flatten_data()[1] for obs in observations])
+
+
+def joint_loglike(params, model, observations):
+    """Independent datasets: their log likelihoods add."""
+    return sum(model_loglike(model(params, i), obs) for i, obs in enumerate(observations))
 
 
 initial_loglike = joint_loglike(params, binary_model, observations)

@@ -12,9 +12,7 @@ from virgil import _stability
 def _modules_with_provisional():
     found = []
     for info in pkgutil.walk_packages(virgil.__path__, "virgil."):
-        if info.name.startswith("virgil.legacy") or info.name.endswith(
-            ("cli", "__main__")
-        ):
+        if info.name.endswith(("cli", "__main__")):
             continue
         module = importlib.import_module(info.name)
         if hasattr(module, "__provisional__"):
@@ -90,8 +88,6 @@ EXPECTED = {
         "gp_members",
         "GPFit",
         "EvidenceGrid",
-        "hyper_weights",
-        "hyper_samples",
     },
     "virgil.imaging": {
         "clean",
@@ -101,6 +97,7 @@ EXPECTED = {
         "kkt_report",
         "newton_polish",
     },
+    "virgil.observables": {"BispectrumBlock"},
     "virgil.fitting": {"gauss_newton_diag"},
     "virgil.plotting": {"plot_field_draws"},
     "virgil.likelihood": {

@@ -207,20 +207,6 @@ def test_rotate_keeps_numpy_inputs_in_numpy_precision():
     assert onp.allclose(y, -s * u + c * v, rtol=1e-15)
 
 
-def test_legacy_helpers_are_deprecated():
-    from virgil.legacy import oifits_implaneia as legacy
-
-    with pytest.warns(FutureWarning, match="removed in virgil 0.6"):
-        assert legacy.GetWavelength("JWST", "F480M")[0] == pytest.approx(
-            4.817e-6
-        )
-    with pytest.warns(FutureWarning, match="virgil.oidata"):
-        from virgil.legacy.oifits_implaneia import cp_indices
-    from virgil.oidata import cp_indices as original
-
-    assert cp_indices is original
-
-
 def test_position_angle_never_returns_360():
     from virgil._geometry import position_angle
 

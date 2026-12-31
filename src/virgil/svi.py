@@ -91,9 +91,9 @@ class VariationalResult:
     params : dict
         The guide's fitted parameters.
     converged : bool
-        Whether the loss stopped falling: the mean loss over the last ``window``
-        steps is below that of the ``window`` steps before it by less than one
-        nat, with 2 standard errors of margin (see ``_loss_settled``).
+        Whether the loss has settled: the mean loss over the last ``window``
+        steps differs from that of the ``window`` steps before it by less than
+        one nat, with 2 standard errors of margin, and no fall is detected (see ``_loss_settled``).
         Necessary, not sufficient.
     info : dict
         ``guide`` (its name), ``steps``, ``elbo`` (minus the mean loss over the
@@ -287,7 +287,7 @@ def _start_values(values, priors, noise, data, dtype):
 
 
 def _loss_settled(losses, window):
-    """Whether the loss has stopped falling, and cannot be falling much.
+    """Whether the loss has stopped falling, and cannot be changing much.
 
     The loss is minus the ELBO in nats. Let ``drop`` be the mean loss of the
     window before the last minus that of the last window, and ``se`` the
@@ -295,10 +295,11 @@ def _loss_settled(losses, window):
     window)``. The run counts as settled when both hold:
 
         drop <= 2 se        (no fall is detected at 2σ), and
-        drop + 2 se <= 1    (the upper 2σ bound on the true fall is under one nat).
+        |drop| + 2 se <= 1  (the 2σ interval of the true change is within a nat).
 
     The first is the plain no-fall rule and the second only tightens it, so the
-    pair is never looser than the first alone. The first alone passes a run
+    pair is never looser than the first alone; the modulus stops a rising
+    loss (a diverging run) from passing. The first alone passes a run
     too noisy to see any fall; the second closes that:
     the true fall exceeds ``drop + 2 se`` only with probability about 2%
     (normal means over a window), so a pass certifies a fall under the
@@ -317,7 +318,7 @@ def _loss_settled(losses, window):
         return False
     drop = before.mean() - last.mean()
     se = math.sqrt((last.var() + before.var()) / window)
-    return bool(drop <= 2 * se and drop + 2 * se <= _SETTLED_NATS)
+    return bool(drop <= 2 * se and abs(drop) + 2 * se <= _SETTLED_NATS)
 
 
 def variational(

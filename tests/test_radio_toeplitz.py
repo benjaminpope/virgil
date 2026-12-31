@@ -896,27 +896,6 @@ def test_adam_with_auto_picks_toeplitz_and_matches_direct(auto_always):
     )
 
 
-def test_old_taper_name_gives_identical_toeplitz_and_direct_losses():
-    data = _data(300, 12, seed=7)
-    scene, template = _scene(12)
-    losses = []
-    for kw in ({"blur_fwhm_mas": 3.0}, {"taper_fwhm_mas": 3.0}):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", FutureWarning)
-            nuis = CalibrationNuisance(data, alpha=0.7, offsets=False, **kw)
-        tdata = data.toeplitz(template, nuis)
-        values = _values(nuis, flux=0.8)
-        values["eta"] = np.asarray(
-            onp.random.default_rng(1).normal(size=(12, 12))
-        )
-        term = tdata.term(scene, nuis)
-        direct = tdata.direct_term(scene, nuis)
-        r, _ = direct.residuals_and_log_norm(values)
-        losses.append((term.chi2_and_log_norm(values)[0], np.sum(r**2)))
-    assert losses[0][0] == losses[1][0]
-    assert losses[0][1] == losses[1][1]
-
-
 def _noise_free_term(seed=1, n=300):
     """A profiled term on noise-free data from a known image and gains, and
     the true values: at them C_d + Δ_d is the Toeplitz approximation error
@@ -1196,16 +1175,6 @@ def test_fixed_sigma_errors(branch):
     data, nuis, _, template = _ddid_setup("profile")
     with pytest.raises(ValueError, match="sigma must have shape"):
         term(nuis, data, template, sigma=[1.0, 2.0])
-
-
-def test_taper_fwhm_mas_property_warns():
-    data = _ddid_data()
-    nuis = CalibrationNuisance(data, blur_fwhm_mas=2.0)
-    with pytest.warns(FutureWarning, match="blur_fwhm_mas"):
-        assert nuis.taper_fwhm_mas == 2.0
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert nuis.blur_fwhm_mas == 2.0
 
 
 def _resolve_chi2(monkeypatch, chi2):

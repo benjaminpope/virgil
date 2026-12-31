@@ -133,15 +133,6 @@ def test_a_mirrored_fit_warns():
     assert any("mirrored" in w for w in diagnosis.warnings)
 
 
-def test_diagnose_accepts_the_old_regularisers_keyword():
-    import pytest
-
-    new = diagnose(TRUTH, DATA, regularizers=[Centroid(10.0)])
-    with pytest.warns(FutureWarning, match="regularisers="):
-        old = diagnose(TRUTH, DATA, regularisers=[Centroid(10.0)])
-    assert old.warnings == new.warnings
-
-
 VLTI = vlti_oidata(hour_angles_h=(-2.0, 0.0, 2.0), wavelengths_m=[3.5e-6])
 
 
@@ -280,3 +271,8 @@ def test_chi2_by_observable_warns_only_when_gains_mix_the_observables(recwarn):
     with pytest.warns(UserWarning, match="calibration gains"):
         out = chi2_by_observable(VTRUTH, coupled)
     assert out["n"]["total"] > 0
+
+
+def test_short_baseline_residual_refuses_data_with_no_visibilities():
+    with pytest.raises(ValueError, match="no visibilities"):
+        short_baseline_residual(VTRUTH, VDATA.select(observables="phi"))

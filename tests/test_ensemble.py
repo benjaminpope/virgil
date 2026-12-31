@@ -24,8 +24,6 @@ from virgil.ensemble import (
     ensemble,
     evidence_grid,
     gp_members,
-    hyper_samples,
-    hyper_weights,
     reference_starts,
     _refine_grid,
     _warn_subpixel,
@@ -751,25 +749,10 @@ def test_gp_only_combine_has_no_window():
     assert result.groups[0].curve is None
 
 
-def test_max_chi2_red_is_deprecated():
-    with pytest.warns(FutureWarning, match="chi2_ratio"):
-        EnsembleSpec(max_chi2_red=10.0)
-    assert EnsembleSpec().max_chi2_red is None
-
-
 def test_relative_cut_error_names_chi2_ratio():
     good = _group(0, [_scene(38.0), _scene(42.0), _scene(40.0)])
     spec = EnsembleSpec(chi2_ratio=0.5)  # below the best: drops every member
-    with pytest.raises(ValueError, match="chi2_ratio=0.5") as err:
-        combine(DATASETS, [good], spec=spec)
-    assert "max_chi2_red" not in str(err.value)
-
-
-def test_deprecated_absolute_cut_still_applies():
-    good = _group(0, [_scene(38.0), _scene(42.0), _scene(40.0)])
-    with pytest.warns(FutureWarning, match="chi2_ratio"):
-        spec = EnsembleSpec(max_chi2_red=1e-12)
-    with pytest.raises(ValueError, match="max_chi2_red=1e-12"):
+    with pytest.raises(ValueError, match="chi2_ratio=0.5"):
         combine(DATASETS, [good], spec=spec)
 
 
@@ -793,9 +776,6 @@ def _hand_grid(log_z, order=2.0, tag="a", pixel_scale_mas=None):
         fits,
         best,
         True,
-        priors={"env.flux": "prior"},
-        regularizers=("reg",),
-        path="env",
         pixel_scale_mas=pixel_scale_mas,
     )
 
@@ -804,96 +784,26 @@ FLAT_Z = onp.array([[0.0, -1.0], [-0.5, -2.0], [-3.0, -1.5]])
 UNRESOLVED = pytest.mark.filterwarnings("ignore:The grid does not resolve")
 
 
-@UNRESOLVED
-def test_hyper_weights_sum_to_one_across_grids_and_follow_the_evidence():
-    first, second = _hand_grid(FLAT_Z), _hand_grid(FLAT_Z + onp.log(3.0))
-    fits, w, n_eff = hyper_weights(first)
-    assert len(fits) == 6 and w.sum() == pytest.approx(1.0)
-    assert n_eff == pytest.approx(1.0 / onp.sum(w**2)) and 1.0 < n_eff < 6.0
-    fits, w, _ = hyper_weights([first, second])
-    assert len(fits) == 12 and w.sum() == pytest.approx(1.0)
-    # Same shape, evidence 3 times larger: it carries 3 times the mass.
-    assert w[6:].sum() / w[:6].sum() == pytest.approx(3.0)
-
-
-@UNRESOLVED
-def test_hyper_weights_leave_out_non_finite_evidence_and_warn_when_peaked():
-    log_z = FLAT_Z.copy()
-    log_z[0, 0] = onp.nan
-    fits, w, _ = hyper_weights(_hand_grid(log_z))
-    assert len(fits) == 5 and all(onp.isfinite(f.log_evidence) for f in fits)
-    peaked = FLAT_Z.copy()
-    peaked[1, 0] = 40.0
-    with pytest.warns(UserWarning, match="gp_refine"):
-        hyper_weights(_hand_grid(peaked))
-
-
-@UNRESOLVED
-def test_blocks_that_grid_different_hyperparameters_are_not_combined():
-    with pytest.raises(ValueError, match="same hyperparameters"):
-        hyper_weights([_hand_grid(FLAT_Z), _hand_grid(FLAT_Z[:1])])
-    # The same axis fixed in every block is fine.
-    fits, w, _ = hyper_weights(
-        [_hand_grid(FLAT_Z[:1]), _hand_grid(FLAT_Z[:1])]
-    )
-    assert len(fits) == 4 and w.sum() == pytest.approx(1.0)
-
-
-def test_hyper_weights_warn_about_edge_mass_not_about_a_resolved_grid():
-    index = onp.arange(5.0)
-    bump = -0.5 * ((index[:, None] - 2) ** 2 + (index - 2) ** 2) / 0.8**2
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        hyper_weights(_hand_grid(bump))
-    # Flat evidence: no cell above 1/2, but 1/8 of the mass on each edge row.
-    with pytest.warns(UserWarning, match="edge mass"):
-        hyper_weights(_hand_grid(onp.zeros((5, 5))))
-
-
-@UNRESOLVED
-def test_hyper_samples_check_the_misfit_once_over_all_the_draws(monkeypatch):
-    # The Gaussian expects 10 + 5 per draw; the draws' median is 60.
-    def fake(result, data, n, key, path, npix, fov_mas, priors, regularizers):
-        out = {
-            "latents": onp.zeros((n, 2, 2)),
-            "chi2": onp.full(n, 60.0),
-            "chi2_map": 10.0,
-        }
-        return out, 15.0, 20
-
-    monkeypatch.setattr("virgil.ensemble._laplace_draws", fake)
-    grids = [_hand_grid(FLAT_Z), _hand_grid(FLAT_Z - 1.0, 1.5, "b")]
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        hyper_samples(grids, "data", 50, jax.random.PRNGKey(0))
-    assert len([w for w in caught if "not reliable" in str(w.message)]) == 1
-
-
 def _subpixel_warnings(caught):
     return [w for w in caught if "below the pixel scale" in str(w.message)]
 
 
-@UNRESOLVED
-def test_a_gridded_length_below_the_pixel_scale_warns_and_changes_nothing():
+def test_a_gridded_length_below_the_pixel_scale_warns_once():
     # The hand grid's lengths are 1, 2 and 4 mas.
-    plain = hyper_weights(_hand_grid(FLAT_Z))
     with pytest.warns(UserWarning, match="below the pixel scale") as caught:
-        coarse = hyper_weights(_hand_grid(FLAT_Z, pixel_scale_mas=1.5))
+        _warn_subpixel([_hand_grid(FLAT_Z, pixel_scale_mas=1.5)])
     assert len(_subpixel_warnings(caught)) == 1
-    assert [f.length_mas for f in coarse[0]] == [
-        f.length_mas for f in plain[0]
-    ]
-    onp.testing.assert_array_equal(coarse[1], plain[1])
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*pixel scale")
-        hyper_weights(_hand_grid(FLAT_Z, pixel_scale_mas=1.0))
+        _warn_subpixel([_hand_grid(FLAT_Z, pixel_scale_mas=1.0)])
+        _warn_subpixel([_hand_grid(FLAT_Z)])
     # Two grids below the pixel scale still warn once.
     grids = [
         _hand_grid(FLAT_Z, pixel_scale_mas=1.5),
         _hand_grid(FLAT_Z, 1.5, "b", pixel_scale_mas=1.5),
     ]
     with pytest.warns(UserWarning, match="below the pixel scale") as caught:
-        hyper_weights(grids)
+        _warn_subpixel(grids)
     assert len(_subpixel_warnings(caught)) == 1
 
 
@@ -938,64 +848,9 @@ def test_refinement_adds_the_midpoints_and_evaluates_nothing_twice():
     assert same[0] == [1.0, 2.0] and len(calls) == len(before) + len(new)
 
 
-@UNRESOLVED
-def test_hyper_samples_allocate_draws_by_weight_and_label_them(monkeypatch):
-    grids = [_hand_grid(FLAT_Z), _hand_grid(FLAT_Z - 1.0, 1.5, "b")]
-    counts = {}
-
-    def fake(result, data, n, key, path, npix, fov_mas, priors, regularizers):
-        counts[result] = n
-        assert path == "env" and priors == {"env.flux": "prior"}
-        assert regularizers == ("reg",)
-        out = {
-            "latents": onp.zeros((n, 2, 2)),
-            "chi2": onp.full(n, 10.0),
-            "chi2_map": 9.0,
-        }
-        if npix is not None:
-            out["images"] = onp.full((n, npix, npix), 1.0)
-        return out, 10.0, 20
-
-    monkeypatch.setattr("virgil.ensemble._laplace_draws", fake)
-    key, n = jax.random.PRNGKey(0), 4000
-    out = hyper_samples(grids, "data", n, key, npix=3, fov_mas=9.0)
-    assert out["chi2"].shape == (n,)
-    assert out["images"].shape == (n, 3, 3) and out["latents"].shape == (
-        n,
-        2,
-        2,
-    )
-    for name in ("sigma", "length_mas", "order", "variant"):
-        assert out[name].shape == (n,)
-    assert sum(counts.values()) == n
-    fits, w, _ = hyper_weights(grids)
-    for fit_, weight in zip(fits, w):
-        mean = weight * n
-        sd = onp.sqrt(mean * (1.0 - weight))
-        assert abs(counts.get(fit_.result, 0) - mean) <= 5 * sd + 1
-    # Each draw is labelled with its fit's hyperparameters, in fit order.
-    start = 0
-    for fit_ in fits:
-        count = counts.get(fit_.result, 0)
-        block = slice(start, start + count)
-        assert onp.all(out["sigma"][block] == fit_.sigma)
-        assert onp.all(out["length_mas"][block] == fit_.length_mas)
-        assert onp.all(out["order"][block] == fit_.order)
-        start += count
-    again = hyper_samples(grids, "data", n, key, npix=3, fov_mas=9.0)
-    assert onp.array_equal(out["sigma"], again["sigma"])
-    # Without a common grid the latents are the samples.
-    bare = hyper_samples(grids, "data", n, key)
-    assert bare["latents"].shape == (n, 2, 2) and "images" not in bare
-    with pytest.warns(UserWarning, match="edge mass"):
-        hyper_samples(_hand_grid(onp.zeros((5, 5))), "data", 2, key)
-
-
 @pytest.mark.integration
 @UNRESOLVED
-# The shapes are the test; its draws do fit worse than the Gaussian predicts.
-@pytest.mark.filterwarnings("ignore:The Laplace draws misfit")
-def test_refined_evidence_grid_feeds_hyper_weights_and_samples():
+def test_a_refined_evidence_grid_adds_the_midpoint():
     data = DATASETS[0]
     draw = draw_groups(data, 1, jax.random.PRNGKey(0), GP_SPEC)[0]
     plain = evidence_grid(data, draw, spec=GP_SPEC, **GP_OPTIONS)
@@ -1012,11 +867,3 @@ def test_refined_evidence_grid_feeds_hyper_weights_and_samples():
             grid.log_evidence["iso"][0, j]
             == plain.log_evidence["iso"][0, j // 2]
         )
-    fits, weights, _ = hyper_weights(grid)
-    assert len(fits) == 3 and weights.sum() == pytest.approx(1.0)
-    out = hyper_samples(
-        grid, data, 6, jax.random.PRNGKey(1), npix=NPIX, fov_mas=NPIX * SCALE
-    )
-    assert out["images"].shape == (6, NPIX, NPIX)
-    assert onp.all(onp.isfinite(out["images"]))
-    assert set(out["sigma"]) <= set(sigmas)

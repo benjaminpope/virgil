@@ -22,20 +22,21 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Linear pixel images ([`virgil.models`](api/models/classes/image.md)) | `LinearImage`, including its `regularize_unit_sum` argument |
 | Polar and latent fields ([`virgil.fields`](api/fields.md)) | `MultipoleField`, `multipole_field_priors`, `LatentField` |
 | Gaia epoch astrometry ([`virgil.orbits`](api/orbits.md)) | `GaiaEpochAstrometry` |
-| Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid`, `hyper_weights`, `hyper_samples` (and `EnsembleSpec.gp_order`, `gp_refine`). `hyper_weights` and `hyper_samples` are also experimental: they failed a controlled check against NUTS ([`gp_hyper_weights_vs_nuts`](https://github.com/benjaminpope/virgil-validation/tree/main/results/gp_hyper_weights_vs_nuts) in virgil-validation), so do not use them for uncertainties |
+| Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid` (and `EnsembleSpec.gp_order`, `gp_refine`).  |
 | Tempered SMC | the module [`virgil.smc`](api/smc.md) (`tempered_smc`, `bridge_smc`, `SMCResult`) |
 | Variational inference | the module [`virgil.svi`](api/svi.md) (`variational`, `VariationalResult`) |
 | Pipelines | the whole of [`virgil.pipeline`](pipeline.md): `BinaryPipeline`, `StarPipeline`, `OrbitPipeline`, `Result`, `load` and the rest. Promoted to stable after a release of use |
-| Sparse imaging ([`virgil.imaging`](api/imaging.md)) | `clean`, `CleanResult`, `DofDiscrepancy` (and `LCurve.dof_discrepancy`), `evidence_weights` (experimental: it failed the same check as `hyper_weights`) |
+| Sparse imaging ([`virgil.imaging`](api/imaging.md)) | `clean`, `CleanResult`, `DofDiscrepancy` (and `LCurve.dof_discrepancy`), `evidence_weights` (experimental: it failed a controlled check against NUTS) |
 | Fourier-transform choice | the `ft` argument of `Image`, `FlaredDisk*` and `image_visibilities`, `set_ft_defaults`, its automatic thresholds and its tolerances |
 | Rendered disks and images on uv lattices | the `rotation_deg` argument of `FlaredDisk*` and its `"grid"` default; the opt-in `rotation_deg="grid"` of `Image`, `starting_image`, `clean`, `dirty_image` and `residual_image` (their defaults stay North up); the lattice tolerance for DISCO dictionaries |
 | Diagnostic plots ([`virgil.plotting`](api/plotting.md)) | `plot_field_draws` |
 | Preconditioned fits ([`virgil.fitting`](api/fitting.md)) | `gauss_newton_diag` and the `precondition` argument of `fit` |
-| Convergence certificates ([`virgil.imaging`](api/imaging.md)) | `kkt_report` (moved from `virgil.fitting` in 0.4.3; the old import works until 0.5), its `level=2`, and `newton_polish` |
+| Convergence certificates ([`virgil.imaging`](api/imaging.md)) | `kkt_report` (moved from `virgil.fitting` in 0.4.3; the old `virgil.fitting` import was removed in 0.5), its `level=2`, and `newton_polish` |
 | Certified stop rule ([`virgil.fitting`](api/fitting.md)) | `fit(certify=)`, the `info["certificate"]` keys (`certified`, `z_max`, `guard`, `z_tol`, `dead_fraction`, `decrement_lower`, `path`, `approximate`, `negative_pixels`, `rounds`, `lifts`), the `"stalled"` and `"limit"` values of `info["stop"]` for image fits, and `starting_image(start="flat")` |
 | Optimizer options ([`virgil.fitting`](api/fitting.md)) | `fit(method="lbfgsb")` (scipy L-BFGS-B, float64, box bounds; the extra `info` keys `nit`, `message`, `pg_norm`, `restarts`, `restart_reasons`, `undefined`) and `fit(post_step=)` (Adam only) |
 | Observable nuisance modes | the `modes` argument of `DifferentialPhase` and `FluxSpectrum`, the row-scoped correlated-flux marginalization of `GainModes`, and closure-phase modes that span several frames (the `modes` argument of `OIData.with_continuum`, `with_flux_scale` and `with_closure_offsets`); see [spectroscopic observables](spectro_observables.md) |
 | Noise groups | `OIData.noise_groups` |
+| Bispectrum likelihood ([`virgil.observables`](api/observables.md)) | `BispectrumBlock` and `OIData.with_bispectrum` (experimental; see [the bispectrum](spectro_observables.md#the-bispectrum)) |
 | Night-outlier mixture ([`virgil.likelihood`](api/likelihood.md)) | `group_outlier_mixture`, `group_outlier_probabilities` |
 | Radio interferometry | the module [`virgil.radio`](api/radio.md) (`ComplexVisData`, `CalibrationNuisance`, `fit_staged_nuisances`, `primary_beam`, `dartboard_folds`; site names, default priors and the measurement-set convention) |
 | Radio Toeplitz χ² | the module [`virgil.radio_toeplitz`](api/radio_toeplitz.md) (`ToeplitzVisData`), `ComplexVisData.toeplitz`, and the scalar-term protocol of `fit` (`chi2_and_log_norm`, `curvature_params`, `curvature_loss`) |
@@ -65,5 +66,9 @@ Within the provisional radio imaging, four pieces are **experimental**: the pre-
 
 ## Experimental outside radio imaging
 
-One more piece is **experimental**: `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or extra observables. Do not rely on their scales there without an independent check.
+Three more pieces are **experimental**:
+
+- the bispectrum likelihood ([`with_bispectrum`](spectro_observables.md#the-bispectrum)), whose interval coverage has not yet been validated;
+- `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or extra observables: do not rely on their scales there without an independent check;
+- the `cg_device` argument of [`newton_cg`][virgil.newton_cg.newton_cg] (an image solve in float32 on an Apple GPU), whose GPU path CI cannot test.
 

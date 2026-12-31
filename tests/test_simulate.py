@@ -72,7 +72,8 @@ def test_bias_test_recovers_a_point_source_binary():
     out = bias_test(
         TRUTH, nrm_oidata(), TRUTH, priors, n=3, key=jax.random.PRNGKey(1)
     )
-    assert set(out) == {"dra", "ddec", "flux", "chi2_red"}
+    assert set(out) == {"dra", "ddec", "flux", "chi2_red", "converged"}
+    assert out["converged"].all()
     assert out["dra"].shape == (3,)
     # Three draws of a faint companion scatter by a few mas.
     assert abs(out["dra"].mean() - 60.0) < 6.0
@@ -90,3 +91,23 @@ def test_a_large_shift_keeps_close_samples_apart():
     gaps = onp.diff(shifted.mjd) * 86400.0
     assert onp.allclose(gaps, 30.0, atol=0.5)
     assert shifted.mjd[0] == pytest.approx(70000.0)
+
+
+def test_bias_test_flags_fits_that_did_not_converge():
+    priors = {
+        "dra": dist.Uniform(30.0, 90.0),
+        "ddec": dist.Uniform(-70.0, -10.0),
+        "flux": dist.Uniform(0.0, 0.2),
+    }
+    with pytest.warns(RuntimeWarning):
+        out = bias_test(
+            TRUTH,
+            nrm_oidata(),
+            TRUTH,
+            priors,
+            n=2,
+            key=jax.random.PRNGKey(1),
+            max_steps=1,
+        )
+    assert out["converged"].dtype == bool
+    assert not out["converged"].any()

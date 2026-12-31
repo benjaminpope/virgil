@@ -125,7 +125,7 @@ print(f"converged {one.info['converged']} after {one.info['steps']} steps; chi2 
 ```
 
 ```text
-converged True after 2586 steps; chi2 per point 0.989; image flux 0.0517 (truth 0.05)
+converged True after 1674 steps; chi2 per point 0.981; image flux 0.0518 (truth 0.05)
 ```
 
 ## Choosing the weight: the L-curve and the discrepancy principle
@@ -220,14 +220,14 @@ print(diagnose(final["moments"], data))
 ```
 
 ```text
-chi2_red                [0.986]
-chi2_red_by_observable  [{'vis': 0.9860748210906833}]
+chi2_red                [0.978]
+chi2_red_by_observable  [{'vis': 0.9780801304269963}]
 short_baseline_mean     None
 anchored                True
 pixel_scale_mas         [20.9]
-edge_flux               [0.0137]
-centroid_mas            [[48.1, 18.7]]
-flip_dchi2              2.03e+04
+edge_flux               [0.00956]
+centroid_mas            [[47.9, 19]]
+flip_dchi2              2.04e+04
 phase_regime            [0]
 
 No warnings.
@@ -289,8 +289,8 @@ A small simulated image on a coarse AMI grid (0.7 m pitch): a smooth Gaussian tr
 
     from virgil import CalibrationNuisance, ComplexVisData
     from virgil.coverage import ami_grid_record
-    from virgil.fitting import fit, kkt_report
-    from virgil.imaging import MaxEntropy, image_priors, l_curve
+    from virgil.fitting import fit
+    from virgil.imaging import MaxEntropy, image_priors, kkt_report, l_curve
     from virgil.models import LinearImage
     from virgil.oidata import OIData
     from virgil.radio import fit_staged_nuisances
@@ -336,8 +336,8 @@ print(f"chi2 = {choice.chi2:.1f}, G = {choice.g:.1f} ± {choice.g_se:.1f}, n = {
 ```
 
 ```text
-w = 3967, accepted True, roots [3967]
-chi2 = 87.1, G = 19.7 ± 2.1, n = 109, m = -2.20
+w = 4354, accepted True, roots [4354]
+chi2 = 87.1, G = 19.5 ± 2.1, n = 109, m = -2.42
 ```
 
 ### Certifying convergence
@@ -346,7 +346,7 @@ A loss that has stopped falling is not a converged fit: the optimizer may have g
 - **every free coordinate is at its optimum to within the data's own noise:** `z_max <= 0.1`, where `z` is the step a projected diagonal-Newton iteration would still take on that coordinate, in units of its data-only standard error (for a nuisance parameter, of its error from the data and its prior) (Bertsekas 1982). It is measured on absolute pixel fluxes, so the same image gives the same `z` as softmax, linear or √I pixels, and a bound that is active is not a violation. `dark_fraction` counts pixels below 1e-6 of the brightest; `dead_fraction` counts those the data want lit. For a softmax image with its flux fixed, the data curvature is the tangent (reduced) curvature along t_j = e_j − b/F, the standard-error scale on the constraint surface of fixed total flux (Gill, Murray & Wright 1981; Nocedal & Wright 2006, ch. 12 and 16); it is within a factor 2 of the curvature in the raw pixel flux for complex visibilities, and not bounded for V², in either direction. The diagonal is found as `linear` when it is constant to 1e-10 at 13 sampled pixels per image. `path` says how the data curvature was found (`"linear"`, `"exact"` or `"hutchinson"`; the last is stochastic, and `approximate` is then true); and
 - **the soft-mode guard stays quiet.** A small diagonal `z` does not rule out a long, shallow valley, in which the diagonal is small and the fit is far from the minimum. The guard bounds from below the decrease the quadratic model can still make inside the box (pixels ≥ 0): conjugate gradients on the pixel Newton system (Hestenes & Stiefel 1952, Golub & Meurant 1997), clipped to the box (Moré & Toraldo 1989); it fires above 0.5 nats. For a convex penalty on a fixed-flux image this is the Newton decrement's bound; with a fitted flux the penalty is not convex in flux (`guard_convex` is `False`) and the bound is a model decrease. `kappa_est` is the condition number it estimates, and `kkt_report` warns when it is above 100.
 
-What it does not prove: that the optimum is global, or how far above the minimum the loss can be. Some certified maximum-entropy fits were well above the best solution an independent solver found: up to 6.4 nats for radio data with a weak penalty, and 12 or more for V² and closure phases. For radio, use `fit(..., method="lbfgs", precondition="diag")` or fit again from the result; for V² and closure phases, try several starts. With a strong penalty (about ten times the weight that gives χ²/N = 1) many fits end `converged=False`: choose the weight with `l_curve` or by χ², and for a slow radio maximum-entropy fit try `fit(..., method="lbfgs", precondition="diag")`. The certificate's independent held-out test has not been run. The older statistics (`kkt_rel`, `kkt_w`, `pg_rel`, `zero_violation`, `want_grow`, `band_limit`) are still reported but no longer decide `converged`, except `band_limit` when you pass `band_tol=`. Every other fitted parameter gets its own `z`, whose curvature adds that of the parameter's own prior. `start=` is ignored (it warns, and stops working in 0.5). A fitted softmax flux on a `Uniform` bound, with the data wanting it beyond, is held there, as a pixel on its bound is. The total flux of a softmax image has no `z` of its own: the pixels' `z` stands for it.
+What it does not prove: that the optimum is global, or how far above the minimum the loss can be. Some certified maximum-entropy fits were well above the best solution an independent solver found: up to 6.4 nats for radio data with a weak penalty, and 12 or more for V² and closure phases. For radio, use `fit(..., method="lbfgs", precondition="diag")` or fit again from the result; for V² and closure phases, try several starts. With a strong penalty (about ten times the weight that gives χ²/N = 1) many fits end `converged=False`: choose the weight with `l_curve` or by χ², and for a slow radio maximum-entropy fit try `fit(..., method="lbfgs", precondition="diag")`. The certificate's independent held-out test has not been run. The older statistics (`kkt_rel`, `kkt_w`, `pg_rel`, `zero_violation`, `want_grow`, `band_limit`) are still reported but no longer decide `converged`, except `band_limit` when you pass `band_tol=`. Every other fitted parameter gets its own `z`, whose curvature adds that of the parameter's own prior. A fitted softmax flux on a `Uniform` bound, with the data wanting it beyond, is held there, as a pixel on its bound is. The total flux of a softmax image has no `z` of its own: the pixels' `z` stands for it.
 
 **Level 2 and the polish.** `kkt_report(..., level=2)` also bounds from above the decrease that the local quadratic model still allows: `decrement_upper`, in nats, is an upper bound on the Newton decrement of the pixels (Gauss–Newton for optical data), and the fit is certified only if it is at most 0.005. It is not a bound on the height of the loss: pixels much fainter than their optimum add little to it. It needs a lone `MaxEntropy` on a `LinearImage(parametrization="sqrt")` with a free flux and without `regularize_unit_sum`, and for a radio term `chi2="direct"`; otherwise it is `inf` and `level2_reason` says why. At weak regularization L-BFGS-B often stops short of it. `newton_polish(result, priors, data, regularizers)` then takes the pixels the rest of the way by truncated Newton-CG and returns a new float64 result, leaving the first one as it was; the calibration and other parameters stay at their fitted values. At very weak weights it may stall, and then says so with `converged` false.
 
@@ -363,16 +363,16 @@ for name, result in (("2 steps", short), ("converged fit", done)):
 ```
 
 ```text
-RuntimeWarning: fit(method='lbfgs') did not converge in 2 steps, the step limit; raise max_steps. The convergence certificate failed after 1 round(s): z_max = 2 (limit 0.1), soft-mode guard fired; see kkt_report. certify=False keeps the solver's verdict.
+RuntimeWarning: fit(method='lbfgs') did not converge in 2 steps, the step limit; raise max_steps. The convergence certificate failed after 1 round(s): z_max = 2.96 (limit 0.1), soft-mode guard fired; see kkt_report. 3% of the pixels sit near zero where the data want them lit, after 0 lifted round(s); try another start, such as one from starting_image(...). certify=False keeps the solver's verdict.
 ```
 
 ```text
-2 steps: converged False, kkt_rel 5.1e-01, band_limit 1.55
-converged fit: converged True, kkt_rel 3.3e-06, band_limit 1.07
+2 steps: converged False, kkt_rel 4.4e-01, band_limit 1.58
+converged fit: converged True, kkt_rel 5.1e-07, band_limit 1.07
 ```
 
 ```text
-UserWarning: kkt_report: kappa_est = 4.47e+03 is above 1/Z_TOL² = 100, so z_max <= Z_TOL says little about the distance to the optimum along soft modes.
+UserWarning: kkt_report: kappa_est = 4.61e+03 is above 1/Z_TOL² = 100, so z_max <= Z_TOL says little about the distance to the optimum along soft modes.
 ```
 
 For TSV, TV or L1 the same call certifies a `method="lbfgsb"` fit of a `parametrization="linear"` image: fit with `[TSV(w, beam_mas=...)]`, then call `kkt_report` with the same arguments. Restart an unconverged fit from its own values with a tighter `gtol` and report again.

@@ -22,7 +22,6 @@ from virgil import (
 )
 from virgil._utils import is_flux_param, resolve_flux_param
 from virgil.likelihood import (
-    joint_loglike,
     model_loglike,
     numpyro_model,
 )
@@ -107,7 +106,7 @@ def test_several_files_read_as_one(tmp_path):
     assert joined.wavel.shape == joined.u.shape
     assert np.allclose(
         model_loglike(TRUTH, joined),
-        joint_loglike(None, lambda params, index: TRUTH, singles),
+        sum(model_loglike(TRUTH, single) for single in singles),
         rtol=1e-6,
     )
 
@@ -421,3 +420,19 @@ def test_blackbody_ratio_finite_when_representable_in_float32():
     )
     assert onp.isfinite(got)
     onp.testing.assert_allclose(float(got), expected, rtol=1e-4)
+
+
+def test_cubic_nodes_that_dip_below_zero_are_not_physical():
+    """``is_physical`` agrees with SciPy's natural spline on a fine grid."""
+    from scipy.interpolate import CubicSpline
+
+    nodes = onp.linspace(2.0e-6, 2.4e-6, 5)
+    fine = onp.linspace(nodes[0], nodes[-1], 4001)
+    values = onp.random.default_rng(0).uniform(0.0, 1.0, (400, 5))
+    low = CubicSpline(nodes, values, axis=1, bc_type="natural")(fine).min(1)
+    accepted = jax.vmap(lambda v: Nodes(v, nodes, kind="cubic").is_physical())(
+        np.asarray(values)
+    )
+    clear = onp.abs(low) > 1e-3  # a grazing zero is decided by rounding
+    assert onp.sum(low[clear] < 0) > 20
+    assert onp.array_equal(onp.asarray(accepted)[clear], low[clear] > 0)

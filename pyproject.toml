@@ -75,10 +75,6 @@ plots = [
   "pandas>=2.2.2",
   "chainconsumer>=1.1.3",
 ]
-# The ImPlaneIA-derived writers in virgil.legacy look targets up in SIMBAD.
-legacy = [
-  "astroquery>=0.4.7",
-]
 # Keplerian orbits (virgil.orbits) solve Kepler's equation with jaxoplanet.
 orbits = [
   "jaxoplanet>=0.1.0",
@@ -220,10 +216,3 @@ addopts = "-q"
 # dumps every thread's traceback) instead of holding the runner until the
 # job times out. CI sets a tier's own limit (.github/scripts/ci_matrix.py).
 timeout = 300
-# The 0.4 argument-order shims (virgil._deprecate) warn on the 0.3 order and
-# the old argument names. No virgil code, test or tutorial may use them; the
-# tests of the shims opt in with pytest.warns.
-filterwarnings = [
-    "error:.*now takes the model before the data:FutureWarning",
-    "error:.*stops working in virgil 0.5:FutureWarning",
-]

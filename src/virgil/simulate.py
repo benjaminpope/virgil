@@ -80,8 +80,9 @@ def bias_test(scene, template, model, priors, n, key, **fit_kwargs):
     Returns
     -------
     dict
-        For each fitted path, the ``n`` fitted values as an array; and ``chi2_red``, the
-        reduced χ² of each fit. Compare their means and spreads with the truth.
+        For each fitted path, the ``n`` fitted values as an array; ``chi2_red``,
+        the reduced χ² of each fit; and ``converged``, whether each converged.
+        Compare the means and spreads of the converged draws with the truth.
     """
     results = {}
     for draw in jax.random.split(key, n):
@@ -91,4 +92,5 @@ def bias_test(scene, template, model, priors, n, key, **fit_kwargs):
         for path, value in result.values.items():
             results.setdefault(path, []).append(onp.asarray(value))
         results.setdefault("chi2_red", []).append(result.info["chi2_red"])
+        results.setdefault("converged", []).append(result.info["converged"])
     return {path: onp.array(values) for path, values in results.items()}

@@ -58,13 +58,13 @@ With `prior=`, the result also holds the posterior mean and sd of $f$ and the
 log Bayes factor against $f = 0$ (`log_bayes_factor`; $\log B > 0$ favours a
 companion at that pixel). The mean and sd are those of the linear model about the final
 linearization point; `n_iter` makes them the local posterior moments about
-$\hat f$. The Bayes factor extrapolates that local Gaussian back to $f = 0$, so
-it is reliable only where the residuals are linear in $f$ between $0$ and
-$\hat f$ ($f \ll 1$); do not trust it for $f \gtrsim 0.2$, however large
-`n_iter`, where it can be badly biased or NaN. The position is
-not marginalized. The likelihood in $f$ is Gaussian with mean $\hat f$ and sd
-$\sigma_f$, so
-$B = \int N(f;\hat f,\sigma_f^2)\,p(f)\,\mathrm{d}f \,/\, N(0;\hat f,\sigma_f^2)$.
+$\hat f$. The Bayes factor is the prior-weighted mean of $L(f)/L(0)$, with
+$L(f)$ a Gaussian in $f$ of mean $\hat f$ and sd $\sigma_f$ and the peak height
+of the final linearized model. With `n_iter=0` that height is extrapolated from
+$f = 0$ and needs $f \ll 1$; more steps give the height near $\hat f$, so the
+result is reliable where the likelihood is close to Gaussian in $f$. Check a
+bright or poorly fitted position against `optimized_flux_grid`. The position is
+not marginalized.
 
 **`dist.LogUniform(f_min, f_max)` (recommended).** The flux ratio is a scale
 spanning decades, so its prior is the invariant measure of the scaling group,

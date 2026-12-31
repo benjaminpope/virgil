@@ -1138,11 +1138,30 @@ def test_gaia_epoch_astrometry_checks_its_inputs():
     assert data.t_ref == T_REF  # the first epoch by default
 
 
-def test_gaia_model_warns_for_an_orbit_without_t_ref():
+def test_the_advised_t_ref_conversion_keeps_the_positions():
+    # An orbit built with t_ref = 0 counted dt_peri from MJD 0: move t_ref
+    # and subtract it from dt_peri, as the error says.
+    mjd = T_REF + onp.linspace(-200.0, 500.0, 7)
+    elements = {**ORBIT, "a_mas": 20.0, "dt_peri": 60123.0}
+    with jax.enable_x64(True):
+        old = KeplerOrbit(**elements)
+        with pytest.raises(ValueError, match="subtract it from dt_peri"):
+            old.relative(mjd)
+        new = KeplerOrbit(
+            **{**elements, "dt_peri": 60123.0 - T_REF}, t_ref=T_REF
+        )
+        onp.testing.assert_allclose(
+            onp.array(new.relative(mjd)),
+            onp.array(old._relative(np.asarray(mjd))),
+            rtol=1e-9,
+        )
+
+
+def test_gaia_model_rejects_an_orbit_without_t_ref():
     # The orbit's t_ref = 0 puts the times near MJD 60500, as in KeplerOrbit.
     data = _gaia_scans([T_REF, T_REF + 10.0], [0.0, 90.0])
     bare = KeplerOrbit(**{**ORBIT, "a_mas": 20.0})
-    with pytest.warns(UserWarning, match="t_ref"):
+    with pytest.raises(ValueError, match="t_ref"):
         data.model(bare, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -2113,7 +2132,7 @@ def test_thiele_innes_node_180_maps_to_the_twin_in_range():
     # sky orbit.
     mjd = T_REF + onp.linspace(-200.0, 500.0, 15)
     with jax.enable_x64(True):
-        orbit = KeplerOrbit(1000, 0, 0.3, 60, 270, 180, 100)
+        orbit = KeplerOrbit(1000, 0, 0.3, 60, 270, 180, 100, t_ref=T_REF)
         back = orbit.to_thiele_innes().to_kepler()
         assert float(back.Omega) == 0.0
         assert float(back.omega) == pytest.approx(90.0, abs=1e-9)
@@ -2140,7 +2159,9 @@ def test_state_vector_round_trip_near_face_on(inc, ecc):
 
     mjd = T_REF + onp.linspace(-300.0, 900.0, 13)
     with jax.enable_x64(True):
-        orbit = KeplerOrbit(1000.0, 100.0, ecc, inc, 30.0, 60.0, 100.0)
+        orbit = KeplerOrbit(
+            1000.0, 100.0, ecc, inc, 30.0, 60.0, 100.0, t_ref=T_REF
+        )
         back = StateVectorOrbit.from_kepler(orbit).to_kepler()
         assert float(back.inc) == pytest.approx(inc, rel=1e-9)
         assert float(back.Omega) == pytest.approx(60.0, abs=1e-9)

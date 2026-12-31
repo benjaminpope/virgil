@@ -805,3 +805,16 @@ def test_empty_seed_on_a_positive_peak_seeds_it():
     mask = onp.ones(resid.shape, bool)
     seed = _seed_when_empty(resid, mask, 3.0, 1.5, 5.0, 0.01, True)
     assert seed[32, 32] and seed.sum() < 0.2 * seed.size
+
+
+@pytest.mark.parametrize("pa", [15.0, 75.0, 105.0, 165.0])
+def test_fit_beam_keeps_positive_ordered_axes_for_an_elongated_beam(pa):
+    rr, cc = onp.indices((129, 129), dtype=float)
+    east, north = 64 - cc, 64 - rr  # column 0 is East, row 0 is North
+    t = onp.deg2rad(pa)
+    along = east * onp.sin(t) + north * onp.cos(t)
+    across = east * onp.cos(t) - north * onp.sin(t)
+    psf = onp.exp(-4 * onp.log(2) * ((along / 24.0) ** 2 + (across / 3) ** 2))
+    bmaj, bmin, fitted = fit_beam(psf, 1.0)
+    assert (bmaj, bmin) == pytest.approx((24.0, 3.0), rel=0.02)
+    assert abs((fitted - pa + 90) % 180 - 90) < 1.0

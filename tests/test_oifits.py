@@ -1411,8 +1411,6 @@ def test_only_the_unknown_eff_band_entries_are_estimated():
 def test_write_oifits_argument_handling(tmp_path):
     with pytest.raises(TypeError, match="OIData or a mapping"):
         write_oifits([1, 2], tmp_path / "x.oifits")
-    with pytest.warns(FutureWarning, match="tables"):
-        write_oifits(tables=_tables(), filename=tmp_path / "x.oifits")
 
 
 def test_date_obs_follows_the_times(tmp_path):
