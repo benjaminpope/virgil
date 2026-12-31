@@ -133,15 +133,6 @@ def test_a_mirrored_fit_warns():
     assert any("mirrored" in w for w in diagnosis.warnings)
 
 
-def test_diagnose_accepts_the_old_regularisers_keyword():
-    import pytest
-
-    new = diagnose(TRUTH, DATA, regularizers=[Centroid(10.0)])
-    with pytest.warns(FutureWarning, match="regularisers="):
-        old = diagnose(TRUTH, DATA, regularisers=[Centroid(10.0)])
-    assert old.warnings == new.warnings
-
-
 VLTI = vlti_oidata(hour_angles_h=(-2.0, 0.0, 2.0), wavelengths_m=[3.5e-6])
 
 

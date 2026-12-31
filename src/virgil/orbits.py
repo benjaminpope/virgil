@@ -103,8 +103,8 @@ def _days_since(mjd, t_ref):
 _MJD_LIKE_DAYS = 15000.0
 
 
-def _warn_if_mjd_without_t_ref(orbit_t_ref, dt):
-    """Warn when an orbit with the default ``t_ref = 0`` is given MJDs."""
+def _check_mjd_without_t_ref(orbit_t_ref, dt):
+    """Raise when an orbit with the default ``t_ref = 0`` is given MJDs."""
     if orbit_t_ref != 0.0:
         return
     days = concrete(dt)
@@ -113,14 +113,12 @@ def _warn_if_mjd_without_t_ref(orbit_t_ref, dt):
         and onp.size(days)
         and (onp.max(onp.abs(days)) > _MJD_LIKE_DAYS)
     ):
-        warnings.warn(
+        raise ValueError(
             "The orbit has t_ref = 0 but is evaluated at times that look "
             f"like MJDs (up to {onp.max(onp.abs(days)):.0f} d): its "
-            "dt_peri is then counted from MJD 0. Give the orbit a t_ref "
-            "near the data (e.g. KeplerOrbit(..., t_ref=60500.0)). "
-            "This will become an error in virgil 0.5.",
-            UserWarning,
-            stacklevel=external_stacklevel(),
+            "dt_peri is then counted from MJD 0. Set t_ref near the data "
+            "and subtract it from dt_peri (e.g. KeplerOrbit(..., "
+            "t_ref=60500.0, dt_peri=dt_peri - 60500.0))."
         )
 
 
@@ -334,7 +332,7 @@ class KeplerOrbit(zdx.Base):
             ``(dra, ddec, dz)``, each shaped like ``mjd``.
         """
         dt = _days_since(mjd, self.t_ref)
-        _warn_if_mjd_without_t_ref(self.t_ref, dt)
+        _check_mjd_without_t_ref(self.t_ref, dt)
         return tuple(self._relative(dt))
 
     def relative_velocity(self, mjd):
@@ -375,7 +373,7 @@ class KeplerOrbit(zdx.Base):
           whose ``inc`` is an apparent inclination.
         """
         dt = _days_since(mjd, self.t_ref)
-        _warn_if_mjd_without_t_ref(self.t_ref, dt)
+        _check_mjd_without_t_ref(self.t_ref, dt)
         return self._frame(dt)
 
     def separation_pa(self, mjd):
@@ -1447,7 +1445,7 @@ class GaiaEpochAstrometry(zdx.Base):
         tau = self.dt / 365.25  # Julian years, the proper motion's unit
         psi = np.deg2rad(self.scan_angle)
         dt_orbit = self.dt + (self.t_ref - orbit.t_ref)
-        _warn_if_mjd_without_t_ref(orbit.t_ref, dt_orbit)
+        _check_mjd_without_t_ref(orbit.t_ref, dt_orbit)
         dra, ddec, _ = orbit._relative(dt_orbit)
         ra = dra0 + pm_ra * tau - phot_scale * dra
         dec = ddec0 + pm_dec * tau - phot_scale * ddec

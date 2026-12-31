@@ -616,9 +616,6 @@ class EvidenceGrid:
     axis_ratio, pa_deg : float or None
         The elliptical-Gaussian fit's minor-to-major ratio and position
         angle (``None`` if it was not made).
-    priors, regularizers, path
-        What the fits' [`log_evidence`][virgil.imaging.log_evidence] was
-        called with.
     pixel_scale_mas : float or None
         The field's pixel scale, for the warning that a gridded length is
         below it (``None``: no warning).
@@ -632,9 +629,6 @@ class EvidenceGrid:
     interior: bool
     axis_ratio: float | None = None
     pa_deg: float | None = None
-    priors: dict | None = None
-    regularizers: tuple = ()
-    path: str | None = "env"
     pixel_scale_mas: float | None = None
 
 
@@ -952,9 +946,6 @@ def evidence_grid(
         bool(interior),
         ratio,
         pa,
-        image_priors(best.result.model) | extra,
-        others,
-        "env" if star else None,
         scale,
     )
     _warn_subpixel([grid])

@@ -2,8 +2,8 @@
 
 Status: **built for 0.4** (code PRs 1–4: `_deprecate.py`; grids,
 limits and detection; values-first and joint likelihoods and the
-renames; the last call sites and the pytest filters), 2026-10-06. What
-remains is the 0.5 removal below. Surveyed against
+renames; the last call sites and the pytest filters), 2026-10-06. The
+0.5 removal below is done (2026-12-31). Surveyed against
 `main` at c064b82 (0.3.0 plus the post-release review merges).
 
 ## Decision

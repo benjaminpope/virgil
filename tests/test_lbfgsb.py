@@ -13,9 +13,8 @@ from virgil.fitting import (
     _get_or_none,
     _value_and_gradient,
     fit,
-    kkt_report,
 )
-from virgil.imaging import TSV, MaxEntropy, image_priors
+from virgil.imaging import TSV, MaxEntropy, image_priors, kkt_report
 from virgil.models import (
     BinaryModelCartesian,
     LinearImage,

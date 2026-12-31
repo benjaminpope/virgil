@@ -776,9 +776,6 @@ def _hand_grid(log_z, order=2.0, tag="a", pixel_scale_mas=None):
         fits,
         best,
         True,
-        priors={"env.flux": "prior"},
-        regularizers=("reg",),
-        path="env",
         pixel_scale_mas=pixel_scale_mas,
     )
 

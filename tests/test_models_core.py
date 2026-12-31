@@ -12,10 +12,6 @@ from virgil.inference import (
     _laplace_parameter_uncertainty,
 )
 from virgil.likelihood import (
-    joint_data,
-    joint_errors,
-    joint_loglike,
-    joint_prediction,
     loglike,
     model_loglike,
 )
@@ -253,26 +249,13 @@ def test_laplace_wrappers_need_a_1d_parameter_vector():
         )
 
 
-def test_model_and_joint_loglike_helpers_match_legacy_loglike():
+def test_model_loglike_matches_legacy_loglike():
     values = np.array([120.0, -80.0, 2e-3])
     params = ["dra", "ddec", "flux"]
     model = BinaryModelCartesian(*values)
-    observations = (oidata, oidata)
-    tree = {"dra": values[0], "ddec": values[1], "flux": values[2:]}
-    model_fn = lambda values, index: BinaryModelCartesian(
-        values["dra"], values["ddec"], values["flux"][index]
-    )
 
     legacy = loglike(values, params, BinaryModelCartesian, oidata)
     assert np.allclose(model_loglike(model, oidata), legacy)
-    assert np.allclose(joint_loglike(tree, model_fn, observations), 2 * legacy)
-    assert joint_data(observations).shape[0] == 2 * (
-        oidata.vis.size + oidata.phi.size
-    )
-    assert joint_errors(observations).shape == joint_data(observations).shape
-    assert joint_prediction(tree, model_fn, observations).shape[0] == 2 * (
-        oidata.vis.size + oidata.phi.size
-    )
 
 
 def test_oidata_with_model_preserves_structure_and_seeded_noise():

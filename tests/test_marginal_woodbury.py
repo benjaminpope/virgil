@@ -23,7 +23,8 @@ from virgil._precision import cast_tree, run_in
 from virgil.aliases import _N_SITES
 from virgil.coverage import VLTI_UTS, vlti_oidata
 from virgil.epochs import _Surface, _table_floats, _N_NODES
-from virgil.likelihood import _gain_jacobian, _prediction_and_errors
+from virgil._residuals import gain_jacobian as _gain_jacobian
+from virgil.likelihood import _prediction_and_errors
 from virgil.likelihood import _whiten_with_log_norm
 from virgil.models import BinaryModelCartesian
 from virgil.observables import VisibilityAmplitude

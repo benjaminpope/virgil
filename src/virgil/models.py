@@ -81,7 +81,7 @@ from ._utils import (
     dtor,
     mas2rad,
 )
-from .orbits import _days_since, _warn_if_mjd_without_t_ref
+from .orbits import _days_since, _check_mjd_without_t_ref
 from .spectra import Spectrum, _planck_ratio, flux_at
 
 __provisional__ = (
@@ -6239,7 +6239,7 @@ class Attached(SourceModel):
 
     def at(self, mjd, t_ref=0.0):
         dt = _days_since(mjd, self.orbit.t_ref - t_ref)
-        _warn_if_mjd_without_t_ref(self.orbit.t_ref, dt)
+        _check_mjd_without_t_ref(self.orbit.t_ref, dt)
         dra, ddec, _ = self.orbit._relative(dt)
         fraction = {"primary": 0.0, "secondary": 1.0}.get(
             self.anchor, self.anchor
@@ -6345,7 +6345,7 @@ class OrbitalBinary(SourceModel):
 
     def at(self, mjd, t_ref=0.0):
         dt = _days_since(mjd, self.orbit.t_ref - t_ref)
-        _warn_if_mjd_without_t_ref(self.orbit.t_ref, dt)
+        _check_mjd_without_t_ref(self.orbit.t_ref, dt)
         dra, ddec, _ = self.orbit._relative(dt)
         return BinaryModelCartesian(dra, ddec, self.flux)
 

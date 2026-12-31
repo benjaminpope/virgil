@@ -1458,13 +1458,6 @@ def test_expanded_priors_recover_the_rim():
     assert onp.allclose(result.model.get("rim.az_amps"), [0.5], atol=0.1)
 
 
-def test_fit_accepts_the_old_regularisers_keyword():
-    new = fit(START, PRIORS, DATA, regularizers=())
-    with pytest.warns(FutureWarning, match="regularisers="):
-        old = fit(START, PRIORS, DATA, regularisers=())
-    assert abs(old.values["dra"] - new.values["dra"]) < 1e-6
-
-
 @pytest.mark.parametrize("method", ["lm", "lbfgs"])
 def test_a_converged_fit_reports_progress_at_least_once(method):
     # Converging inside the first chunk used to skip the report.

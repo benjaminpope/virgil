@@ -165,7 +165,7 @@ To treat nights separately, [`OIData.epochs`][virgil.oidata.OIData.epochs] label
 
 For orbit fits, [`Epochs`][virgil.epochs.Epochs] groups datasets into named epochs and evaluates a moving scene once per dataset, at the mean time of its samples (a **snapshot**). That is exact for one time per dataset, and excellent whenever the scene moves much less than $\lambda/B$ within a dataset, as a binary with a period of months does over a night. [`Epochs.spread_days`][virgil.epochs.Epochs] says how far each dataset's samples lie from its snapshot. Each snapshot is a static model, so a binary on its orbit ([`OrbitalBinary`][virgil.models.OrbitalBinary]) keeps the fast binary path.
 
-An orbit's `t_ref` is the zero of its `dt_peri`. Set it near the data (e.g. `KeplerOrbit(..., t_ref=60500.0)`): with the default `t_ref=0` and MJD times, `dt_peri` counts from MJD 0, and virgil warns.
+An orbit's `t_ref` is the zero of its `dt_peri`. Set it near the data and subtract it from `dt_peri` (e.g. `KeplerOrbit(..., t_ref=60500.0, dt_peri=dt_peri - 60500.0)`): with the default `t_ref=0` and MJD times, `dt_peri` counts from MJD 0, so virgil raises a `ValueError`.
 
 ## Orbits
 
