@@ -1458,6 +1458,8 @@ def test_a_nan_statistic_has_a_nan_false_alarm_probability():
     p, lower, upper = mc.false_alarm_probability("delta_chi2", [onp.nan, 9.0])
     assert all(onp.isnan(x[0]) for x in (p, lower, upper))
     assert p[1] == 2 / 11 and lower[1] < p[1] < upper[1]
+    scalar = mc.false_alarm_probability("delta_chi2", 9.0)[0]
+    assert isinstance(scalar, onp.float64)
 
 
 def test_position_angle_grid_without_the_repeated_endpoint_has_no_seam():

@@ -53,11 +53,12 @@ position (not checked). A coarse grid still gives a valid test statistic once
 its null distribution is simulated, but not an accurate evidence.
 
 A strong detection has a narrow peak, of relative width (FWHM over flux)
-about $2.4/\mathrm{SNR}$. Two steps across it at SNR 10 need a step of 0.12 in
-$\ln f$, about 20 points per decade. Check the diagnostic `flux_peak_steps`,
+about $2.4/\mathrm{SNR}$. Two steps across it at SNR 10, counting the widest
+spacing within the peak, need a step of 0.10 in $\ln f$, about 25 points per
+decade. Check the diagnostic `flux_peak_steps`,
 that FWHM (2.355 times the Laplace uncertainty) over the widest flux spacing
-within the peak: below about 2 the axis does not resolve the peak and `log_bayes_factor` is
-inaccurate. A grid sum over a Gaussian of width $\sigma$ with spacing $s$ is
+within the peak: below about 2 the axis does not resolve the peak and
+`log_bayes_factor` may be inaccurate. A grid sum over a Gaussian of width $\sigma$ with spacing $s$ is
 off by about $2\exp(-2\pi^2\sigma^2/s^2)$ relative: $10^{-6}$ at
 $s = 1.18\sigma$, but 20% at $s = 3\sigma$.
 

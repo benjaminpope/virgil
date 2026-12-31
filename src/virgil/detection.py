@@ -94,6 +94,7 @@ def detection_statistics(
         Coordinate axes (``dra``/``ddec`` in mas, or ``sep`` in mas and ``pa``
         in degrees) and a non-negative, usually log-spaced flux axis, which
         must [resolve the peak](../detection_statistics.md#grid-resolution).
+        The flux axis, its range and its spacing, sets the flux prior.
     flux_param, batch_size : optional
         Key of ``grid`` holding the flux (default: the key ending in ``flux``),
         and grid points evaluated at once, as for ``likelihood_grid``.
@@ -106,7 +107,7 @@ def detection_statistics(
         ``max_snr`` (best flux over its Laplace uncertainty), one entry per
         ``grid`` key (where ``delta_chi2`` peaks) and ``flux_peak_steps``
         (peak FWHM over the widest flux spacing within it; below about 2
-        the Bayes factor is inaccurate).
+        the Bayes factor may be inaccurate).
 
     Warns
     -----
@@ -155,7 +156,7 @@ def detection_statistics(
             CheckWarning(
                 "detection_statistics(): the flux axis does not resolve the "
                 f"likelihood peak ({float(steps):.2g} steps across its FWHM, "
-                f"under {MIN_PEAK_STEPS:g}), so log_bayes_factor is "
+                f"under {MIN_PEAK_STEPS:g}), so log_bayes_factor may be "
                 "inaccurate; use more points over the whole flux axis, with "
                 "the same spacing law (points added only near the best flux "
                 "change the prior, and so the Bayes factor).",
@@ -1378,10 +1379,11 @@ class DetectionMC:
                 k < n, sstats.beta.ppf(1 - alpha / 2, k + 1, n - k), 1.0
             )
         # searchsorted puts NaN above every draw: k = 0, the smallest FAP
-        return tuple(
+        fap, lower, upper = (
             onp.where(onp.isnan(value), onp.nan, x)
             for x in ((k + 1.0) / (n + 1.0), lower, upper)
         )
+        return fap[()], lower, upper  # [()]: a scalar for a scalar value
 
     def threshold(self, stat, fap, *, n_boot=200, seed=0):
         """Threshold of ``stat`` at false-alarm probability ``fap``.

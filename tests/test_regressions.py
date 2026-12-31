@@ -776,6 +776,12 @@ def test_chi2ppf_is_finite_at_tiny_degrees_of_freedom(x64):
     tiny = onp.finfo(onp.float64 if x64 else onp.float32).tiny
     zero = want < tiny
     assert onp.all(q[zero] < tiny)
-    # dln x / dln p = 2/df, so float32's ~1e-4 in gammainc is larger here
-    rel = 1e-8 if x64 else 1e-3
-    assert q[~zero] == pytest.approx(want[~zero], rel=rel)
+    if x64:
+        assert q[~zero] == pytest.approx(want[~zero], rel=1e-8)
+        return
+    # dln x / dln p = 2/df magnifies float32 rounding in x, so compare the
+    # probability at x instead. A float32 incomplete gamma function is a sum
+    # of some tens of rounded terms: allow 100 eps.
+    got = stats.chi2.cdf(q, df)
+    wanted = onp.broadcast_to(p, q.shape)[~zero]
+    assert got[~zero] == pytest.approx(wanted, rel=100 * float(onp.finfo("f4").eps))
