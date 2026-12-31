@@ -134,6 +134,19 @@ def _normalize(settings):
     return json.loads(json.dumps(_io.clean_json(settings)))
 
 
+def _refuse_bispectrum(data):
+    """Raise if ``data``, or anything nested in it, has a bispectrum."""
+    if isinstance(data, (dict, list, tuple)):
+        for item in data.values() if isinstance(data, dict) else data:
+            _refuse_bispectrum(item)
+    elif any(b.kind == "bispectrum" for b in getattr(data, "extras", ())):
+        raise ValueError(
+            "The pipelines do not support bispectrum data "
+            "(OIData.with_bispectrum): fit it with virgil.fitting.fit, or give "
+            "the pipeline the closure-phase data."
+        )
+
+
 class _Pipeline:
     """Shared machinery of the pipelines; subclasses set the class
     attributes and ``_stages()``."""
@@ -150,6 +163,7 @@ class _Pipeline:
     _SECOND_KEY = None
 
     def __init__(self, data, model=None, *, output="run", **settings):
+        _refuse_bispectrum(data)
         self.data = data
         self.model = self._default_model() if model is None else model
         self.output = Path(output)
