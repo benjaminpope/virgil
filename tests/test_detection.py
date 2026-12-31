@@ -1471,9 +1471,7 @@ def test_position_angle_grid_without_the_repeated_endpoint_has_no_seam():
             "pa": np.asarray(pa),
             "flux": np.geomspace(1e-4, 0.05, 30),
         }
-        result = _quiet(
-            detection_statistics, BinaryModelAngular, data, grid
-        )
+        result = _quiet(detection_statistics, BinaryModelAngular, data, grid)
         return float(result["log_bayes_factor"])
 
     open_axis = onp.arange(0.0, 360.0, 20.0)

@@ -410,9 +410,7 @@ def _log_uniform_evidence(f_hat, sigma, f_min, f_max):
     span = np.minimum(
         np.where(
             outside,
-            np.where(
-                above, -np.log1p(-tail / f_max), np.log1p(tail / f_min)
-            ),
+            np.where(above, -np.log1p(-tail / f_max), np.log1p(tail / f_min)),
             np.log(hi) - np.log(lo),
         ),
         np.log(f_max) - np.log(f_min),

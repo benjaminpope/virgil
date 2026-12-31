@@ -511,9 +511,7 @@ def test_refine_passes_the_scale_of_the_data_and_model_to_the_gate(
     )  # ~10³ here: the scale is not left at zero
 
 
-@pytest.mark.parametrize(
-    "prior", [Gaussian(0.0, 0.5), LogUniform(1e-4, 1.0)]
-)
+@pytest.mark.parametrize("prior", [Gaussian(0.0, 0.5), LogUniform(1e-4, 1.0)])
 def test_iterated_bayes_factor_matches_the_integrated_likelihood(prior):
     """A bright companion: the model is not linear in f from 0, but the peak
     is narrow, so integrating the true likelihood gives the Bayes factor."""

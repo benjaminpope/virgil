@@ -431,9 +431,9 @@ def test_cubic_nodes_that_dip_below_zero_are_not_physical():
     fine = onp.linspace(nodes[0], nodes[-1], 4001)
     values = onp.random.default_rng(0).uniform(0.0, 1.0, (400, 5))
     low = CubicSpline(nodes, values, axis=1, bc_type="natural")(fine).min(1)
-    accepted = jax.vmap(
-        lambda v: Nodes(v, nodes, kind="cubic").is_physical()
-    )(np.asarray(values))
+    accepted = jax.vmap(lambda v: Nodes(v, nodes, kind="cubic").is_physical())(
+        np.asarray(values)
+    )
     clear = onp.abs(low) > 1e-3  # a grazing zero is decided by rounding
     assert onp.sum(low[clear] < 0) > 20
     assert onp.array_equal(onp.asarray(accepted)[clear], low[clear] > 0)
