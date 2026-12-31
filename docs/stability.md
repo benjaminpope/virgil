@@ -66,5 +66,9 @@ Within the provisional radio imaging, four pieces are **experimental**: the pre-
 
 ## Experimental outside radio imaging
 
-Two more pieces are **experimental**: the bispectrum likelihood ([`with_bispectrum`](spectro_observables.md#the-bispectrum)), whose interval coverage has not yet been validated; and `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or extra observables. Do not rely on their scales there without an independent check.
+Three more pieces are **experimental**:
+
+- the bispectrum likelihood ([`with_bispectrum`](spectro_observables.md#the-bispectrum)), whose interval coverage has not yet been validated;
+- `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or extra observables: do not rely on their scales there without an independent check;
+- the `cg_device` argument of [`newton_cg`][virgil.newton_cg.newton_cg] (an image solve in float32 on an Apple GPU), whose GPU path CI cannot test.
 

@@ -1,0 +1,1 @@
+`newton_cg(..., cg_precision="float32", cg_device=device)` (experimental, opt-in) runs the CG solve and the line search's products in float32 on a device such as an Apple GPU; `"converged"` still rests on float64 results from the CPU

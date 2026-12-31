@@ -23,6 +23,9 @@ Two optional speed-ups, both with the same optimum:
   float32 (the optional ``hvp_lowprec``), while the CG iterate, the residual and the outer
   loop stay float64.
 
+With ``cg_device`` (experimental) the CG solve and the line search's products
+move to a device such as an Apple GPU, in float32; see `newton_cg`.
+
 [`newton_certificate`][virgil.newton_cg.newton_certificate] gives the
 gradient inf-norm and the Newton decrement ``½ gᵀH⁻¹g`` of an iterate.
 
@@ -54,8 +57,10 @@ the forcing term is after [Eisenstat & Walker (1996)](../references.md#eisenstat
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import time
+import warnings
 from collections.abc import Callable
 
 import jax
@@ -64,7 +69,7 @@ import numpy as onp
 from jax import lax
 from scipy.special import xlogy
 
-from ._precision import cast_tree, in_float64
+from ._precision import cast_tree, in_float64, run_in
 
 __provisional__ = ("*",)
 
@@ -231,7 +236,7 @@ def cg_solve_scaled(
 
 
 _KERNEL_CACHE: dict = {}
-_KERNEL_CACHE_MAX = 8
+_KERNEL_CACHE_MAX = 12  # two problems alternating with cg_device (6 each)
 
 
 def _cached(key, build, has_ctx):
@@ -254,24 +259,28 @@ def _cached(key, build, has_ctx):
     return hit
 
 
-def _kernels(vg, hvp, hvp_lowprec, has_ctx, warm=None, need_hv=False):
-    """The jitted ``(value_and_grad, solve, hvp)`` kernels, each ``None`` if not asked for (``vg is None``, ``need_hv`` False).
+def _kernels(
+    vg, hvp, hvp_lowprec, has_ctx, warm=None, need_hv=False, need_solve=True
+):
+    """The jitted ``(value_and_grad, solve, hvp)`` kernels, each ``None`` if not asked for (``vg is None``, ``need_hv``, ``need_solve`` False).
 
-    With a traced ``context`` each kernel is cached on its callables (the last 8, kept alive), so repeated calls with the same objects reuse
+    With a traced ``context`` each kernel is cached on its callables (the last 12, kept alive), so repeated calls with the same objects reuse
     one compiled program; the CG solver is shared by ``newton_cg``, ``newton_certificate`` and ``cg_solve_scaled``.
     ``warm = (f, diag, shift, ctx)`` runs each kernel once, so compilation falls outside a caller's clock.
     """
     jit = lambda fn: lambda: jax.jit(lambda x, c: _with_ctx(fn, has_ctx)(x, c))  # noqa: E731
     vgj = None if vg is None else _cached(("vg", vg), jit(vg), has_ctx)
     hvj = _cached(("hv", hvp), jit(hvp), has_ctx) if need_hv else None
-    solver = _cached(
-        ("solve", hvp, hvp_lowprec),
-        lambda: _make_solver(hvp, hvp_lowprec, has_ctx),
-        has_ctx,
-    )
+    solver = None
+    if need_solve:
+        solver = _cached(
+            ("solve", hvp, hvp_lowprec),
+            lambda: _make_solver(hvp, hvp_lowprec, has_ctx),
+            has_ctx,
+        )
     if warm is not None:
         f, diag, shift, ctx = warm
-        calls = [(solver, (f, f, diag, 1.0, 0, shift, ctx))]
+        calls = [(solver, (f, f, diag, 1.0, 0, shift, ctx))] if solver else []
         calls += [(k, (f, ctx)) for k in (vgj, hvj) if k is not None]
         leaves, tree = jax.tree_util.tree_flatten((f, diag, ctx))
         sig = (
@@ -282,11 +291,107 @@ def _kernels(vg, hvp, hvp_lowprec, has_ctx, warm=None, need_hv=False):
             ),
         )
         _cached(  # once per kernel set and input signature
-            ("warm", vg, hvp, hvp_lowprec, need_hv, sig),
+            ("warm", vg, hvp, hvp_lowprec, need_hv, need_solve, sig),
             lambda: jax.block_until_ready([k(*args) for k, args in calls]),
             has_ctx,
         )
     return vgj, solver, hvj
+
+
+@contextlib.contextmanager
+def _on(device):
+    """Run in float32 on ``device``."""
+    with run_in("float32"), jax.default_device(device):
+        yield
+
+
+@dataclasses.dataclass(frozen=True)
+class _Scaled:
+    """``hvp`` for pixels in units of the flux ``s``: ``(v, (context, s)) -> s H_d (s v)``; hashable, for `_cached`."""
+
+    hvp: Callable
+
+    def __call__(self, v, ctx_s):
+        ctx, s = ctx_s
+        return s * self.hvp(s * v, ctx)
+
+
+def _fits_float32(tree):
+    """False if a leaf of ``tree`` overflows float32, or its largest value is too small to keep float32 precision."""
+    info = onp.finfo(onp.float32)
+    hi, lo = float(info.max), float(info.tiny) / float(info.eps)
+    for x in jax.tree_util.tree_leaves(tree):
+        x = onp.asarray(x)
+        if onp.issubdtype(x.dtype, onp.inexact):
+            x = onp.abs(x[onp.isfinite(x)])
+            top = float(x.max()) if x.size else 0.0
+            if top > hi or 0 < top < lo:
+                return False
+    return True
+
+
+def _device_kernels(hvp, device, warm, flux, need_hv):
+    """``(solve, hvp)`` run in float32 on ``device``, called like those of `_kernels`; they return float64 NumPy."""
+    # in units of the flux s: f/s, s g, s² diag, s shift and s² H_d give CG's solution δ/√s
+    s = float(flux)
+    scaled = _Scaled(hvp)
+    copied = [None, None]  # the context and its copy on the device
+    warned = [False]
+
+    def put(tree):
+        return jax.device_put(cast_tree(tree, "float32"), device)
+
+    def on_device(ctx):  # copied again only if relinearize replaces it
+        if ctx is not copied[0]:
+            copied[:] = ctx, put((ctx, onp.float64(s)))
+        return copied[1]
+
+    f, diag, shift, ctx = warm
+    with _on(device):
+        warm = put((onp.asarray(f) / s, onp.asarray(diag) * s * s))
+        warm = (*warm, float(shift) * s, on_device(ctx))
+        _, solver, hv = _kernels(None, scaled, None, True, warm, need_hv)
+
+    def solve(f, g, diag, rtol, maxit, shift, ctx):
+        f, g, diag = (onp.asarray(a, float) for a in (f, g, diag))
+        # CG is linear in g: solve at unit scale, so float32 neither under- nor overflows
+        scale = max(float(onp.max(onp.abs(g))) * s, _TINY)
+        with _on(device):
+            args = put((f / s, g * s / scale, diag * s * s))
+            x, k, rel, ok = solver(
+                *args, rtol, maxit, float(shift) * s, on_device(ctx)
+            )
+            x, k, ok = onp.asarray(x, float), int(k), bool(ok)
+        x = x * scale * onp.sqrt(s)
+        # float32 flushes a very faint pixel to zero: take its diagonal step
+        precond = onp.maximum(4.0 * f * onp.maximum(diag, 0.0) + shift, _TINY)
+        x = onp.where(f < 1e-30 * s, -2.0 * onp.sqrt(f) * g / precond, x)
+        finite = onp.all(onp.isfinite(x))
+        if not finite:
+            x, ok = onp.zeros_like(x), False
+        # without a descent step, _direction falls back to the gradient
+        failed = not finite or g @ (onp.sqrt(f) * x) >= 0 and onp.any(g)
+        if failed and not warned[0]:
+            warned[0] = True
+            warnings.warn(
+                "cg_device: the float32 solve failed; its products may leave "
+                "float32's range (scale the data near 1, or drop cg_device)",
+                stacklevel=4,
+            )
+        return x, k, rel, ok
+
+    def product(v, ctx):
+        v = onp.asarray(v)
+        scale = max(float(onp.linalg.norm(v)), _TINY)
+        with _on(device):
+            out = onp.asarray(hv(put(v / scale), on_device(ctx)), float)
+        out = out * (scale / s) / s
+        # an infinite product could pass the line search; NaN never does
+        return (
+            out if onp.all(onp.isfinite(out)) else onp.full_like(out, onp.nan)
+        )
+
+    return solve, product
 
 
 def _with_ctx(fn, has_ctx):
@@ -568,6 +673,7 @@ def newton_cg(
     cg_forcing: str = "ew",
     cg_maxit: int = 300,
     cg_precision: str = "float64",
+    cg_device: jax.Device | None = None,
     line_search: str = "exact",
     refresh: int = 5,
     max_steps: int = 100,
@@ -607,6 +713,14 @@ def newton_cg(
         CG tolerance floor, forcing (``"ew"`` or ``"fixed"``) and iteration cap per step.
     cg_precision : {"float64", "float32"}
         Precision of the CG products (accumulation stays float64).
+    cg_device : jax.Device, optional
+        Experimental: with ``cg_precision="float32"`` and a ``context`` (or ``relinearize``), run CG and the line search's products in
+        float32 on this device (e.g. an Apple GPU), using ``hvp_lowprec``, or else ``hvp``. ``value_and_grad`` stays float64, and
+        ``"converged"`` rests on a float64 gradient (with ``dtol``, on a float64 bound of the decrement). If the context or flux does
+        not fit in float32, this warns and runs in float64 without the device. Products can still leave float32's range (a very small
+        error squared, say), so scale the data near 1; a failed device solve warns once. A stored dense matrix at 128 pixels may be
+        slower than the CPU option (seen with an earlier version, not re-timed). Tested on one Apple GPU.
+        Worth trying for images about 128 pixels across with around 1e5 visibilities; use ``cg_precision="float32"`` alone for small ones.
     line_search, refresh : {"exact", "quadratic"}, int
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
@@ -639,7 +753,7 @@ def newton_cg(
     Raises
     ------
     ValueError
-        For an unknown ``line_search``, ``cg_precision`` or ``positivity``, ``cg_precision="float32"`` without ``hvp_lowprec``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
+        For an unknown ``line_search``, ``cg_precision`` or ``positivity``, ``cg_precision="float32"`` without ``hvp_lowprec`` or ``cg_device``, ``cg_device`` with ``cg_precision="float64"``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
     """
     if line_search not in ("exact", "quadratic"):
         raise ValueError(f"bad line_search {line_search!r}")
@@ -647,7 +761,11 @@ def newton_cg(
         raise ValueError(f"bad cg_precision {cg_precision!r}")
     if positivity not in ("boundary", "log"):
         raise ValueError(f"bad positivity {positivity!r}")
-    if cg_precision == "float32" and hvp_lowprec is None:
+    if cg_device is not None and cg_precision != "float32":
+        raise ValueError("cg_device needs cg_precision='float32'")
+    if cg_device is not None and context is None and not relinearize:
+        raise ValueError("cg_device needs its data in context")
+    if cg_precision == "float32" and hvp_lowprec is None and cg_device is None:
         raise ValueError("cg_precision='float32' needs hvp_lowprec")
     f = _check_inputs(f0, weight, flux)
     n = f.size
@@ -659,14 +777,33 @@ def newton_cg(
         context = np.asarray(f)
     diag = _diag_like(hessian_diag, f)
     shift = 4.0 * a
-    vg, solver, hv = _kernels(  # compiled here, outside the clock
+    if cg_device is not None and not _fits_float32((context, flux)):
+        warnings.warn(
+            "cg_device: the context or flux does not fit in float32; "
+            "running CG in float64 without it",
+            stacklevel=3,
+        )
+        cg_device = hvp_lowprec = None
+        cg_precision = "float64"
+    warm = (np.asarray(f), diag, shift, context)
+    lowprec = hvp_lowprec if cg_precision == "float32" else None
+    quadratic = line_search == "quadratic"
+    vg, solver, exact = _kernels(  # compiled here, outside the clock
         value_and_grad,
         hvp,
-        hvp_lowprec if cg_precision == "float32" else None,
+        None if cg_device is not None else lowprec,
         context is not None,
-        (np.asarray(f), diag, shift, context),
-        line_search == "quadratic" or stop is not None,
+        warm,
+        quadratic or stop is not None or cg_device is not None,
+        cg_device is None,  # the device brings its own solver
     )
+    hv = exact
+    if cg_device is not None:
+        low = hvp if lowprec is None else lowprec
+        solver, product = _device_kernels(
+            low, cg_device, warm, flux, quadratic
+        )
+        hv = product if quadratic else exact
     counts = dict(hvps=0, vgs=0)
 
     def data_vg(x):
@@ -681,12 +818,23 @@ def newton_cg(
     trace: list = []
     steps, strikes, accepted, eta, fstate = 0, 0, 0, None, forcing.state()
     reason, decrement = "max_steps", float("nan")
+    stale = False  # gd carries float32 products: re-evaluate before it decides
+
+    def refresh_gradient():
+        nonlocal d, gd, J, stale
+        d, gd = data_vg(f)
+        J = d + _entropy(f, a, q)
+        stale = False
+
     while True:
         if relinearize:
             context = np.asarray(f)
         g = gd + _entropy_grad(f, a, q)
         gmax = float(onp.max(onp.abs(g)))
         if gtol is not None and gmax < gtol:
+            if stale:
+                refresh_gradient()
+                continue
             reason = "converged"
             break
         if steps >= max_steps and stop is None:
@@ -711,18 +859,32 @@ def newton_cg(
         decrement = -0.5 * float(g @ df)
         # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor;
         # faint pixels barely move it (share ~ f g²), so it also needs a small unit-free gradient
+        near = dtol and decrement < dtol and _gap(g, a, q, diag) < dtol
         sure = ok and eta <= forcing.floor
-        if dtol and decrement < dtol and sure and _gap(g, a, q, diag) < dtol:
+        if near and stale:
+            refresh_gradient()
+            continue
+        if near and cg_device is not None:
+            # one float64 product bounds the decrement, whatever the device returned
+            Hx = 0.5 * onp.asarray(exact(np.asarray(df), context))
+            counts["hvps"] += 1
+            x = 0.5 * df / onp.sqrt(f)
+            sure = ok and _bounds(f, g, x, Hx, shift)[1] < dtol
+        if near and sure:
             reason = "converged"
             break
         gdf = float(g @ df)
         if line_search == "quadratic" or stop is not None:
-            Td = onp.asarray(hv(np.asarray(df), context))
+            product = exact if stop is not None else hv  # `stop` needs float64
+            Td = onp.asarray(product(np.asarray(df), context))
             counts["hvps"] += 1
             curv, gd_df = float(df @ Td), float(gd @ df)
         if stop is not None:  # df = 2 √f x, so H_d √f x = H_d df / 2
             x = 0.5 * df / onp.sqrt(f)
             if stop(f, g, _bounds(f, g, x, 0.5 * Td, shift)[1]):
+                if stale:
+                    refresh_gradient()
+                    continue
                 reason = "converged"
                 break
             if steps >= max_steps:
@@ -749,6 +911,9 @@ def newton_cg(
         first = 1.0 if positivity == "log" else _boundary_step(f, df)
         found = _armijo(J, gdf, first, trial)
         if found is None:
+            if stale:  # perhaps the drift's fault: not a strike
+                refresh_gradient()
+                continue
             strikes += 1
             if strikes >= 2:
                 reason = "stalled"
@@ -761,6 +926,9 @@ def newton_cg(
             if accepted % max(int(refresh), 1) == 0:
                 dn, gdn = data_vg(fn)
                 Jn = dn + _entropy(fn, a, q)
+                stale = False
+            else:
+                stale = hv is not exact
         f, d, gd, J = fn, dn, gdn, Jn
         steps += 1
         trace.append((steps, time.perf_counter() - t0, J))

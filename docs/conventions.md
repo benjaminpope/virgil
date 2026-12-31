@@ -253,22 +253,21 @@ Float32 is why absolute times are stored as `dt`. Matrix products and Fourier tr
 
 ### Apple GPUs (experimental)
 
-Experimental: not tested in CI, and it relies on the third-party alpha backend [jax-graft](https://github.com/dfm/jax-graft), which supports float32 and complex64 only. Install `jax-graft`, start Python with `JAX_PLATFORMS=cpu,mtl` so the CPU stays the default device, and scope the GPU around a batched float32 call:
+Experimental: not tested in CI, and it relies on the third-party alpha backend [jax-graft](https://github.com/dfm/jax-graft), which supports float32 and complex64 only. Use a separate environment with `jax` below 0.12 and `jax-graft`: virgil's lock file has `jax` 0.12, and with 0.12.1 random draws fail on Metal. Start Python with `JAX_PLATFORMS=cpu,mtl`, and scope the GPU around one call:
 
 ```python
 import jax
 from virgil.grid_fit import likelihood_grid
 from virgil.models import BinaryModelCartesian
 
-mtl = jax.devices("mtl")[0]
-with jax.default_device(mtl):
+with jax.default_device(jax.devices("mtl")[0]):
     log_like = likelihood_grid(BinaryModelCartesian, data=data, grid=grid)
 ```
 
-- Good for [`likelihood_grid`][virgil.grid_fit.likelihood_grid] and [`injection_recovery`][virgil.detection.injection_recovery]: on an M4 MacBook Air (2026-12-03, 24-baseline fixture) about 3–6× faster warm than its CPU at 2 threads, and within about 0.1 in log-likelihood of CPU float32 on a peak of 281.
-- Keep on the CPU: `fit`, NUTS, pipelines and anything float64. Sequential work is much slower on Metal, so do not make it the default device.
-- `fit` (float64 by default), `laplace_cov`, `rescale_errors`, `error_scale`, `log_evidence`, `laplace_samples`, `kkt_report`, `newton_polish` and the radio `clean` move their float64 work to the CPU by themselves, even inside a GPU scope, so keep `cpu` in `JAX_PLATFORMS`: without it float64 work raises an error. Other float64 steps are not tested inside a GPU scope. The result of `fit` comes back on the GPU when the ambient precision is float32; with x64 on globally it stays on the CPU. The scope decides the device, not the data: called outside a GPU scope, `fit` runs on the CPU even if the data are on the GPU.
-- Known limit (2026-12-03): with jax 0.12.1 and jax-graft 0.0.5, `jax.random.normal` fails on Metal, so `injection_recovery` cannot draw there; jax 0.12.0.1 works.
+- It pays for large repeated [`likelihood_grid`][virgil.grid_fit.likelihood_grid] and [`injection_recovery`][virgil.detection.injection_recovery] calls, and for [`newton_cg`][virgil.newton_cg.newton_cg] on large images (`cg_device=`). Keep `fit`, NUTS and pipelines on the CPU.
+- The scope, not where the data are, decides the device. Don't make the GPU the default device.
+- Keep `cpu` in `JAX_PLATFORMS`: `fit`, `laplace_cov`, `rescale_errors`, `error_scale`, `log_evidence`, `laplace_samples`, `kkt_report`, `newton_polish` and the radio `clean` move their float64 work there by themselves, even inside a GPU scope. Other float64 steps are not tested inside one.
+- The result of `fit` comes back on the GPU when the ambient precision is float32. Report numbers computed in float64 on the CPU.
 
 Only `"gpu"` gets the accelerator batch and memory budgets (calibrated on an A100); Metal, TPU and the CPU get the CPU ones. Pass `batch_size=` or `memory_budget=` to override.
 
