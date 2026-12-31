@@ -300,9 +300,10 @@ virgil's own derivation.
 
 The amplitude scale s, one per exposure, is marginalized analytically under
 s ~ N(1, `scale_sd`²). It absorbs losses of coherence and calibration errors
-shared by the triangles of an exposure. The default width 0.5 is much wider
-than such errors (0.15 rad of jitter loses 3%) and narrow enough that s is
-seldom negative; `scale_sd=None` fixes s at 1.
+shared by the triangles of an exposure. The default width 0.5 is meant to be
+weakly informative: wide enough for a coherence loss of some tens of per cent,
+so that the data set s, and narrow enough that s < 0 has little prior weight
+(2%). `scale_sd=None` fixes s at 1.
 
 **Limits.**
 
@@ -330,7 +331,9 @@ phases; calibration gains and closure-phase offsets. There is no
 signal-to-noise cut, since cutting on measured values selects on the noise.
 The pipelines do not take bispectrum data; use [`fit`][virgil.fitting.fit].
 `phi_error` and `phi_scale` do not apply; scale its errors with
-`with_error_scale({"bispectrum": s})`.
+`with_error_scale({"bispectrum": s})`, or fit the factor with
+[`rescale_errors`][virgil.detection.rescale_errors]; either multiplies the
+whole covariance by s².
 
 ## Error floors
 

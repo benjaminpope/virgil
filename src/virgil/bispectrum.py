@@ -232,7 +232,8 @@ class BispectrumBlock(_Block):
         # each under C, which depends on them, so two passes from 1.
         for _ in range(0 if scale_sd is None else 2):
             block = cls._assemble(ref_scale=ref_scale, **fields)
-            ref_scale = onp.abs(block._fitted_scales(block._reference()))
+            fitted = block._fitted_scales(block._reference())
+            ref_scale = onp.abs(onp.asarray(fitted, float))
         return cls._assemble(ref_scale=ref_scale, **fields)
 
     @classmethod
@@ -344,18 +345,17 @@ class BispectrumBlock(_Block):
         """Each triangle's posterior mean amplitude scale, given the model."""
         n = self.i1.size
         if self.scale_sd is None or not n:
-            return onp.ones(n)
-        u = onp.asarray(self._solve(prediction) * self.scale_sd)
-        y = onp.asarray(self._solve(np.asarray(self.values, prediction.dtype)))
-        scales = onp.zeros(n)
-        for label in onp.unique(self.exposure):
-            tri = onp.flatnonzero(self.exposure == label)
-            rows = onp.concatenate([tri, tri + n])
-            # s = 1 + scale_sd ω, with ω ~ N(0, 1)
-            residual = y[rows] - u[rows] / self.scale_sd
-            omega = u[rows] @ residual / (1 + u[rows] @ u[rows])
-            scales[tri] = 1 + self.scale_sd * omega
-        return scales
+            return np.ones(n, prediction.dtype)
+        u = self._solve(prediction) * self.scale_sd
+        y = self._solve(np.asarray(self.values, prediction.dtype))
+        u_rows = self._columns(u)[..., 0]
+        # s = 1 + scale_sd ω, with ω ~ N(0, 1)
+        residual = self._columns(y)[..., 0] - u_rows / self.scale_sd
+        omega = np.sum(u_rows * residual, 1) / (1 + np.sum(u_rows**2, 1))
+        scales = 1 + self.scale_sd * omega
+        out = np.zeros(2 * n, scales.dtype)
+        out = out.at[self.scale_rows].set(scales[:, None], mode="drop")
+        return out[:n]
 
     def gain_legs(self):
         return ()  # gains are refused with a bispectrum

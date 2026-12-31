@@ -13,9 +13,12 @@ import jax.numpy as np
 import numpy as onp
 import pytest
 
+from virgil.detection import rescale_errors
+from virgil.epochs import marginal_loglike
 from virgil.imaging import diagnose
 from virgil.likelihood import model_loglike, whitened_residuals
-from virgil.models import BinaryModelCartesian, Image
+from virgil.limits import injection_limits
+from virgil.models import BinaryModelCartesian, Image, PointSource, System
 from virgil.noise_spec import apply_noise_spec
 from virgil.oidata import OIData
 from virgil.pipeline import BinaryPipeline
@@ -164,7 +167,7 @@ def dense_group(v, legs, baseline, flip, d_amp, d_phi, scale, q):
     return W @ R @ W.T
 
 
-def dense(data, geom, reference, scale_sd, q=0.3):
+def dense(data, geom, reference, scale_sd, q=0.3, factor=1.0):
     """Log-likelihood of ``data``'s amplitudes and phases about MODEL, by
     dense matrices: the reference's scales, then each exposure's marginal by
     quadrature over its scale."""
@@ -225,6 +228,7 @@ def dense(data, geom, reference, scale_sd, q=0.3):
             used, scale = scale, abs(top / bottom)
             if _ == 2:
                 scale = used
+        covs = [factor**2 * C for C in covs]
         s = onp.linspace(-4, 6, 20001) if scale_sd else onp.array([1.0])
         log_p = onp.zeros(s.size)
         for r, C in zip(rows, covs):
@@ -254,6 +258,35 @@ def test_matches_the_dense_covariance(n_tel, reverse, scale_sd, binary, x64):
     expected = dense(data, geometry(**kw), reference, scale_sd)
     assert model_loglike(model, data) == pytest.approx(expected, rel=1e-8)
     assert data.has_model_covariance == (scale_sd is not None)
+
+
+def test_rescaled_errors_scale_the_whole_covariance(x64):
+    model = BinaryModelCartesian(DRA, DDEC, FLUX)
+    kw = dict(n_tel=4, n_frame=2, n_wave=2)
+    data = closure_data(**kw).with_bispectrum(model, vis="drop")
+    scaled = data.with_error_scale({"bispectrum": 1.5})
+    expected = dense(data, geometry(**kw), model, 0.5, factor=1.5)
+    assert model_loglike(model, scaled) == pytest.approx(expected, rel=1e-8)
+
+
+@pytest.mark.parametrize("scale_sd", [None, 0.5])
+def test_rescale_errors_recovers_underquoted_errors(scale_sd):
+    """Noise 1.5 times the quoted errors: each of 5 draws of 640 rows fixes
+    the factor to about 0.04, so their mean to 0.02 (limit: 3 of those)."""
+    data = closure_data(4, 4, 20).with_bispectrum(
+        MODEL, vis="drop", scale_sd=scale_sd
+    )
+    factors = []
+    for k in range(5):
+        sim = data.with_model(MODEL, key=jax.random.key(k), noise_scale=1.5)
+        out, found = rescale_errors(MODEL, sim)
+        factors.append(found["bispectrum"])
+    assert onp.mean(factors) == pytest.approx(1.5, abs=0.06)
+    onp.testing.assert_allclose(
+        out.extras[-1].errors,
+        found["bispectrum"] * sim.extras[-1].errors,
+        rtol=1e-5,
+    )
 
 
 def test_finite_gradient_at_a_null(x64):
@@ -451,6 +484,22 @@ def test_pipelines_refuse_a_bispectrum(tmp_path):
     for given in (data, [data], {"night": {"a": data}}):
         with pytest.raises(ValueError, match="do not support bispectrum"):
             BinaryPipeline(given, output=tmp_path)
+
+
+@pytest.mark.parametrize("scale_sd", [None, 0.5])
+def test_limits_grids_and_epoch_scores_run(scale_sd):
+    star = PointSource(1.0)
+    template = System(star=star, comp=PointSource(0.01))
+    grid = {
+        "comp.dra": np.linspace(-8, 8, 3),
+        "comp.ddec": np.linspace(-8, 8, 3),
+        "comp.flux": np.array([0.01]),
+    }
+    data = closure_data(4, 3, 4).with_bispectrum(vis="drop", scale_sd=scale_sd)
+    data = data.with_model(star, key=jax.random.key(1))
+    limit = onp.asarray(injection_limits(template, data, grid, 3.0))
+    assert onp.all(onp.isfinite(limit) & (limit > 0))
+    assert onp.isfinite(marginal_loglike(MODEL, data))
 
 
 def test_without_phases_nothing_fixes_the_position():
