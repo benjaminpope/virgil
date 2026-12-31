@@ -1,5 +1,7 @@
 """Tests for virgil.newton_cg against a host-numpy reference of the virgil-validation solver (alma_optim 2500710)."""
 
+import contextlib
+
 import jax
 import jax.numpy as np
 import numpy as onp
@@ -1028,9 +1030,9 @@ def test_relinearize_passes_the_iterate_to_the_hessian():
     assert onp.max(onp.abs(g)) < 1e-9
 
 
-def _on_device(device, line_search="quadratic", hvp_lowprec=None, **kw):
+def _on_device(device, line_search, hvp_lowprec=None, seed=0, **kw):
     """A ``cg_device`` run of `_problem` with its data in the context, and the float64 ``T`` and ``r``."""
-    T, r, flux = _problem()
+    T, r, flux = _problem(seed)
     vg, hvp, _ = _ctx_problem()
     res = newton_cg(
         vg,
@@ -1045,7 +1047,6 @@ def _on_device(device, line_search="quadratic", hvp_lowprec=None, **kw):
         line_search=line_search,
         hvp_lowprec=hvp_lowprec,
         max_steps=60,
-        dtol=1e-12,
         **kw,
     )
     return res, T, r, flux
@@ -1053,36 +1054,109 @@ def _on_device(device, line_search="quadratic", hvp_lowprec=None, **kw):
 
 @pytest.mark.parametrize("line_search", ["exact", "quadratic"])
 def test_cg_device_runs_float32_and_reaches_the_float64_optimum(line_search):
-    """The CPU stands in for the device; its kernel compiles once."""
+    """The CPU stands in for the device; its kernels compile once."""
     seen = []
 
     def lo(v, ctx):
         seen.append((v.dtype, ctx[0].dtype))
         return ctx[0] @ v
 
+    cpu = jax.devices("cpu")[0]
     for _ in range(2):
-        res, T, r, flux = _on_device(jax.devices("cpu")[0], line_search, lo)
+        res, T, r, flux = _on_device(cpu, line_search, lo, dtol=1e-12)
+    traced = len(seen)
     base, _, _ = _run(T, r, flux, max_steps=60, dtol=1e-12)
     assert res.reason == "converged"
-    assert seen == [(np.float32, np.float32)]  # one trace over both runs
+    assert seen and all(d == (np.float32, np.float32) for d in seen)
+    assert traced <= 2  # one CG trace and one product trace over both runs
     # limit: science: pixels equal to 1e-6 of the peak, far below any noise
     assert _rel(res.f, base.f) < 1e-6
 
 
-@pytest.mark.parametrize("factor", [1.5, onp.nan])
-def test_cg_device_converges_only_on_the_cpu_solve(factor):
-    """A wrong or all-NaN device product cannot decide "converged"."""
+@pytest.mark.parametrize("test", ["gtol", "dtol", "stop"])
+def test_cg_device_converges_only_on_a_float64_gradient(test):
+    """A device product 1% wrong, and no refresh, drifts the updated gradient; "converged" must hold for the true one."""
+    tol = dict(gtol=1e-6, dtol=1e-12, stop=1e-12)[test]
+    seen = []
+
+    def stop(f, g, upper):
+        seen.append(g)
+        return upper < tol
+
     res, T, r, flux = _on_device(
         jax.devices("cpu")[0],
-        hvp_lowprec=lambda v, ctx: factor * (ctx[0] @ v),
+        "quadratic",
+        lambda v, ctx: 1.01 * (ctx[0] @ v),
+        refresh=1000,
+        # "stop" takes float64 products along df: "log" adds a device one
+        positivity="log" if test == "stop" else "boundary",
+        **{test: stop if test == "stop" else tol},
     )
-    base, _, _ = _run(T, r, flux, max_steps=60, dtol=1e-12)
     f = res.f
     g = T @ f - r + W / flux * onp.log(f * N / flux)
-    decrement = 0.5 * g @ onp.linalg.solve(T + onp.diag(W / flux / f), g)
+    H = T + onp.diag(W / flux / f)
+    decrement = 0.5 * g @ onp.linalg.solve(H, g)
     assert res.reason == "converged"
-    # limit: science: the dtol asked of newton_cg
-    assert decrement < 1e-12
+    if test == "gtol":
+        # limit: science: the gtol asked of newton_cg
+        assert onp.max(onp.abs(g)) < tol
+    else:
+        # limit: science: the dtol asked of newton_cg
+        assert decrement < tol
+    if test == "dtol":
+        # limit: science: the reported decrement is that of the true gradient,
+        # to the 1e-3 relative residual of CG
+        assert res.decrement == pytest.approx(decrement, rel=1e-2)
+    if test == "stop":
+        # limit: rounding: the gradient that ended the run is float64
+        onp.testing.assert_allclose(seen[-1], g, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("line_search", ["exact", "quadratic"])
+def test_cg_device_non_finite_products_never_converge(line_search):
+    res, T, r, flux = _on_device(
+        jax.devices("cpu")[0],
+        line_search,
+        lambda v, ctx: np.nan * v,
+        dtol=1e9,  # any finite solve would pass
+    )
+    assert res.reason in ("max_steps", "stalled")
+    assert onp.isfinite(res.f).all() and onp.isfinite(res.value)
+    if line_search == "exact":
+        assert res.steps > 0  # the steepest-descent fallback
+
+
+@pytest.mark.parametrize(
+    "unit, fits", [(1e-18, True), (1e-20, False), (1e20, False)]
+)
+def test_cg_device_in_other_flux_units(unit, fits):
+    """Flux units put 1/unit² in the context: CG runs in units of the flux, or in float64 (warned) if the context does not fit float32."""
+    T, r, flux = _problem()
+    vg, hvp, _ = _ctx_problem()
+
+    def run(**kw):
+        return newton_cg(
+            vg,
+            hvp,
+            onp.full(N, unit * flux / N),
+            weight=W,
+            flux=unit * flux,
+            hessian_diag=onp.diag(T) / unit**2,
+            context=(np.asarray(T / unit**2), np.asarray(r / unit)),
+            line_search="quadratic",
+            dtol=1e-12,
+            max_steps=60,
+            **kw,
+        )
+
+    base = run()
+    with (
+        contextlib.nullcontext()
+        if fits
+        else pytest.warns(UserWarning, match="float32")
+    ):
+        res = run(cg_precision="float32", cg_device=jax.devices("cpu")[0])
+    assert base.reason == res.reason == "converged"
     # limit: science: pixels equal to 1e-6 of the peak, far below any noise
     assert _rel(res.f, base.f) < 1e-6
 
@@ -1116,10 +1190,45 @@ def test_cg_device_grows_a_pixel_below_float32():
     assert _rel(res.f, base.f) < 1e-6
 
 
-def test_cg_device_needs_float32():
+def test_cg_device_step_too_small_is_not_certified():
+    """A device whose products are far too stiff returns a tiny step and decrement; the float64 bound refuses them."""
     T, r, flux = _problem()
-    with pytest.raises(ValueError, match="cg_device"):
-        _run(T, r, flux, cg_device=jax.devices("cpu")[0])
+    best = _run(T, r, flux, max_steps=60, dtol=1e-12)[0].f
+    H = T + onp.diag(W / flux / best)
+    # off the optimum along the softest direction: small in every pixel
+    soft = onp.linalg.eigh(H)[1][:, 0]
+    f0 = best + 0.5 * onp.min(best / onp.abs(soft)) * soft
+    g = T @ f0 - r + W / flux * onp.log(f0 * N / flux)
+    decrement = 0.5 * g @ onp.linalg.solve(T + onp.diag(W / flux / f0), g)
+    gap = onp.max(0.5 * g * g / (W / flux * N / flux + onp.diag(T)))
+    dtol = float(onp.sqrt(gap * decrement))
+    assert gap < dtol < decrement  # the per-pixel test alone would pass
+    vg, hvp, _ = _ctx_problem()
+    res = newton_cg(
+        vg,
+        hvp,
+        f0,
+        weight=W,
+        flux=flux,
+        hessian_diag=onp.diag(T),
+        context=(np.asarray(T), np.asarray(r)),
+        cg_precision="float32",
+        cg_device=jax.devices("cpu")[0],
+        hvp_lowprec=lambda v, ctx: ctx[0] @ v + 1e3 * v,
+        cg_forcing="fixed",
+        dtol=dtol,
+        max_steps=1,
+    )
+    assert res.reason == "max_steps"
+
+
+def test_cg_device_needs_float32_and_context():
+    T, r, flux = _problem()
+    cpu = jax.devices("cpu")[0]
+    with pytest.raises(ValueError, match="float32"):
+        _run(T, r, flux, cg_device=cpu)
+    with pytest.raises(ValueError, match="context"):
+        _run(T, r, flux, cg_device=cpu, cg_precision="float32")
 
 
 @pytest.mark.parametrize("line_search", ["exact", "quadratic"])
@@ -1128,7 +1237,7 @@ def test_cg_device_on_an_apple_gpu(line_search):
         mtl = jax.devices("mtl")[0]
     except RuntimeError:
         pytest.skip("no Apple GPU (jax-graft)")
-    res, T, r, flux = _on_device(mtl, line_search)
+    res, T, r, flux = _on_device(mtl, line_search, dtol=1e-12)
     base, _, _ = _run(T, r, flux, max_steps=60, dtol=1e-12)
     assert res.reason == "converged"
     # limit: science: pixels equal to 1e-6 of the peak, far below any noise
