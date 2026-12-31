@@ -725,7 +725,7 @@ def newton_cg(
         ``"quadratic"`` costs one ``hvp`` per step and refreshes with ``value_and_grad`` every ``refresh`` accepted steps; valid only for a data
         term quadratic in ``f``.
     max_steps, dtol, gtol : int, float, float
-        Step cap; stop (optional) when a converged step's decrement ``−½ g·df`` is below ``dtol`` and ``max_i ½ g_i² / (w/(F q) + H_ii) < dtol`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
+        Step cap; stop (optional) when a converged step's decrement ``−½ g·df``, and its float64 upper bound from the CG residual (`decrement_bounds`, one more ``hvp``), are below ``dtol`` and ``max_i ½ g_i² / (w/(F q) + H_ii) < dtol`` (the decrement alone is blind to faint pixels), or ``max |∇J|`` is below ``gtol``.
     time_budget_s, callback : float, callable, optional
         Stop between steps after this many seconds (compilation excluded); ``callback(step, f, value)`` after each accepted step.
     context : pytree, optional
@@ -734,10 +734,10 @@ def newton_cg(
         The ``forcing_state`` of an earlier result, to continue its Eisenstat–Walker history instead of restarting at ``eta_max`` (default: restart). Experimental: the residual ratio then spans two objectives (new nuisances), so it is a heuristic, safe through the ``[floor, eta_max]`` clip.
     stop : callable, optional
         ``stop(f, g, upper) -> bool`` at each iterate, with the gradient ``g`` and the upper bound of `decrement_bounds` for its Newton
-        system (one more ``hvp`` per step for ``"exact"``); ``True`` ends the run as ``"converged"``.
+        system (one more ``hvp`` per step for ``"exact"``, or with ``positivity="log"``); ``True`` ends the run as ``"converged"``.
     relinearize : bool, optional
         For a Hessian that depends on the image (Gauss–Newton of nonlinear data): the callables' context is the current iterate, so they are
-        ``value_and_grad(f, f)`` and ``hvp(v, f)``; ``context`` must be ``None``.
+        ``value_and_grad(f, f)`` and ``hvp(v, f)``; ``context`` must be ``None``, and ``line_search`` ``"exact"`` (the data are not quadratic).
     positivity : {"boundary", "log"}, optional
         How ``f > 0`` is kept. ``"boundary"`` cuts the whole step back to 0.9 of
         the way to the first zero, so one dim pixel shortens every step.
@@ -753,7 +753,9 @@ def newton_cg(
     Raises
     ------
     ValueError
-        For an unknown ``line_search``, ``cg_precision`` or ``positivity``, ``cg_precision="float32"`` without ``hvp_lowprec`` or ``cg_device``, ``cg_device`` with ``cg_precision="float64"``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
+        For an unknown ``line_search``, ``cg_precision`` or ``positivity``, ``cg_precision="float32"`` without ``hvp_lowprec`` or ``cg_device``, ``cg_device`` with ``cg_precision="float64"``, ``relinearize`` with ``line_search="quadratic"``, or ``f0 <= 0``, ``weight <= 0`` or ``flux <= 0``.
+    TypeError
+        With ``dtol`` or ``stop``, if ``hvp`` returns float32: the bound needs float64.
     """
     if line_search not in ("exact", "quadratic"):
         raise ValueError(f"bad line_search {line_search!r}")
@@ -767,6 +769,12 @@ def newton_cg(
         raise ValueError("cg_device needs its data in context")
     if cg_precision == "float32" and hvp_lowprec is None and cg_device is None:
         raise ValueError("cg_precision='float32' needs hvp_lowprec")
+    if relinearize and line_search == "quadratic":
+        # its extrapolated gradient could pass a test on an unfinished image
+        raise ValueError(
+            "relinearize=True is for data that are not quadratic: "
+            "use line_search='exact'"
+        )
     f = _check_inputs(f0, weight, flux)
     n = f.size
     a = weight / flux
@@ -794,7 +802,7 @@ def newton_cg(
         None if cg_device is not None else lowprec,
         context is not None,
         warm,
-        quadratic or stop is not None or cg_device is not None,
+        quadratic or stop is not None or cg_device is not None or bool(dtol),
         cg_device is None,  # the device brings its own solver
     )
     hv = exact
@@ -819,6 +827,7 @@ def newton_cg(
     steps, strikes, accepted, eta, fstate = 0, 0, 0, None, forcing.state()
     reason, decrement = "max_steps", float("nan")
     stale = False  # gd carries float32 products: re-evaluate before it decides
+    certify = False  # this pass solves at the floor, to judge a loose solve
 
     def refresh_gradient():
         nonlocal d, gd, J, stale
@@ -849,7 +858,7 @@ def newton_cg(
         fresh = eta is None or strikes == 0
         eta = (
             forcing.next(float(onp.linalg.norm(2 * onp.sqrt(f) * g)))
-            if fresh
+            if fresh and not certify
             else forcing.floor
         )
         df, k, ok = _direction(
@@ -857,15 +866,15 @@ def newton_cg(
         )
         counts["hvps"] += k
         decrement = -0.5 * float(g @ df)
-        # a loose or failed solve underestimates the decrement: certify only a converged solve at the floor;
+        # CG gives the decrement from below: certify only a converged solve at the floor that the bound confirms;
         # faint pixels barely move it (share ~ f g²), so it also needs a small unit-free gradient
         near = dtol and decrement < dtol and _gap(g, a, q, diag) < dtol
         sure = ok and eta <= forcing.floor
         if near and stale:
             refresh_gradient()
             continue
-        if near and cg_device is not None:
-            # one float64 product bounds the decrement, whatever the device returned
+        if near and (sure or cg_device is not None):
+            # one float64 product bounds the decrement: CG, at its floor or on a device, can leave it far below
             Hx = 0.5 * onp.asarray(exact(np.asarray(df), context))
             counts["hvps"] += 1
             x = 0.5 * df / onp.sqrt(f)
@@ -873,8 +882,13 @@ def newton_cg(
         if near and sure:
             reason = "converged"
             break
+        # at rounding level "ew" never tightens by itself: ask for the floor
+        certify = bool(near) and eta > forcing.floor
+        if certify:
+            continue
         gdf = float(g @ df)
-        if line_search == "quadratic" or stop is not None:
+        # "log" steps leave the line df, so `trial` makes its own product
+        if stop is not None or (quadratic and positivity != "log"):
             product = exact if stop is not None else hv  # `stop` needs float64
             Td = onp.asarray(product(np.asarray(df), context))
             counts["hvps"] += 1
