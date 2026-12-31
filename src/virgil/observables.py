@@ -18,6 +18,10 @@ predicts its data and whitens its own residuals:
   ([`VisibilityAmplitude`][virgil.observables.VisibilityAmplitude]);
 * ``"t3amp"``: triple amplitudes |V_ab V_bc V_ac|
   ([`TripleAmplitude`][virgil.observables.TripleAmplitude]);
+* ``"bispectrum"``: the complex bispectrum, replacing the closure phases and
+  ``"t3amp"``
+  ([`BispectrumBlock`][virgil.observables.BispectrumBlock], experimental,
+  made by [`OIData.with_bispectrum`][virgil.oidata.OIData.with_bispectrum]);
 * ``"visphi"``: differential phases, the exact arg V(λ) with the
   pipeline's continuum normalization applied as a linear operator
   ([`DifferentialPhase`][virgil.observables.DifferentialPhase]).
@@ -36,10 +40,12 @@ import jax.numpy as np
 import jax.scipy.linalg as jsl
 import numpy as onp
 
+from ._closure import ClosureNoise
 from ._linear import arrow_problem, posterior, whiten_blocks
 from ._utils import group_indices, wrap_phase
 
 __all__ = [
+    "BispectrumBlock",
     "DifferentialPhase",
     "FluxSpectrum",
     "KINDS",
@@ -50,7 +56,17 @@ __all__ = [
 ]
 
 # Extra observables, in the order they follow vis and phi in the data vector.
-KINDS = ("flux", "nflux", "corrflux", "visamp", "t3amp", "visphi")
+KINDS = (
+    "flux",
+    "nflux",
+    "corrflux",
+    "visamp",
+    "t3amp",
+    "visphi",
+    "bispectrum",
+)
+
+__provisional__ = ("BispectrumBlock",)
 
 
 def in_ranges(wavel, ranges):
@@ -238,6 +254,11 @@ class _Block(eqx.Module):
     def n_independent(self):
         return int(onp.size(self.values))
 
+    @property
+    def n_white(self):
+        """The number of rows :meth:`whiten` returns."""
+        return self.n_data
+
     def whiten(self, prediction, data, errors):
         """Whitened residuals and their effective errors."""
         return (prediction - data) / errors, errors
@@ -301,7 +322,8 @@ class TripleAmplitude(_Block):
         amp = np.abs(cvis)
         return amp[self.i1] * amp[self.i2] * amp[self.i3]
 
-    def subset(self, keep, new_index, flux_keep=None):
+    def _kept(self, keep, new_index):
+        """``(rows, legs)`` of the triangles that ``keep`` leaves whole."""
         if onp.any(keep[self.i1] != keep[self.i2]) or onp.any(
             keep[self.i1] != keep[self.i3]
         ):
@@ -309,8 +331,117 @@ class TripleAmplitude(_Block):
                 "A triple amplitude would be split between parts."
             )
         rows = onp.flatnonzero(keep[self.i1])
-        legs = [new_index[i[rows]].astype(onp.int32) for i in self.gain_legs()]
+        legs = [
+            new_index[i[rows]].astype(onp.int32)
+            for i in (self.i1, self.i2, self.i3)
+        ]
+        return rows, legs
+
+    def subset(self, keep, new_index, flux_keep=None):
+        rows, legs = self._kept(keep, new_index)
         return TripleAmplitude(self.values[rows], self.errors[rows], *legs)
+
+
+class BispectrumBlock(TripleAmplitude):
+    """The complex bispectrum of closure triangles (experimental).
+
+    ``values``: all real then all imaginary parts of B e^{-iφ}, φ = ``phase``.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+
+    Source: elliptical noise of Thiébaut & Young (2017, Eq. 53),
+    [references](../references.md#thiebaut2017); the real parts' correlation
+    |T||T|ᵀ/3 is virgil's own derivation.
+
+    """
+
+    phase: jax.Array = None  # radians, per triangle
+    radial: ClosureNoise | None = None  # None only with no triangle
+    tangential: ClosureNoise | None = None
+    kind: str = eqx.field(static=True, default="bispectrum")
+
+    def gain_legs(self):
+        return ()  # gains are refused with a bispectrum
+
+    @property
+    def n_independent(self):
+        if self.radial is None:
+            return 0
+        return self.radial.size + self.tangential.size
+
+    @property
+    def n_white(self):
+        return self.n_independent
+
+    def predict(self, model, cvis):
+        b = cvis[self.i1] * cvis[self.i2] * np.conj(cvis[self.i3])
+        b = b * np.exp(-1j * self.phase)
+        return np.concatenate([b.real, b.imag])
+
+    def whiten(self, prediction, data, errors):
+        if self.radial is None:
+            return prediction - data, errors
+        resid, n = prediction - data, self.i1.size
+        x_r, e_r = self.radial.whiten(resid[:n], errors[:n])
+        x_t, e_t = self.tangential.whiten(resid[n:], errors[n:])
+        return np.concatenate([x_r, x_t]), np.concatenate([e_r, e_t])
+
+    def subset(self, keep, new_index, flux_keep=None):
+        """The triangles kept; :meth:`with_noise` must follow."""
+        rows, legs = self._kept(keep, new_index)
+        both = onp.concatenate([rows, rows + self.i1.size])
+        return BispectrumBlock(
+            self.values[both],
+            self.errors[both],
+            *legs,
+            phase=self.phase[rows],
+        )
+
+    def with_noise(self, closure_noise):
+        """This block with its triangles' correlations."""
+        if not self.i1.size:
+            return self
+        legs = [self.i1, self.i2, self.i3]
+        return eqx.tree_at(
+            lambda b: (b.radial, b.tangential),
+            self,
+            (
+                closure_noise(legs, force=True, unsigned=True),
+                closure_noise(legs, force=True),
+            ),
+            is_leaf=lambda x: x is None,
+        )
+
+    def closure_data(self):
+        """``(amplitude, phase, d_amplitude, d_phase)`` of the data."""
+        n = self.i1.size
+        re, im = self.values[:n], self.values[n:]
+        amplitude = np.hypot(re, im)
+        phase = wrap_phase(self.phase + np.arctan2(im, re))
+        return amplitude, phase, self.errors[:n], self.errors[n:] / amplitude
+
+    def simulated(self, prediction, cvis, noise, key=None):
+        """These data replaced by the model plus correlated ``noise``."""
+        n = self.i1.size
+        # The phase becomes the model's, to match the likelihood's ellipse.
+        b = (prediction[:n] + 1j * prediction[n:]) * np.exp(1j * self.phase)
+        phase = np.angle(b)
+        values = np.concatenate([np.abs(b), np.zeros(n)]).astype(
+            self.values.dtype
+        )
+        if noise is not None and n:
+            values = values + np.concatenate(
+                [
+                    part.colour(
+                        noise[a : a + part.size], self.errors[a:][:n], n
+                    )
+                    for a, part in ((0, self.radial), (n, self.tangential))
+                ]
+            )
+        return eqx.tree_at(
+            lambda block: (block.values, block.phase), self, (values, phase)
+        )
 
 
 class FluxSpectrum(_Block):

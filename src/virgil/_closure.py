@@ -89,7 +89,15 @@ class ClosureNoise(eqx.Module):
 
     @classmethod
     def from_indices(
-        cls, i1, i2, i3, force=False, stations=None, frame=None, wavel=None
+        cls,
+        i1,
+        i2,
+        i3,
+        force=False,
+        stations=None,
+        frame=None,
+        wavel=None,
+        unsigned=False,
     ):
         """Build from closure-phase indices, or ``None`` if none correlate.
 
@@ -98,6 +106,8 @@ class ClosureNoise(eqx.Module):
 
         ``force`` builds it anyway for three telescopes (every group one
         triangle, whitened by its own σ), which closure-phase offsets need.
+
+        ``unsigned`` uses |T|, as for the triangles' amplitudes.
         """
         i1, i2, i3 = (onp.asarray(i, dtype=int) for i in (i1, i2, i3))
         signs = None
@@ -146,6 +156,8 @@ class ClosureNoise(eqx.Module):
                 if signs is None
                 else _incidence(g, i1, i2, i3, signs)
             ) / onp.sqrt(3.0)
+            if unsigned:
+                t = onp.abs(t)
             key = (t.shape, t.tobytes())
             if key not in factors:
                 left, singular, _ = onp.linalg.svd(t, full_matrices=False)
