@@ -6,7 +6,10 @@ analytically. Add them with
 [`OIData.with_gains`][virgil.oidata.OIData.with_gains], and fit their widths
 with the noise terms `vis_gain_telescope`, `vis_gain_baseline`,
 `vis_gain_chromatic` and `vis_gain_modes` (e.g.
-`fit(..., noise={"vis_gain_telescope": dist.LogUniform(1e-4, 0.05)})`). Widths
+`fit(..., noise={"vis_gain_telescope": dist.LogUniform(1e-4, 0.1)})`). The
+bound here is above the [safe widths](#safe-widths) on purpose, so that a fit
+can show gains too wide for this approximation: distrust a fitted width above
+0.05. Widths
 are scale parameters, so their default (Jeffreys) prior is log-uniform on
 stated bounds; a `Uniform(0, ...)` would favour large widths.
 
