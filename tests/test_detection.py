@@ -1458,3 +1458,25 @@ def test_a_nan_statistic_has_a_nan_false_alarm_probability():
     p, lower, upper = mc.false_alarm_probability("delta_chi2", [onp.nan, 9.0])
     assert all(onp.isnan(x[0]) for x in (p, lower, upper))
     assert p[1] == 2 / 11 and lower[1] < p[1] < upper[1]
+
+
+def test_position_angle_grid_without_the_repeated_endpoint_has_no_seam():
+    """[0, 360) in equal steps is the same uniform prior wherever it starts,
+    and as the closed [0, 360] grid whose two half-weighted ends coincide."""
+    data = _data(4e-3, 5)
+
+    def log_bf(pa):
+        grid = {
+            "sep": np.linspace(50.0, 90.0, 3),
+            "pa": np.asarray(pa),
+            "flux": np.geomspace(1e-4, 0.05, 30),
+        }
+        result = _quiet(
+            detection_statistics, BinaryModelAngular, data, grid
+        )
+        return float(result["log_bayes_factor"])
+
+    open_axis = onp.arange(0.0, 360.0, 20.0)
+    closed = log_bf(onp.arange(0.0, 361.0, 20.0))
+    for start in (0.0, 120.0):
+        assert log_bf(open_axis + start) == pytest.approx(closed, abs=1e-4)

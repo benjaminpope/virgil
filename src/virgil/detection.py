@@ -267,11 +267,20 @@ def _detection_statistics(
             np.isnan(loglike_im),
             -np.inf,
             loglike_im
-            + _log_prior_weights(loglike_im.shape, loglike_im.dtype),
+            + _log_prior_weights(
+                loglike_im.shape,
+                loglike_im.dtype,
+                [_closes_circle(k, grid[k]) for k in params],
+            ),
         )
     )
     log_null = jax.nn.logsumexp(
-        loglike0 + _log_prior_weights(loglike0.shape, loglike0.dtype)
+        loglike0
+        + _log_prior_weights(
+            loglike0.shape,
+            loglike0.dtype,
+            [_closes_circle(k, grid[k]) for k in coord_keys],
+        )
     )
     log_bayes_factor = log_alt - log_null
 
@@ -335,19 +344,34 @@ def _constrained_profile(
     )
 
 
+def _closes_circle(key, axis):
+    """Whether ``axis`` is evenly spaced position angles one step short of
+    360 degrees, as from ``linspace(0, 360, n, endpoint=False)``."""
+    axis = np.asarray(axis).reshape(-1)
+    if key.split(".")[-1] != "pa" or axis.size < 2:
+        return False
+    step = (axis[-1] - axis[0]) / (axis.size - 1)
+    even = np.all(np.isclose(np.diff(axis), step, rtol=1e-3))
+    return even & np.isclose(np.abs(step) * axis.size, 360.0, rtol=1e-4)
+
+
 # deliberate: grid prior weights; test_grid_prior_weights_integrate_to_one checks they sum to one on a bare shape
-def _log_prior_weights(shape, dtype):
+def _log_prior_weights(shape, dtype, periodic=None):
     """Log trapezoid weights in the grid index, normalized to sum to 1.
 
     Along each axis the weights are 1 inside and ½ at the two ends (1 for
-    an axis of one point); the grid's weight is their outer product.
+    an axis of one point, or where ``periodic`` is true: the axis has no
+    ends); the grid's weight is their outer product.
     """
     log_w = np.zeros(shape, dtype)
     for axis, n in enumerate(shape):
-        w = onp.ones(n)
+        w = np.ones(n, dtype)
         if n > 1:
-            w[[0, -1]] = 0.5
-        w = onp.log(w / w.sum())
+            end = 0.5
+            if periodic is not None:
+                end = np.where(periodic[axis], 1.0, 0.5)
+            w = w.at[np.array([0, n - 1])].set(end)
+        w = np.log(w / w.sum())
         log_w = log_w + w.reshape((-1,) + (1,) * (len(shape) - axis - 1))
     return log_w
 
