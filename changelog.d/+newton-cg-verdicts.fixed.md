@@ -1,0 +1,1 @@
+`virgil.newton_cg`: with `dtol`, a finished image is now reported `"converged"` instead of running to `max_steps`; `relinearize=True` with `line_search="quadratic"`, which could report unfinished images of nonlinear data as `"converged"`, is now refused (use the default `"exact"`); and `positivity="log"` with the quadratic line search makes one fewer Hessian product per step

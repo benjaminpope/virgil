@@ -1330,3 +1330,53 @@ def test_cg_device_on_an_apple_gpu(line_search):
     assert res.reason == "converged"
     # limit: science: pixels equal to 1e-6 of the peak, far below any noise
     assert _rel(res.f, base.f) < 1e-6
+
+
+def test_dtol_certifies_a_finished_image():
+    """At the optimum the residual is rounding noise, so "ew" alone stays loose."""
+    T, r, flux = _problem()
+    q, a = flux / N, W / flux
+    grad = lambda f: T @ f - r + a * onp.log(f / q)  # noqa: E731
+    f = onp.full(N, q)
+    for _ in range(60):  # damped Newton with a dense solve, in NumPy
+        df = -onp.linalg.solve(T + onp.diag(a / f), grad(f))
+        f = f + _boundary_step(f, df) * df
+    g = grad(f)
+    # limit: rounding: the image is finished, to float64
+    assert onp.max(onp.abs(g)) < 1e-10
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj)  # noqa: E731
+    res = newton_cg(
+        vg,
+        lambda v: Tj @ v,
+        f,
+        weight=W,
+        flux=flux,
+        hessian_diag=np.diag(Tj),
+        dtol=1e-12,
+        max_steps=10,
+    )
+    assert res.reason == "converged" and res.steps == 0
+
+
+def test_relinearize_refuses_the_quadratic_line_search():
+    vg = lambda f, at: (0.5 * f @ f, f)  # noqa: E731
+    with pytest.raises(ValueError, match="line_search='exact'"):
+        newton_cg(
+            vg,
+            lambda v, at: v,
+            onp.full(N, 1.0),
+            weight=W,
+            flux=float(N),
+            relinearize=True,
+            line_search="quadratic",
+        )
+
+
+def test_log_quadratic_step_makes_one_line_search_product():
+    """One full step: the CG iterations of "exact", plus the trial's product."""
+    T, r, flux = _problem()
+    kw = dict(max_steps=1, positivity="log", cg_forcing="fixed")
+    exact = _run(T, r, flux, **kw)[0]
+    quad = _run(T, r, flux, line_search="quadratic", **kw)[0]
+    assert quad.hvps == exact.hvps + 1
