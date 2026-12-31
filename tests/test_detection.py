@@ -1451,3 +1451,56 @@ def test_detection_ignores_a_host_value_whose_null_fails():
     onp.testing.assert_allclose(
         float(bad["delta_chi2"]), float(good["delta_chi2"]), rtol=1e-4
     )
+
+
+def test_a_nan_statistic_has_a_nan_false_alarm_probability():
+    mc = _synthetic(onp.arange(10.0))
+    p, lower, upper = mc.false_alarm_probability("delta_chi2", [onp.nan, 9.0])
+    assert all(onp.isnan(x[0]) for x in (p, lower, upper))
+    assert p[1] == 2 / 11 and lower[1] < p[1] < upper[1]
+    scalar = mc.false_alarm_probability("delta_chi2", 9.0)[0]
+    assert isinstance(scalar, onp.float64)
+
+
+def test_position_angle_grid_without_the_repeated_endpoint_has_no_seam():
+    """[0, 360) in equal steps is the same uniform prior wherever it starts,
+    and as the closed [0, 360] grid whose two half-weighted ends coincide."""
+    data = _data(4e-3, 5)
+
+    def log_bf(pa):
+        grid = {
+            "sep": np.linspace(50.0, 90.0, 3),
+            "pa": np.asarray(pa),
+            "flux": np.geomspace(1e-4, 0.05, 30),
+        }
+        result = _quiet(detection_statistics, BinaryModelAngular, data, grid)
+        return float(result["log_bayes_factor"])
+
+    open_axis = onp.arange(0.0, 360.0, 20.0)
+    closed = log_bf(onp.arange(0.0, 361.0, 20.0))
+    for start in (0.0, 120.0):
+        assert log_bf(open_axis + start) == pytest.approx(closed, abs=1e-4)
+
+
+def test_a_log_flux_axis_too_coarse_above_a_weak_peak_warns():
+    """One point a decade, nodes at 2e-5 and 2e-4: the best flux (near 1e-4)
+    is in an interval that resolves the peak (width 1e-3), but the peak runs
+    into the next one, ten times wider."""
+    data = _data(0.0, 2)
+
+    def run(n):
+        flux = np.concatenate([np.zeros(1), np.geomspace(2e-6, 2.0, n)])
+        grid = {
+            "dra": np.array([30.0, 60.0, 90.0]),
+            "ddec": np.array([-70.0, -40.0, -10.0]),
+            "flux": flux,
+        }
+        return detection_statistics(BinaryModelCartesian, data, grid)
+
+    with pytest.warns(RuntimeWarning, match="does not resolve"):
+        coarse = run(7)
+    fine = run(385)  # 64 points a decade: the same log-uniform prior
+    # the premise: the local spacing at the best flux alone would pass
+    assert 3e-5 < float(coarse["flux"]) < 1.7e-4
+    assert float(coarse["flux_peak_steps"]) < 2.0
+    assert abs(coarse["log_bayes_factor"] - fine["log_bayes_factor"]) > 0.05

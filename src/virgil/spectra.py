@@ -489,7 +489,7 @@ class Nodes(Spectrum):
             h = np.diff(nodes)
             m = _spline_moments(nodes, values)
             m0, m1 = m[:-1], m[1:]
-            a = (m0 + m1) / (2.0 * h)
+            a = (m1 - m0) / (2.0 * h)
             b = m0
             c = (
                 (values[1:] - values[:-1]) / h
