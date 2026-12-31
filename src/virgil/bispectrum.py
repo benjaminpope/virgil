@@ -170,23 +170,18 @@ class BispectrumBlock(_Block):
 
         Parameters
         ----------
-        amplitude, phase : array-like
-            ``T3AMP`` and ``T3PHI`` (radians) of each triangle.
-        amp_error, phase_error : array-like
-            ``T3AMPERR`` and ``T3PHIERR`` (radians).
+        amplitude, phase, amp_error, phase_error : array-like
+            ``T3AMP``, ``T3PHI`` and their errors; phases in radians.
         legs : sequence of three int arrays
             The samples of each triangle's baselines.
         cvis : array-like of complex
             The reference model's visibility at every sample.
         stations, frame, wavel : array-like, optional
             Per sample, as in [`OIData`][virgil.oidata.OIData].
-        q : float, optional
-            Noise power per baseline in one short frame, relative to ``|V|²``.
-        scale_sd : float or None, optional
-            Prior width of each exposure's amplitude scale about 1; ``None``
-            fixes the scale at 1.
+        q, scale_sd : float, optional
+            As in [`with_bispectrum`][virgil.oidata.OIData.with_bispectrum].
         factor : float, optional
-            Multiplies every error: ``C`` is multiplied by its square.
+            Multiplies every error.
         """
         q = float(q)
         if not (onp.isfinite(q) and q > 0):

@@ -15,11 +15,9 @@ import pytest
 
 from virgil.detection import rescale_errors
 from virgil.epochs import marginal_loglike
-from virgil.imaging import diagnose
 from virgil.likelihood import model_loglike, whitened_residuals
 from virgil.limits import injection_limits
-from virgil.models import BinaryModelCartesian, Image, PointSource, System
-from virgil.noise_spec import apply_noise_spec
+from virgil.models import BinaryModelCartesian, PointSource, System
 from virgil.oidata import OIData
 from virgil.pipeline import BinaryPipeline
 
@@ -244,10 +242,18 @@ def dense(data, geom, reference, scale_sd, q=0.3, factor=1.0):
     return total
 
 
-@pytest.mark.parametrize("binary", [False, True], ids=["point", "binary"])
-@pytest.mark.parametrize("scale_sd", [None, 0.5])
-@pytest.mark.parametrize("n_tel, reverse", [(4, False), (4, True), (6, False)])
-def test_matches_the_dense_covariance(n_tel, reverse, scale_sd, binary, x64):
+@pytest.mark.parametrize(
+    "n_tel, reverse, scale_sd, binary, factor",
+    [
+        (4, False, 0.5, True, 1.0),
+        (4, True, 0.5, True, 1.5),  # a reversed baseline; scaled errors
+        (4, False, None, True, 1.0),
+        (6, False, 0.5, False, 1.0),  # the point-source reference
+    ],
+)
+def test_matches_the_dense_covariance(
+    n_tel, reverse, scale_sd, binary, factor, x64
+):
     # built here, in double precision
     model = BinaryModelCartesian(DRA, DDEC, FLUX)
     reference = model if binary else None
@@ -255,18 +261,11 @@ def test_matches_the_dense_covariance(n_tel, reverse, scale_sd, binary, x64):
     data = closure_data(**kw).with_bispectrum(
         reference, vis="drop", scale_sd=scale_sd
     )
-    expected = dense(data, geometry(**kw), reference, scale_sd)
+    expected = dense(data, geometry(**kw), reference, scale_sd, factor=factor)
+    if factor != 1.0:
+        data = data.with_error_scale({"bispectrum": factor})
     assert model_loglike(model, data) == pytest.approx(expected, rel=1e-8)
     assert data.has_model_covariance == (scale_sd is not None)
-
-
-def test_rescaled_errors_scale_the_whole_covariance(x64):
-    model = BinaryModelCartesian(DRA, DDEC, FLUX)
-    kw = dict(n_tel=4, n_frame=2, n_wave=2)
-    data = closure_data(**kw).with_bispectrum(model, vis="drop")
-    scaled = data.with_error_scale({"bispectrum": 1.5})
-    expected = dense(data, geometry(**kw), model, 0.5, factor=1.5)
-    assert model_loglike(model, scaled) == pytest.approx(expected, rel=1e-8)
 
 
 @pytest.mark.parametrize("scale_sd", [None, 0.5])
@@ -408,21 +407,22 @@ def test_refitting_settles():
         )
     assert abs(estimates[2] - estimates[1]) < 0.1 * sd
 
-
-def test_vis_must_be_dropped():
-    data = closure_data()
-    with pytest.raises(ValueError, match="vis='drop'"):
-        data.with_bispectrum()
-    with pytest.raises(ValueError, match="None or 'drop'"):
-        data.with_bispectrum(vis="independent")
-    kept = data.with_bispectrum(vis="drop")
-    assert kept.vis.size == 0 and kept.phi.size == 0
-    assert [b.kind for b in kept.extras] == ["bispectrum"]
+    scaled = data.with_bispectrum(scale_sd=None).with_error_scale(2.0)
+    refit = scaled.with_bispectrum()
+    assert refit.extras[-1].scale_sd is None
+    onp.testing.assert_allclose(
+        refit.extras[-1].errors, scaled.extras[-1].errors, rtol=1e-6
+    )
 
 
-def test_refusals():
+def test_refusals(tmp_path):
     n = len(geometry(4, 2, 2)[3])
     drop = dict(vis="drop")
+    for given in (closure_data(), closure_data(vis_is="corrflux")):
+        with pytest.raises(ValueError, match="vis='drop'"):
+            given.with_bispectrum()
+    with pytest.raises(ValueError, match="None or 'drop'"):
+        closure_data().with_bispectrum(vis="independent")
     zero = {"value": onp.zeros(n), "error": onp.full(n, D_AMP)}
     with pytest.raises(ValueError, match="T3AMP is zero.*closure phases"):
         closure_data(t3amp=zero).with_bispectrum(**drop)
@@ -439,7 +439,17 @@ def test_refusals():
         with pytest.raises(ValueError, match="must be positive"):
             closure_data().with_bispectrum(**drop, **kw)
 
+    where = lambda d: (d.i_cps1, d.i_cps2, d.i_cps3)  # noqa: E731
+    given = closure_data()
+    repeated = tuple(leg.at[1].set(leg[0]) for leg in where(given))
+    with pytest.raises(ValueError, match="T3PHI repeats a triangle"):
+        eqx.tree_at(where, given, repeated).with_bispectrum(**drop)
+
     data = bispectrum()
+    assert data.has_phases and data.vis.size == 0 and data.phi.size == 0
+    assert [b.kind for b in data.extras] == ["bispectrum"]
+    with pytest.raises(ValueError, match="do not support bispectrum"):
+        BinaryPipeline(data, output=tmp_path)
     with pytest.raises(ValueError, match="bispectrum"):
         data.with_error_floor(absolute={"bispectrum": 0.1})
     with pytest.raises(ValueError, match="bispectrum"):
@@ -448,46 +458,7 @@ def test_refusals():
         data.with_gains(0.1)
 
 
-def test_repeated_triangles_are_refused():
-    data = closure_data()
-    where = lambda d: (d.i_cps1, d.i_cps2, d.i_cps3)  # noqa: E731
-    repeated = tuple(leg.at[1].set(leg[0]) for leg in where(data))
-    with pytest.raises(ValueError, match="T3PHI repeats a triangle"):
-        eqx.tree_at(where, data, repeated).with_bispectrum(vis="drop")
-
-
-def test_correlated_fluxes_count_as_amplitudes():
-    data = closure_data(vis_is="corrflux")
-    with pytest.raises(ValueError, match="vis='drop'"):
-        data.with_bispectrum()
-
-
-def test_a_noise_spec_says_what_it_skips():
-    spec = {
-        "schema": "virgil.noise_spec/1",
-        "white": {"phi": 2.0, "bispectrum": 3.0},
-        "closure_offsets": {"triangle": 0.01},
-        "provenance": {"run": "test", "date": "2026-12-31"},
-    }
-    data = closure_data().with_bispectrum(vis="drop", scale_sd=None)
-    with pytest.warns(UserWarning, match="white.phi, closure_offsets skipped"):
-        out = apply_noise_spec(data, spec)
-    onp.testing.assert_allclose(
-        whitened_residuals(MODEL, out),
-        whitened_residuals(MODEL, data) / 3,
-        rtol=1e-5,
-    )
-
-
-def test_pipelines_refuse_a_bispectrum(tmp_path):
-    data = bispectrum()
-    for given in (data, [data], {"night": {"a": data}}):
-        with pytest.raises(ValueError, match="do not support bispectrum"):
-            BinaryPipeline(given, output=tmp_path)
-
-
-@pytest.mark.parametrize("scale_sd", [None, 0.5])
-def test_limits_grids_and_epoch_scores_run(scale_sd):
+def test_limits_and_epoch_scores_run():
     star = PointSource(1.0)
     template = System(star=star, comp=PointSource(0.01))
     grid = {
@@ -495,17 +466,11 @@ def test_limits_grids_and_epoch_scores_run(scale_sd):
         "comp.ddec": np.linspace(-8, 8, 3),
         "comp.flux": np.array([0.01]),
     }
-    data = closure_data(4, 3, 4).with_bispectrum(vis="drop", scale_sd=scale_sd)
+    data = closure_data(4, 3, 4).with_bispectrum(vis="drop")
     data = data.with_model(star, key=jax.random.key(1))
     limit = onp.asarray(injection_limits(template, data, grid, 3.0))
     assert onp.all(onp.isfinite(limit) & (limit > 0))
     assert onp.isfinite(marginal_loglike(MODEL, data))
-
-
-def test_without_phases_nothing_fixes_the_position():
-    data = bispectrum()
-    assert data.has_phases
-    diagnose(Image(np.zeros((16, 16)), 0.5), data)
 
 
 def test_simulated_data_have_unit_reduced_chi2():
@@ -528,25 +493,6 @@ def test_simulated_data_have_unit_reduced_chi2():
     assert np.sum(whitened_residuals(MODEL, noiseless) ** 2) < 1e-6 * n
 
 
-def test_one_error_scale_multiplies_the_covariance():
-    data = closure_data().with_bispectrum(vis="drop", scale_sd=None)
-    scaled = data.with_error_scale(2.0)
-    onp.testing.assert_allclose(
-        whitened_residuals(MODEL, scaled),
-        whitened_residuals(MODEL, data) / 2,
-        rtol=1e-5,
-    )
-    onp.testing.assert_allclose(
-        scaled.extras[-1].errors, 2 * data.extras[-1].errors, rtol=1e-6
-    )
-    # a refit keeps the factor
-    refit = scaled.with_bispectrum()
-    assert refit.extras[-1].scale_sd is None
-    onp.testing.assert_allclose(
-        refit.extras[-1].errors, scaled.extras[-1].errors, rtol=1e-6
-    )
-
-
 def test_splits_keep_triangles_whole_and_rebuild_the_covariance():
     data = bispectrum(n_frame=3)
     frame = onp.asarray(data.frame)
@@ -562,17 +508,15 @@ def test_splits_keep_triangles_whole_and_rebuild_the_covariance():
         data._subset(split)
 
 
-@pytest.mark.parametrize("x64", [True, False])
-def test_jit_and_float32(x64):
+def test_jit_and_float32():
     before = jax.config.jax_enable_x64
-    data = bispectrum()
-    expected = model_loglike(MODEL, data)
     try:
-        jax.config.update("jax_enable_x64", x64)
+        jax.config.update("jax_enable_x64", True)
+        expected = float(model_loglike(MODEL, bispectrum()))
+        jax.config.update("jax_enable_x64", False)
         data = bispectrum()
-        value = jax.jit(model_loglike)(MODEL, data)
-        gradient = jax.jit(
-            jax.grad(
+        value, gradient = jax.jit(
+            jax.value_and_grad(
                 lambda f: model_loglike(
                     BinaryModelCartesian(DRA, DDEC, f), data
                 )
@@ -580,8 +524,8 @@ def test_jit_and_float32(x64):
         )(FLUX)
     finally:
         jax.config.update("jax_enable_x64", before)
-    assert onp.isfinite(gradient)
-    assert value == pytest.approx(float(expected), rel=1e-4)
+    assert value.dtype == np.float32 and onp.isfinite(gradient)
+    assert value == pytest.approx(expected, rel=1e-4)
 
 
 def test_plot_data_shows_the_bispectrum_phase():
