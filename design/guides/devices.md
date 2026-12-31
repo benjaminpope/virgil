@@ -29,7 +29,7 @@ also run float64, so keep float64 there.
 experimental and tested on one Mac (M4, jax 0.11.2), on two simulated images with a
 Fourier-transform operator. Its `"converged"` still rests on float64 results from the
 CPU. For small images use `cg_precision="float32"` alone: at 32 pixels and 400
-visibilities the GPU gained at most 1.3× where both converged. A stored dense matrix
+visibilities the GPU was no faster, and up to 2× slower. A stored dense matrix
 at 128 pixels was not timed with the final code (an earlier version that moved less to
 the GPU was slower than the CPU option).
 
