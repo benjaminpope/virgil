@@ -784,4 +784,6 @@ def test_chi2ppf_is_finite_at_tiny_degrees_of_freedom(x64):
     # of some tens of rounded terms: allow 100 eps.
     got = stats.chi2.cdf(q, df)
     wanted = onp.broadcast_to(p, q.shape)[~zero]
-    assert got[~zero] == pytest.approx(wanted, rel=100 * float(onp.finfo("f4").eps))
+    assert got[~zero] == pytest.approx(
+        wanted, rel=100 * float(onp.finfo("f4").eps)
+    )
