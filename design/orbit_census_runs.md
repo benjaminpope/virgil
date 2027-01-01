@@ -8,8 +8,8 @@ position are committed before its run is submitted.
 
 | Rung | Change | Class | Attempt | Reason for a further attempt | Commit | Verdict |
 |---|---|---|---|---|---|---|
-| B0 | main after the #741 verdict | baseline | | | | |
-| B1 | #778, the unreliable-cell rule | set when the fix is chosen | 1 | | | |
+| B0 | main after #942 and #943 | baseline | | | 1edb249af5ecab3b9131621503da5aa6c53dd4b2 | |
+| B1 | #945, the four orbit fixes (O1, O2, O3, O6) | C | 1 | | e3558a58d6e75ca76faa57a512f471d71a18e0d4 | |
 | B2 | #745, if its diagnosis yields a change | set when the fix is chosen | 1 | | | |
 | B3 | #744, bucketed C-step batches | C | 1 | | | |
 
