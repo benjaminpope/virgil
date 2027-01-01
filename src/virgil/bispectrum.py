@@ -35,6 +35,9 @@ determinant (at unit error factor), which would favour faint models once per
 exposure. The log-likelihood so lacks a term per exposure that is nearly, not
 exactly, the same for all models of the same data, reference and settings.
 
+**Not validated:** its error bars can be too small; see the
+[limits](../spectro_observables.md#limits-of-the-triple-amplitude-error-bars).
+
 Source: virgil (own design), [references](../references.md#virgil_bispectrum);
 Thiébaut & Young (2017), [references](../references.md#thiebaut2017).
 """
@@ -212,6 +215,9 @@ class BispectrumBlock(_Block):
 
     !!! warning "Provisional"
         May change in any 0.4.x release without a deprecation cycle.
+
+    **Not validated:** its error bars can be too small; see the
+    [limits](../spectro_observables.md#limits-of-the-triple-amplitude-error-bars).
 
     Source: virgil (own design), [references](../references.md#virgil_bispectrum);
     Thiébaut & Young (2017, Eq. 53), [references](../references.md#thiebaut2017).

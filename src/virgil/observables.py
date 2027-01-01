@@ -324,6 +324,9 @@ class TripleAmplitude(_Block):
     compared with √(m² + σ²), m the model's triple amplitude and σ the error
     as read: scaling or flooring errors leaves this bias alone.
 
+    **Not validated:** error bars too small, and bias near nulls; see the
+    [limits](../spectro_observables.md#limits-of-the-triple-amplitude-error-bars).
+
     Source: Kammerer et al. (2020), [references](../references.md#kammerer2020);
     Rician noise bias of Gudbjartsson & Patz (1995),
     [references](../references.md#gudbjartsson1995).

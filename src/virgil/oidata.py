@@ -2049,7 +2049,10 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
     ):
         """A copy with the closure phases and ``T3AMP`` as one bispectrum.
 
-        Experimental; see
+        Experimental and **not validated**: its error bars can be too small
+        (see the
+        [limits](../spectro_observables.md#limits-of-the-triple-amplitude-error-bars)).
+        See also
         [the bispectrum](../spectro_observables.md#the-bispectrum) and
         [`virgil.bispectrum`][virgil.bispectrum].
 
