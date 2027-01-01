@@ -84,7 +84,7 @@ from .fitting import (
 )
 from .newton_cg import cg_solve_scaled, decrement_bounds, newton_cg
 from ._residuals import rows_by_kind
-from .spectra import flux_at
+from .spectra import Scaled, flux_at
 from ._noise_scale import (
     NoiseGroups,
     WhiteProblem,
@@ -359,7 +359,7 @@ class MaxEntropy(_ImageRegulariser):
         self.smoothed = bool(smoothed)
 
     def _brightness_and_default(self, model):
-        """The unit-sum image ``b`` and the default ``q`` (1 where ``b`` is 0)."""
+        """The unit-sum image ``b`` and the default ``q`` (0 outside a support)."""
         image = self.image(model)
         if isinstance(image, LinearImage) and image.parametrization != "sqrt":
             raise TypeError(
@@ -377,11 +377,40 @@ class MaxEntropy(_ImageRegulariser):
             q = inside / np.sum(inside)
         else:
             q = np.asarray(self.prior) / np.sum(self.prior)
-        return b, np.where(b > 0.0, q, 1.0)  # 0 log 0 = 0 outside the support
+        return b, q
+
+    def check_start(self, model, priors):
+        """Refuse a fit that starts with a square-root pixel at exactly 0: its
+        gradient is 0 there, so the fit cannot move it. Not checked where the
+        start is traced (``fit`` under ``jit`` or ``vmap``)."""
+        image = self.image(model)
+        name = f"{self.path}.pixels" if self.path else "pixels"
+        if (
+            not isinstance(image, LinearImage)
+            or image.parametrization != "sqrt"
+            or name not in priors
+            or isinstance(image.pixels, jax.core.Tracer)
+        ):
+            return
+        empty = onp.asarray(image.pixels) == 0.0
+        if image.support is not None:
+            empty &= onp.asarray(image.support, bool)
+        if self.prior is not None:
+            empty &= onp.asarray(self.prior) > 0.0
+        if empty.any():
+            raise ValueError(
+                f"{name!r} starts with {empty.sum()} empty pixel(s): at zero "
+                "flux a square-root pixel has no gradient, so the fit cannot "
+                "move it. Start from a small positive value, or leave the "
+                "pixel out with a support."
+            )
 
     def value(self, model):
         b, q = self._brightness_and_default(model)
-        value = np.sum(xlogy(b, b) - xlogy(b, q))
+        # 0 ln 0 = 0, and an empty pixel passes no gradient (ln 0 gives NaN)
+        inside = b > 0.0
+        safe = np.where(inside, b, 1.0)
+        value = np.sum(xlogy(b, safe) - xlogy(b, np.where(inside, q, 1.0)))
         if isinstance(self.image(model), LinearImage):
             # Skilling's form, ``Σ b ln(b/q) - b + q``, for unnormalized b
             # (reference-flux units, ``q`` unit-sum).
@@ -392,9 +421,14 @@ class MaxEntropy(_ImageRegulariser):
         """Residuals ``r`` with ``value = 0.5 Σ r²`` (``b`` and ``q`` sum to 1):
         ``r = t √(2 w q φ(t))`` for ``t = (b - q) / q`` and
         ``φ(t) = ((1 + t) ln(1 + t) - t) / t²``, so that the entropy can be
-        fitted by Levenberg–Marquardt. Zero where ``b`` is."""
+        fitted by Levenberg–Marquardt. Where ``b`` is 0, the limit
+        ``-√(2 w q)``."""
         b, q = self._brightness_and_default(model)
         inside = b > 0.0
+        # the limit at b = 0; none where the default is 0 too (off the support)
+        lit = np.where(q > 0.0, q, 1.0)
+        empty = np.where(q > 0.0, -np.sqrt(2.0 * self.weight * lit), 0.0)
+        q = np.where(inside, q, 1.0)
         t = np.where(inside, (b - q) / q, 0.5)
         small = np.abs(t) < 1e-2
         ts = np.where(small, 1.0, t)  # the series covers the small ones
@@ -404,7 +438,7 @@ class MaxEntropy(_ImageRegulariser):
             ((1.0 + ts) * np.log1p(ts) - ts) / ts**2,
         )
         r = t * np.sqrt(2.0 * self.weight * q * phi)
-        return np.ravel(np.where(inside, r, 0.0))
+        return np.ravel(np.where(inside, r, empty))
 
     def metric_rows(self, model):
         """Rows whose JᵀJ is the curvature ``w b`` of the entropy in
@@ -1517,6 +1551,8 @@ def _clean_model(base, components, pixel_scale_mas, rotation_deg, spectrum):
     elif spectrum is None:
         flux = total
     else:  # the spectrum's shape, with the components' total flux
+        if not hasattr(spectrum, "ratio"):  # a Sum, Nodes or line
+            spectrum = Scaled(spectrum)
         scale = total / spectrum(None)
         flux = eqx.tree_at(lambda f: f.ratio, spectrum, spectrum.ratio * scale)
     image = Image(
@@ -2231,6 +2267,8 @@ class LCurve:
                 )
         else:
             accepted = None
+            if points[i]["m"] != 0.0:  # no fit at the interpolated weight
+                chosen = {"weight": weight}
         band = None
         if noise_scale_sigma is not None:
             ends = []
@@ -2247,19 +2285,17 @@ class LCurve:
                     )
                 ends.append(max(w for _, w in found) if found else None)
             band = tuple(ends)
+        at = {k: float(v) for k, v in chosen.items() if k != "result"}
         return DofDiscrepancy(
-            weight=float(chosen["weight"]),
-            m=float(chosen["m"]),
-            g=float(chosen["g"]),
-            g_se=float(chosen["se"]),
-            chi2=float(chosen["chi2"]),
+            weight=at["weight"],
+            m=at.get("m"),
+            g=at.get("g"),
+            g_se=at.get("se"),
+            chi2=at.get("chi2"),
             accepted=accepted,
             h=(
-                float(
-                    2.0 * chosen["weight"] / noise_scale2 * chosen["penalty"]
-                    - chosen["g"]
-                )
-                if isinstance(regularizer, MaxEntropy)
+                2.0 * at["weight"] / noise_scale2 * at["penalty"] - at["g"]
+                if isinstance(regularizer, MaxEntropy) and "g" in at
                 else None
             ),
             weight_band=band,
@@ -2348,7 +2384,8 @@ class DofDiscrepancy:
         (a warning is also raised).
     m, g, g_se, chi2 : float or None
         ``m(w)``, the effective degrees of freedom ``G`` with its standard
-        error, and ``χ²`` (quoted weights), at ``weight``.
+        error, and ``χ²`` (quoted weights), at ``weight``; ``None``, as is
+        ``h``, where no fit was made there (an interpolated root alone).
     n_real : float
         The number of real data.
     accepted : bool or None
@@ -4298,7 +4335,7 @@ _PROBES_MAX, _PROBE_SE = 256, 0.1
 # box-feasible point, valid for any H (CG stops at non-positive curvature); only
 # its reading as a Newton decrement needs convexity, and the report says
 # "guard_convex": False there.
-_CONVEX = (TSV, TV, MaxEntropy, Laplacian, StarletL1)
+_CONVEX = (TSV, TV, MaxEntropy, Laplacian, StarletL1, Centroid)
 
 
 def _image_kinds(problem, built):
@@ -4851,12 +4888,16 @@ def _soft_mode_guard(fs, d, h, regularizers, face):
             "decrement_lower": None,
             "kappa_est": None,
         }
-    blocks = (fs.blocks.get(r.path or ".") for r in regularizers)
-    # a penalty on b/Σb with a free total is not convex
+    blocks = ((r, fs.blocks.get(r.path or ".")) for r in regularizers)
+    # a penalty on b/Σb (as Centroid's always is) with a free total is not convex
     nonconvex = any(
         b is not None
-        and (b["unit_sum"] or b["kind"] == "softmax" and not b["fixed"])
-        for b in blocks
+        and (
+            b["unit_sum"]
+            or (b["kind"] == "softmax" or isinstance(r, Centroid))
+            and not b["fixed"]
+        )
+        for r, b in blocks
     )
     return {
         "guard": "fired" if fired else "passed",
@@ -4906,7 +4947,10 @@ def _lift(fs, d, h, box, z, loss):
 def _prior_curvature(problem, key, zk):
     """``max(0, ∂²[-ln p])`` of the own elementwise prior of the nuisance
     ``key`` in its fitted coordinate ``zk``, less what the bend of the log or
-    logit map adds to it; 0 where flat or not finite."""
+    logit map adds to it (for a log-normal or truncated normal, the normal's
+    own precision instead); 0 where flat or not finite."""
+    import numpyro.distributions as dist
+
     prior = dict(problem._coordinate_priors())[key]
     try:
         if problem._no_prior_curvature(prior, False):
@@ -4917,7 +4961,19 @@ def _prior_curvature(problem, key, zk):
     grad = jax.grad(lambda v: -np.sum(prior.log_prob(bijection(v))))
     zk = np.asarray(zk)
     one = np.ones_like(zk)
+    base = _base(prior)
+    truncated = (
+        dist.LeftTruncatedDistribution,
+        dist.RightTruncatedDistribution,
+        dist.TwoSidedTruncatedDistribution,
+    )
+    if isinstance(base, truncated) and isinstance(base.base_dist, dist.Normal):
+        # the Gaussian's own precision, carried to the fitted coordinate
+        slope = jax.jvp(bijection, (zk,), (one,))[1]
+        return onp.ravel((slope / base.base_dist.scale) ** 2).astype(float)
     c = onp.ravel(jax.jvp(grad, (zk,), (one,))[1]).astype(float)
+    if isinstance(base, dist.LogNormal):
+        return c  # Gaussian in ln x, the fitted coordinate: no bend to remove
     # The bend: (-ln p)'(x) x''(v). At a sloping prior's edge it would give
     # any pull a small z.
     bend = jax.jvp(
@@ -5618,7 +5674,8 @@ def kkt_report(
     diagonal, with images in absolute flux per pixel whatever their
     parametrization, so ``z`` is in σ of one pixel given the others and does not
     depend on the start. A nuisance's ``H`` adds its own prior's curvature,
-    where positive. For a softmax image of fixed flux ``H`` is the curvature
+    where positive (for a log-normal or truncated normal, the normal's own
+    precision). For a softmax image of fixed flux ``H`` is the curvature
     along ``e_j - b/F`` (Gill et al. 1981; Nocedal & Wright 2006): within a factor
     2 of the per-pixel curvature for complex visibilities, unbounded for V², either
     way. Pixels outside a support are fixed; their ``support_pull`` is reported,
@@ -5646,7 +5703,9 @@ def kkt_report(
 
     **Not proved.** For nonlinear data or a non-convex penalty the certificate
     is local (a saddle can pass); check ``chi2_red_raw`` and start from more
-    than one image. At Level 1 ``decrement_upper`` is ``None``.
+    than one image. Level 1 can certify a square-root image with pixels at
+    exactly 0, because their gradient is zero there. At Level 1
+    ``decrement_upper`` is ``None``.
 
     The report holds ``"images"`` by path (``z_max``, ``z_rms``,
     ``dark_fraction``, ``dead_fraction``, ``support_pull``), ``"nuisances"``

@@ -159,6 +159,15 @@ def test_secant_step_reduces_the_residual(monkeypatch):
     )
 
 
+def test_an_interpolated_weight_has_no_fit_numbers(monkeypatch):
+    curve = _toy_curve(onp.logspace(3, -3, 5), monkeypatch)
+    out = curve.dof_discrepancy(None, MaxEntropy(1.0), secant=False)
+    assert out.weight not in onp.asarray(
+        curve.weights
+    )  # no fit was made there
+    assert (out.m, out.g, out.g_se, out.chi2, out.h) == (None,) * 5
+
+
 def test_max_secant_iterates_until_accepted_or_capped(monkeypatch):
     curve = _toy_curve(onp.logspace(3, -3, 5), monkeypatch, se=1e-2)
     out = curve.dof_discrepancy(None, MaxEntropy(1.0), max_secant=6)
