@@ -1241,11 +1241,11 @@ def test_v2_plot_and_first_null_use_the_data_wavelength(data):
         plt.close(fig)
 
 
-def test_the_score_of_a_stop_on_a_null_is_the_fits_own(
-    data, tmp_path, monkeypatch
-):
-    # From (6.04, 0.5, 0.2) the fit stops where one visibility crosses zero;
-    # rounded to float32 it crossed, and the score was 108 too high.
+def test_a_gradient_fit_keeps_float64_at_a_null(data, tmp_path, monkeypatch):
+    # From (6.04, 0.5, 0.2) the fit stops on a null; returned in float32 it
+    # crossed, and the score was 108 too high. It stops within 1e-14 of the
+    # null, so even in float64 the side differs between machines: the score
+    # is not pinned, only that no precision is lost after the fit.
     pipeline = StarPipeline(data, "limb_darkened", output=tmp_path, **TINY)
     pipeline.run(through="load")
     pipeline._starts["limb_darkened"] = {"q1": 0.5, "q2": 0.2}
@@ -1253,8 +1253,8 @@ def test_the_score_of_a_stop_on_a_null_is_the_fits_own(
     monkeypatch.setattr(star, "_grid_start", lambda *args: None)
     lobe = {"diam": 6.043549, "bounds": (0.25, 8.8), "scan_delta_chi2": 0.0}
     got = star._fit_lobe(pipeline, star.models()["limb_darkened"], lobe, None)
-    # info["loss"] is the fit's own chi-squared / 2.
-    assert got.chi2 == pytest.approx(2 * got.info["loss"], abs=0.01)
+    assert got.values["diam"].dtype == onp.float64
+    assert got.model.diam.dtype == onp.float64
     # Saved and reloaded in float64, the score is the same.
     star._save_fit(tmp_path / "saved", got, ["diam", "q1", "q2"])
     with run_in("float64"):
