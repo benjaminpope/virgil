@@ -58,6 +58,7 @@ from .mode_search import (
     distinct_modes,
     importance_evidence,
     laplace_log_evidence,
+    pool_evidence,
     resample_move,
 )
 from .night_summaries import DELTA, EPS_PRIOR, _eps_rule
@@ -91,6 +92,9 @@ __provisional__ = ("*",)
 S_MAX = 10.0  # inlier scale: ln s uniform on ±ln S_MAX (covers χ²/N <= 100)
 N_BOUND = 2**20  # most prior draws to bound a flagged cell (gaps to ~10 nats)
 CHUNK_BOUND = 2**14  # prior draws per batched call (budget)
+# ``fold_in`` data no ``split`` index reaches: ``fold_in(key, i)`` is
+# ``split(key, n)[i]``, which would reuse a cell's key
+KEY_REPEAT = 0x52455054  # the repeat of an unreliable cell's sampling
 N_SCALE = 24  # quadrature nodes per block of the outlier density's scale
 A_RANGE = (1.0, 30.0)  # mas
 # Between-night astrometric jitter σ_J (mas), added in quadrature to a night's
@@ -1983,10 +1987,11 @@ def _cell_evidence(space, modes, key, n_is):
     """Defensive importance sampling of a cell on ``modes`` (and the images of
     the target's symmetries).
 
-    An unreliable estimate (ESS below ``ESS_FAIL``) is repeated once, with a
-    fresh key and the half-nat widths of
-    [`_half_nat_modes`][virgil.orbit_cells._half_nat_modes]. Any proposal gives
-    a valid estimate, so this changes its variance and not its target.
+    An unreliable estimate (ESS below ``ESS_FAIL``) gets as many draws again,
+    from a proposal with the half-nat widths of
+    [`_half_nat_modes`][virgil.orbit_cells._half_nat_modes], and the two runs
+    are pooled ([`pool_evidence`][virgil.mode_search.pool_evidence]): no draw
+    is discarded.
     """
     mixture = _mixture(space, modes)
     n_k = len(space.cat.log_b)
@@ -2005,7 +2010,8 @@ def _cell_evidence(space, modes, key, n_is):
     ev = sample(mixture, key)
     if ev.ess < ESS_FAIL and modes:
         wide = _mixture(space, _half_nat_modes(space, modes))
-        ev = sample(wide, jax.random.fold_in(key, 1))
+        second = sample(wide, jax.random.fold_in(key, KEY_REPEAT))
+        ev = pool_evidence(ev, second, log_floor=floor, m_min=M_MIN)
     return ev
 
 
@@ -2132,7 +2138,7 @@ def position_leg(
         sup = _log_l_sup(space, [*modes, *shared], ev)
     fit = CellFit(
         cell, ev.log_z, ev.log_z_error, modes, None, ev.log_w, ev.x,
-        ev.at_floor, ev.undersampled, int(info["evaluations"]), n_is, ev,
+        ev.at_floor, ev.undersampled, int(info["evaluations"]), len(ev.x), ev,
         plan, space, bool(ev.ess < ESS_FAIL), bool(ev.n_nonfinite > 0),
         shared=list(shared), info=info,
         log_l_sup=sup,
@@ -2657,7 +2663,7 @@ def position_cells(
                     fit.log_l_sup, _log_l_sup(fit.space, shared, ev)
                 )
             fit.shared, fit.evidence = shared, ev
-            fit.is_evaluations += n_is  # the first run's draws were discarded
+            fit.is_evaluations += len(ev.x)
             fit.log_z, fit.log_z_error = ev.log_z, ev.log_z_error
             fit.log_w, fit.x_is = ev.log_w, ev.x
             fit.at_floor, fit.undersampled = ev.at_floor, ev.undersampled
@@ -2858,7 +2864,7 @@ def block_variance(fit, key, n=N_BLOCK):
     if not fit.modes or ev is None or not onp.isfinite(ev.log_w).any():
         return nan
     with run_in(onp.dtype(space.dtype).name):
-        mix = _mixture(space, [*fit.modes, *fit.shared])
+        mix = ev.proposal
         x_star = onp.asarray(ev.x, float)[int(onp.argmax(ev.log_w))]
         z = onp.einsum(
             "mij,mj->mi",

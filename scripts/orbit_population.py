@@ -906,9 +906,7 @@ def ti_share(fit, rng):
     pick = onp.linspace(0, len(xs) - 1, min(N_SHARE_THETA, len(xs)))
     xs = xs[pick.astype(int)]
     with run_in(onp.dtype(space.dtype).name):
-        mix = oc_cells._mixture(
-            space, [*fit.modes, *getattr(fit, "shared", ())]
-        )
+        mix = ev.proposal
         z = _z_conditional_draws(mix, xs[:, fix], free, N_SHARE_Z, rng)
         x = onp.repeat(xs[:, None, :], N_SHARE_Z, 1)
         x[:, :, free] = z

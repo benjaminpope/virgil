@@ -91,7 +91,9 @@ class Evidence:
     least ``m_min`` inliers has a Laplace ``ln Z`` ``W`` nats above it;
     ``log_z`` must then not be reported. ``undersampled`` is ``ess < ESS_TARGET``
     (information only). ``n_inliers`` is the weighted mean of ``inliers_fn``;
-    ``log_q`` is the proposal's log density at the draws (``None`` if unset).
+    ``log_q`` is the proposal's log density at the draws, ``inliers`` their
+    inlier counts and ``proposal`` the mixture that ``log_q`` is the density of
+    (all ``None`` if unset).
     """
 
     log_z: float
@@ -104,6 +106,8 @@ class Evidence:
     n_inliers: float
     n_nonfinite: int
     log_q: object = None
+    inliers: object = None
+    proposal: object = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -261,6 +265,21 @@ class DefensiveMixture:
         new.modes = []
         return new
 
+    @classmethod
+    def pool(cls, first, second):
+        """``(q1 + q2) / 2``, the proposal of one sample holding equally many
+        draws of each. ``first`` and ``second`` differ only in their
+        components; the modes are ``first``'s.
+        """
+        new = object.__new__(cls)
+        new.__dict__.update(first.__dict__)
+        half = math.log(0.5)
+        new.log_w = np.concatenate([first.log_w, second.log_w]) + half
+        for name in ("mu", "chol", "linv", "logdet"):
+            parts = [getattr(first, name), getattr(second, name)]
+            setattr(new, name, np.concatenate(parts))
+        return new
+
     def log_q(self, x):
         """``ln q(x)`` of one vector."""
         df, d = self.df, x.shape[-1]
@@ -333,8 +352,43 @@ def importance_evidence(
     x, lw, inl, lq = _is_kernel(log_target, inliers_fn, theta, mixture, key, n)
     lw = onp.asarray(lw, float)
     bad = onp.isnan(lw) | onp.isposinf(lw)
-    lw = onp.where(bad, -onp.inf, lw)
-    inl = onp.asarray(inl, float)
+    return _evidence(
+        onp.asarray(x), onp.where(bad, -onp.inf, lw), onp.asarray(inl, float),
+        onp.asarray(lq, float), int(bad.sum()), mixture, log_floor, m_min,
+    )  # fmt: skip
+
+
+def pool_evidence(first, second, *, log_floor, m_min=M_MIN):
+    """Two [`importance_evidence`][virgil.mode_search.importance_evidence]
+    runs of one target, with equally many draws, as one sample.
+
+    Every draw of both is kept and weighted against the average of the two
+    proposals (deterministic mixture weights), so a large weight or a
+    non-finite draw of either run stays in the estimate.
+
+    Source: Owen & Zhou (2000); Veach & Guibas (1995).
+    """
+    proposal = DefensiveMixture.pool(first.proposal, second.proposal)
+    x = onp.concatenate([first.x, second.x])
+    lw = onp.concatenate([first.log_w, second.log_w])
+    own = onp.concatenate([first.log_q, second.log_q])
+    lq = onp.asarray(_log_qs(proposal, np.asarray(x)), float)
+    ok = onp.isfinite(lw)
+    lw[ok] += own[ok] - lq[ok]
+    return _evidence(
+        x, lw, onp.concatenate([first.inliers, second.inliers]), lq,
+        first.n_nonfinite + second.n_nonfinite, proposal, log_floor, m_min,
+    )  # fmt: skip
+
+
+@jax.jit
+def _log_qs(mixture, x):
+    return jax.vmap(mixture.log_q)(x)
+
+
+def _evidence(x, lw, inl, lq, n_bad, proposal, log_floor, m_min):
+    """The [`Evidence`][virgil.mode_search.Evidence] of weighted draws."""
+    n = len(lw)
     finite = onp.isfinite(lw)
     log_z = logmeanexp(lw)
     if finite.any():
@@ -346,12 +400,12 @@ def importance_evidence(
         ess, n_in, low = 0.0, 0.0, 1.0
     err = math.sqrt(max(1.0 / max(ess, 1.0) - 1.0 / n, 0.0))
     found = [
-        laplace_log_evidence(m) for m in mixture.modes if m.n_inliers >= m_min
+        laplace_log_evidence(m) for m in proposal.modes if m.n_inliers >= m_min
     ]
     at_floor = bool(low > 0.5 and found and max(found) > log_floor + W)
     return Evidence(
-        log_z, err, ess, onp.asarray(x), lw, at_floor, ess < ESS_TARGET,
-        n_in, int(bad.sum()), onp.asarray(lq, float),
+        log_z, err, ess, x, lw, at_floor, ess < ESS_TARGET, n_in, n_bad, lq,
+        inl, proposal,
     )  # fmt: skip
 
 

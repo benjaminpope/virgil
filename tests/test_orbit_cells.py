@@ -21,7 +21,11 @@ from virgil import _orbit_coordinates as oc  # noqa: E402
 from virgil import orbit_cells as oc_cells  # noqa: E402
 from virgil._precision import run_in  # noqa: E402
 from virgil.aliases import alias_bands, period_cut  # noqa: E402
-from virgil.mode_search import Mode, laplace_log_evidence  # noqa: E402
+from virgil.mode_search import (  # noqa: E402
+    Mode,
+    laplace_log_evidence,
+    pool_evidence,
+)
 from virgil.night_summaries import NightPeak, NightSummary  # noqa: E402
 from virgil.orbits import KeplerOrbit  # noqa: E402
 
@@ -1723,6 +1727,9 @@ def test_only_an_unreliable_estimate_is_repeated(monkeypatch):
         return types.SimpleNamespace(ess=space.ess[len(keys) - 1])
 
     monkeypatch.setattr(oc_cells, "importance_evidence", evidence)
+    monkeypatch.setattr(
+        oc_cells, "pool_evidence", lambda first, second, **kw: second
+    )
     monkeypatch.setattr(oc_cells, "_mixture", lambda space, modes: modes)
     monkeypatch.setattr(
         oc_cells, "_half_nat_modes", lambda s, m: widened.append(m) or m
@@ -1736,6 +1743,70 @@ def test_only_an_unreliable_estimate_is_repeated(monkeypatch):
         assert (ev.ess, len(keys), len(widened)) == (ess[-1], calls, calls - 1)
         # the first run keeps the given key, so its draws do not change
         assert keys[0] is key
+
+
+def _normal_log_prior(x):
+    return -0.5 * np.sum(x**2 / 25.0) - math.log(2.0 * math.pi * 25.0)
+
+
+def _normal_prior_sampler(key, n):
+    return 5.0 * jax.random.normal(key, (n, 2))
+
+
+def _two_runs(n=2000):
+    """Two importance runs of a standard normal target, from proposals of
+    different widths."""
+    from virgil import mode_search as ms
+
+    mode = ms.Mode(onp.zeros(2), 0.0, onp.eye(2), 20.0)
+    runs = []
+    for seed, width in enumerate([1.0, 4.0]):
+        mixture = ms.DefensiveMixture(
+            [ms.Mode(mode.x, 0.0, width * mode.cov, mode.n_inliers)],
+            _normal_log_prior, _normal_prior_sampler, dim=2,
+        )  # fmt: skip
+        runs.append(
+            ms.importance_evidence(
+                lambda x, theta: -0.5 * np.sum(x**2),
+                0.0,
+                mixture,
+                jax.random.key(seed),
+                n,
+                inliers_fn=lambda x, theta: 20.0,
+                log_floor=-1e9,
+            )  # fmt: skip
+        )
+    return runs
+
+
+@x64
+def test_pooled_runs_are_one_sample_of_the_average_proposal():
+    first, second = _two_runs()
+    ev = pool_evidence(first, second, log_floor=-1e9)
+    x = np.asarray(ev.x)
+    q1 = jax.vmap(first.proposal.log_q)(x)
+    q2 = jax.vmap(second.proposal.log_q)(x)
+    mean = onp.logaddexp(onp.asarray(q1), onp.asarray(q2)) - math.log(2.0)
+    assert len(ev.log_w) == len(first.log_w) + len(second.log_w)
+    assert onp.allclose(ev.log_q, mean)
+    lt = -0.5 * onp.sum(onp.asarray(x) ** 2, 1)
+    assert onp.allclose(ev.log_w, lt - mean)
+    assert onp.allclose(jax.vmap(ev.proposal.log_q)(x), mean)
+    assert abs(ev.log_z - math.log(2.0 * math.pi)) < 5 * ev.log_z_error + 0.01
+
+
+@x64
+def test_pooling_keeps_a_non_finite_and_a_stray_draw():
+    first, second = _two_runs()
+    bad = dataclasses.replace(first, n_nonfinite=1)
+    assert pool_evidence(bad, second, log_floor=-1e9).n_nonfinite == 1
+    # a draw of huge weight (a mode the proposals miss) still rules the ESS
+    lw = first.log_w.copy()
+    lw[7] += 40.0
+    stray = dataclasses.replace(first, log_w=lw)
+    ev = pool_evidence(stray, second, log_floor=-1e9)
+    assert ev.ess < oc_cells.ESS_FAIL
+    assert int(onp.argmax(ev.log_w)) == 7
 
 
 @pytest.mark.parametrize("p, m", [(0.5, 100), (0.01, 400), (1e-4, 20000)])
