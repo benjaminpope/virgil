@@ -1809,6 +1809,38 @@ def test_pooling_keeps_a_non_finite_and_a_stray_draw():
     assert int(onp.argmax(ev.log_w)) == 7
 
 
+@x64
+@pytest.mark.parametrize("gap", [0.0, 4.0])
+def test_the_prior_bound_of_a_cell_covers_a_known_evidence(gap):
+    """``L = M`` on a tenth of a uniform prior, else almost 0: ``Z = M / 10``."""
+    log_m = 30.0
+
+    @jax.tree_util.register_pytree_node_class
+    class Square:
+        dtype = np.float64
+
+        def tree_flatten(self):
+            return (), None
+
+        @classmethod
+        def tree_unflatten(cls, aux, children):
+            return cls()
+
+        def sample(self, key, n):
+            return jax.random.uniform(key, (n, 1))
+
+        def loglike(self, x):
+            return np.where(x[0] < 0.1, log_m, -1e30)
+
+    fit = types.SimpleNamespace(space=Square(), log_l_sup=log_m - 5.0)
+    log_z, sup = oc_cells._prior_bound(
+        fit, gap, jax.random.key(0), 0.01
+    )  # fmt: skip
+    assert sup == log_m
+    true = log_m + math.log(0.1)
+    assert true <= log_z < true + 0.1
+
+
 @pytest.mark.parametrize("p, m", [(0.5, 100), (0.01, 400), (1e-4, 20000)])
 def test_the_prior_bound_covers_a_known_evidence(p, m):
     """``L = M`` with probability ``p``, else 0, so ``Z = p M``: the bound

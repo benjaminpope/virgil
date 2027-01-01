@@ -95,6 +95,7 @@ CHUNK_BOUND = 2**14  # prior draws per batched call (budget)
 # ``fold_in`` data no ``split`` index reaches: ``fold_in(key, i)`` is
 # ``split(key, n)[i]``, which would reuse a cell's key
 KEY_REPEAT = 0x52455054  # the repeat of an unreliable cell's sampling
+KEY_BOUND = 0x424F554E  # the prior draws of ``_bound_cells``
 N_SCALE = 24  # quadrature nodes per block of the outlier density's scale
 A_RANGE = (1.0, 30.0)  # mas
 # Between-night astrometric jitter σ_J (mas), added in quadrature to a night's
@@ -2317,15 +2318,19 @@ class CellsResult:
         ``unreliable``) but does not fail the system. Any true entry makes
         ``p_pos`` undefined.
     upper, matters : numpy.ndarray
-        ``upper = ln mass + ln sup L`` bounds the cell's ``ln (mass Z_N)``.
+        ``upper`` bounds the cell's ``ln (mass Z_N)``: ``ln mass + ln sup L``,
+        or, for a flagged cell that matters, the smaller ``ln mass`` plus the
+        bound of fresh prior draws, which fails with probability at most
+        ``δ / n_cells`` (``δ`` over all cells).
         With ``R`` the best ``ln mass + ln Ẑ`` among unflagged cells, a cell
         ``matters`` iff it has no found mode or ``upper >= R - ln(n_cells/δ)``
         (every flagged cell matters if none is unflagged).
     omitted_bound : float
         The summed ``exp(upper)`` of flagged cells that do not matter, over
         the total mass. A diagnostic: below ``δ`` by the threshold, given the
-        search found each cell's top mode (a lower ``sup L`` would understate
-        it).
+        search and the draws found each cell's top mode (a lower ``sup L``
+        would understate it) and, for a cell bounded from prior draws, with
+        probability at least ``1 - δ`` over those draws.
     """
 
     domain: PeriodDomain
@@ -2670,7 +2675,9 @@ def position_cells(
             fit.unreliable = bool(ev.ess < ESS_FAIL)
             fit.nonfinite = bool(ev.n_nonfinite > 0)
     log_p = onp.array([c.log_mass + f.log_z for c, f in zip(cells, fits)])
-    bound = _bound_cells(cells, fits, log_p, delta, jax.random.fold_in(key, 2))
+    bound = _bound_cells(
+        cells, fits, log_p, delta, jax.random.fold_in(key, KEY_BOUND)
+    )
     upper, matters, flagged, omitted = _matters(
         cells, fits, log_p, delta, bound
     )
