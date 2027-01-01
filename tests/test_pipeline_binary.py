@@ -1206,3 +1206,18 @@ def test_residual_normality_is_judged_on_the_fitted_errors(data, tmp_path):
     pipeline = BinaryPipeline(low, output=tmp_path / "run", **settings)
     pipeline.run(through="fit")
     assert abs(pipeline._report("fit")["residual_excess_kurtosis"]) < 1.5
+
+
+def test_a_fit_that_did_not_converge_fails():
+    from virgil.pipeline import binary
+
+    fit = {
+        "error_scales": None,
+        "at_bound": [],
+        "residual_skew": 0.0,
+        "residual_excess_kurtosis": 0.0,
+        "n_residuals": 100,
+    }
+    for converged, statuses in ((False, ["fail"]), (True, [])):
+        checks = binary._fit_checks(fit | {"converged": converged}, None, None)
+        assert [c.status for c in checks if c.name == "converged"] == statuses

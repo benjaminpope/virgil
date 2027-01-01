@@ -287,7 +287,7 @@ Everything is JSON, HDF5, NumPy `.npz`, PNG, OIFITS or one notebook, with no pic
 | `model()`, `model_values()` | The best-fit model (`name=` picks one of several) with its values set, or the values as arrays |
 | `fit_result()` | The MAP fit as a `FitResult`, to continue with `fit` |
 | `samples()`, `sample_stats()` | Posterior samples and NUTS diagnostics, shaped `(chain, draw)` |
-| `grid()` | (`StarPipeline`: the uniform-disk delta chi-squared scan over `diam`; `DiskPipeline`: the single-ring `delta_chi2` over `cos_inc` and `pa`.) The grid axes (usable as `grid=`) and each map, such as `delta_chi2`, `snr` and `limit_flux` |
+| `grid()` | (`StarPipeline`: the uniform-disk delta chi-squared scan over `diam`; `DiskPipeline`: the single-ring `delta_chi2` over `cos_inc` and `pa`. `ImagingPipeline`: `evidence_iso` and `evidence_aniso`, each with `lengths_mas`, `sigmas` and `log_evidence`, and no `axes`.) The grid axes (usable as `grid=`) and each map, such as `delta_chi2`, `snr` and `limit_flux` |
 
 ## Checks
 

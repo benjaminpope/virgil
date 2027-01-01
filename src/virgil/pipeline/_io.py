@@ -699,7 +699,9 @@ class Result:
         )
 
     def grid(self):
-        """Grid results: ``"axes"`` (usable as ``grid=``) plus one map per name."""
+        """Grid results: ``"axes"`` (usable as ``grid=``) plus one map per
+        name.  An imaging run has no axes: ``"evidence_iso"`` and
+        ``"evidence_aniso"`` hold its evidence grids."""
         stage = {
             "star": "fit",
             "disk": "geometry",

@@ -629,3 +629,40 @@ def test_data_with_only_amplitude_and_differential_phase(tmp_path):
     res = pipeline.run(through="combine")
     assert set(res.summary["fit"]["chi2_red_by_observable"]) > set(kinds)
     assert res.grid()["evidence_iso"]
+
+
+@pytest.mark.integration
+def test_only_kept_members_failed_fits_fail(pipe, monkeypatch):
+    import dataclasses
+
+    from virgil import ensemble
+
+    pipe.run(through="combine")
+    folders = sorted((pipe.output / "members").iterdir())
+    saved = [(f / "info.json").read_text() for f in folders]
+    combine = ensemble.combine
+
+    def drop_first(*args, **kwargs):
+        ens = combine(*args, **kwargs)
+        first = dataclasses.replace(ens.members[0], kept=False, reason="chi2")
+        return dataclasses.replace(ens, members=[first, *ens.members[1:]])
+
+    def converged(failed):
+        for i, (folder, text) in enumerate(zip(folders, saved)):
+            info = json.loads(text) | {"converged": i not in failed}
+            (folder / "info.json").write_text(json.dumps(info))
+        return image._combine(pipe)["converged"]
+
+    try:
+        assert converged(()) is True
+        assert converged(range(len(folders))) is False
+        monkeypatch.setattr(ensemble, "combine", drop_first)
+        assert converged((0,)) is True
+    finally:
+        for folder, text in zip(folders, saved):
+            (folder / "info.json").write_text(text)
+    checks = image._run_checks(
+        pipe.settings,
+        _reports() | {"combine": _reports()["combine"] | {"converged": False}},
+    )
+    assert [c.status for c in checks if c.name == "converged"] == ["fail"]

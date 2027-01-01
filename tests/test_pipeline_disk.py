@@ -2099,3 +2099,28 @@ def test_ring_evidence_counts_normalizers_priors_and_orderings(monkeypatch):
         + 0.5 * logdet
     )
     assert got == pytest.approx(expected, abs=1e-3)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("run", ["gp_run", "rings_run"])
+def test_a_chosen_fit_that_did_not_converge_fails(run, request):
+    pipeline, _ = request.getfixturevalue(run)
+    reports = {
+        s: pipeline._report(s)
+        for s in ("load", "overview", "geometry", "profile", "compare")
+    }
+    compare = reports["compare"]
+    for converged, statuses in ((False, ["fail"]), (True, [])):
+        rows = [
+            r
+            | {
+                "converged": converged
+                if r is disk._best_row(compare)
+                else False
+            }
+            for r in compare["rows"]
+        ]
+        _, checks = pipeline._summarize(
+            reports | {"compare": compare | {"rows": rows}}
+        )
+        assert [c.status for c in checks if c.name == "converged"] == statuses

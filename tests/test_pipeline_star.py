@@ -185,15 +185,21 @@ def test_pipeline_specific_contract():
 
 @pytest.mark.integration
 def test_summary_keys_snapshot(full_run):
-    _, res = full_run
+    pipeline, res = full_run
     keys = {
         k: (set(v) if isinstance(v, dict) else None)
         for k, v in res.summary.items()
     }
     assert keys == SUMMARY_KEYS
-    # These two appear only when triggered: a stage warned, or a fit of the
-    # chosen model did not converge (the limb-darkened fit here stops at its
-    # step limit).
+    # These two appear only when triggered: a stage warned, or the chosen
+    # model's fit did not converge.  Here the limb-darkened fit stops at its
+    # step limit (against a visibility null), which depends on the platform,
+    # so the check is compared with the fit's own flag.
+    fit = pipeline._report("fit")
+    converged = fit["models"][fit["best"]]["converged"]
+    assert [c.status for c in res.checks if c.name == "converged"] == (
+        [] if converged else ["fail"]
+    )
     extra = ("stage_warnings", "converged")
     names = [c.name for c in res.checks if c.name not in extra]
     assert names == CHECKS
