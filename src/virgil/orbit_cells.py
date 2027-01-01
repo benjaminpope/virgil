@@ -522,6 +522,23 @@ def _scale_nodes(peak, s_max):
     )
 
 
+def _psd_blocks(hessian):
+    """``hessian`` ``(blocks, 5, 5)`` with each block positive semi-definite.
+
+    Only the blocks' sum is required to be positive, and reweighting an
+    indefinite block can leave a sum that is not. A single block, and a block
+    with no negative eigenvalue, is returned as it is.
+    """
+    if len(hessian) == 1:
+        return hessian
+    out = onp.array(hessian, float)
+    for i, h in enumerate(out):
+        w, v = onp.linalg.eigh(0.5 * (h + h.T))
+        if w[0] < 0:
+            out[i] = (v * onp.maximum(w, 0.0)) @ v.T
+    return out
+
+
 def outlier_log_density(summaries, prior, s_max=S_MAX):
     """Each night's log outlier density ``b_k`` (design §2.3).
 
@@ -530,7 +547,9 @@ def outlier_log_density(summaries, prior, s_max=S_MAX):
     numerically over the scales (log-uniform on ``[1/s_max, s_max]``; fixed at
     1 for a peak that is not ``rescalable``). On a single-exposure night the
     velocity is integrated out of ``π_out``, leaving the ``(p, ln f)`` form. A
-    night without a peak gets its no-companion likelihood.
+    night without a peak gets its no-companion likelihood. With several error
+    blocks, a block's Hessian that has a negative eigenvalue is projected to be
+    positive semi-definite before the blocks are reweighted.
 
     Parameters
     ----------
@@ -550,7 +569,9 @@ def outlier_log_density(summaries, prior, s_max=S_MAX):
         for p in s.peaks:
             u, ln_w = _scale_nodes(p, s_max)
             log_scale = -(u @ p.n) - 0.5 * ((onp.exp(-2.0 * u) - 1.0) @ p.chi2)
-            prec = onp.einsum("mg,gij->mij", onp.exp(-2.0 * u), p.hessian)
+            prec = onp.einsum(
+                "mg,gij->mij", onp.exp(-2.0 * u), _psd_blocks(p.hessian)
+            )
             # as NightPeak.covariance: an unconstrained direction is huge
             w, v = onp.linalg.eigh(0.5 * (prec + prec.transpose(0, 2, 1)))
             w = onp.maximum(w, onp.finfo(float).eps * w[:, -1:])

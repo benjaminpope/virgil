@@ -1661,6 +1661,27 @@ def test_the_outlier_density_integrates_the_error_scale(n, ratio):
     assert abs(err) < 0.01
 
 
+def test_the_outlier_density_projects_an_indefinite_block():
+    """Only the blocks' sum need be positive: reweighted, an indefinite block
+    can give a sum that is not, and a huge volume."""
+    first = onp.diag([400.0, 400.0, 11.0, 11.0, 11.0])
+    second = onp.diag([100.0, 100.0, -3.0, 4.0, 4.0])
+    peak = NightPeak(
+        onp.array([3.0, 4.0, 0.1, -0.2, -2.0]),
+        onp.linalg.inv(first + second), 110.0, onp.array([24.0, 12.0]),
+        onp.array([24.0, 12.0]), onp.stack([first, second]),
+    )  # fmt: skip
+    night = NightSummary(0.0, T_SS, 6, ("vis", "phi"), (peak,), -20.0)
+    dom = oc_cells.PeriodDomain(p_cut=7.0, p_max=17.0, overridden=True)
+    prior = oc_cells.outlier_prior(dom, n=256, seed=4)
+    got = oc_cells.outlier_log_density((night,), prior)[0]
+    clipped = dataclasses.replace(
+        peak,
+        hessian=onp.stack([first, onp.diag([100.0, 100.0, 0.0, 4.0, 4.0])]),
+    )
+    assert abs(got - _brute_outlier(clipped, prior)) < 0.01
+
+
 @pytest.mark.integration
 @x64
 def test_a_circular_orbit_without_noise_is_not_unreliable():
