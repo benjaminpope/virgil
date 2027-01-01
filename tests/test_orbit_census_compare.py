@@ -359,6 +359,21 @@ def test_a_rebuild_needs_one_r_for_each_drop_below_it():
     assert res[-1]["verdict"] == "MERGE"
 
 
+def test_nothing_is_judged_above_a_missing_rebuild():
+    runs = _ladder_runs()
+    runs["b2"] = copy.deepcopy(runs["b1"])
+    for i in range(100, 103):  # B2: clean on B1, so it needs a rebuild
+        runs["b2"][i]["sky_q99"] = 1.0
+    runs["b3r"] = make()  # would merge if judged against B0
+    rungs = [
+        _row("B0", "b0", "baseline"), _row("B1", "b1"), _row("B2", "b2"),
+        _row("B3", "b3"), _row("B3r", "b3r"),
+    ]  # fmt: skip
+    res, head = cmp.ladder(rungs, runs.__getitem__, HALF)
+    assert [r["verdict"] for r in res] == ["HARM", "REBUILD"]
+    assert "B2r" in res[-1]["note"] and head == runs["b0"]
+
+
 def test_a_failed_rebuild_is_a_further_drop():
     runs = _ladder_runs()
     runs["b3r"] = bad(make(), range(60))  # the rebuild is harmful: dropped too

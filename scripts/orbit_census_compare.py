@@ -502,7 +502,8 @@ def ladder(rungs, load, half=N_HALF):
     compared with the rung directly below it as built: a rung that fails that
     first verdict stays dropped. Otherwise it needs a rebuild, a row named
     ``<rung>`` plus one ``r`` per drop below it (a rebuild that fails is a
-    further drop). At most ``MAX_M_TESTS`` class-M tests, first verdicts
+    further drop). A missing rebuild ends the ladder: nothing above it is
+    judged. At most ``MAX_M_TESTS`` class-M tests, first verdicts
     included."""
     if not rungs or not rungs[0]["commit"]:
         raise Refused("B0 has no commit")
@@ -555,8 +556,7 @@ def ladder(rungs, load, half=N_HALF):
             if use is None or not use["commit"]:
                 results.append(dict(rung=name, verdict="REBUILD",
                                     note=f"needs a rebuild named {want}"))  # fmt: skip
-                built_rows = orig_rows
-                continue
+                break  # the rungs above are rebuilt on that one
             if (use["class"], use["attempt"] or "1") != (
                 row["class"], row["attempt"] or "1"
             ):  # fmt: skip
