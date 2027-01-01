@@ -1703,3 +1703,34 @@ def test_only_an_unreliable_estimate_is_repeated(monkeypatch):
         assert (ev.ess, len(keys), len(widened)) == (ess[-1], calls, calls - 1)
         # the first run keeps the given key, so its draws do not change
         assert keys[0] is key
+
+
+@pytest.mark.integration
+@x64
+def test_the_largest_likelihood_counts_the_shared_modes(monkeypatch):
+    """``sup L`` of a cell includes what its neighbours' modes reach."""
+    times = onp.array([0.0, 2.0, 5.0, 9.0, 14.0, 19.0, 24.0])
+    s = _summaries(
+        KeplerOrbit(9.6, 1.0, 0.2, 42.0, 30.0, 100.0, 8.0), times, sigma=0.3,
+        seed=1,
+    )  # fmt: skip
+    dom = oc_cells.PeriodDomain(p_cut=7.0, p_max=17.0, overridden=True)
+    leg = oc_cells.position_leg
+
+    def without_sup(*args, **kw):
+        fit = leg(*args, **kw)
+        fit.log_l_sup = -float("inf")
+        return fit
+
+    monkeypatch.setattr(oc_cells, "position_leg", without_sup)
+    monkeypatch.setattr(oc_cells, "_draw", lambda fit, key: None)
+    out = oc_cells.position_cells(
+        s, dom, jax.random.key(1), log_outlier=onp.full(len(times), LOG_B),
+        jitter=0.0, a_range=(2.0, 20.0), e_max=0.8, flux_floor=1e-3,
+    )  # fmt: skip
+    shared = [f for f in out.fits if f.shared]
+    assert shared
+    for f in shared:
+        with run_in("float64"):
+            best = max(float(f.space.loglike(m.x)) for m in f.shared)
+        assert f.log_l_sup >= best

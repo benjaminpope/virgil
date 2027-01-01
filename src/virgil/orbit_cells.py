@@ -1986,6 +1986,19 @@ def _cell_evidence(space, modes, key, n_is):
     return ev
 
 
+def _log_l_sup(space, modes, ev):
+    """The largest ``ln L`` at ``modes`` and the importance draws of ``ev``."""
+    sup = [float(space.loglike(m.x)) for m in modes]
+    if ev.log_q is not None:
+        ll = (
+            onp.asarray(ev.log_w)
+            + ev.log_q
+            - onp.asarray(jax.vmap(space.logprior)(np.asarray(ev.x)), float)
+        )
+        sup.append(float(onp.max(ll[onp.isfinite(ll)], initial=-onp.inf)))
+    return max(sup, default=float("-inf"))
+
+
 def position_leg(
     summaries,
     log_outlier,
@@ -2093,22 +2106,13 @@ def position_leg(
         info = {}
         modes = search_cell(space, plan=plan, info=info)
         ev = _cell_evidence(space, [*modes, *shared], k_is, n_is)
-        sup = [float(space.loglike(m.x)) for m in [*modes, *shared]]
-        if ev.log_q is not None:
-            ll = (
-                onp.asarray(ev.log_w)
-                + ev.log_q
-                - onp.asarray(
-                    jax.vmap(space.logprior)(np.asarray(ev.x)), float
-                )
-            )
-            sup.append(float(onp.max(ll[onp.isfinite(ll)], initial=-onp.inf)))
+        sup = _log_l_sup(space, [*modes, *shared], ev)
     fit = CellFit(
         cell, ev.log_z, ev.log_z_error, modes, None, ev.log_w, ev.x,
         ev.at_floor, ev.undersampled, int(info["evaluations"]), n_is, ev,
         plan, space, bool(ev.ess < ESS_FAIL), bool(ev.n_nonfinite > 0),
         shared=list(shared), info=info,
-        log_l_sup=max(sup, default=float("-inf")),
+        log_l_sup=sup,
     )  # fmt: skip
     if posterior_draws and not fit.failed:
         fit.draws = _draw(fit, k_move)
@@ -2542,6 +2546,9 @@ def position_cells(
                     fit.space, [*fit.modes, *shared],
                     jax.random.split(keys[i], 3)[1], n_is,
                 )  # fmt: skip
+                fit.log_l_sup = max(
+                    fit.log_l_sup, _log_l_sup(fit.space, shared, ev)
+                )
             fit.shared, fit.evidence = shared, ev
             fit.is_evaluations += n_is  # the first run's draws were discarded
             fit.log_z, fit.log_z_error = ev.log_z, ev.log_z_error
@@ -2690,7 +2697,7 @@ def oracle_evidence(fit, x_true, key, n_is=N_IS):
         if not found:
             return dict(oracle_log_z=onp.nan, oracle_basin=-1)
         mode = found[0]
-        ev = _cell_evidence(space, [*fit.modes, mode], key, n_is)
+        ev = _cell_evidence(space, [*fit.modes, *fit.shared, mode], key, n_is)
         # a found mode shares the optimum's basin when Newton from it ends at
         # the optimum or a symmetry image, by the distinct-mode rule (both
         # covariances, ``MAHAL``)
@@ -2741,7 +2748,7 @@ def block_variance(fit, key, n=N_BLOCK):
     if not fit.modes or ev is None or not onp.isfinite(ev.log_w).any():
         return nan
     with run_in(onp.dtype(space.dtype).name):
-        mix = _mixture(space, fit.modes)
+        mix = _mixture(space, [*fit.modes, *fit.shared])
         x_star = onp.asarray(ev.x, float)[int(onp.argmax(ev.log_w))]
         z = onp.einsum(
             "mij,mj->mi",
