@@ -558,7 +558,7 @@ def test_forcing_state_continues_a_run():
 
 
 def test_context_cg_solve_and_certificate_share_kernels():
-    """``cg_solve_scaled`` and ``newton_certificate`` at a generic ``f``/``prior_level`` agree with the closure path, with one HVP trace."""
+    """``cg_solve_scaled`` and ``newton_certificate`` at a generic ``f``/``prior_level`` agree with the closure path, sharing one CG solver."""
     vg, hvp, traces = _ctx_problem()
     for seed in range(3):
         T, r, flux = _problem(seed)
@@ -584,9 +584,8 @@ def test_context_cg_solve_and_certificate_share_kernels():
             lambda v: Tj @ v, f, g, weight=W, flux=flux, rtol=1e-8, maxit=200
         )[0]
         onp.testing.assert_allclose(d1, d2, rtol=1e-10)
-    assert traces["hvp"] == 1, (
-        traces
-    )  # one CG trace shared by both entry points
+    # one CG trace shared by both entry points, one for the certificate's bound
+    assert traces["hvp"] == 2, traces
 
 
 def test_unhashable_callable_skips_the_cache():
@@ -1419,7 +1418,7 @@ def test_dtol_does_not_certify_on_the_loose_solve():
     assert decrement(res.f) < dtol
 
 
-def test_dtol_is_not_certified_on_a_badly_conditioned_underestimate():
+def _stiff_and_soft():
     """A stiff and a soft mode, condition number 1e8: CG meets its floor after
     one iteration, having barely seen the soft mode, which holds nearly all of
     the decrement."""
@@ -1443,6 +1442,29 @@ def test_dtol_is_not_certified_on_a_badly_conditioned_underestimate():
     dtol = 3e-6
     # limit: science: the first step's stiff part alone would pass, the whole does not
     assert 0.5 / stiff < dtol < decrement(onp.ones(n))
+    return n, a, H, Hj, vg, decrement, dtol
+
+
+def test_certificate_is_not_converged_on_a_badly_conditioned_underestimate():
+    n, a, H, Hj, vg, decrement, dtol = _stiff_and_soft()
+    out = newton_certificate(
+        vg,
+        lambda x: Hj @ x,
+        onp.ones(n),
+        weight=a * n,
+        flux=float(n),
+        hessian_diag=onp.diag(H),
+        dtol=dtol,
+    )
+    # limit: science: CG's decrement passes the dtol that the dense one fails
+    assert out["decrement"] < dtol < decrement(onp.ones(n))
+    assert not out["converged"]
+    # limit: rounding: the bound holds, up to n eps cond
+    assert out["decrement_upper"] >= decrement(onp.ones(n)) * (1 - 1e-6)
+
+
+def test_dtol_is_not_certified_on_a_badly_conditioned_underestimate():
+    n, a, H, Hj, vg, decrement, dtol = _stiff_and_soft()
     res = newton_cg(
         vg,
         lambda x: Hj @ x,
