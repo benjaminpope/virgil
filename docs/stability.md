@@ -22,6 +22,7 @@ Nothing warns at runtime. The tier lives in the documentation and in each module
 | Linear pixel images ([`virgil.models`](api/models/classes/image.md)) | `LinearImage`, including its `regularize_unit_sum` argument |
 | Polar and latent fields ([`virgil.fields`](api/fields.md)) | `MultipoleField`, `multipole_field_priors`, `LatentField` |
 | Gaia epoch astrometry ([`virgil.orbits`](api/orbits.md)) | `GaiaEpochAstrometry` |
+| Several companions of one primary ([`virgil.orbits`](api/orbits.md)) | `HierarchicalOrbit` |
 | Ensembles' Gaussian-process members ([`virgil.ensemble`](api/ensemble.md)) | `evidence_grid`, `gp_members`, `GPFit`, `EvidenceGrid` (and `EnsembleSpec.gp_order`, `gp_refine`).  |
 | Tempered SMC | the module [`virgil.smc`](api/smc.md) (`tempered_smc`, `bridge_smc`, `SMCResult`) |
 | Variational inference | the module [`virgil.svi`](api/svi.md) (`variational`, `VariationalResult`) |

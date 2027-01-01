@@ -6163,7 +6163,8 @@ class Attached(SourceModel):
         model without them (such as ``Rotated`` or ``Blurred``) or that changes
         with time is moved as a whole. Bound angles are set on either.
     orbit : KeplerOrbit
-        The orbit of the secondary about the primary (the scene's origin).
+        The orbit of the secondary about the primary (the scene's origin), or
+        one from a [`HierarchicalOrbit`][virgil.orbits.HierarchicalOrbit].
     anchor : {"secondary", "primary"} or float, optional
         Where the component sits: the secondary (default), the primary, or this
         fraction of the way from primary to secondary (``q / (1 + q)`` for the

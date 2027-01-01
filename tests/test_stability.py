@@ -82,7 +82,7 @@ EXPECTED = {
         "MultipoleField",
         "multipole_field_priors",
     },
-    "virgil.orbits": {"GaiaEpochAstrometry"},
+    "virgil.orbits": {"GaiaEpochAstrometry", "HierarchicalOrbit"},
     "virgil.ensemble": {
         "evidence_grid",
         "gp_members",

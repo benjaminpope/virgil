@@ -10,6 +10,9 @@ periastron minus the static ``t_ref`` (days). See
 degeneracies, and [orbit methods](../orbit_methods.md) for the solvers and
 references. Kepler's equation is solved by jaxoplanet, an optional
 dependency (``pip install "virgil-astro[orbits]"``).
+
+[`HierarchicalOrbit`][virgil.orbits.HierarchicalOrbit] gives several
+companions of one primary.
 """
 
 import functools
@@ -38,6 +41,7 @@ from ._deprecate import external_stacklevel
 __all__ = [
     "AxialVonMises",
     "GaiaEpochAstrometry",
+    "HierarchicalOrbit",
     "KeplerOrbit",
     "PositionData",
     "RVData",
@@ -53,7 +57,7 @@ __all__ = [
     "total_mass",
 ]
 
-__provisional__ = ("GaiaEpochAstrometry",)
+__provisional__ = ("GaiaEpochAstrometry", "HierarchicalOrbit")
 
 
 def _jaxoplanet():
@@ -83,6 +87,18 @@ def _check_orbit(cls, orbit):
             ("period", orbit.period, lambda x: x > 0, "positive"),
             ("ecc", orbit.ecc, lambda x: (x >= 0) & (x < 1), "in [0, 1)"),
             ("dt_peri", orbit.dt_peri, lambda x: True, "finite"),
+        ),
+    )
+
+
+def _check_angles(cls, orbit):
+    """The checks on the Campbell angles of an orbit, or of several."""
+    _check(
+        cls,
+        (
+            ("inc", orbit.inc, lambda x: (x >= 0) & (x < 180), "in [0, 180)"),
+            ("omega", orbit.omega, lambda x: True, "finite"),
+            ("Omega", orbit.Omega, lambda x: True, "finite"),
         ),
     )
 
@@ -200,19 +216,10 @@ class KeplerOrbit(zdx.Base):
 
     def __check_init__(self):
         _check_orbit("KeplerOrbit", self)
+        _check_angles("KeplerOrbit", self)
         _check(
             "KeplerOrbit",
-            (
-                (
-                    "inc",
-                    self.inc,
-                    lambda x: (x >= 0) & (x < 180),
-                    "in [0, 180)",
-                ),
-                ("a_mas", self.a_mas, lambda x: x >= 0, "non-negative"),
-                ("omega", self.omega, lambda x: True, "finite"),
-                ("Omega", self.Omega, lambda x: True, "finite"),
-            ),
+            (("a_mas", self.a_mas, lambda x: x >= 0, "non-negative"),),
         )
 
     @classmethod
@@ -444,6 +451,215 @@ class KeplerOrbit(zdx.Base):
             a_mas=a_mas,
             t_ref=t_ref,
         )
+
+
+class HierarchicalOrbit(zdx.Base):
+    """Several companions of one primary, on nested Kepler orbits.
+
+    !!! warning "Provisional"
+        May change in any 0.4.x release without a deprecation cycle.
+
+    Companions are listed innermost first. Companion ``k`` moves on a Kepler
+    orbit ``r_k`` about the barycentre of the primary and the companions
+    inside it (Jacobi coordinates), and the mass of all these bodies and its
+    own sets its period. **Companions do not perturb one another**: every
+    ``r_k`` is a fixed ellipse. Take orbits from it with ``companion`` and
+    ``barycentre``, inside a model function so that they share parameters
+    ([conventions](../conventions.md#several-companions)).
+
+    Source: Lee & Peale (2003), [references](../references.md#lee2003).
+
+    Parameters
+    ----------
+    primary_mass : float
+        Mass of the primary (solar masses).
+    mass : array-like
+        Companion masses (solar masses), innermost first.
+    a_au : array-like
+        Semimajor axis of each ``r_k`` (au), increasing.
+    dt_peri, ecc, inc, omega, Omega : float or array-like
+        Elements of each ``r_k``, as for
+        [`KeplerOrbit`][virgil.orbits.KeplerOrbit]; a scalar applies to all.
+    plx : float
+        Parallax (mas): ``r_k`` has angular semimajor axis ``a_au * plx``.
+    t_ref : float, optional
+        Reference time (MJD, float64, static).
+
+    Examples
+    --------
+    >>> system = HierarchicalOrbit(1.0, [0.2, 0.05], [1.0, 6.0], 0.0, 0.1,
+    ...                            60.0, 40.0, 110.0, plx=20.0, t_ref=60500.0)
+    >>> dra, ddec, dz = system.companion(1).relative(60500.0)
+    """
+
+    primary_mass: jax.Array
+    mass: jax.Array
+    a_au: jax.Array
+    dt_peri: jax.Array
+    ecc: jax.Array
+    inc: jax.Array
+    omega: jax.Array
+    Omega: jax.Array
+    plx: jax.Array
+    t_ref: float = eqx.field(static=True)
+
+    def __init__(
+        self,
+        primary_mass,
+        mass,
+        a_au,
+        dt_peri,
+        ecc,
+        inc,
+        omega,
+        Omega,
+        plx,
+        t_ref=0.0,
+    ):
+        self.primary_mass = np.asarray(primary_mass, dtype=float)
+        self.mass = np.atleast_1d(np.asarray(mass, dtype=float))
+        self.a_au, self.dt_peri, self.ecc, self.inc, self.omega, self.Omega = (
+            np.broadcast_to(np.asarray(x, dtype=float), self.mass.shape)
+            for x in (a_au, dt_peri, ecc, inc, omega, Omega)
+        )
+        self.plx = np.asarray(plx, dtype=float)
+        self.t_ref = float(t_ref)
+
+    def __check_init__(self):
+        _check(
+            "HierarchicalOrbit",
+            (
+                (
+                    "primary_mass",
+                    self.primary_mass,
+                    lambda x: x > 0,
+                    "positive",
+                ),
+                ("mass", self.mass, lambda x: x >= 0, "non-negative"),
+                (
+                    "a_au",
+                    self.a_au,
+                    lambda x: onp.diff(x, prepend=0.0) > 0,
+                    "positive and increasing (companions innermost first)",
+                ),
+                ("ecc", self.ecc, lambda x: (x >= 0) & (x < 1), "in [0, 1)"),
+                ("dt_peri", self.dt_peri, lambda x: True, "finite"),
+                ("plx", self.plx, lambda x: x >= 0, "non-negative"),
+            ),
+        )
+        _check_angles("HierarchicalOrbit", self)
+
+    @property
+    def n_companions(self):
+        """The number of companions."""
+        return self.mass.shape[0]
+
+    @property
+    def period(self):
+        """The period of each ``r_k`` (days), by Kepler's third law."""
+        total = self.primary_mass + np.cumsum(self.mass)
+        return np.sqrt(_KEPLER_FACTOR * self.a_au**3 / total)
+
+    def jacobi(self, k):
+        """The orbit ``r_k``: companion ``k`` (0 is the innermost) about the
+        barycentre of the primary and the companions inside it."""
+        k = range(self.n_companions)[k]
+        # From this orbit's own mass and size, not ``self.period[k]``, so that
+        # an outer orbit's NaN cannot reach this one's gradient.
+        total = self.primary_mass + np.sum(self.mass[: k + 1])
+        return KeplerOrbit(
+            np.sqrt(_KEPLER_FACTOR * self.a_au[k] ** 3 / total),
+            self.dt_peri[k],
+            self.ecc[k],
+            self.inc[k],
+            self.omega[k],
+            self.Omega[k],
+            self.a_au[k] * self.plx,
+            self.t_ref,
+        )
+
+    def companion(self, k):
+        """Companion ``k`` (0 is the innermost) relative to the primary.
+
+        The result is used like a [`KeplerOrbit`][virgil.orbits.KeplerOrbit]
+        in [`PositionData`][virgil.orbits.PositionData],
+        [`Attached`][virgil.models.Attached] and
+        [`OrbitalBinary`][virgil.models.OrbitalBinary]. Its frame angles
+        ``node_pa`` and ``inc`` are those of ``r_k``.
+        """
+        return _HierarchicalView(self, range(self.n_companions)[k], None)
+
+    def barycentre(self, flux=0.0):
+        """The system's barycentre relative to its centre of light.
+
+        For dark companions the centre of light is the primary, so this is
+        minus the primary's reflex motion. It is used like a
+        [`KeplerOrbit`][virgil.orbits.KeplerOrbit]; give it to
+        [`GaiaEpochAstrometry`][virgil.orbits.GaiaEpochAstrometry] with
+        ``phot_scale=1``. It has no single orbital plane, so its frame angles
+        ``node_pa`` and ``inc`` are NaN.
+
+        Parameters
+        ----------
+        flux : float or array-like, optional
+            Flux of each companion relative to the primary, in the band of
+            the astrometry; a scalar applies to every companion.
+        """
+        flux = np.broadcast_to(np.asarray(flux, dtype=float), self.mass.shape)
+        _check(
+            "HierarchicalOrbit.barycentre",
+            (("flux", flux, lambda x: x >= 0, "non-negative"),),
+        )
+        return _HierarchicalView(self, None, flux)
+
+
+class _HierarchicalView(zdx.Base):
+    """One point of a HierarchicalOrbit relative to another, as an orbit."""
+
+    system: HierarchicalOrbit
+    flux: jax.Array | None  # for the barycentre; None for a companion
+    index: int | None = eqx.field(static=True)
+
+    def __init__(self, system, index, flux):
+        self.system, self.index, self.flux = system, index, flux
+
+    @property
+    def t_ref(self):
+        return self.system.t_ref
+
+    @property
+    def inc(self):
+        return np.nan if self.index is None else self.system.inc[self.index]
+
+    @property
+    def Omega(self):
+        return np.nan if self.index is None else self.system.Omega[self.index]
+
+    def _weights(self):
+        """The coefficient of each ``r_j`` this position depends on: up to
+        its own for a companion, so outer orbits are not solved."""
+        n = None if self.index is None else self.index + 1
+        mass = self.system.mass[:n]
+        # Each companion moves the barycentre of those inside it by f r_j.
+        f = mass / (self.system.primary_mass + np.cumsum(mass))
+        if self.index is not None:
+            return f.at[self.index].set(1.0)
+        light = self.flux / (1.0 + np.sum(self.flux))
+        outside = np.sum(light) - np.cumsum(light)  # of companions beyond j
+        return f * (1.0 - outside) - light
+
+    def _relative(self, dt):
+        return sum(
+            weight * self.system.jacobi(j)._relative(dt)
+            for j, weight in enumerate(self._weights())
+        )
+
+    # The same methods as a two-body orbit, built on ``_relative``.
+    relative = KeplerOrbit.relative
+    relative_velocity = KeplerOrbit.relative_velocity
+    _frame = KeplerOrbit._frame
+    frame = KeplerOrbit.frame
+    separation_pa = KeplerOrbit.separation_pa
 
 
 @jax.jit  # one dispatch per eager call; the maths is ~20 ns per draw under vmap
@@ -1186,6 +1402,11 @@ class RVData(zdx.Base):
         distance_pc : float
             Distance (pc), which turns mas/day into km/s.
         """
+        if isinstance(orbit, _HierarchicalView):
+            raise TypeError(
+                "RVData shares one relative orbit between two stars by q, "
+                "which does not describe a HierarchicalOrbit."
+            )
         dt = self.dt + (self.t_ref - orbit.t_ref)
         vz = _velocity(orbit._relative, dt)[2]  # mas/day, positive receding
         v_rel = vz * distance_pc * _KMS_PER_MAS_DAY_PC
@@ -1428,7 +1649,9 @@ class GaiaEpochAstrometry(zdx.Base):
         Parameters
         ----------
         orbit : KeplerOrbit
-            The relative orbit (secondary about primary).
+            The relative orbit (secondary about primary), or
+            [`HierarchicalOrbit.barycentre`][virgil.orbits.HierarchicalOrbit.barycentre]
+            with ``phot_scale=1``.
         phot_scale : float
             ``f - β``, with ``f`` the secondary's mass fraction and ``β`` its
             G-band flux fraction, ``flux / (1 + flux)`` for a companion/primary

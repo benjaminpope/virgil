@@ -21,7 +21,7 @@ from virgil.models import (  # noqa: E402
     TruncatedCone,
 )
 from virgil.oidata import OIData, cp_indices  # noqa: E402
-from virgil.orbits import KeplerOrbit  # noqa: E402
+from virgil.orbits import HierarchicalOrbit, KeplerOrbit  # noqa: E402
 from tests._shared import PAIRS, TRIANGLES  # noqa: E402
 
 T_REF = 60500.0
@@ -452,3 +452,52 @@ def test_gradients_through_nested_orbits():
     # limit: science: a sampler needs a few digits; a wrong factor or sign
     # changes a derivative by order unity
     onp.testing.assert_allclose(grad, numeric, rtol=1e-4)
+
+
+@DTYPES
+def test_companions_of_one_primary_as_attached_components(x64):
+    system = HierarchicalOrbit(
+        1.4,
+        [0.5, 0.2],
+        [0.1, 0.6],
+        [2.0, -30.0],
+        0.2,
+        60.0,
+        30.0,
+        [100.0, 20.0],
+        25.0,
+        T_REF,
+    )
+    fluxes = [0.1, 0.05]
+    scene = System(
+        primary=PointSource(),
+        b=Attached(PointSource(fluxes[0]), system.companion(0)),
+        c=Attached(PointSource(fluxes[1]), system.companion(1)),
+    )
+    mjds = T_REF + onp.array([0.0, 40.0, 400.0])
+    with jax.enable_x64(x64):
+        data = _epochs(mjds)
+        moving = onp.asarray(data.model(scene))
+        vis, phi = [], []
+        for part, mjd in zip(data.split_by_epoch(), mjds):
+            positions = [
+                [float(x) for x in system.companion(k).relative(mjd)[:2]]
+                for k in (0, 1)
+            ]
+            static = System(
+                primary=PointSource(),
+                b=PointSource(fluxes[0], *positions[0]),
+                c=PointSource(fluxes[1], *positions[1]),
+            )
+            want = onp.asarray(part.model(static))
+            vis.append(want[: part.vis.size])
+            phi.append(want[part.vis.size :])
+            pair = OrbitalBinary(system.companion(1), 0.1).at(mjd)
+            # limit: rounding: the same orbit solved twice, in one dtype
+            assert (float(pair.dra), float(pair.ddec)) == pytest.approx(
+                positions[1]
+            )
+    # limit: science: as in test_nested_orbital_offsets_add
+    onp.testing.assert_allclose(
+        moving, onp.concatenate(vis + phi), atol=ATOL[x64]
+    )
