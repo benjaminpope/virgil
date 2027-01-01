@@ -112,8 +112,8 @@ def _whiten_with_log_norm(
     coupled = nuisances["gains"].members if "gains" in nuisances else ()
     for block in table[2:]:
         a, b = block.data
-        # Correlated triple amplitudes and a bispectrum (fewer white rows
-        # than data rows) have errors that depend on the data alone.
+        # Correlated triple amplitudes have errors that depend on the data
+        # alone.
         fixed = getattr(data.extras[table.index(block) - 2], "noise", None)
         if (
             block.name not in coupled

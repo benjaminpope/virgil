@@ -498,7 +498,12 @@ class _Surface:
         # scored (gains and closure offsets are integrated numerically).
         extras = getattr(data, "extras", ())
         live = [b for b in extras if b.data().size]  # empty blocks are inert
-        if any(b.model_dependent_covariance for b in live):
+        # (a bispectrum's marginalized scale is integrated with the noise's)
+        if any(
+            b.model_dependent_covariance
+            and getattr(b, "scale_sd", None) is None
+            for b in live
+        ):
             raise NotImplementedError(
                 "The scale-marginalized surface (scales='marginal', "
                 "epoch_positions, marginal_loglike) cannot score extra "
@@ -527,6 +532,7 @@ class _Surface:
             or any(
                 getattr(b, "prior_width", None) is not None
                 or getattr(b, "modes", None) is not None
+                or getattr(b, "scale_sd", None) is not None
                 for b in live
             )
         )
@@ -723,6 +729,7 @@ class _Surface:
                 if (
                     getattr(block, "prior_width", None) is not None
                     or getattr(block, "modes", None) is not None
+                    or getattr(block, "scale_sd", None) is not None
                 ):
                     problem = block.marginal_problem(
                         prediction[a:b], values[a:b]

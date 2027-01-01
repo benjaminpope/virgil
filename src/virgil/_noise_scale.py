@@ -113,6 +113,7 @@ def white_problem(model, data, **noise):
             flux
             or getattr(block, "prior_width", None) is not None
             or getattr(block, "modes", None) is not None
+            or getattr(block, "scale_sd", None) is not None
         ):
             args = (
                 (prediction, values, errors) if flux else (prediction, values)

@@ -121,6 +121,7 @@ class ArrowProblem(NamedTuple):
     gram_bs: jax.Array  # (n_block, n_mode, n_span)
     gram_out: jax.Array  # (n_span, n_span): spanning rows outside every block
     proj_b: jax.Array  # (n_block, n_mode): Ũᵀx
+    norm0: jax.Array | float = 0.0  # subtracted from arrow_at's ``norm``
 
 
 def arrow_problem(x, rows, local, spanning=None):
@@ -226,6 +227,7 @@ def arrow_at(problem, scale2, trace=False):
     log_diag = np.sum(np.log(np.diagonal(chol_b, axis1=1, axis2=2)))
     log_diag = log_diag + np.sum(np.log(np.diagonal(chol_s)))
     norm = log_diag - 0.5 * (n_block * n_mode + n_span) * np.log(scale2)
+    norm = norm - p.norm0
     if not trace:
         return chi2, norm, r2
     inv_b = jax.vmap(lambda c: _solve_spd(c, eye))(chol_b)

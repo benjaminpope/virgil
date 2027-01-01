@@ -144,6 +144,14 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 |---|---|---|
 | `(module)` | [virgil (own design) (2026)](#virgil_short_arcs) | after |
 
+### `virgil.bispectrum`
+
+| Symbol | Source | Relation |
+|---|---|---|
+| `BispectrumBlock` | [Meimon, Mugnier & Le Besnerais (2005)](#meimon2005), [ADS](https://ui.adsabs.harvard.edu/abs/2005JOSAA..22.2348M/abstract), [doi:10.1364/JOSAA.22.002348](https://doi.org/10.1364/JOSAA.22.002348) | after |
+| `BispectrumBlock` | [Thiébaut & Young (2017)](#thiebaut2017), [arXiv:1708.08390](https://arxiv.org/abs/1708.08390), [ADS](https://ui.adsabs.harvard.edu/abs/2017JOSAA..34..904T/abstract) | after |
+| `BispectrumBlock` | [virgil (own design) (2026)](#virgil_bispectrum) | after |
+
 ### `virgil.coverage`
 
 | Symbol | Source | Relation |
@@ -400,9 +408,6 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 
 | Symbol | Source | Relation |
 |---|---|---|
-| `BispectrumBlock` | [Meimon, Mugnier & Le Besnerais (2005)](#meimon2005), [ADS](https://ui.adsabs.harvard.edu/abs/2005JOSAA..22.2348M/abstract), [doi:10.1364/JOSAA.22.002348](https://doi.org/10.1364/JOSAA.22.002348) | after |
-| `BispectrumBlock` | [Thiébaut & Young (2017)](#thiebaut2017), [arXiv:1708.08390](https://arxiv.org/abs/1708.08390), [ADS](https://ui.adsabs.harvard.edu/abs/2017JOSAA..34..904T/abstract) | after |
-| `BispectrumBlock` | [virgil (own design) (2026)](#virgil_radial_bispectrum) | after |
 | `DifferentialPhase` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
 | `FluxSpectrum` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
 | `TripleAmplitude` | [Gudbjartsson & Patz (1995)](#gudbjartsson1995), [doi:10.1002/mrm.1910340618](https://doi.org/10.1002/mrm.1910340618) | after |
@@ -911,7 +916,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="virgil_tempering"></a>**virgil (own design) (2026)**. Tempering an evidence for correlated spectral channels. No published source. The effective-channel factor from neighbouring-channel residual covariance is virgil's own method; provisional, and no test checks that tempered evidences are calibrated. *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="virgil_short_arcs"></a>**virgil (own design) (2026)**. Short-arc motion constraints for the orbit period search. No published source. Provisional; not independently validated. *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="virgil_alias_search"></a>**virgil (own design) (2026)**. Period-alias band search for sparsely sampled orbits. No published source. The search over cycle-count bands, its nats thresholds and its night-outlier mixture (marginalized rate, Beta(1/2, 1/2) (Jeffreys)) are virgil's own design, provisional and not independently validated end to end. *Not yet verified against arXiv, Crossref or ADS.*
-- <a id="virgil_radial_bispectrum"></a>**virgil (own design) (2026)**. Correlation |T||T|^T/3 of the real (radial) bispectrum residuals of triangles sharing baselines. Our own derivation from independent, equal baseline noise; not published. *Not yet verified against arXiv, Crossref or ADS.*
+- <a id="virgil_bispectrum"></a>**virgil (own design) (2026)**. Bispectrum likelihood with a constant covariance from a reference model. Our own derivation: the covariance taken from a reference model, the correlation of triple products from baseline noise (q), the smoothing of errors estimated from the averaged frames, and the marginalized amplitude scale without its determinant; not published. *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="wahba1983"></a>**Wahba (1983)**. Bayesian "Confidence Intervals" for the Cross-Validated Smoothing Spline. [doi:10.1111/j.2517-6161.1983.tb01239.x](https://doi.org/10.1111/j.2517-6161.1983.tb01239.x). J. R. Stat. Soc. B 45, 133; the effective degrees of freedom Tr[K (K + H_R)^-1] of a regularized fit (cf. Hansen 1998, Rank-Deficient and Discrete Ill-Posed Problems, SIAM).
 - <a id="wilks1938"></a>**Wilks (1938)**. The Large-Sample Distribution of the Likelihood Ratio for Testing Composite Hypotheses. [doi:10.1214/aoms/1177732360](https://doi.org/10.1214/aoms/1177732360).
 - <a id="wirnitzer1985"></a>**Wirnitzer (1985)**. Bispectral analysis at low light levels and astronomical speckle masking. [ADS](https://ui.adsabs.harvard.edu/abs/1985JOSAA...2...14W/abstract), [doi:10.1364/JOSAA.2.000014](https://doi.org/10.1364/JOSAA.2.000014). JOSA A 2, 14; photon bias of the bispectrum, which T3AMP must be corrected for (abstract read only).

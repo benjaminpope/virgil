@@ -8,6 +8,7 @@ import equinox as eqx
 import zodiax as zdx
 
 from ._closure import ClosureNoise
+from .bispectrum import BispectrumBlock
 from ._residuals import layout, rows_by_kind
 from ._utils import inflate_errors, wrap_phase
 from .gains import (
@@ -21,7 +22,6 @@ from .gains import (
 from ._noise_scale import NoiseGroups
 from .observables import (
     KINDS,
-    BispectrumBlock,
     DifferentialPhase,
     FluxSpectrum,
     TripleAmplitude,
@@ -36,7 +36,7 @@ from ._geometry import rotate
 from .amigo import is_mixed_disco_record, mixed_disco_fields
 from .models import smeared_model
 from .oifits import _phase_unit_scale, read_oifits
-from ._deprecate import external_stacklevel
+from ._deprecate import external_stacklevel, require_model
 
 
 __all__ = ["OIData", "closure_phases", "cp_indices"]
@@ -1240,7 +1240,7 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             else:
                 used[onp.asarray(self.phi_index)] = True
         for block in self.extras:
-            if isinstance(block, TripleAmplitude):
+            if isinstance(block, (TripleAmplitude, BispectrumBlock)):
                 for leg in (block.i1, block.i2, block.i3):
                     used[onp.asarray(leg)] = True
             elif block.sample is not None:
@@ -1597,6 +1597,11 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         if phases:
             raise ValueError(
                 f"Relative floors are not defined for phases {sorted(phases)}."
+            )
+        if "bispectrum" in absolute:
+            raise ValueError(
+                "Error floors are not defined for bispectrum data; scale its "
+                "errors with with_error_scale."
             )
         if self.vis_mat is not None and {"vis"} & (
             set(absolute) | set(relative)
@@ -2044,39 +2049,61 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 f"{what} cannot be marginalized with a bispectrum block."
             )
 
-    def with_bispectrum(self, vis=None, min_snr=3.0):
+    def with_bispectrum(
+        self, reference=None, q=_UNSET, *, vis=None, scale_sd=_UNSET
+    ):
         """A copy with the closure phases and ``T3AMP`` as one bispectrum.
 
-        Experimental; see
-        [the bispectrum](../spectro_observables.md#the-bispectrum).
+        Experimental and **not validated**: its error bars can be too small
+        (see the
+        [limits](../spectro_observables.md#limits-of-the-triple-amplitude-error-bars)).
+        See also
+        [the bispectrum](../spectro_observables.md#the-bispectrum) and
+        [`virgil.bispectrum`][virgil.bispectrum].
 
         Parameters
         ----------
-        vis : {None, "drop", "independent"}, optional
-            What to do with visibilities: remove them, or keep them as
-            independent of ``T3AMP``.
-        min_snr : float, optional
-            The smallest ``|T3AMP| / T3AMPERR`` accepted.
+        reference : SourceModel, optional
+            The model whose visibilities set the noise's axes, the smoothing
+            of its errors and the triangles' correlation; a point source by
+            default. Call again with a fitted model to rebuild the covariance.
+        q : float, optional
+            Noise power per baseline in one short frame, relative to ``|V|²``;
+            0.3 by default.
+        vis : {None, "drop"}, optional
+            ``"drop"`` removes visibility amplitudes and correlated fluxes,
+            which share noise with ``T3AMP``; data that have them are refused
+            otherwise.
+        scale_sd : float or None, optional
+            Prior width about 1 of the amplitude scale of each exposure,
+            which is marginalized; 0.5 by default, ``None`` fixes the scale
+            at 1. A second call keeps ``q`` and ``scale_sd`` unless given.
 
         Returns
         -------
         OIData
-            With a [block][virgil.observables.BispectrumBlock] in ``extras``.
+            With a [block][virgil.bispectrum.BispectrumBlock] in ``extras``.
 
         Raises
         ------
         ValueError
             If the data cannot support a bispectrum.
 
-        Source: Thiébaut & Young (2017, Eq. 53),
-        [references](../references.md#thiebaut2017).
+        Source: virgil (own design),
+        [references](../references.md#virgil_bispectrum).
 
         """
-        if vis not in (None, "drop", "independent"):
-            raise ValueError(
-                f"vis must be None, 'drop' or 'independent', not {vis!r}."
-            )
-        self._refuse_bispectrum("A second bispectrum")
+        if vis not in (None, "drop"):
+            raise ValueError(f"vis must be None or 'drop', not {vis!r}.")
+        if reference is not None:
+            require_model(reference, "with_bispectrum(reference=model)")
+        old = [b for b in self.extras if isinstance(b, BispectrumBlock)]
+        if old:
+            q = old[0].q if q is _UNSET else q
+            scale_sd = old[0].scale_sd if scale_sd is _UNSET else scale_sd
+            return self._bispectrum(old[0], reference, q, scale_sd)
+        q = 0.3 if q is _UNSET else q
+        scale_sd = 0.5 if scale_sd is _UNSET else scale_sd
         if self.gains is not None or self.phase_offsets is not None:
             raise ValueError(
                 "The bispectrum cannot yet be marginalized over calibration "
@@ -2093,15 +2120,18 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         if amplitudes and vis is None:
             raise ValueError(
                 "These data have visibility amplitudes or correlated fluxes, "
-                "which share noise with T3AMP: "
-                "pass vis='drop' to remove them, or vis='independent' to "
-                "count the amplitudes twice."
+                "which share noise with T3AMP: pass vis='drop' to remove "
+                "them, or fit V² with the closure phases instead."
             )
+        no_amp = (
+            "Data without a usable T3AMP (AMICAL writes zeros) must be fitted "
+            "with their closure phases."
+        )
         t3 = [b for b in self.extras if b.kind == "t3amp"]
         if not t3:
             raise ValueError(
                 "The bispectrum needs T3AMP: read the file with "
-                "extras=('t3amp',)."
+                f"extras=('t3amp',). {no_amp}"
             )
 
         # T3AMP and T3PHI are flagged separately, so match by triangle.
@@ -2122,30 +2152,23 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         missing = match.count(None)
         if missing:
             raise ValueError(
-                f"{missing} closure phases have no T3AMP (flagged or "
-                "missing); flag them too, or use the closure phases."
+                f"{missing} closure phases have no T3AMP (flagged, missing, "
+                "or with a zero or non-finite T3AMPERR); flag them too, or "
+                f"use the closure phases. {no_amp}"
             )
         match = onp.asarray(match)
         amp = onp.asarray(t3.values, float)[match]
         d_amp = onp.asarray(t3.errors, float)[match]
-        low = int(onp.sum((onp.abs(amp) / d_amp < min_snr) | (amp == 0.0)))
-        if low:
-            raise ValueError(
-                f"{low} triangles have |T3AMP| / T3AMPERR below "
-                f"min_snr={min_snr:g} (or a zero T3AMP), where the elliptical "
-                "noise model is biased; fit the closure phases, or lower "
-                "min_snr."
-            )
         d_phi = onp.asarray(self.d_phi, float)
-        # The same limit on the phase axis, whose S/N is 1 / σ_φ.
-        uncertain = int(onp.sum(d_phi * min_snr > 1))
-        if uncertain:
-            raise ValueError(
-                f"{uncertain} triangles have T3PHIERR above 1/min_snr = "
-                f"{1 / min_snr:.3g} rad (min_snr={min_snr:g}), where the "
-                "elliptical noise model is wrong; fit the closure phases, or "
-                "lower min_snr."
-            )
+        if not onp.any(amp):
+            raise ValueError(f"T3AMP is zero for every triangle. {no_amp}")
+        for name, error in (("T3AMPERR", d_amp), ("T3PHIERR", d_phi)):
+            bad = int(onp.sum(~(onp.isfinite(error) & (error > 0))))
+            if bad:
+                raise ValueError(
+                    f"{bad} triangles have a zero or non-finite {name}; flag "
+                    "them, or use the closure phases."
+                )
         unused = t3.values.size - onp.unique(match).size
         if unused:
             warnings.warn(
@@ -2155,19 +2178,43 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
                 stacklevel=external_stacklevel(),
             )
 
-        block = BispectrumBlock(
-            np.asarray(onp.concatenate([amp, 0.0 * amp])),
-            np.asarray(onp.concatenate([d_amp, onp.abs(amp) * d_phi])),
-            *(leg.astype(onp.int32) for leg in legs),
-            phase=self.phi,
-        ).with_noise(self._closure_noise)
         dropped = {"phi", "t3amp"}
         if vis == "drop":
             dropped |= {"vis", "visamp", "corrflux"}
         names = {"vis", "phi", *KINDS} - dropped
+        data = (amp, onp.asarray(self.phi, float), d_amp, d_phi, legs)
+        block = self._bispectrum_block(data, reference, q, scale_sd)
         out = self._keep_observables(names)
         extras = [b for b in self.extras if b.kind in names] + [block]
         return eqx.tree_at(lambda d: d.extras, out, tuple(extras))
+
+    def _bispectrum_block(self, data, reference, q, scale_sd, factor=1.0):
+        """A block of ``(amp, phase, d_amp, d_phi, legs)`` about ``reference``."""
+        cvis = (
+            onp.ones(onp.size(self.u))
+            if reference is None
+            else onp.asarray(self._cvis(reference))
+        )
+        return BispectrumBlock.build(
+            *data,
+            cvis,
+            stations=self.stations,
+            frame=self.frame,
+            wavel=self.wavel,
+            q=q,
+            scale_sd=scale_sd,
+            factor=factor,
+        )
+
+    def _bispectrum(self, old, reference, q, scale_sd):
+        """These data with the covariance of ``old`` built again."""
+        amp, phase = (onp.asarray(x, float) for x in old.closure_data()[:2])
+        legs = (old.i1, old.i2, old.i3)
+        data = (amp, phase, old.amp_error, old.phase_error, legs)
+        block = self._bispectrum_block(
+            data, reference, q, scale_sd, old.factor
+        )
+        return self._replace_extra(("bispectrum",), lambda b: block)
 
     def with_model(self, model, key=None, noise_scale=1.0):
         """Return a copy populated from a model with optional Gaussian noise.
