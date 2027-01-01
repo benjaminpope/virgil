@@ -540,7 +540,12 @@ class ThieleInnesOrbit(zdx.Base):
         return self.B * x + self.G * y, self.A * x + self.F * y
 
     def _relative(self, dt):
-        return self.to_kepler()._relative(dt)
+        # Positions stay linear in the constants: the angles of `to_kepler`
+        # have no gradient face-on. `dz` has an arbitrary sign and no user, so
+        # no gradient goes through it to the parameters.
+        x, y = _unit_orbit(dt, self.period, self.dt_peri, self.ecc)
+        dz = jax.lax.stop_gradient(self).to_kepler()._relative(dt)[2]
+        return np.stack([self.B * x + self.G * y, self.A * x + self.F * y, dz])
 
     def to_kepler(self):
         """The :class:`KeplerOrbit` with these sky positions.

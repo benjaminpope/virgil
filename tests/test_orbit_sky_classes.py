@@ -38,8 +38,9 @@ def test_the_binary_follows_the_kepler_orbit(make):
             onp.testing.assert_allclose(
                 [b.dra, b.ddec], [dra[i], ddec[i]], rtol=1e-9
             )
-        # Omega < 180 here, so both give the line of sight of this orbit
         got = orbit._relative(MJD - T0)[2]
+        if isinstance(orbit, ThieleInnesOrbit):  # the sign is not determined
+            got, dz = abs(got), abs(dz)
         onp.testing.assert_allclose(got, dz, rtol=1e-9)
 
 
@@ -76,3 +77,16 @@ def test_epoch_snapshots_follow_the_kepler_orbit(make):
             onp.testing.assert_allclose(
                 [a.dra, a.ddec], [b.dra, b.ddec], rtol=1e-9
             )
+
+
+def test_a_face_on_thiele_innes_binary_has_a_gradient():
+    with jax.enable_x64(True):
+
+        def dra(a, b, f, g):
+            orbit = ThieleInnesOrbit(101.0, 7.0, 0.4, a, b, f, g, t_ref=T0)
+            return OrbitalBinary(orbit, 0.1).at(T0 + 13.0).dra
+
+        face_on = (8.0, -1.0, 1.0, 8.0)  # A = G, B = -F
+        grads = jax.grad(dra, argnums=(0, 1, 2, 3))(*face_on)
+        assert all(onp.isfinite(g) for g in grads)
+        assert grads[1] != 0.0 and grads[3] != 0.0  # dra = B X + G Y
