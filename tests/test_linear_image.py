@@ -307,17 +307,3 @@ def test_all_zero_pixels_are_undefined_not_a_wrong_finite_value(par):
     x = np.zeros((NPIX, NPIX))
     im = LinearImage(x, SCALE, parametrization=par, reference_flux=0.5)
     assert not np.any(np.isfinite(im.brightness))
-
-
-def test_a_linear_image_takes_the_grid_rotation():
-    pixels = onp.zeros((8, 8))
-    pixels[1, 5] = 1.0
-    image = LinearImage(pixels, 10.0, rotation_deg="grid")
-    assert image.rotation_deg == "grid"
-    # Without a uv lattice the grid is North up.
-    north_up = LinearImage(pixels, 10.0)
-    u, v, wavel = DATA.u, DATA.v, DATA.wavel
-    assert onp.allclose(image.model(u, v, wavel), north_up.model(u, v, wavel))
-    grid = DATA.uv_grid
-    turned = LinearImage(pixels, 10.0, rotation_deg=grid.rotation_deg)
-    assert onp.allclose(DATA.model(image), DATA.model(turned))

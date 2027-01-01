@@ -2579,8 +2579,11 @@ class LinearImage(_BrightnessImage):
         (row 0 North, column 0 East).
     pixel_scale_mas : float
         Pixel size in mas, as for [`Image`][virgil.models.Image].
-    support, rotation_deg, ft, blur_fwhm_mas : optional
+    support, ft, blur_fwhm_mas : optional
         As for [`Image`][virgil.models.Image].
+    rotation_deg : float, optional
+        As for [`Image`][virgil.models.Image], but a number only: ``"grid"``
+        is refused.
     dra, ddec : optional
         As for any [`Component`][virgil.models.Component].
     parametrization : {"linear", "sqrt"}, optional
@@ -2602,7 +2605,7 @@ class LinearImage(_BrightnessImage):
     pixels: jax.Array
     support: jax.Array | None
     pixel_scale_mas: float = eqx.field(static=True)
-    rotation_deg: float | str = eqx.field(static=True)
+    rotation_deg: float = eqx.field(static=True)
     ft: str = eqx.field(static=True)
     blur_fwhm_mas: float | None = eqx.field(static=True)
     parametrization: str = eqx.field(static=True)
@@ -2638,7 +2641,6 @@ class LinearImage(_BrightnessImage):
             rotation_deg,
             ft,
             blur_fwhm_mas,
-            allow_grid=True,
         )
         if concrete(np.any(~np.isfinite(pixels))):
             raise ValueError("pixels must be finite.")
