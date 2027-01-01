@@ -268,6 +268,10 @@ b + c > 0.4 n the result is `NOT SHOWN`.
 | Sky SBC | rung below | `p_sky ≥ P_FAIL` in the new run. Failed in the new run only: `HARM`. Failed in both: `NOT SHOWN`, and Ben decides; the two p-values are not compared |
 | Errors | rung below | No system in any stratum is an `error` in the new run only, after the rerun |
 
+Misses row, clarified 2027-01-01, before any run on unseen seeds (Ben approves by merging): a system is cured only
+if it has a fit in both runs; in the assertion-5 row a newly failed fit counts as a violation, as the script has always
+done, which is stricter than the words "a system with no fit has no miss".
+
 Every rung passes all rows that apply to its class.
 
 **The margins are judgements, accepted by Ben.** 0.05 is the size from which this file calls a failure class worth work; it

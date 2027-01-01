@@ -420,9 +420,12 @@ def compare(new, old, base, cls, half=N_HALF):
     sky_m = lambda r: bool(is_ok(r) and r.get("sky_miss", 1) == 1)  # noqa: E731
     a5_m = lambda r: bool(a5_violation(r) == 1)  # noqa: E731
     for name, f, gi in (("sky misses", sky_m, 0), ("assertion 5", a5_m, 1)):
-        sel = [k for k in det if (name != "assertion 5" or a5_violation(new[k]) is not None
-                                  or a5_violation(old[k]) is not None)]  # fmt: skip
-        _, b2, c2 = _bc([(f(new[k]), f(old[k])) for k in sel])
+        b2 = sum(f(new[k]) and not f(old[k]) for k in det)
+        # a cure needs a fit in both runs: losing or gaining one cures nothing
+        c2 = sum(
+            f(old[k]) and not f(new[k]) and is_ok(old[k]) and is_ok(new[k])
+            for k in det
+        )
         p = mcnemar_p(b2, b2 + c2)
         harm = p < P_HARM or (new_gate[gi] and not old_gate[gi])
         rows[name] = "harm" if harm else "pass"

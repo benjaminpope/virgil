@@ -273,6 +273,37 @@ def test_misses_are_compared_on_the_systems_that_miss_in_one_run_only():
     assert cmpr(new, make(n=200), half=100)["verdict"] == "HARM"
 
 
+def _eccentric(rows):
+    for r in rows.values():
+        r.update(ecc=0.5, maha2=1.0, maha_df=10)
+    return rows
+
+
+def test_six_newly_failed_fits_are_not_offset_by_six_cures():
+    old = _eccentric(bad(make(), range(100, 106)))
+    new = _eccentric(make())
+    for i in range(6):
+        new[i].update(status="failed", maha2=math.inf)
+    r = cmpr(new, old)
+    assert (r["all"]["b"], r["all"]["c"]) == (6, 6)  # the net count passes
+    assert r["rows"]["assertion 5"] == "harm" and r["verdict"] == "HARM"
+
+
+@pytest.mark.parametrize("row", ["sky misses", "assertion 5"])
+def test_a_miss_lost_into_a_failed_fit_is_not_a_cure(row):
+    miss = dict(sky_miss=1) if row == "sky misses" else dict(maha2=1e3)
+    old, new = _eccentric(make()), _eccentric(make())
+    for i in range(6):  # six old misses lose their fit
+        old[i].update(miss)
+        new[i].update(status="failed")  # its distance is still small
+    for i in range(10, 20):  # ten new misses
+        new[i].update(miss)
+    r = cmpr(new, old)
+    assert r[row]["c"] == 0 and r["rows"][row] == "harm"
+    # and a fit gained from a failure cures nothing either
+    assert cmpr(old, new)[row]["c"] == 10
+
+
 def test_undetectable_systems_never_gate_but_an_error_does():
     old = make()
     for i in range(30):
