@@ -4947,7 +4947,8 @@ def _lift(fs, d, h, box, z, loss):
 def _prior_curvature(problem, key, zk):
     """``max(0, ∂²[-ln p])`` of the own elementwise prior of the nuisance
     ``key`` in its fitted coordinate ``zk``, less what the bend of the log or
-    logit map adds to it; 0 where flat or not finite."""
+    logit map adds to it (for a log-normal or truncated normal, the normal's
+    own precision instead); 0 where flat or not finite."""
     import numpyro.distributions as dist
 
     prior = dict(problem._coordinate_priors())[key]

@@ -377,7 +377,7 @@ def test_clean_with_a_spectrum_is_sparco():
 
 def test_clean_takes_a_spectrum_without_a_ratio():
     # A Sum has no "ratio" to set: CLEAN scales it to the components' flux.
-    spectrum = Sum(continuum=PowerLaw(1.0, wavel0=4.8e-6))
+    spectrum = Sum(continuum=PowerLaw(1.0, -2.0, 4.8e-6))
     result = clean(
         _companion_data(),
         NPIX,
@@ -390,6 +390,9 @@ def test_clean_takes_a_spectrum_without_a_ratio():
     total = result.components.sum()
     assert total > 0
     assert np.isclose(result.model.clean.flux(), total)
+    # with the shape of the spectrum, not a flat one
+    ratio = result.model.clean.flux(4.0e-6) / result.model.clean.flux()
+    assert np.isclose(ratio, spectrum(4.0e-6) / spectrum(None))
 
 
 def test_clean_ends_with_a_major_cycle():
