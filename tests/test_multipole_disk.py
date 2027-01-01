@@ -658,39 +658,6 @@ def test_a_frozen_disk_still_differentiates_what_is_not_frozen():
     )
 
 
-@pytest.mark.parametrize("which", ["harmonics", "spectral_index"])
-def test_a_gp_radial_grid_follows_the_profile(which):
-    def disk(radius):
-        parts = {
-            "harmonics": models.Harmonics(
-                degree=1, prior=models.MultipoleKernel(2.0, 1.0)
-            ),
-            "spectral_index": models.RadialGPFunction(),
-        }
-        kwargs = {which: parts[which]}
-        if which == "spectral_index":
-            kwargs["wavel0"] = WAVEL
-        return models.MultipoleDisk(models.GaussianRing(radius, 1.0), **kwargs)
-
-    def gp(model):
-        site = model.gp_sites()[which]
-        return site.prior if which == "harmonics" else site
-
-    moved, built = disk(5.0).set("profile.radius", 24.0), disk(24.0)
-    assert float(gp(moved).r_in) == pytest.approx(float(gp(built).r_in))
-    assert float(gp(moved).r_out) == pytest.approx(float(gp(built).r_out))
-
-
-def test_a_gp_radial_range_given_by_hand_is_kept():
-    kernel = models.MultipoleKernel(2.0, 1.0, r_in=1.0, r_out=9.0)
-    disk = models.MultipoleDisk(
-        models.GaussianRing(5.0, 1.0),
-        harmonics=models.Harmonics(degree=1, prior=kernel),
-    ).set("profile.radius", 24.0)
-    prior = disk.gp_sites()["harmonics"].prior
-    assert (float(prior.r_in), float(prior.r_out)) == (1.0, 9.0)
-
-
 def test_a_traced_radius_gives_a_gp_disk_its_grid():
     u, v = _uv()
 

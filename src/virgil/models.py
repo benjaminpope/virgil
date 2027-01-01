@@ -39,7 +39,6 @@ Contents, in file order (each family has a banner comment):
 """
 
 import dataclasses
-import copy
 import math
 import textwrap
 import warnings
@@ -3806,22 +3805,6 @@ def _linear_interp(r, nodes, values):
 _GP_NODES = 16
 
 
-def _with_auto_range(obj, r_in, r_out):
-    """``obj`` on ``[r_in, r_out]``, marked as following the disk's profile,
-    unless it was given a range of its own (or there is none to give)."""
-    if r_in is None or (obj.r_in is not None and not obj.auto_range):
-        return obj
-    out = eqx.tree_at(
-        lambda p: (p.r_in, p.r_out),
-        obj,
-        (np.asarray(r_in, dtype=float), np.asarray(r_out, dtype=float)),
-        is_leaf=lambda x: x is None,
-    )
-    out = copy.copy(out)
-    object.__setattr__(out, "auto_range", True)
-    return out
-
-
 class _RadialGPBase(zdx.Base):
     r"""The Gaussian process shared by [`RadialGP`][virgil.models.RadialGP] (a
     profile) and [`RadialGPFunction`][virgil.models.RadialGPFunction] (a
@@ -3848,7 +3831,6 @@ class _RadialGPBase(zdx.Base):
     r_out: Any
     nu: float = eqx.field(static=True)
     jitter: float = eqx.field(static=True)
-    auto_range: bool = eqx.field(static=True)
 
     def _init_process(self, name, r_in, r_out, sigma, ell, mu, z, nu, jitter):
         if (r_in is None) != (r_out is None):
@@ -3865,7 +3847,6 @@ class _RadialGPBase(zdx.Base):
         self.r_out = None if r_out is None else np.asarray(r_out, dtype=float)
         self.nu = _check_nu(nu, name)
         self.jitter = float(jitter)
-        self.auto_range = False
         _check_shape_params(
             name,
             (
@@ -3875,9 +3856,19 @@ class _RadialGPBase(zdx.Base):
         )
 
     def with_range(self, r_in, r_out):
-        """This process on ``[r_in, r_out]`` (and ``_GP_NODES`` latents) unless
-        a range was given to it."""
-        out = _with_auto_range(self, r_in, r_out)
+        """This process on ``[r_in, r_out]`` (and ``_GP_NODES`` latents) if it
+        has no range or latents yet; otherwise unchanged."""
+        out = self
+        if out.r_in is None and r_in is not None:
+            out = eqx.tree_at(
+                lambda p: (p.r_in, p.r_out),
+                out,
+                (
+                    np.asarray(r_in, dtype=float),
+                    np.asarray(r_out, dtype=float),
+                ),
+                is_leaf=lambda x: x is None,
+            )
         if out.z is None:
             out = eqx.tree_at(
                 lambda p: p.z,
@@ -4184,7 +4175,6 @@ class MultipoleKernel(zdx.Base):
     n: int = eqx.field(static=True)
     nu_r: float = eqx.field(static=True)
     nu_theta: float = eqx.field(static=True)
-    auto_range: bool = eqx.field(static=True)
 
     def __init__(
         self,
@@ -4209,7 +4199,6 @@ class MultipoleKernel(zdx.Base):
         self.r_out = None if r_out is None else np.asarray(r_out, dtype=float)
         self.r_ref = None if r_ref is None else np.asarray(r_ref, dtype=float)
         self.n = int(n)
-        self.auto_range = False
         self.nu_r = _check_nu(nu_r, "MultipoleKernel")
         self.nu_theta = _check_nu(nu_theta, "MultipoleKernel")
         _check_shape_params(
@@ -4222,8 +4211,15 @@ class MultipoleKernel(zdx.Base):
         )
 
     def with_range(self, r_in, r_out):
-        """This prior on ``[r_in, r_out]`` unless a range was given to it."""
-        return _with_auto_range(self, r_in, r_out)
+        """This prior on ``[r_in, r_out]`` if it has no range; else unchanged."""
+        if self.r_in is not None or r_in is None:
+            return self
+        return eqx.tree_at(
+            lambda p: (p.r_in, p.r_out),
+            self,
+            (np.asarray(r_in, dtype=float), np.asarray(r_out, dtype=float)),
+            is_leaf=lambda x: x is None,
+        )
 
     def _check_range(self):
         if self.r_in is None:
@@ -5246,17 +5242,6 @@ class MultipoleDisk(Component):
         except (TypeError, ValueError):
             return None, None
 
-    def _ranged(self, obj):
-        """``obj`` with every radial range it took from the profile brought up
-        to date with the profile as it is now (``set`` may have moved it)."""
-        auto = any(
-            getattr(x, "auto_range", False)
-            for x in jax.tree_util.tree_leaves(
-                obj, is_leaf=lambda x: hasattr(x, "auto_range")
-            )
-        )
-        return _with_gp_range(obj, *self._support()) if auto else obj
-
     def is_physical(self):
         valid = super().is_physical() & self.profile.is_physical()
         if self.blur_fwhm is not None:
@@ -5265,11 +5250,11 @@ class MultipoleDisk(Component):
             valid = valid & self.height.is_physical()
         if self.harmonics is not None and self.harmonics.degree:
             valid = valid & (self.min_intensity() >= -1e-6)
-            prior = getattr(self._ranged(self.harmonics), "prior", None)
+            prior = getattr(self.harmonics, "prior", None)
             if prior is not None:
                 valid = valid & prior.is_physical()
         if isinstance(self.spectral_index, RadialGPFunction):
-            valid = valid & self._ranged(self.spectral_index).is_physical()
+            valid = valid & self.spectral_index.is_physical()
         if self.wavel0 is not None:
             valid = valid & np.all(self.wavel0 > 0.0)
         return valid
@@ -5294,7 +5279,7 @@ class MultipoleDisk(Component):
         if self.harmonics is None or not self.harmonics.degree:
             return np.asarray(1.0)
         r, w = self.profile.quadrature()
-        return self._ranged(self.harmonics).min_intensity(r, n_theta)
+        return self.harmonics.min_intensity(r, n_theta)
 
     def suggest_n_r(self, data):
         """A starting number of nodes for ``data``'s longest baselines.
@@ -5345,7 +5330,7 @@ class MultipoleDisk(Component):
 
     def _alpha(self, r):
         """The spectral index at the radii ``r``."""
-        alpha = self._ranged(self.spectral_index)
+        alpha = self.spectral_index
         if isinstance(alpha, _RadialFunction):
             return alpha(r)
         return alpha + 0.0 * r
@@ -5381,7 +5366,7 @@ class MultipoleDisk(Component):
         w = self._chromatic(r, w, wavel)
         c = s = None
         if self.harmonics is not None and self.harmonics.degree:
-            c, s = self._ranged(self.harmonics).coefficients(r)
+            c, s = self.harmonics.coefficients(r)
         height = None if self.height is None else self.height(r)
 
         def full():
@@ -5515,14 +5500,14 @@ class MultipoleDisk(Component):
         visit(self.profile, "profile")
         if self.harmonics is not None:
             if getattr(self.harmonics, "prior", None) is not None:
-                sites["harmonics"] = self._ranged(self.harmonics)
+                sites["harmonics"] = self.harmonics
             elif isinstance(self.harmonics, Harmonics):
                 for name in ("c", "s", "re", "im"):
                     visit(getattr(self.harmonics, name), f"harmonics.{name}")
             else:
                 visit(self.harmonics, "harmonics")
         if isinstance(self.spectral_index, RadialGPFunction):
-            sites["spectral_index"] = self._ranged(self.spectral_index)
+            sites["spectral_index"] = self.spectral_index
         return sites
 
     def _centred_image(self, xx, yy, pixel_scale_mas):
@@ -5553,9 +5538,7 @@ class MultipoleDisk(Component):
             )
             lift = self.height(radii) * np.sin(self.inc * dtor)
             if self.harmonics is not None and self.harmonics.degree:
-                factor = self._ranged(self.harmonics).factor(
-                    radii[:, None], theta[None, :]
-                )
+                factor = self.harmonics.factor(radii[:, None], theta[None, :])
             else:
                 factor = np.ones((n_rad, n_theta))
             weights = brightness[:, None] * factor / n_theta
@@ -5583,9 +5566,7 @@ class MultipoleDisk(Component):
             if self.harmonics is not None and self.harmonics.degree:
                 # The azimuth runs from the deprojected North towards East.
                 theta = safe_azimuth(xx_ell, yy_ell)
-                image = image * self._ranged(self.harmonics).factor(
-                    r_ell, theta
-                )
+                image = image * self.harmonics.factor(r_ell, theta)
         if self.blur_fwhm is None:
             return image
         return _blur_in_plane(

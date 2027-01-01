@@ -1,1 +1,1 @@
-A `MultipoleDisk` Gaussian process given no radial range follows the profile when its radius changes, including inside `jax.jit`.
+A `MultipoleDisk` Gaussian process given no radial range can be built with a traced profile radius, inside `jax.jit` or a model function.
