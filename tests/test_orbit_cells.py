@@ -11,6 +11,7 @@ import jax.numpy as np
 import numpy as onp
 import pytest
 from scipy import integrate, stats
+from scipy.special import logsumexp
 from scipy.stats import qmc
 
 pytest.importorskip("jaxoplanet")
@@ -20,7 +21,11 @@ from virgil import _orbit_coordinates as oc  # noqa: E402
 from virgil import orbit_cells as oc_cells  # noqa: E402
 from virgil._precision import run_in  # noqa: E402
 from virgil.aliases import alias_bands, period_cut  # noqa: E402
-from virgil.mode_search import Mode, laplace_log_evidence  # noqa: E402
+from virgil.mode_search import (  # noqa: E402
+    Mode,
+    laplace_log_evidence,
+    pool_evidence,
+)
 from virgil.night_summaries import NightPeak, NightSummary  # noqa: E402
 from virgil.orbits import KeplerOrbit  # noqa: E402
 
@@ -1181,6 +1186,10 @@ def test_a_low_ess_cell_fails_the_system_only_if_it_could_matter(
 
     monkeypatch.setattr(oc_cells, "position_leg", leg)
     monkeypatch.setattr(oc_cells, "_draw", lambda f, k: None)
+    # fake cells have no space to draw from: no tighter bound
+    monkeypatch.setattr(
+        oc_cells, "_prior_bound", lambda *a: (onp.inf, onp.nan)
+    )
     out = oc_cells.position_cells(
         s, domain, jax.random.key(0), log_outlier=onp.full(len(TIMES), LOG_B),
         jitter=0.0,
@@ -1294,6 +1303,10 @@ def test_a_floor_cell_fails_the_system_only_if_it_could_matter(
 
     monkeypatch.setattr(oc_cells, "position_leg", leg)
     monkeypatch.setattr(oc_cells, "_draw", lambda f, k: None)
+    # fake cells have no space to draw from: no tighter bound
+    monkeypatch.setattr(
+        oc_cells, "_prior_bound", lambda *a: (onp.inf, onp.nan)
+    )
     out = oc_cells.position_cells(
         s, domain, jax.random.key(0), log_outlier=onp.full(len(TIMES), LOG_B),
         jitter=0.0,
@@ -1432,6 +1445,10 @@ def test_position_cells_fails_on_a_flagged_cell_within_the_bound(monkeypatch):
 
         monkeypatch.setattr(oc_cells, "position_leg", leg)
         monkeypatch.setattr(oc_cells, "_draw", lambda f, k: None)
+        # fake cells have no space to draw from: no tighter bound
+        monkeypatch.setattr(
+            oc_cells, "_prior_bound", lambda *a: (onp.inf, onp.nan)
+        )
         return oc_cells.position_cells(
             s, domain, jax.random.key(0),
             log_outlier=onp.full(len(TIMES), LOG_B), jitter=0.0,
@@ -1587,3 +1604,342 @@ def test_the_add_one_results_join_the_survivors_instead_of_replacing_them(
     for x in survivors:
         assert any(onp.array_equal(x, b) for b in batch)
     assert any(onp.array_equal(other, b) for b in batch)
+
+
+def _brute_outlier(peak, prior, s_max=10.0):
+    """``b_k`` of one peak by a fine trapezoid over its error scales."""
+    lim = math.log(s_max)
+    n_blocks = len(peak.n)
+    n_uniform, n_end = (4001, 2000) if n_blocks == 1 else (301, 200)
+    end = lim - onp.geomspace(1e-5, 2 * lim, n_end)
+    u = onp.unique(
+        onp.concatenate([onp.linspace(-lim, lim, n_uniform), end, -end])
+    )
+    u = u[onp.abs(u) <= lim]
+    w = onp.gradient(u)
+    w[[0, -1]] *= 0.5
+    grid = onp.stack(
+        [g.ravel() for g in onp.meshgrid(*[u] * n_blocks, indexing="ij")], 1
+    )
+    ln_w = sum(
+        g.ravel()
+        for g in onp.meshgrid(
+            *[onp.log(w / (2 * lim))] * n_blocks, indexing="ij"
+        )
+    )
+    prec = onp.einsum("mg,gij->mij", onp.exp(-2 * grid), peak.hessian)
+    cov = onp.linalg.inv(prec)
+    log_l = (
+        peak.loglike
+        - grid @ peak.n
+        - 0.5 * (onp.exp(-2 * grid) - 1) @ peak.chi2
+    )
+    log_p = prior.log_density(peak.mean, sigma_f=onp.sqrt(cov[:, 4, 4]))
+    state = 2.5 * math.log(2 * math.pi) + 0.5 * onp.linalg.slogdet(cov)[1]
+    return float(logsumexp(ln_w + log_l + state + log_p))
+
+
+@pytest.mark.parametrize("ratio", [1.0, 4.0, 90.0, 150.0, 1000.0])
+@pytest.mark.parametrize(
+    "n", [(8.0,), (24.0,), (200.0,), (40.0, 15.0), (12.0, 12.0)]
+)
+def test_the_outlier_density_integrates_the_error_scale(n, ratio):
+    """Against brute-force quadrature, up to and past the scale's limit."""
+    hess = onp.diag([400.0, 400.0, 11.0, 11.0, 11.0])
+    share = [1.0] if len(n) == 1 else [onp.array([0.65, 0.35, 0.6, 0.4, 0.7])]
+    if len(n) == 2:
+        share.append(1.0 - share[0])
+    blocks = onp.stack([hess * k for k in share])
+    n = onp.array(n)
+    both = len(n) == 1 or n[0] == n[1]
+    ratios = n * (ratio if both else onp.array([ratio, 1.0]))
+    peak = NightPeak(
+        onp.array([3.0, 4.0, 0.1, -0.2, -2.0]),
+        onp.linalg.inv(blocks.sum(0)), 110.0, n, ratios, blocks,
+    )  # fmt: skip
+    night = NightSummary(0.0, T_SS, 6, ("vis",) * len(n), (peak,), -20.0)
+    dom = oc_cells.PeriodDomain(p_cut=7.0, p_max=17.0, overridden=True)
+    prior = oc_cells.outlier_prior(dom, n=256, seed=4)
+    got = oc_cells.outlier_log_density((night,), prior)[0]
+    err = got - _brute_outlier(peak, prior)
+    assert abs(err) < 0.01
+
+
+def test_the_outlier_density_projects_an_indefinite_block():
+    """Only the blocks' sum need be positive: reweighted, an indefinite block
+    can give a sum that is not, and a huge volume."""
+    first = onp.diag([400.0, 400.0, 11.0, 11.0, 11.0])
+    second = onp.diag([100.0, 100.0, -3.0, 4.0, 4.0])
+    peak = NightPeak(
+        onp.array([3.0, 4.0, 0.1, -0.2, -2.0]),
+        onp.linalg.inv(first + second), 110.0, onp.array([24.0, 12.0]),
+        onp.array([24.0, 12.0]), onp.stack([first, second]),
+    )  # fmt: skip
+    night = NightSummary(0.0, T_SS, 6, ("vis", "phi"), (peak,), -20.0)
+    dom = oc_cells.PeriodDomain(p_cut=7.0, p_max=17.0, overridden=True)
+    prior = oc_cells.outlier_prior(dom, n=256, seed=4)
+    got = oc_cells.outlier_log_density((night,), prior)[0]
+    clipped = dataclasses.replace(
+        peak,
+        hessian=onp.stack([first, onp.diag([100.0, 100.0, 0.0, 4.0, 4.0])]),
+    )
+    assert abs(got - _brute_outlier(clipped, prior)) < 0.01
+
+
+@pytest.mark.integration
+@x64
+def test_a_circular_orbit_without_noise_is_not_unreliable():
+    """The likelihood is quartic in zeta at e = 0, so the Laplace width is the
+    prior's and nearly every draw is wasted (virgil-validation F36)."""
+    times = onp.array([0.0, 2.0, 5.0, 9.0, 14.0, 19.0, 24.0])
+    orbit = KeplerOrbit(12.0, 0.0, 0.0, 45.0, 0.0, 105.0, 9.0)
+    cov = onp.diag([0.05**2] * 2 + [0.3**2] * 2 + [0.05**2])
+    nights = []
+    for t, state in zip(times, _night_state(orbit, times)):
+        peak = NightPeak(
+            onp.append(state, math.log(0.14)), cov, 110.0, onp.array([24.0]),
+            onp.array([24.0]), onp.linalg.inv(cov)[None],
+        )  # fmt: skip
+        nights.append(NightSummary(float(t), T_SS, 6, BLOCKS, (peak,), -20.0))
+    dom = oc_cells.PeriodDomain(p_cut=7.0, p_max=17.0, overridden=True)
+    bounds = dict(a_range=(2.0, 20.0), e_max=0.8, flux_floor=1e-3)
+    prior = oc_cells.outlier_prior(dom, n=2048, seed=4, **bounds)
+    i, j = oc_cells.choose_anchors(nights)
+    cell = next(
+        c
+        for c in oc_cells.make_cells(times[i], times[j], dom)
+        if c.p_lo < 12.0 <= c.p_hi
+    )
+    fit = oc_cells.position_leg(
+        nights, oc_cells.outlier_log_density(nights, prior), cell,
+        jax.random.key(0), t_anchor=times[i], t_nights=times, jitter=0.0,
+        posterior_draws=False, **bounds,
+    )  # fmt: skip
+    assert not fit.unreliable and not fit.at_floor
+    assert fit.evidence.ess > 5 * oc_cells.ESS_FAIL
+
+
+def test_only_an_unreliable_estimate_is_repeated(monkeypatch):
+    keys, widened, runs, pairs = [], [], [], []
+
+    def evidence(target, space, mixture, key, n, **kw):
+        keys.append(key)
+        runs.append(types.SimpleNamespace(ess=space.ess[len(keys) - 1]))
+        return runs[-1]
+
+    monkeypatch.setattr(oc_cells, "importance_evidence", evidence)
+    pooled = types.SimpleNamespace(pooled=True)
+
+    def pool(first, second, **kw):
+        pairs.append((first, second))
+        return pooled
+
+    monkeypatch.setattr(oc_cells, "pool_evidence", pool)
+    monkeypatch.setattr(oc_cells, "_mixture", lambda space, modes: modes)
+    monkeypatch.setattr(
+        oc_cells, "_half_nat_modes", lambda s, m: widened.append(m) or m
+    )
+    key = jax.random.key(0)
+    cat = types.SimpleNamespace(log_b=onp.zeros(3))
+    for ess, calls in ([(50.0,), 1], [(3.0, 60.0), 2]):
+        keys.clear(), widened.clear(), runs.clear(), pairs.clear()
+        space = types.SimpleNamespace(cat=cat, ess=ess)
+        ev = oc_cells._cell_evidence(space, [_MODE], key, 100)
+        assert (len(keys), len(widened)) == (calls, calls - 1)
+        if calls == 1:
+            assert ev is runs[0] and not pairs
+        else:  # the pool of both runs is returned, not either run
+            assert ev is pooled
+            assert len(pairs) == 1 and pairs[0][0] is runs[0]
+            assert pairs[0][1] is runs[1]
+        # the first run keeps the given key, so its draws do not change
+        assert keys[0] is key
+
+
+def test_the_new_keys_are_not_split_children():
+    # fold_in(key, i) is split(key, n)[i], so the repeat's and the prior
+    # draws' keys must lie beyond any count of cells or chunks
+    key = jax.random.key(0)
+    children = onp.asarray(jax.random.key_data(jax.random.split(key, 2**16)))
+    for data in (oc_cells.KEY_REPEAT, oc_cells.KEY_BOUND):
+        new = onp.asarray(jax.random.key_data(jax.random.fold_in(key, data)))
+        assert not (children == new).all(axis=1).any()
+
+
+def _normal_log_prior(x):
+    return -0.5 * np.sum(x**2 / 25.0) - math.log(2.0 * math.pi * 25.0)
+
+
+def _normal_prior_sampler(key, n):
+    return 5.0 * jax.random.normal(key, (n, 2))
+
+
+def _two_runs(n=2000):
+    """Two importance runs of a standard normal target, from proposals of
+    different widths."""
+    from virgil import mode_search as ms
+
+    mode = ms.Mode(onp.zeros(2), 0.0, onp.eye(2), 20.0)
+    runs = []
+    for seed, width in enumerate([1.0, 4.0]):
+        mixture = ms.DefensiveMixture(
+            [ms.Mode(mode.x, 0.0, width * mode.cov, mode.n_inliers)],
+            _normal_log_prior, _normal_prior_sampler, dim=2,
+        )  # fmt: skip
+        runs.append(
+            ms.importance_evidence(
+                lambda x, theta: -0.5 * np.sum(x**2),
+                0.0,
+                mixture,
+                jax.random.key(seed),
+                n,
+                inliers_fn=lambda x, theta: 20.0,
+                log_floor=-1e9,
+            )  # fmt: skip
+        )
+    return runs
+
+
+@x64
+def test_pooled_runs_are_one_sample_of_the_average_proposal():
+    first, second = _two_runs()
+    ev = pool_evidence(first, second, log_floor=-1e9)
+    x = np.asarray(ev.x)
+    q1 = jax.vmap(first.proposal.log_q)(x)
+    q2 = jax.vmap(second.proposal.log_q)(x)
+    mean = onp.logaddexp(onp.asarray(q1), onp.asarray(q2)) - math.log(2.0)
+    assert len(ev.log_w) == len(first.log_w) + len(second.log_w)
+    assert onp.allclose(ev.log_q, mean)
+    lt = -0.5 * onp.sum(onp.asarray(x) ** 2, 1)
+    assert onp.allclose(ev.log_w, lt - mean)
+    assert onp.allclose(jax.vmap(ev.proposal.log_q)(x), mean)
+    assert abs(ev.log_z - math.log(2.0 * math.pi)) < 5 * ev.log_z_error + 0.01
+
+
+@x64
+def test_pooling_keeps_a_non_finite_and_a_stray_draw():
+    first, second = _two_runs()
+    bad = dataclasses.replace(first, n_nonfinite=1)
+    assert pool_evidence(bad, second, log_floor=-1e9).n_nonfinite == 1
+    # a draw of huge weight (a mode the proposals miss) still rules the ESS
+    lw = first.log_w.copy()
+    lw[7] += 40.0
+    stray = dataclasses.replace(first, log_w=lw)
+    ev = pool_evidence(stray, second, log_floor=-1e9)
+    assert ev.ess < oc_cells.ESS_FAIL
+    assert int(onp.argmax(ev.log_w)) == 7
+
+
+@x64
+@pytest.mark.parametrize("gap", [0.0, 4.0])
+def test_the_prior_bound_of_a_cell_covers_a_known_evidence(gap):
+    """``L = M`` on a tenth of a uniform prior, else almost 0: ``Z = M / 10``."""
+    log_m = 30.0
+
+    @jax.tree_util.register_pytree_node_class
+    class Square:
+        dtype = np.float64
+
+        def tree_flatten(self):
+            return (), None
+
+        @classmethod
+        def tree_unflatten(cls, aux, children):
+            return cls()
+
+        def sample(self, key, n):
+            return jax.random.uniform(key, (n, 1))
+
+        def loglike(self, x):
+            return np.where(x[0] < 0.1, log_m, -1e30)
+
+    fit = types.SimpleNamespace(space=Square(), log_l_sup=log_m - 5.0)
+    log_z, sup = oc_cells._prior_bound(
+        fit, gap, jax.random.key(0), 0.01
+    )  # fmt: skip
+    assert sup == log_m
+    true = log_m + math.log(0.1)
+    assert true <= log_z < true + 0.1
+
+
+@pytest.mark.parametrize("p, m", [(0.5, 100), (0.01, 400), (1e-4, 20000)])
+def test_the_prior_bound_covers_a_known_evidence(p, m):
+    """``L = M`` with probability ``p``, else 0, so ``Z = p M``: the bound
+    misses it in at most ``eta`` of trials and is not slack."""
+    log_sup, eta = 400.0, 0.05
+    rng = onp.random.default_rng(0)
+    hits = rng.binomial(m, p, size=2000)
+    draws = onp.where(onp.arange(m) < hits[:, None], log_sup, -onp.inf)
+    bounds = onp.array(
+        [oc_cells._log_z_bound(row, log_sup, eta) for row in draws]
+    )
+    log_z = math.log(p) + log_sup
+    assert onp.mean(bounds < log_z) <= eta
+    # within the factor that m draws can resolve, and never above twice M
+    c = 2.0 * math.log(1.0 / eta) / m
+    assert onp.median(bounds) - log_z < math.log(1.0 + 3.0 * c / p + 0.5)
+    assert bounds.max() <= log_sup + math.log(2.0)
+
+
+def test_a_flagged_cell_that_the_prior_bound_rules_out_does_not_fail(
+    monkeypatch,
+):
+    cells = [types.SimpleNamespace(log_mass=math.log(0.5))] * 2
+
+    def fit(log_z, unreliable):
+        return types.SimpleNamespace(
+            log_l_sup=log_z + 5.0, failed=False, at_floor=False,
+            unreliable=unreliable, modes=[_MODE],
+        )  # fmt: skip
+
+    fits = [fit(0.0, False), fit(-10.0, True)]
+    log_p = onp.log(0.5) + onp.array([0.0, -10.0])
+    asked = []
+
+    def prior_bound(f, gap, key, eta):
+        asked.append((gap, eta))
+        return -12.0, f.log_l_sup + 1.0
+
+    monkeypatch.setattr(oc_cells, "_prior_bound", prior_bound)
+    assert oc_cells._matters(cells, fits, log_p, 1e-3)[1][1]
+    bound = oc_cells._bound_cells(cells, fits, log_p, 1e-3, jax.random.key(0))
+    upper, matters, flagged, _ = oc_cells._matters(
+        cells, fits, log_p, 1e-3, bound
+    )
+    assert flagged[1] and not matters[1]
+    assert upper[1] == math.log(0.5) - 12.0
+    # only the flagged cell is drawn, at eta = delta / n, by its gap
+    assert len(asked) == 1 and asked[0][1] == 5e-4
+    onp.testing.assert_allclose(asked[0][0], -5.0 + math.log(2 / 1e-3))
+    assert fits[1].log_l_sup == -4.0
+
+
+@pytest.mark.integration
+@x64
+def test_the_largest_likelihood_counts_the_shared_modes(monkeypatch):
+    """``sup L`` of a cell includes what its neighbours' modes reach."""
+    times = onp.array([0.0, 2.0, 5.0, 9.0, 14.0, 19.0, 24.0])
+    s = _summaries(
+        KeplerOrbit(9.6, 1.0, 0.2, 42.0, 30.0, 100.0, 8.0), times, sigma=0.3,
+        seed=1,
+    )  # fmt: skip
+    dom = oc_cells.PeriodDomain(p_cut=7.0, p_max=17.0, overridden=True)
+    leg = oc_cells.position_leg
+
+    def without_sup(*args, **kw):
+        fit = leg(*args, **kw)
+        fit.log_l_sup = -float("inf")
+        return fit
+
+    monkeypatch.setattr(oc_cells, "position_leg", without_sup)
+    monkeypatch.setattr(oc_cells, "_draw", lambda fit, key: None)
+    out = oc_cells.position_cells(
+        s, dom, jax.random.key(1), log_outlier=onp.full(len(times), LOG_B),
+        jitter=0.0, a_range=(2.0, 20.0), e_max=0.8, flux_floor=1e-3,
+    )  # fmt: skip
+    shared = [f for f in out.fits if f.shared]
+    assert shared
+    for f in shared:
+        with run_in("float64"):
+            best = max(float(f.space.loglike(m.x)) for m in f.shared)
+        assert f.log_l_sup >= best

@@ -58,6 +58,7 @@ from .mode_search import (
     distinct_modes,
     importance_evidence,
     laplace_log_evidence,
+    pool_evidence,
     resample_move,
 )
 from .night_summaries import DELTA, EPS_PRIOR, _eps_rule
@@ -89,6 +90,13 @@ __provisional__ = ("*",)
 
 # Declared prior bounds, inherited from the engine (design §10).
 S_MAX = 10.0  # inlier scale: ln s uniform on ±ln S_MAX (covers χ²/N <= 100)
+N_BOUND = 2**20  # most prior draws to bound a flagged cell (gaps to ~10 nats)
+CHUNK_BOUND = 2**14  # prior draws per batched call (budget)
+# ``fold_in`` data no ``split`` index reaches: ``fold_in(key, i)`` is
+# ``split(key, n)[i]``, which would reuse a cell's key
+KEY_REPEAT = 0x52455054  # the repeat of an unreliable cell's sampling
+KEY_BOUND = 0x424F554E  # the prior draws of ``_bound_cells``
+N_SCALE = 24  # quadrature nodes per block of the outlier density's scale
 A_RANGE = (1.0, 30.0)  # mas
 # Between-night astrometric jitter σ_J (mas), added in quadrature to a night's
 # quoted position error (an offset of the night's position, none on its
@@ -484,15 +492,69 @@ def outlier_prior(
     )
 
 
-def outlier_log_density(summaries, prior, s_max=S_MAX):
-    """Each night's log outlier density ``b_k`` (Laplace form, design §2.3).
+def _scale_nodes(peak, s_max):
+    """``(u, ln w)``: quadrature nodes ``u = ln s_g`` of a peak's error scales,
+    ``(M, G)``, and their weights under the log-uniform prior on
+    ``[1/s_max, s_max]``; a block that cannot be rescaled stays at ``s = 1``.
 
-    ``b_k = ln Σ_peaks L_j (2π)^{5/2} |Σ_j|^{1/2} π_out(m_j)`` with each peak's
-    own error scales integrated (log-uniform on ``[1/s_max, s_max]``, by
-    Laplace; fixed at 1 for a peak that is not ``rescalable``). On a
-    single-exposure night the velocity is integrated out of ``π_out``, leaving
-    the ``(p, ln f)`` Laplace form. A night without a peak gets its
-    no-companion likelihood.
+    Each block is integrated by Gauss-Legendre over the support of its
+    likelihood: a Gaussian of width ``1/sqrt(2n)`` about the best scale, or,
+    at a limit of the prior, the one-sided exponential of the slope there.
+    """
+    lim = math.log(s_max)
+    x, w = onp.polynomial.legendre.leggauss(N_SCALE)
+    centre = onp.log(peak.best_scale(s_max))
+    u, ln_w = [], []
+    for n, chi2, c in zip(peak.n, peak.chi2, centre):
+        if not (n > 0 and peak.rescalable):
+            u.append(onp.zeros(1))
+            ln_w.append(onp.zeros(1))
+            continue
+        half = 8.0 / math.sqrt(2.0 * n)
+        slope = abs(chi2 * math.exp(-2.0 * c) - n)  # 0 away from a limit
+        if slope > 1e-6 * n:
+            half = min(half, 40.0 / slope)
+        # the state's volume grows as up to s^5, which moves the peak up
+        volume = 2.5 / n - 0.5 * math.log(max(1.0 - 5.0 / n, 0.05))
+        lo, hi = max(c - half, -lim), min(c + half + volume, lim)
+        u.append(0.5 * (hi - lo) * x + 0.5 * (hi + lo))
+        ln_w.append(onp.log(w * 0.5 * (hi - lo) / (2.0 * lim)))
+    grid = onp.meshgrid(*u, indexing="ij")
+    weights = onp.meshgrid(*ln_w, indexing="ij")
+    return (
+        onp.stack([g.ravel() for g in grid], axis=1),
+        sum(g.ravel() for g in weights),
+    )
+
+
+def _psd_blocks(hessian):
+    """``hessian`` ``(blocks, 5, 5)`` with each block positive semi-definite.
+
+    Only the blocks' sum is required to be positive, and reweighting an
+    indefinite block can leave a sum that is not. A single block, and a block
+    with no negative eigenvalue, is returned as it is.
+    """
+    if len(hessian) == 1:
+        return hessian
+    out = onp.array(hessian, float)
+    for i, h in enumerate(out):
+        w, v = onp.linalg.eigh(0.5 * (h + h.T))
+        if w[0] < 0:
+            out[i] = (v * onp.maximum(w, 0.0)) @ v.T
+    return out
+
+
+def outlier_log_density(summaries, prior, s_max=S_MAX):
+    """Each night's log outlier density ``b_k`` (design §2.3).
+
+    ``b_k = ln Σ_peaks ∫ L_j(s) (2π)^{5/2} |Σ_j(s)|^{1/2} π_out(m_j) π(s) ds``:
+    a Laplace integral over the night's state at each error scale, integrated
+    numerically over the scales (log-uniform on ``[1/s_max, s_max]``; fixed at
+    1 for a peak that is not ``rescalable``). On a single-exposure night the
+    velocity is integrated out of ``π_out``, leaving the ``(p, ln f)`` form. A
+    night without a peak gets its no-companion likelihood. With several error
+    blocks, a block's Hessian that has a negative eigenvalue is projected to be
+    positive semi-definite before the blocks are reweighted.
 
     Parameters
     ----------
@@ -510,37 +572,29 @@ def outlier_log_density(summaries, prior, s_max=S_MAX):
     for s in summaries:
         terms = []
         for p in s.peaks:
-            # a scale does not factor out of gains or closure offsets: unit scale
-            ok = (p.n > 0) & p.rescalable
-            hat = onp.clip(
-                onp.sqrt(p.chi2 / onp.where(ok, p.n, 1.0)), 1 / s_max, s_max
+            u, ln_w = _scale_nodes(p, s_max)
+            log_scale = -(u @ p.n) - 0.5 * ((onp.exp(-2.0 * u) - 1.0) @ p.chi2)
+            prec = onp.einsum(
+                "mg,gij->mij", onp.exp(-2.0 * u), _psd_blocks(p.hessian)
             )
-            hat = onp.where(ok, hat, 1.0)
-            occam = onp.sum(
-                onp.where(
-                    ok,
-                    0.5 * onp.log(onp.pi / onp.where(ok, p.n, 1.0))
-                    - onp.log(2 * onp.log(s_max)),
-                    0.0,
-                )
-            )
-            cov = p.covariance(hat)
+            # as NightPeak.covariance: an unconstrained direction is huge
+            w, v = onp.linalg.eigh(0.5 * (prec + prec.transpose(0, 2, 1)))
+            w = onp.maximum(w, onp.finfo(float).eps * w[:, -1:])
+            cov = onp.einsum("mik,mk,mjk->mij", v, 1.0 / w, v)
             # a single exposure leaves the velocity unconstrained: integrate
             # it against its prior instead of taking its (huge) Laplace width
             dims = [0, 1, 4] if s.t_ss == 0 else [0, 1, 2, 3, 4]
-            _, logdet = onp.linalg.slogdet(cov[onp.ix_(dims, dims)])
+            _, logdet = onp.linalg.slogdet(cov[:, dims][:, :, dims])
+            log_prior = prior.log_density(
+                p.mean,
+                velocity=len(dims) == 5,
+                sigma_f=onp.sqrt(cov[:, 4, 4]),
+            )
             terms.append(
                 p.loglike
-                + p.log_scale(hat)
-                + occam
                 + 0.5 * len(dims) * math.log(2 * math.pi)
-                + 0.5 * logdet
                 + float(
-                    prior.log_density(
-                        p.mean,
-                        velocity=len(dims) == 5,
-                        sigma_f=math.sqrt(cov[4, 4]),
-                    )[0]
+                    onp_logsumexp(ln_w + log_scale + 0.5 * logdet + log_prior)
                 )
             )
         out.append(float(onp_logsumexp(terms)) if terms else s.loglike_null)
@@ -1894,9 +1948,52 @@ def _ln_beta(a, b):
     return math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
 
 
+_objectives = jax.jit(jax.vmap(_objective, in_axes=(0, None)))
+
+
+def _half_nat_modes(space, modes):
+    """``modes`` with each width along a covariance axis replaced by the
+    distance at which the objective has fallen by half a nat (the larger side,
+    at most 3 Laplace widths). The Laplace ``ln Z`` of each, which weights the
+    mixture and enters ``at_floor``, is unchanged.
+
+    For a mode whose Hessian says little about its width: near ``e = 0`` the
+    likelihood is quartic in ``ζ``, and the prior sets the Laplace width.
+    """
+    t = onp.geomspace(1e-3, 3.0, 128)  # distance in Laplace widths
+    out = []
+    for m in modes:
+        x, cov = onp.asarray(m.x, float), onp.asarray(m.cov, float)
+        e, v = onp.linalg.eigh(cov)
+        axes = (v * onp.sqrt(e)).T  # one Laplace width along each axis
+        steps = t[:, None, None] * axes  # (t, axis, d)
+        points = onp.concatenate([x[None], (x + steps).reshape(-1, len(x))])
+        points = onp.concatenate([points, (x - steps).reshape(-1, len(x))])
+        f = onp.asarray(_objectives(np.asarray(points, space.dtype), space))
+        fallen = ~(f[0] - f[1:].reshape(2, len(t), len(x)) <= 0.5)
+        width = onp.where(fallen.any(1), t[fallen.argmax(1)], t[-1]).max(0)
+        wide = (v * (e * width**2)) @ v.T
+        out.append(
+            Mode(
+                m.x,
+                m.log_target - float(onp.sum(onp.log(width))),
+                wide,
+                m.n_inliers,
+            )
+        )
+    return out
+
+
 def _cell_evidence(space, modes, key, n_is):
     """Defensive importance sampling of a cell on ``modes`` (and the images of
-    the target's symmetries)."""
+    the target's symmetries).
+
+    An unreliable estimate (ESS below ``ESS_FAIL``) gets as many draws again,
+    from a proposal with the half-nat widths of
+    [`_half_nat_modes`][virgil.orbit_cells._half_nat_modes], and the two runs
+    are pooled ([`pool_evidence`][virgil.mode_search.pool_evidence]): no draw
+    is discarded.
+    """
     mixture = _mixture(space, modes)
     n_k = len(space.cat.log_b)
     # ln Z of the all-outlier target: Σ b_k + ln E[ε^K] = ln B(a+K, b) - ln B(a, b)
@@ -1904,10 +2001,32 @@ def _cell_evidence(space, modes, key, n_is):
     floor = float(onp.sum(space.cat.log_b)) + (
         _ln_beta(a + n_k, b) - _ln_beta(a, b)
     )
-    return importance_evidence(
-        _target, space, mixture, key, n_is, inliers_fn=_inliers,
-        log_floor=floor, m_min=M_MIN,
-    )  # fmt: skip
+
+    def sample(mixture, key):
+        return importance_evidence(
+            _target, space, mixture, key, n_is, inliers_fn=_inliers,
+            log_floor=floor, m_min=M_MIN,
+        )  # fmt: skip
+
+    ev = sample(mixture, key)
+    if ev.ess < ESS_FAIL and modes:
+        wide = _mixture(space, _half_nat_modes(space, modes))
+        second = sample(wide, jax.random.fold_in(key, KEY_REPEAT))
+        ev = pool_evidence(ev, second, log_floor=floor, m_min=M_MIN)
+    return ev
+
+
+def _log_l_sup(space, modes, ev):
+    """The largest ``ln L`` at ``modes`` and the importance draws of ``ev``."""
+    sup = [float(space.loglike(m.x)) for m in modes]
+    if ev.log_q is not None:
+        ll = (
+            onp.asarray(ev.log_w)
+            + ev.log_q
+            - onp.asarray(jax.vmap(space.logprior)(np.asarray(ev.x)), float)
+        )
+        sup.append(float(onp.max(ll[onp.isfinite(ll)], initial=-onp.inf)))
+    return max(sup, default=float("-inf"))
 
 
 def position_leg(
@@ -2017,22 +2136,13 @@ def position_leg(
         info = {}
         modes = search_cell(space, plan=plan, info=info)
         ev = _cell_evidence(space, [*modes, *shared], k_is, n_is)
-        sup = [float(space.loglike(m.x)) for m in [*modes, *shared]]
-        if ev.log_q is not None:
-            ll = (
-                onp.asarray(ev.log_w)
-                + ev.log_q
-                - onp.asarray(
-                    jax.vmap(space.logprior)(np.asarray(ev.x)), float
-                )
-            )
-            sup.append(float(onp.max(ll[onp.isfinite(ll)], initial=-onp.inf)))
+        sup = _log_l_sup(space, [*modes, *shared], ev)
     fit = CellFit(
         cell, ev.log_z, ev.log_z_error, modes, None, ev.log_w, ev.x,
-        ev.at_floor, ev.undersampled, int(info["evaluations"]), n_is, ev,
+        ev.at_floor, ev.undersampled, int(info["evaluations"]), len(ev.x), ev,
         plan, space, bool(ev.ess < ESS_FAIL), bool(ev.n_nonfinite > 0),
         shared=list(shared), info=info,
-        log_l_sup=max(sup, default=float("-inf")),
+        log_l_sup=sup,
     )  # fmt: skip
     if posterior_draws and not fit.failed:
         fit.draws = _draw(fit, k_move)
@@ -2208,15 +2318,19 @@ class CellsResult:
         ``unreliable``) but does not fail the system. Any true entry makes
         ``p_pos`` undefined.
     upper, matters : numpy.ndarray
-        ``upper = ln mass + ln sup L`` bounds the cell's ``ln (mass Z_N)``.
+        ``upper`` bounds the cell's ``ln (mass Z_N)``: ``ln mass + ln sup L``,
+        or, for a flagged cell that matters, the smaller ``ln mass`` plus the
+        bound of fresh prior draws, which fails with probability at most
+        ``δ / n_cells`` (``δ`` over all cells).
         With ``R`` the best ``ln mass + ln Ẑ`` among unflagged cells, a cell
         ``matters`` iff it has no found mode or ``upper >= R - ln(n_cells/δ)``
         (every flagged cell matters if none is unflagged).
     omitted_bound : float
         The summed ``exp(upper)`` of flagged cells that do not matter, over
         the total mass. A diagnostic: below ``δ`` by the threshold, given the
-        search found each cell's top mode (a lower ``sup L`` would understate
-        it).
+        search and the draws found each cell's top mode (a lower ``sup L``
+        would understate it) and, for a cell bounded from prior draws, with
+        probability at least ``1 - δ`` over those draws.
     """
 
     domain: PeriodDomain
@@ -2270,10 +2384,95 @@ def jitter_quantile(draws, q):
     )
 
 
-def _matters(cells, fits, log_p, delta):
+def _log_z_bound(log_l, log_sup, eta):
+    """An upper bound on ``ln Z = ln E[L]``, true with probability ``1 - eta``,
+    from ``ln L`` at ``m`` independent draws of the normalized prior and
+    ``M = exp(log_sup) >= sup L``.
+
+    ``L`` lies in ``[0, M]``, so ``E[L²] <= M Z`` and, for the mean ``Ẑ`` of
+    the ``m`` draws, ``P(Ẑ <= Z - t) <= exp(-m t² / (2 M Z))``. At probability
+    ``eta`` that gives ``Z - Ẑ <= √(c Z)``, ``c = 2 M ln(1/eta) / m``; solved
+    for ``Z``: ``Z <= (√c + √(c + 4 Ẑ))² / 4``. Unlike ``sup L`` alone, this
+    uses how little of the prior reaches the peak.
+    """
+    m = len(log_l)
+    log_c = math.log(2.0 * math.log(1.0 / eta) / m) + log_sup
+    log_z = float(onp_logsumexp(log_l)) - math.log(m)
+    top = max(log_c, log_z)
+    c, z = math.exp(log_c - top), math.exp(log_z - top)
+    return top + 2.0 * math.log(0.5 * (math.sqrt(c) + math.sqrt(c + 4.0 * z)))
+
+
+_loglikes = jax.jit(
+    jax.vmap(lambda x, space: space.loglike(x), in_axes=(0, None))
+)
+
+
+def _prior_bound(fit, gap, key, eta):
+    """``(ln Z bound, largest ln L)`` of a cell from fresh draws of its prior.
+
+    The number of draws, ``4 ln(1/eta) e^gap`` (at most ``N_BOUND``), is fixed
+    before drawing from ``gap``, the nats by which the cell's ``sup L`` bound
+    misses the threshold. ``M`` of [`_log_z_bound`][virgil.orbit_cells._log_z_bound]
+    is the highest value found, here or by the search: as for ``sup L``, the
+    bound holds if the search found the cell's top mode. ``(inf, nan)`` if a
+    draw has no value.
+    """
+    n = 4.0 * math.log(1.0 / eta) * math.exp(min(gap, 40.0))
+    n_chunks = math.ceil(min(n, N_BOUND) / CHUNK_BOUND)
+    space = fit.space
+    with run_in(onp.dtype(space.dtype).name):
+        log_l = onp.concatenate(
+            [
+                onp.asarray(
+                    _loglikes(space.sample(k, CHUNK_BOUND), space), float
+                )
+                for k in jax.random.split(key, n_chunks)
+            ]
+        )
+    if onp.isnan(log_l).any():
+        return onp.inf, onp.nan
+    sup = max(fit.log_l_sup, float(log_l.max()))
+    return _log_z_bound(log_l, sup, eta), sup
+
+
+def _bound_cells(cells, fits, log_p, delta, key):
+    """``upper`` of the flagged cells that matter and have a mode, tightened by
+    [`_prior_bound`][virgil.orbit_cells._prior_bound] at ``eta = δ / n`` each;
+    the threshold of [`_matters`][virgil.orbit_cells._matters] is unchanged.
+    Returns ``ln mass + ln bound`` per cell (``inf`` where none was made) and
+    raises ``log_l_sup`` to the largest value drawn."""
+    n = len(cells)
+    upper, matters, flagged, _ = _matters(cells, fits, log_p, delta)
+    threshold = _reference(fits, log_p) - math.log(n / delta)
+    bound = onp.full(n, onp.inf)
+    for i, (cell, fit) in enumerate(zip(cells, fits)):
+        gap = upper[i] - threshold
+        if not (flagged[i] and matters[i] and fit.modes and onp.isfinite(gap)):
+            continue
+        log_z, sup = _prior_bound(
+            fit, gap, jax.random.fold_in(key, i), delta / n
+        )
+        bound[i] = cell.log_mass + log_z
+        if onp.isfinite(sup):
+            fit.log_l_sup = sup
+    return bound
+
+
+def _reference(fits, log_p):
+    """``R``: the largest ``ln mass + ln Ẑ`` of a cell that is neither failed
+    nor unreliable (``-inf`` if there is none)."""
+    ok = onp.array([not (f.failed or f.unreliable) for f in fits])
+    ok &= onp.isfinite(log_p)
+    return log_p[ok].max() if ok.any() else -onp.inf
+
+
+def _matters(cells, fits, log_p, delta, bound=onp.inf):
     """``(upper, matters, flagged, omitted_bound)`` of the cells.
 
-    ``upper = ln mass + ln sup L`` bounds a cell's ``ln (mass Z_N)``. With
+    ``upper``, the smaller of ``ln mass + ln sup L`` and ``bound``
+    ([`_bound_cells`][virgil.orbit_cells._bound_cells]), bounds a cell's
+    ``ln (mass Z_N)``. With
     ``R`` the largest ``ln mass + ln Ẑ`` of a cell that is neither failed nor
     unreliable, a flagged cell is negligible iff ``upper < R - ln(n/δ)``: the
     negligible cells hold at most ``δ`` of the mass in all (up to the
@@ -2284,11 +2483,10 @@ def _matters(cells, fits, log_p, delta):
     """
     n = len(cells)
     upper = onp.array([c.log_mass + f.log_l_sup for c, f in zip(cells, fits)])
+    upper = onp.minimum(upper, bound)  # nan stays nan
     flagged = onp.array([bool(f.at_floor or f.unreliable) for f in fits])
     no_mode = onp.array([len(f.modes) == 0 for f in fits])
-    ok = onp.array([not (f.failed or f.unreliable) for f in fits])
-    ok &= onp.isfinite(log_p)
-    r = log_p[ok].max() if ok.any() else -onp.inf
+    r = _reference(fits, log_p)
     # a nan bound compares false: it matters
     matters = no_mode | ~(upper < r - math.log(n / delta))
     neg = flagged & ~matters
@@ -2466,15 +2664,23 @@ def position_cells(
                     fit.space, [*fit.modes, *shared],
                     jax.random.split(keys[i], 3)[1], n_is,
                 )  # fmt: skip
+                fit.log_l_sup = max(
+                    fit.log_l_sup, _log_l_sup(fit.space, shared, ev)
+                )
             fit.shared, fit.evidence = shared, ev
-            fit.is_evaluations += n_is  # the first run's draws were discarded
+            fit.is_evaluations += len(ev.x)
             fit.log_z, fit.log_z_error = ev.log_z, ev.log_z_error
             fit.log_w, fit.x_is = ev.log_w, ev.x
             fit.at_floor, fit.undersampled = ev.at_floor, ev.undersampled
             fit.unreliable = bool(ev.ess < ESS_FAIL)
             fit.nonfinite = bool(ev.n_nonfinite > 0)
     log_p = onp.array([c.log_mass + f.log_z for c, f in zip(cells, fits)])
-    upper, matters, flagged, omitted = _matters(cells, fits, log_p, delta)
+    bound = _bound_cells(
+        cells, fits, log_p, delta, jax.random.fold_in(key, KEY_BOUND)
+    )
+    upper, matters, flagged, omitted = _matters(
+        cells, fits, log_p, delta, bound
+    )
     failed = onp.array(
         [f.nonfinite or (fl and m) for f, fl, m in zip(fits, flagged, matters)]
     )
@@ -2614,7 +2820,7 @@ def oracle_evidence(fit, x_true, key, n_is=N_IS):
         if not found:
             return dict(oracle_log_z=onp.nan, oracle_basin=-1)
         mode = found[0]
-        ev = _cell_evidence(space, [*fit.modes, mode], key, n_is)
+        ev = _cell_evidence(space, [*fit.modes, *fit.shared, mode], key, n_is)
         # a found mode shares the optimum's basin when Newton from it ends at
         # the optimum or a symmetry image, by the distinct-mode rule (both
         # covariances, ``MAHAL``)
@@ -2665,7 +2871,7 @@ def block_variance(fit, key, n=N_BLOCK):
     if not fit.modes or ev is None or not onp.isfinite(ev.log_w).any():
         return nan
     with run_in(onp.dtype(space.dtype).name):
-        mix = _mixture(space, fit.modes)
+        mix = ev.proposal
         x_star = onp.asarray(ev.x, float)[int(onp.argmax(ev.log_w))]
         z = onp.einsum(
             "mij,mj->mi",
