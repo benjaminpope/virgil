@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import math
 import warnings
 from typing import Callable
@@ -60,6 +61,9 @@ _REFINE_POINTS = 201
 # are profiled.
 _START_POINTS = 201
 _START_SPAN = (0.75, 1.25)
+# Quantiles of each other prior for the extra start: the mid-points of three
+# equal thirds.
+_START_QUANTILES = (1 / 6, 1 / 2, 5 / 6)
 # Fractional separation within which a scan point must be the lowest to be
 # a lobe's minimum.
 _LOBE_SEPARATION = 0.05
@@ -713,6 +717,31 @@ def _fit_scanned(p, entry, start, grid, noise):
     return model, values, {**info, "scales": "profiled"}
 
 
+def _grid_start(entry, priors, data, grid, batch_size):
+    """The best point of the diameter ``grid`` crossed with three quantiles of
+    each other prior, or None for a model with no other parameter or a prior
+    without quantiles."""
+    names = entry.params[1:]
+    if not names:
+        return None
+    try:
+        levels = [
+            [float(priors[k].icdf(q)) for q in _START_QUANTILES] for k in names
+        ]
+    except NotImplementedError:
+        return None
+    best = None
+    for values in itertools.product(*levels):
+        start = {"diam": grid[0], **dict(zip(names, values))}
+        m2, _ = _m2loglike_grid(
+            entry.build, start, data, grid, None, batch_size
+        )
+        i = int(onp.nanargmin(m2))
+        if best is None or m2[i] < best[0]:
+            best = (m2[i], {**start, "diam": float(grid[i])})
+    return best[1]
+
+
 def _fit_lobe(p, entry, lobe, noise):
     """Fit ``entry`` in ``lobe`` and score it: a ``LobeFit``."""
     from ..fitting import fit
@@ -736,15 +765,26 @@ def _fit_lobe(p, entry, lobe, noise):
             m2loglike, _ = _m2loglike_grid(
                 entry.build, start, data, grid, None, p.settings["batch_size"]
             )
-            # Two starts: past a null chi-squared is a union of thin
-            # slivers, and a local fit started on the wrong one stalls.
+            # Several starts: past a null chi-squared is a union of thin
+            # slivers, and a local fit started on the wrong one stalls.  Two
+            # are at the model's own shape; the third also searches the shape.
             starts = [
-                _inside(start["diam"], low, high),
-                _inside(float(grid[int(onp.nanargmin(m2loglike))]), low, high),
+                {**start, "diam": start["diam"]},
+                {**start, "diam": float(grid[int(onp.nanargmin(m2loglike))])},
+                _grid_start(
+                    entry, priors, data, grid, p.settings["batch_size"]
+                ),
+            ]
+            starts = [
+                {**s, "diam": _inside(s["diam"], low, high)}
+                for s in starts
+                if s is not None
             ]
             best = None
-            for diam in dict.fromkeys(starts):
-                template = entry.build({**start, "diam": diam})
+            for i, values in enumerate(starts):
+                if values in starts[:i]:
+                    continue
+                template = entry.build(values)
                 # deliberate: fit returns its caller's precision, and in
                 # float32 a stop on a visibility null can round across it
                 with warnings.catch_warnings(record=True) as fit_caught:

@@ -1261,3 +1261,14 @@ def test_the_score_of_a_stop_on_a_null_is_the_fits_own(
         saved = _io.load_model(tmp_path / "saved")
     again = _m2loglike_64(saved, pipeline.processed)
     assert float(again) == pytest.approx(got.m2loglike, abs=0.01)
+
+
+def test_a_second_shape_start_cures_the_stall_past_a_null(full_run):
+    # Both starts at the default shape stall past the null, at -2 ln L =
+    # -292.0. Nelder-Mead from many starts reaches -305.11.
+    _, result = full_run
+    report = json.loads(
+        (result.path / "stages" / "fit" / "report.json").read_text()
+    )
+    fit = report["models"]["limb_darkened"]
+    assert fit["m2loglike"] == pytest.approx(-305.11, abs=0.1)

@@ -1,0 +1,1 @@
+`StarPipeline` gives each gradient-fitted model with shape parameters (such as limb darkening) one more start, from a coarse grid over the diameter and the other priors, and keeps the best fit. Some fits that stalled past a visibility null now reach a much better solution. Results can change where that happens, and the fit stage is a little slower. It does not cure every stall.
