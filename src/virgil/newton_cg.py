@@ -27,7 +27,8 @@ With ``cg_device`` (experimental) the CG solve and the line search's products
 move to a device such as an Apple GPU, in float32; see `newton_cg`.
 
 [`newton_certificate`][virgil.newton_cg.newton_certificate] gives the
-gradient inf-norm and the Newton decrement ``½ gᵀH⁻¹g`` of an iterate.
+gradient inf-norm and the Newton decrement ``½ gᵀH⁻¹g``, with an upper bound,
+of an iterate.
 
 Example (a quadratic data term ``½ fᵀTf − rᵀf`` with a dense ``T``):
 
@@ -589,8 +590,8 @@ def newton_certificate(
     """Stationarity measures of an iterate ``f``: gradient inf-norm and Newton decrement.
 
     ``decrement`` is ``½ ∇Jᵀ H⁻¹ ∇J`` by device CG to ``rtol``; ``H`` is the Hessian of ``J`` (data plus ``(w/F)/f`` on the diagonal). ``converged``
-    needs CG at ``rtol``, ``decrement < dtol`` (which sees correlated errors) and ``max_i ½ g_i² / (w/(F q) + max(H_ii, 0)) < dtol`` (which sees
-    faint pixels). Without ``hessian_diag``, ``H_ii`` is found by one product per pixel that needs it, which may be thousands on a large image. Runs in float64.
+    needs CG at ``rtol``, ``decrement < dtol`` and its upper bound ``decrement_upper < dtol`` (see `decrement_bounds`; these see correlated errors) and ``max_i ½ g_i² / (w/(F q) + max(H_ii, 0)) < dtol`` (which sees
+    faint pixels). The bound can be far above the decrement: tighten ``rtol`` if it alone fails. Without ``hessian_diag``, ``H_ii`` is found by one product per pixel that needs it, which may be thousands on a large image. Runs in float64.
 
     Parameters
     ----------
@@ -614,15 +615,16 @@ def newton_certificate(
     Returns
     -------
     dict
-        ``grad_inf``, ``decrement``, ``converged`` and ``rel_residual``.
+        ``grad_inf``, ``decrement``, ``decrement_upper``, ``converged`` and ``rel_residual``.
+
+    Raises
+    ------
+    TypeError
+        If ``hvp`` returns float32: the bound needs float64.
     """
     f = _check_inputs(f, weight, flux)
     vg, _, hv = _kernels(
-        value_and_grad,
-        hvp,
-        None,
-        context is not None,
-        need_hv=hessian_diag is None,
+        value_and_grad, hvp, None, context is not None, need_hv=True
     )
     d, gd = vg(np.asarray(f), context)
     a, q = weight / flux, flux / f.size if prior_level is None else prior_level
@@ -640,7 +642,11 @@ def newton_certificate(
     )
     b = -2.0 * onp.sqrt(onp.maximum(f, 0.0)) * g
     decrement = 0.5 * float(b @ delta)
-    converged = bool(ok) and decrement < dtol
+    # CG can leave the decrement far below its true value: bound it from above
+    upper = decrement_bounds(
+        lambda v: hv(v, context), f, g, delta, weight=weight, flux=flux
+    )[1]
+    converged = bool(ok) and decrement < dtol and upper < dtol
     if converged:
         diag = onp.array(_diag_like(hessian_diag, f), float)
         if hessian_diag is None:  # only where the entropy alone does not pass
@@ -653,6 +659,7 @@ def newton_certificate(
     return dict(
         grad_inf=float(onp.max(onp.abs(g))),
         decrement=decrement,
+        decrement_upper=upper,
         converged=converged,
         rel_residual=rel,
     )

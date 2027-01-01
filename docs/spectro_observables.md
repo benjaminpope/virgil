@@ -312,7 +312,9 @@ before relying on either.
 
 virgil has no free scale for `T3AMP` alone:
 [`with_gains`](api/oidata.md) marginalizes gains on |V| per frame within a
-width you state, and these move V² and `T3AMP` together.
+width you state, and these move V² and `T3AMP` together. The gains are
+linearized: state the width you have measured and keep it narrow (see
+[safe widths](api/gains.md#safe-widths), tested with V² alone).
 
 ## The bispectrum
 
@@ -435,8 +437,9 @@ Neither way of fitting triple amplitudes is validated: not
 Check important results against a fit of the closure phases alone. The figures
 here come from simulations of four and six telescopes in
 [virgil-validation](https://github.com/benjaminpope/virgil-validation), with
-virgil's default settings. Neither method has been tested on simulated or real
-aperture-masking data.
+virgil's default settings. `T3AMP` has no default scale, so its fits were given
+one per exposure of the true width, 5%. Neither method has been tested on
+simulated or real aperture-masking data.
 
 ### The bispectrum
 
