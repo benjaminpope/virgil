@@ -1076,7 +1076,8 @@ def _laplace(ctx, shape, names, values, data, near=()):
     the KKT condition that ``-log L`` keeps falling past the bound, is held
     there: the others' widths come from the Hessian on the free subspace,
     it has no ``sd`` entry and ``cov`` is ``None``, since the Gaussian
-    evidence does not hold at a bound.
+    evidence does not hold at a bound. Fitted error scales among ``values``
+    scale the errors here too.
     """
     import jax
 
@@ -1086,6 +1087,11 @@ def _laplace(ctx, shape, names, values, data, near=()):
 
     model = _builder(ctx, shape)
     x = onp.array([values[k] for k in names], dtype=float)
+    noise = _scales_of(values)
+    if noise:  # "vis_scale" scales the "vis" errors, and so on
+        data = data.with_error_scale(
+            {k.removesuffix("_scale"): v for k, v in noise.items()}
+        )
     try:
         with run_in("float64"):
             hess = onp.asarray(observed_information(x, names, model, data))
@@ -1901,7 +1907,9 @@ def _save_best(p, name):
 
 # deliberate: callback: the compare stage of the "rings" entry of MODELS
 def _compare_rings(p):
-    from ..likelihood import whitened_residuals
+    import numpyro.distributions as dist
+
+    from ..likelihood import model_loglike
 
     ctx, data = p._ctx(), p.processed
     rows = []
@@ -1916,8 +1924,19 @@ def _compare_rings(p):
         log_z = None
         if p.error_mode == "quoted" and cov is not None:
             sign, logdet = onp.linalg.slogdet(cov)
-            if sign > 0:
-                r = onp.asarray(whitened_residuals(model, data), dtype=float)
+            # ``cov`` is from the likelihood alone: add the Gaussian priors'
+            # precision (the log-uniform and uniform ones are left flat)
+            precision = [
+                float(priors[k].scale) ** -2
+                if isinstance(priors[k], dist.Normal)
+                else 0.0
+                for k in names
+            ]
+            grown, extra = onp.linalg.slogdet(
+                onp.eye(len(names)) + onp.diag(precision) @ cov
+            )
+            if sign > 0 and grown > 0:
+                logdet -= extra
                 # log prior; pa is an AngleVector, density per degree
                 log_prior = sum(
                     -math.log(360.0)
@@ -1926,8 +1945,10 @@ def _compare_rings(p):
                     for k, prior in priors.items()
                 )
                 log_z = float(
-                    -0.5 * onp.sum(r**2)
+                    model_loglike(model, data)
                     + log_prior
+                    # the rings are sorted by radius: n! orderings are one
+                    + math.lgamma(n + 1)
                     + 0.5 * len(names) * math.log(2.0 * math.pi)
                     + 0.5 * logdet
                 )
@@ -2315,6 +2336,9 @@ def _fold_pa(values, pa_site, parity, centre=None, vec_site=None):
     if centre is None and vec_site in out:
         angle = math.radians(float(out[pa_site]))
         out[vec_site] = onp.asarray([math.cos(angle), math.sin(angle)])
+    elif vec_site in out:
+        x = onp.asarray(values[vec_site], dtype=float)
+        out[vec_site] = onp.where(flip[..., None], -x, x)
     for site, sign in parity.items():
         if centre is None:
             # a fitted point: the harmonics keep their dtype when not flipped
@@ -2390,6 +2414,7 @@ def _posterior(p):
         pa_site,
         {k: v for k, v in parity.items() if k in samples},
         centre,
+        vec_site="pa_vec" if p.name == "rings" else "disk.pa_vec",
     )
     floats = {
         k: x
@@ -2626,6 +2651,7 @@ def _summarize(name, settings, reports, error_mode):
     sections["disk"] = disk
     checks += _chi2_checks(entry, comp)
     checks += _fit_checks(entry, settings, over, geo, comp)
+    checks += _checks.unconverged(_best_row(comp).get("converged"))
     if post and not post.get("skipped"):
         sections["posterior"] = _pick(post, _POSTERIOR_KEYS)
         checks += _sampler_checks(post)

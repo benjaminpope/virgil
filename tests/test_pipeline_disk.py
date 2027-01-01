@@ -1865,8 +1865,8 @@ def test_one_fold_reproduces_the_fit_folds_including_pa_vec():
         )
 
 
-def test_one_fold_reproduces_the_posterior_fold_and_leaves_pa_vec_alone():
-    # About a centre: the samples' pa_vec is not touched, as before.
+def test_one_fold_reproduces_the_posterior_fold_and_turns_pa_vec():
+    # About a centre: pa_vec turns with pa, else the chains disagree on it.
     rng = onp.random.default_rng(1)
     pa = onp.concatenate(
         [rng.uniform(-900.0, 900.0, 300), onp.array(_fold_boundary_angles())]
@@ -1886,8 +1886,12 @@ def test_one_fold_reproduces_the_posterior_fold_and_leaves_pa_vec_alone():
             sub = {k: v.astype(dtype) for k, v in samples.items()}
             new = disk._fold_pa(sub, "pa", parity, centre, vec_site="pa_vec")
             old = _old_fold_pa(sub, "pa", parity, centre)
+            vec = new.pop("pa_vec")
+            turns = onp.floor((sub["pa"].astype(float) - centre + 90) / 180.0)
+            sign = onp.where(turns % 2 == 1, -1.0, 1.0)[..., None]
+            onp.testing.assert_array_equal(vec, sign * sub["pa_vec"])
+            old.pop("pa_vec")
             _same_values(new, old)
-            assert new["pa_vec"] is sub["pa_vec"]
 
 
 def test_one_fold_keeps_the_dtype_of_a_fitted_point():
@@ -2020,3 +2024,103 @@ def test_new_ring_defaults_never_replace_held_values(monkeypatch):
         "h2_re2": 0.0,
         "h2_im2": 0.0,
     }
+
+
+def _ring_point():
+    ctx, shape = _context(), disk._Shape(1, False, 1, False)
+    priors = disk._ring_priors(ctx, shape)
+    values = {"inc": 55.0, "pa": 30.0, "r1": 5.0, "s1": 1.0, "f1": 0.4}
+    values |= {"h1_re1": 0.3, "h1_im1": 0.1}
+    data = vlti_oidata(
+        wavelengths_m=onp.linspace(1.6e-6, 2.4e-6, 3),
+        hour_angles_h=(-2.0, 0.0, 2.0),
+        sigma_v2=0.01,
+        sigma_cp_deg=3.0,
+    ).with_model(disk._ring_scene(ctx, shape, values))
+    return ctx, shape, priors, values, data
+
+
+def test_ring_widths_follow_the_fitted_error_scales():
+    ctx, shape, priors, values, data = _ring_point()
+    names = list(priors)
+    scaled = {**values, "noise.vis_scale": 4.0, "noise.phi_scale": 4.0}
+    sd, _ = disk._laplace(ctx, shape, names, values, data)
+    wide, _ = disk._laplace(ctx, shape, names, scaled, data)
+    assert wide == pytest.approx({k: 4.0 * v for k, v in sd.items()}, rel=1e-4)
+
+
+def test_ring_evidence_counts_normalizers_priors_and_orderings(monkeypatch):
+    from virgil.inference import loglike
+
+    ctx, shape, _, values, data = _ring_point()
+    shape = disk._Shape(2, False, 1, False)
+    values |= {"r2": 8.0, "s2": 1.0, "f2": 0.1, "h2_re1": 0.0, "h2_im1": 0.0}
+    priors = disk._ring_priors(ctx, shape)
+    names = list(priors)
+    var = 0.04  # the likelihood-only covariance is var * identity
+    cov = var * onp.eye(len(names))
+    monkeypatch.setattr(disk, "_laplace", lambda *a, **k: ({"pa": 1.0}, cov))
+    scene = disk._ring_scene(ctx, shape, values)
+    monkeypatch.setattr(disk, "_load_candidate", lambda p, n: (values, scene))
+    monkeypatch.setattr(disk, "_save_best", lambda p, n: (values, scene))
+    monkeypatch.setattr(disk, "_residual_search", lambda p, model: None)
+    monkeypatch.setattr(disk, "_companion_report", lambda p, x: None)
+    monkeypatch.setattr(disk, "_plot_summary_file", lambda p, model: None)
+    monkeypatch.setattr(disk, "_common_compare", lambda p, m, c, extra: extra)
+    row = {"n": 2, "name": "rings_2", "planet": False, "bic": 0.0}
+    p = types.SimpleNamespace(
+        _ctx=lambda: ctx,
+        processed=data,
+        error_mode="quoted",
+        _report=lambda stage: {"candidates": [{**row, "chi2": 1.0}]},
+    )
+    got = disk._compare_rings(p)["rows"][0]["log_evidence"]
+
+    lnl = loglike(
+        onp.array([values[k] for k in names]),
+        names,
+        lambda **v: disk._ring_scene(ctx, shape, v),
+        data,
+    )
+    log_prior = -math.log(360.0) + sum(
+        float(priors[k].log_prob(values[k])) for k in names if k != "pa"
+    )
+    # posterior precision: 1/var, plus 1/sd^2 for each Gaussian harmonic
+    harmonic = 1.0 / var + disk._HARMONIC_SCALE**-2
+    n_harm = sum(k.startswith("h") for k in names)
+    logdet = -n_harm * math.log(harmonic) + (len(names) - n_harm) * math.log(
+        var
+    )
+    expected = (
+        float(lnl)
+        + log_prior
+        + math.log(2.0)  # two rings, sorted by radius
+        + 0.5 * len(names) * math.log(2.0 * math.pi)
+        + 0.5 * logdet
+    )
+    assert got == pytest.approx(expected, abs=1e-3)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("run", ["gp_run", "rings_run"])
+def test_a_chosen_fit_that_did_not_converge_fails(run, request):
+    pipeline, _ = request.getfixturevalue(run)
+    reports = {
+        s: pipeline._report(s)
+        for s in ("load", "overview", "geometry", "profile", "compare")
+    }
+    compare = reports["compare"]
+    for converged, statuses in ((False, ["fail"]), (True, [])):
+        rows = [
+            r
+            | {
+                "converged": converged
+                if r is disk._best_row(compare)
+                else False
+            }
+            for r in compare["rows"]
+        ]
+        _, checks = pipeline._summarize(
+            reports | {"compare": compare | {"rows": rows}}
+        )
+        assert [c.status for c in checks if c.name == "converged"] == statuses

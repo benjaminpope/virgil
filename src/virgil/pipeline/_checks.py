@@ -453,8 +453,20 @@ def flux_axis_resolution(records, *, minimum=2.0):
         value,
         minimum,
         f"The flux axis does not resolve the likelihood peak{detail}: "
-        "log_bayes_factor is inaccurate; use a finer flux axis (n_flux).",
+        "log_bayes_factor may be inaccurate; use a finer flux axis (n_flux).",
     )
+
+
+def unconverged(*flags):
+    """A ``converged`` failure if any fit of the chosen model reported
+    ``converged=False``; no check otherwise."""
+    if all(flag is not False for flag in flags):
+        return []
+    message = (
+        "The fit of the chosen model did not converge: its numbers may be "
+        "inaccurate."
+    )
+    return [Check("converged", "fail", None, None, message)]
 
 
 def limits_clipped(records):

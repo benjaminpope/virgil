@@ -318,7 +318,16 @@ class _Pipeline:
 
     def _check_resume(self, record):
         stored = self.defaults()
-        stored.update(record.get("config", {}))
+        config = record.get("config", {})
+        gone = sorted(set(config) - set(self._DEFAULTS))
+        if gone:
+            warnings.warn(
+                f"{self.output} recorded settings that no longer exist, "
+                f"ignored: {gone}.",
+                UserWarning,
+                stacklevel=3,
+            )
+        stored.update({k: v for k, v in config.items() if k in self._DEFAULTS})
         stored = _normalize(stored)
         diffs = [
             f"{key}: stored {stored.get(key)!r}, now {self.settings.get(key)!r}"

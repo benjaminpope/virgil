@@ -43,7 +43,7 @@ def length_scale(
     extended : str or None, optional
         The side the grid was extended on (``None`` if it was not).
     """
-    z = [float(v) for v in evidences]
+    z = list(evidences)
     if len(z) < 2 or not all(_finite(v) for v in z):
         return Check(
             "length_scale",
