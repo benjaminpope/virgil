@@ -9,7 +9,7 @@ from typing import Callable
 
 import numpy as onp
 
-from .._precision import in_float64
+from .._precision import in_float64, run_in
 from .._sampling import (
     _chain_health,
     _noise_quantiles,
@@ -745,15 +745,18 @@ def _fit_lobe(p, entry, lobe, noise):
             best = None
             for diam in dict.fromkeys(starts):
                 template = entry.build({**start, "diam": diam})
+                # deliberate: fit returns its caller's precision, and in
+                # float32 a stop on a visibility null can round across it
                 with warnings.catch_warnings(record=True) as fit_caught:
                     warnings.simplefilter("always")
-                    result = fit(
-                        template,
-                        priors,
-                        data,
-                        noise=noise,
-                        **p._progress_kw,
-                    )
+                    with run_in("float64"):
+                        result = fit(
+                            template,
+                            priors,
+                            data,
+                            noise=noise,
+                            **p._progress_kw,
+                        )
                 score = _m2loglike_64(
                     result.model, data, **_scales_of(result.values)
                 )

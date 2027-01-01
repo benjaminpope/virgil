@@ -22,7 +22,7 @@ pytest.importorskip("nbclient")
 import virgil  # noqa: E402
 from tests._shared import executed_quicklook  # noqa: E402
 from virgil import UniformDisk  # noqa: E402
-from virgil._precision import in_float64  # noqa: E402
+from virgil._precision import in_float64, run_in  # noqa: E402
 from virgil.coverage import vlti_oidata  # noqa: E402
 from virgil.models import QuadraticLimbDarkenedDisk  # noqa: E402
 from virgil.pipeline import (  # noqa: E402
@@ -33,8 +33,10 @@ from virgil.pipeline import (  # noqa: E402
     load,
 )
 from virgil.pipeline import _checks as checks  # noqa: E402
+from virgil.pipeline import _io  # noqa: E402
 from virgil.pipeline import _checks_star as checks_star  # noqa: E402
 from virgil.pipeline import cli, star  # noqa: E402
+from virgil.pipeline._common import _m2loglike_64  # noqa: E402
 
 # The module's tests share expensive module-scoped fixtures: with
 # ``pytest -n N --dist loadgroup`` they run on one worker, which builds each
@@ -1237,3 +1239,25 @@ def test_v2_plot_and_first_null_use_the_data_wavelength(data):
     onp.testing.assert_allclose(got, want)
     for fig in figs:
         plt.close(fig)
+
+
+def test_the_score_of_a_stop_on_a_null_is_the_fits_own(
+    data, tmp_path, monkeypatch
+):
+    # From (6.04, 0.5, 0.2) the fit stops where one visibility crosses zero;
+    # rounded to float32 it crossed, and the score was 108 too high.
+    pipeline = StarPipeline(data, "limb_darkened", output=tmp_path, **TINY)
+    pipeline.run(through="load")
+    pipeline._starts["limb_darkened"] = {"q1": 0.5, "q2": 0.2}
+    monkeypatch.setattr(star, "_inside", lambda *args: 6.043549)
+    monkeypatch.setattr(star, "_grid_start", lambda *args: None, raising=False)
+    lobe = {"diam": 6.043549, "bounds": (0.25, 8.8), "scan_delta_chi2": 0.0}
+    got = star._fit_lobe(pipeline, star.models()["limb_darkened"], lobe, None)
+    # info["loss"] is the fit's own chi-squared / 2.
+    assert got.chi2 == pytest.approx(2 * got.info["loss"], abs=0.01)
+    # Saved and reloaded in float64, the score is the same.
+    star._save_fit(tmp_path / "saved", got, ["diam", "q1", "q2"])
+    with run_in("float64"):
+        saved = _io.load_model(tmp_path / "saved")
+    again = _m2loglike_64(saved, pipeline.processed)
+    assert float(again) == pytest.approx(got.m2loglike, abs=0.01)
