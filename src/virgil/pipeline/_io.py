@@ -107,6 +107,7 @@ def sha256_file(path):
 # their bytes differ between LAPACK builds (macOS Accelerate, Linux OpenBLAS)
 # while the fields that determine them are hashed. Keyed by class name.
 _DERIVED = {
+    "BispectrumBlock": ("chol",),
     "ClosureNoise": ("basis", "chol"),
     "DifferentialPhase": ("q", "w", "chol"),
     "FluxSpectrum": ("cont_fit",),

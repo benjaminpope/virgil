@@ -310,3 +310,26 @@ COMPLEX = onp.complex128 if X64 else onp.complex64
 def tol(float64, float32):
     """The tolerance for the precision the tests run in."""
     return float64 if X64 else float32
+
+
+def triangle_correlation(data, block):
+    """|T||T|ᵀ/3 between a t3amp block's triangles of one frame and channel,
+    written out from the stations, without virgil's `ClosureNoise`."""
+    legs = onp.stack([block.i1, block.i2, block.i3], axis=1)
+    frame = onp.asarray(data.frame)[legs[:, 0]]
+    wavel = onp.broadcast_to(onp.asarray(data.wavel), onp.shape(data.u))
+    wavel = wavel[legs[:, 0]]
+    pairs = onp.sort(onp.asarray(data.stations), axis=1)
+    edges = [{tuple(pairs[k]) for k in row} for row in legs]
+    return onp.array(
+        [
+            [
+                len(a & b)
+                / 3
+                * (frame[i] == frame[j])
+                * (wavel[i] == wavel[j])
+                for j, b in enumerate(edges)
+            ]
+            for i, a in enumerate(edges)
+        ]
+    )

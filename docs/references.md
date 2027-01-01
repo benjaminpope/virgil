@@ -144,6 +144,14 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 |---|---|---|
 | `(module)` | [virgil (own design) (2026)](#virgil_short_arcs) | after |
 
+### `virgil.bispectrum`
+
+| Symbol | Source | Relation |
+|---|---|---|
+| `BispectrumBlock` | [Meimon, Mugnier & Le Besnerais (2005)](#meimon2005), [ADS](https://ui.adsabs.harvard.edu/abs/2005JOSAA..22.2348M/abstract), [doi:10.1364/JOSAA.22.002348](https://doi.org/10.1364/JOSAA.22.002348) | after |
+| `BispectrumBlock` | [Thiébaut & Young (2017)](#thiebaut2017), [arXiv:1708.08390](https://arxiv.org/abs/1708.08390), [ADS](https://ui.adsabs.harvard.edu/abs/2017JOSAA..34..904T/abstract) | after |
+| `BispectrumBlock` | [virgil (own design) (2026)](#virgil_bispectrum) | after |
+
 ### `virgil.coverage`
 
 | Symbol | Source | Relation |
@@ -400,11 +408,10 @@ Each row is a place where code in virgil follows a paper or package. *ported*: c
 
 | Symbol | Source | Relation |
 |---|---|---|
-| `BispectrumBlock` | [Meimon, Mugnier & Le Besnerais (2005)](#meimon2005), [ADS](https://ui.adsabs.harvard.edu/abs/2005JOSAA..22.2348M/abstract), [doi:10.1364/JOSAA.22.002348](https://doi.org/10.1364/JOSAA.22.002348) | after |
-| `BispectrumBlock` | [Thiébaut & Young (2017)](#thiebaut2017), [arXiv:1708.08390](https://arxiv.org/abs/1708.08390), [ADS](https://ui.adsabs.harvard.edu/abs/2017JOSAA..34..904T/abstract) | after |
-| `BispectrumBlock` | [virgil (own design) (2026)](#virgil_radial_bispectrum) | after |
 | `DifferentialPhase` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
 | `FluxSpectrum` | [Luger, Foreman-Mackey & Hogg (2017)](#luger2017linear), [arXiv:1710.11136](https://arxiv.org/abs/1710.11136), [ADS](https://ui.adsabs.harvard.edu/abs/2017RNAAS...1....7L/abstract), [doi:10.3847/2515-5172/aa96b5](https://doi.org/10.3847/2515-5172/aa96b5) | after |
+| `TripleAmplitude` | [Gudbjartsson & Patz (1995)](#gudbjartsson1995), [doi:10.1002/mrm.1910340618](https://doi.org/10.1002/mrm.1910340618) | after |
+| `TripleAmplitude` | [Kammerer et al. (2020)](#kammerer2020), [arXiv:2011.01209](https://arxiv.org/abs/2011.01209), [ADS](https://ui.adsabs.harvard.edu/abs/2020A&A...644A.110K/abstract) | after |
 
 ### `virgil.oidata`
 
@@ -774,6 +781,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="gronau2017"></a>**Gronau, Sarafoglou, Matzke, Ly, Boehm, Marsman, Leslie, Forster, Wagenmakers & Steingroever (2017)**. A tutorial on bridge sampling. [arXiv:1703.05984](https://arxiv.org/abs/1703.05984), [doi:10.1016/j.jmp.2017.09.005](https://doi.org/10.1016/j.jmp.2017.09.005). J. Math. Psychol. 81, 80; bridge sampling from MCMC draws to a fitted proposal (compared for the orbit alias-cell evidence).
 - <a id="gross2010"></a>**Gross & Vitells (2010)**. Trial factors for the look elsewhere effect in high energy physics. [arXiv:1005.1891](https://arxiv.org/abs/1005.1891), [ADS](https://ui.adsabs.harvard.edu/abs/2010EPJC...70..525G/abstract).
 - <a id="guardiani2022"></a>**Guardiani et al. (2022)**. Causal, Bayesian, & non-parametric modeling of the SARS-CoV-2 viral load distribution vs. patient's age. [arXiv:2105.13483](https://arxiv.org/abs/2105.13483), [ADS](https://ui.adsabs.harvard.edu/abs/2022PLoSO..1775011G/abstract). PLoS ONE 17, e0275011; the Matérn amplitude that NIFTy.re cites (Edenhofer et al. 2024); virgil's MultipoleField is its own construction; precedent for inferring a continuous Matérn slope, as GaussianField's real-valued order allows.
+- <a id="gudbjartsson1995"></a>**Gudbjartsson & Patz (1995)**. The Rician distribution of noisy MRI data. [doi:10.1002/mrm.1910340618](https://doi.org/10.1002/mrm.1910340618). Magn. Reson. Med. 34, 910; noise bias of a complex modulus (abstract read only: the sqrt(m^2 + sigma^2) form is derived in TripleAmplitude.expected).
 - <a id="gull1989"></a>**Gull (1989)**. Developments in Maximum Entropy Data Analysis. [doi:10.1007/978-94-015-7860-8_4](https://doi.org/10.1007/978-94-015-7860-8_4). in Maximum Entropy and Bayesian Methods, Cambridge 1988; the DOI chapter title is the Gull one; Skilling 1989 shares the volume.
 - <a id="hadi1993"></a>**Hadi & Simonoff (1993)**. Procedures for the Identification of Multiple Outliers in Linear Models. [ADS](https://ui.adsabs.harvard.edu/abs/1993JASA...88.1264H/abstract), [doi:10.1080/01621459.1993.10476407](https://doi.org/10.1080/01621459.1993.10476407). J. Am. Stat. Assoc. 88, 1264; forward addition of observations to the clean set, which the add-one move uses to complete the concentration steps.
 - <a id="han2020"></a>**Han et al. (2020)**. The extreme colliding-wind system Apep: resolved imagery of the central binary and dust plume in the infrared. [arXiv:2008.05834](https://arxiv.org/abs/2008.05834), [doi:10.1093/mnras/staa2349](https://doi.org/10.1093/mnras/staa2349). MNRAS (2020); geometric pinwheel model of the Apep plume.
@@ -908,7 +916,7 @@ Alphabetical, one anchor per bibkey. Docstrings link here as `../references.md#<
 - <a id="virgil_tempering"></a>**virgil (own design) (2026)**. Tempering an evidence for correlated spectral channels. No published source. The effective-channel factor from neighbouring-channel residual covariance is virgil's own method; provisional, and no test checks that tempered evidences are calibrated. *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="virgil_short_arcs"></a>**virgil (own design) (2026)**. Short-arc motion constraints for the orbit period search. No published source. Provisional; not independently validated. *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="virgil_alias_search"></a>**virgil (own design) (2026)**. Period-alias band search for sparsely sampled orbits. No published source. The search over cycle-count bands, its nats thresholds and its night-outlier mixture (marginalized rate, Beta(1/2, 1/2) (Jeffreys)) are virgil's own design, provisional and not independently validated end to end. *Not yet verified against arXiv, Crossref or ADS.*
-- <a id="virgil_radial_bispectrum"></a>**virgil (own design) (2026)**. Correlation |T||T|^T/3 of the real (radial) bispectrum residuals of triangles sharing baselines. Our own derivation from independent, equal baseline noise; not published. *Not yet verified against arXiv, Crossref or ADS.*
+- <a id="virgil_bispectrum"></a>**virgil (own design) (2026)**. Bispectrum likelihood with a constant covariance from a reference model. Our own derivation: the covariance taken from a reference model, the correlation of triple products from baseline noise (q), the smoothing of errors estimated from the averaged frames, and the marginalized amplitude scale without its determinant; not published. *Not yet verified against arXiv, Crossref or ADS.*
 - <a id="wahba1983"></a>**Wahba (1983)**. Bayesian "Confidence Intervals" for the Cross-Validated Smoothing Spline. [doi:10.1111/j.2517-6161.1983.tb01239.x](https://doi.org/10.1111/j.2517-6161.1983.tb01239.x). J. R. Stat. Soc. B 45, 133; the effective degrees of freedom Tr[K (K + H_R)^-1] of a regularized fit (cf. Hansen 1998, Rank-Deficient and Discrete Ill-Posed Problems, SIAM).
 - <a id="wilks1938"></a>**Wilks (1938)**. The Large-Sample Distribution of the Likelihood Ratio for Testing Composite Hypotheses. [doi:10.1214/aoms/1177732360](https://doi.org/10.1214/aoms/1177732360).
 - <a id="wirnitzer1985"></a>**Wirnitzer (1985)**. Bispectral analysis at low light levels and astronomical speckle masking. [ADS](https://ui.adsabs.harvard.edu/abs/1985JOSAA...2...14W/abstract), [doi:10.1364/JOSAA.2.000014](https://doi.org/10.1364/JOSAA.2.000014). JOSA A 2, 14; photon bias of the bispectrum, which T3AMP must be corrected for (abstract read only).

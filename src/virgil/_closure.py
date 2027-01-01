@@ -202,6 +202,29 @@ class ClosureNoise(eqx.Module):
             r[onp.ix_(idx, idx)] = tt @ tt.T
         return r
 
+    @property
+    def slots(self):
+        """Where :meth:`rotate` puts the independent combinations."""
+        k = self.basis.shape[1]
+        return self.groups[:, :k].reshape(-1)[self.keep]
+
+    def rotate(self, x):
+        """Whiten σ-scaled ``x`` (n_phase, ...) in place of its rows.
+
+        Each group's independent combinations go to its :attr:`slots`, in the
+        order of :meth:`whiten`; its other rows are zero.
+        """
+        x = np.asarray(x)
+        basis, chol = (np.asarray(a, x.dtype) for a in (self.basis, self.chol))
+        grouped = x[self.groups]
+        mask = self.mask.reshape(self.mask.shape + (1,) * (x.ndim - 1))
+        flat = np.where(mask, grouped, 0.0).reshape(*self.mask.shape, -1)
+        a = np.einsum("gkm,gmn->gkn", basis, flat)
+        w = jsl.solve_triangular(chol, a, lower=True)
+        w = w.reshape(*w.shape[:2], *x.shape[1:])
+        # Padded slots add 0.
+        return np.zeros_like(x).at[self.groups[:, : w.shape[1]]].add(w)
+
     def whiten(self, residuals, sigma):
         """Whitened independent combinations, and their effective errors.
 

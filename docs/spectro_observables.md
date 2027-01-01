@@ -257,59 +257,236 @@ preferable where available. The residuals are treated as linear (Gaussian),
 which holds while differential phases stay well below π. A channel flagged on
 any baseline of a frame is dropped from that frame.
 
+## Triple amplitudes beside closure phases
+
+`extras=("t3amp",)` fits `T3AMP` with the closure phases:
+
+```python
+data = OIData(path, extras=("t3amp",))
+```
+
+Two things are accounted for:
+
+- **Shared baselines.** Triangles of one frame and channel that share a
+  baseline are correlated as |T||T|ᵀ/3, with T the triangle-by-baseline matrix
+  ([Kammerer et al. 2020](references.md#kammerer2020) give the signed form for
+  closure phases). This assumes independent, equal noise on every baseline;
+  where stations differ in noise, quoted errors may be too large or too small.
+  In a linear calculation with one station twice as noisy as the rest, the error
+  on an offset common to all triangles is within 5% of the true scatter, and
+  errors on differences between triangles are off by up to about 30%.
+  Four telescopes give 4 independent triple amplitudes; six give 15 from 20
+  triangles. χ² per degree of freedom, error scales and the evidence count the
+  independent ones. Calibration gains are marginalized with `VISAMP` and V²
+  through the same correlation.
+- **Noise bias.** The modulus of a noisy triple product is biased high
+  ([Gudbjartsson & Patz 1995](references.md#gudbjartsson1995)), by about
+  `T3AMPERR`² / (2 `T3AMP`). The data are compared with
+  √(model² + `T3AMPERR`²). This assumes additive noise, equal and independent
+  on the real and imaginary parts of the triple product, with `T3AMPERR` its
+  size. `data.model()` still returns the noiseless |V₁V₂V₃|. The bias uses
+  `T3AMPERR` as read: error scales and floors widen the error bars and leave it
+  alone.
+  The correction assumes `T3AMPERR` is additive noise. Where it is mostly
+  calibration error, `T3AMP` is over-corrected by a fraction
+  `T3AMPERR`² / (2 `T3AMP`²), about 0.1% for 5% errors.
+  Simulated
+  data carry the same bias, set by `T3AMPERR` whether or not noise is added and
+  whatever its `noise_scale`.
+
+virgil does not correct:
+
+- the photon bias of the triple product
+  ([Wirnitzer 1985](references.md#wirnitzer1985));
+- the calibration of `T3AMP`, which must be done in reduction;
+- noise shared with V² from the same frames, so the two count some photons
+  twice.
+
+Gains are linearized about the model. Images reconstructed with `T3AMP` have
+not been validated.
+
+**Neither this fit nor the [bispectrum](#the-bispectrum) has been
+validated.** Read
+[the limits of their error bars](#limits-of-the-triple-amplitude-error-bars)
+before relying on either.
+
+virgil has no free scale for `T3AMP` alone:
+[`with_gains`](api/oidata.md) marginalizes gains on |V| per frame within a
+width you state, and these move V² and `T3AMP` together. The gains are
+linearized: state the width you have measured and keep it narrow (see
+[safe widths](api/gains.md#safe-widths), tested with V² alone).
+
 ## The bispectrum
 
-!!! warning "Experimental"
-    Never the default. Check its results against a closure-phase fit.
+!!! warning "Experimental, and not validated"
+    Never the default. It failed its validation in simulation and has not been
+    tested on real data: see
+    [the limits of its error bars](#limits-of-the-triple-amplitude-error-bars).
+    Check its results against a closure-phase fit.
 
 [`with_bispectrum`][virgil.oidata.OIData.with_bispectrum] replaces the closure
-phases and `T3AMP` of a record by the complex bispectrum:
+phases and `T3AMP` of a record by the complex bispectrum.
+
+**When to use it.** Where closure phases alone are enough, use those. The
+bispectrum is for fits that need `T3AMP`: near visibility nulls, where the
+lowest signal-to-noise ratio of a bispectrum is below about 2 (there the phase
+wraps and the amplitude is biased, while the mean of the complex bispectrum
+stays Gaussian), and where `T3AMPERR` was estimated from a limited number of
+frames, which [biases a fit of `T3AMP`](#limits-of-the-triple-amplitude-error-bars).
+No gain in image quality has been shown.
+
+**Fit, then refit once.** The noise is described from a *reference* model, a
+point source by default. Fit, then build the covariance again with the result:
 
 ```python
 data = OIData(path, extras=("t3amp",)).with_bispectrum(vis="drop")
+first = fit(model, priors, data)
+data = data.with_bispectrum(reference=first.model)
+result = fit(first.model, priors, data)
 ```
 
-For each triangle, the model B = V_ab V_bc V*_ac is rotated by the measured
-closure phase. The real part of the difference has the error `T3AMPERR`, the
-imaginary part |`T3AMP`| × `T3PHIERR`: the elliptical noise of
-[Thiébaut & Young (2017)](references.md#thiebaut2017), Eq. 53. Both parts are
-linear in the model, so there are no phase wraps and no penalty rows.
-Triangles that share baselines are correlated as T Tᵀ/3 (imaginary parts, as
-for closure phases) and |T||T|ᵀ/3 (real parts), with T the triangle-by-baseline
-matrix. The radial correlation is virgil's own derivation from independent,
-equal baseline noise; it is not published.
+A poor reference costs correct error bars rather than a bias (in simulation,
+0.6 to 1.4 times the true scatter with a point source). To compare the evidence
+of several models, use the same data, reference, `q` and `scale_sd` for all of
+them.
 
-It can help where V² are missing or poor and the closure phases are precise. It
-adds little where V² are good and the phases are
-precise. Before using it:
+**What is fitted.** For each frame and channel, the residual is
+`T3AMP` exp(i `T3PHI`) − s B, the real and imaginary parts of every triangle
+together, with B = V_ab V_bc V*_ac of the model. It is Gaussian with a
+covariance fixed by the reference: errors along the reference bispectrum and
+across it, taken from `T3AMPERR` and |`T3AMP`| × `T3PHIERR`
+([Thiébaut & Young 2017](references.md#thiebaut2017), Eq. 53, who take the
+axes from the measured phase), circular at a null, and correlated between
+triangles that share baselines as independent baseline noise would make them,
+with `q` the noise power per baseline in one short frame relative to |V|².
 
-- The elliptical noise replaces the arc of constant |B| by its tangent, so the
-  offset between them, |B| σ_φ² / 2, must be small against `T3AMPERR`. Only
-  `T3PHIERR` above 1/`min_snr` radians is refused, so passing does not
-  guarantee correct error bars. In a simulation
-  (4 telescopes, 24 triangles, 10% `T3AMP` errors, one flux fitted), 68%
-  intervals covered the truth 66% of the time at phase errors of 0.1 and 0.2 rad,
-  56% at 0.3 rad and 36% at 0.5 rad; the closure-phase likelihood covered 67 to
-  69% throughout.
+**virgil does not use the file's errors triangle by triangle: it smooths them
+over exposures, channels and triangles.** An error estimated from the same
+frames as the data tends to be smaller where the amplitude happens to be low,
+so those points would get too much weight and the fit would be biased. virgil
+divides each squared error by the size that additive noise would give it at
+the reference, fits one factor per exposure, per channel and per triangle of
+telescopes to what is left, and multiplies the size back. Noise that differs
+between exposures, channels or telescopes is kept. Channels are matched between
+exposures whose wavelength grids differ a little; other bands and spectral
+resolutions have channel factors of their own.
+
+[`select`][virgil.oidata.OIData.select] and splits keep the errors as smoothed
+over the full data. Calling `with_bispectrum` again smooths over what is left,
+which in two examples differed by 0.25 to 0.3 quoted errors.
+
+The fixed covariance from a reference, the correlation from `q` and the
+smoothing are virgil's own derivation.
+
+The amplitude scale s, one per exposure, is marginalized analytically under
+s ~ N(1, `scale_sd`²). It absorbs losses of coherence and calibration errors
+shared by the triangles of an exposure. The default width 0.5 is meant to be
+weakly informative: wide enough for a coherence loss of some tens of per cent,
+so that the data set s, and narrow enough that s < 0 has little prior weight
+(2%). Keep `scale_sd` well below 1: a wider prior gives weight to s < 0,
+which reverses every bispectrum of an exposure. Simulated data draw s above 0
+only. `scale_sd=None` fixes s at 1.
+
+The marginal's determinant (at unit error scale) is left out, because it
+favours faint models once per exposure. The prior on s is then in effect flat
+in ln s, and held near 1 by `scale_sd`. The log-likelihood lacks a term per
+exposure that is nearly the same for every model of the same data, reference,
+`q` and `scale_sd`: in binaries of flux ratio 0 to 0.9 it varied by 0.04 to
+0.06 in ln L per exposure. Over many exposures this adds up, so treat a small
+difference in evidence between models with caution.
+
+**Limits.**
+
+- For averaged, calibrated bispectra only. A single frame with strong phase
+  jitter is not Gaussian in the complex plane, and uncalibrated coherence loss
+  that differs between triangles biases the fit.
+- The smoothing of the errors needs several exposures or channels. With one
+  exposure and one channel nothing is smoothed, and the bias from the errors
+  remains in full. In simulations (4 telescopes, 80 frames × channels, one
+  flux fitted) the bias left was up to 0.2 quoted errors with the scale free.
+  With the scale fixed it was about 0.5, both with one channel and 24
+  exposures and with averages of 10 frames. With one channel and 24 exposures
+  and the scale free it was within 0.1.
+- Channels are taken as independent. Errors that all channels share, such as
+  piston, give error bars that are too small.
+- Error bars can be too small: see
+  [below](#limits-of-the-triple-amplitude-error-bars).
 - `T3AMP` must be calibrated and corrected for the photon bias of the triple
   product ([Wirnitzer 1985](references.md#wirnitzer1985)). virgil does neither.
-- The fitted amplitude is biased at low S/N. Triangles with `T3AMP` / `T3AMPERR`
-  below 3 are refused, as are `T3PHIERR` above 1/3 rad; `min_snr` changes both
-  limits.
 - V², `VISAMP` and correlated fluxes from the same frames as `T3AMP` count the
-  same photons twice. Pass
-  `vis="drop"`, or `vis="independent"` only if they are independent.
+  same photons twice; `vis="drop"` removes them.
 - Its evidence is not comparable with that of a closure-phase fit, since the
   data are different.
 
-`with_bispectrum` needs closure phases, and a `T3AMP` for each of them. It
-refuses data with visibility amplitudes or correlated fluxes unless `vis` is
-given, repeated triangles, and projected phases. The pipelines do not take
-bispectrum data; use [`fit`][virgil.fitting.fit].
+**Refused:** data without closure phases, or without a `T3AMP` for each; `T3AMP`
+that is all zero (as AMICAL writes it) or lacks a positive, finite error;
+visibility amplitudes without `vis="drop"`; repeated triangles; projected
+phases; calibration gains and closure-phase offsets. There is no
+signal-to-noise cut, since cutting on measured values selects on the noise.
+The pipelines do not take bispectrum data; use [`fit`][virgil.fitting.fit].
+`phi_error` and `phi_scale` do not apply; scale its errors with
+`with_error_scale({"bispectrum": s})`, or fit the factor with
+[`rescale_errors`][virgil.detection.rescale_errors]; either multiplies the
+whole covariance by s².
 
-Calibration gains and closure-phase offsets cannot be marginalized with it,
-and `phi_error` and `phi_scale` do not apply; scale its errors with
-`with_error_scale({"bispectrum": s})`.
+## Limits of the triple-amplitude error bars
+
+Neither way of fitting triple amplitudes is validated: not
+[`with_bispectrum`](#the-bispectrum), and not
+[`T3AMP` beside closure phases](#triple-amplitudes-beside-closure-phases).
+Check important results against a fit of the closure phases alone. The figures
+here come from simulations of four and six telescopes in
+[virgil-validation](https://github.com/benjaminpope/virgil-validation), with
+virgil's default settings. `T3AMP` has no default scale, so its fits were given
+one per exposure of the true width, 5%. Neither method has been tested on
+simulated or real aperture-masking data.
+
+### The bispectrum
+
+The bispectrum failed its validation. On held-out simulations, nine of ten
+ordinary cases passed. The other (six telescopes, simple additive noise,
+signal-to-noise ratio about 10) missed a limit set beforehand by one fit in
+4000: the flux ratio of a binary scattered 6% more than quoted. The cause is
+the default `q = 0.3`, when the simulated frames were much quieter.
+
+Other cases have no held-out result. In trial runs of 500 fits, and in linear
+calculations, the true scatter was larger than quoted by:
+
+| Case | Larger than quoted by |
+|---|---|
+| Uniform disk past its first null | 18–54% |
+| One telescope four times noisier (closure phases alone are safer here) | 3–29% |
+| One channel, six telescopes, additive noise | 10–18% |
+| Binary near a null, six telescopes, additive noise | up to 15% |
+| Phase-calibration error of 0.1 rad | 3–17% |
+
+- The bias was at most about 0.14 quoted errors in these runs.
+- For the separation of a nearly equal binary it did much better than closure
+  phases alone.
+- Lowering `q` is not a general cure: at 0.1, the cases with a noisier
+  telescope reach 1.4 to 2.0 times the quoted error. Set `q` only from known
+  frame noise.
+
+### `T3AMP` beside closure phases
+
+This fit has not been validated either, and was never run on held-out
+simulations. In trial runs:
+
+- In ordinary cases the error bars were mostly 5–10% too small (at most 12%).
+  The correlation of 1/3 between triangles that virgil assumes holds only when
+  all baselines are equally noisy.
+- Near nulls it was biased, by up to about 2 quoted errors.
+- With errors estimated from the same frames as the data, as in most files, it
+  was biased by up to about 1.8 quoted errors. virgil does not smooth the
+  errors of `T3AMP`.
+
+### Which did better
+
+In the trial runs the bispectrum did better near nulls, with errors estimated
+from the same frames, and with phase-calibration errors, and its error bars
+were closer to the truth in ordinary cases. `T3AMP` beside closure phases did
+better when one telescope was much noisier than the rest: its scatter was then
+within 4% of that quoted.
 
 ## Error floors
 

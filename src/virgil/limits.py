@@ -677,7 +677,11 @@ def _injection_limits(
                 and data.gains is not None
                 and data.gains.n_vis != n_vis
             )
-            if not coupled:
+            if getattr(block, "scale_sd", None) is not None:
+                # likewise the bispectrum's amplitude scales
+                scales = block._fitted_scales(null_prediction[offset:end])
+                factor = np.concatenate([scales, scales]).astype(factor.dtype)
+            elif not coupled:
                 mean, _ = block.posterior(
                     null_prediction[offset:end], block.values, block.errors
                 )
@@ -686,6 +690,16 @@ def _injection_limits(
             pieces.append(factor)
             offset = end
         return np.concatenate(pieces)
+
+    def mean_of(prediction):
+        # What the data average to: triple amplitudes carry a noise bias.
+        offset = data.vis.size + data.phi.size
+        for block in data.extras:
+            end = offset + int(block.data().size)
+            mean = block.expected(prediction[offset:end])
+            prediction = prediction.at[offset:end].set(mean)
+            offset = end
+        return prediction
 
     def reduced_chi2(prediction, reference, errors):
         # ``prediction`` against ``reference`` in place of the data vector,
@@ -706,7 +720,8 @@ def _injection_limits(
         # The data are k t, the model mu t: only the injected signal is
         # rescaled to k's units. Both models keep the user's stated prior.
         grey = grey_of(null_prediction)
-        injected = data_vector + (prediction - null_prediction) * grey
+        signal = mean_of(prediction) - mean_of(null_prediction)
+        injected = data_vector + signal * grey
         return nsigma(
             reduced_chi2(null_prediction, injected, errors),
             reduced_chi2(prediction, injected, errors),

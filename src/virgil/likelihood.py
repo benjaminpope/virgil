@@ -112,9 +112,14 @@ def _whiten_with_log_norm(
     coupled = nuisances["gains"].members if "gains" in nuisances else ()
     for block in table[2:]:
         a, b = block.data
-        # A bispectrum has fewer white rows than data rows, and its errors
-        # depend on the data alone, so it adds nothing here.
-        if block.name not in coupled and effective[block.name].size == b - a:
+        # Correlated triple amplitudes have errors that depend on the data
+        # alone.
+        fixed = getattr(data.extras[table.index(block) - 2], "noise", None)
+        if (
+            block.name not in coupled
+            and fixed is None
+            and effective[block.name].size == b - a
+        ):
             log_norm = log_norm + np.sum(
                 np.log(effective[block.name]) - np.log(errors[a:b])
             )

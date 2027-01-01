@@ -19,7 +19,7 @@ its width. The modes come in groups, with one width each:
 * ``modes``: shapes supplied from outside, per 1σ, e.g. from a calibrator
   PCA (as virgil-vlti makes), whose width scales them (1 = as given).
 
-For small gains (τ ≲ 0.2) the observable changes linearly, by
+The observable is linearized in the gains, changing by
 J m_j with J = dObs/dlog|V| = 2V² for squared visibilities, |V| for
 amplitudes, 1 for log-amplitudes and T3amp (summed over the triangle's three
 legs) for triple amplitudes, taken from the *model* (so the
@@ -33,6 +33,13 @@ covariance becomes
 with D the diagonal of squared errors. Modes that share no sample are
 independent, so C is block diagonal, one block per connected group of
 modes (one per frame, for the built-in groups).
+
+**Safe widths.** The linearization is only good for narrow gains. Where
+visibilities are the only information, keep telescope widths at 0.05 or
+below: baseline gains already bias fits by half a quoted error at 0.05, and
+at 0.1 neither group gives reliable errors. A width stated too large biases
+fits towards faint or resolved models. See
+[the tested cases](gains.md#safe-widths).
 
 **Whitening.** Each block is whitened by successive rank-one steps, the
 shared machinery for linear marginalization in ``virgil._linear``
@@ -174,16 +181,11 @@ class GainModes(eqx.Module):
         local, spanning = self._columns(jacobian, widths)
         return whiten_blocks(x, self.rows, local, spanning)
 
-    def marginal_problem(self, x, jacobian, widths):
-        """The arguments of ``whiten`` as a ``_linear.arrow_problem``, to be
-        evaluated at any error scale (covariance ``s² D + U Uᵀ``)."""
-        local, spanning = self._columns(jacobian, widths)
-        return arrow_problem(x, self.rows, local, spanning)
-
     def covariance(self, errors, jacobian, widths):
         """The dense visibility covariance ``D + U Uᵀ`` (for checks; O(n²)).
 
         ``jacobian`` is dObs/dlog|V| itself here, not divided by the errors.
+        ``D = diag(errors²)``: correlated triple amplitudes are not diagonal.
         """
         errors = np.asarray(errors)
         local, spanning = self._columns(np.asarray(jacobian), widths)
@@ -330,6 +332,7 @@ class GainModes(eqx.Module):
             dtype=self.shapes.dtype,
             wavel_ref=self.wavel_ref,
             declared=self.declared,
+            ties=_ties(amp_extras, vis_idx.size),
         )
 
     def labels_shared(self, labels):
@@ -565,6 +568,7 @@ def gain_modes(
         frame,
         include_extras=include_extras,
         wavel_ref=wavel_ref if "chromatic" in groups else None,
+        ties=_ties(amp_extras, vis_idx.size),
     )
 
 
@@ -631,6 +635,18 @@ def _add_group(names, widths, name, width):
     return len(names) - 1
 
 
+def _ties(amp_extras, offset):
+    """Rows of correlated observables that must share a block."""
+    ties = []
+    for b in amp_extras:
+        noise = getattr(b, "noise", None)
+        if noise is not None:
+            for group, mask in zip(noise.groups, noise.mask):
+                ties.append(offset + onp.asarray(group)[onp.asarray(mask)])
+        offset += onp.asarray(b.gain_legs()[0]).size
+    return ties
+
+
 def _mode_blocks(touched, n_item):
     """Group modes into blocks: modes are in one block when they touch a
     common item. ``touched[k]`` are the items (of ``n_item``) mode ``k`` touches."""
@@ -662,6 +678,7 @@ def _pack(
     dtype=None,
     wavel_ref=None,
     declared=None,
+    ties=(),
 ):
     """Sort columns into blocks within frames (connected by shared rows,
     padded to a common size) and columns spanning frames."""
@@ -674,10 +691,15 @@ def _pack(
         spanning[r, j] = values
     spanning_group = onp.array([g for g, _, _ in spanning_cols], onp.int32)
 
-    blocks = _mode_blocks([r for _, r, _ in local], n_vis) if local else []
-    block_rows = [
-        onp.unique(onp.concatenate([local[k][1] for k in ks])) for ks in blocks
-    ]
+    # ``ties`` join rows as modes do, but add no column.
+    touched = [r for _, r, _ in local] + list(ties)
+    blocks, block_rows = [], []
+    for ks in _mode_blocks(touched, n_vis) if local else []:
+        modes = [k for k in ks if k < len(local)]
+        if modes:
+            blocks.append(modes)
+            rows_ks = onp.concatenate([touched[k] for k in ks])
+            block_rows.append(onp.unique(rows_ks))
     # No blocks: keep one empty block, not zero-size arrays (see
     # GainModes.spanning).
     n_row = max((r.size for r in block_rows), default=1)

@@ -47,8 +47,8 @@ from ._grid import batch_size_or_default, batch_visibilities
 from ._marginal import gauss_legendre, log_integral
 from ._precision import cast_tree, run_in
 from .fitting import fit
-from ._linear import arrow_at
-from ._residuals import gain_inputs, layout, phase_block
+from ._linear import arrow_at, arrow_problem
+from ._residuals import gain_columns, gain_inputs, layout, phase_block
 from .likelihood import (
     _gaussian_loglike,
     _prediction_and_errors,
@@ -498,7 +498,12 @@ class _Surface:
         # scored (gains and closure offsets are integrated numerically).
         extras = getattr(data, "extras", ())
         live = [b for b in extras if b.data().size]  # empty blocks are inert
-        if any(b.model_dependent_covariance for b in live):
+        # (a bispectrum's marginalized scale is integrated with the noise's)
+        if any(
+            b.model_dependent_covariance
+            and getattr(b, "scale_sd", None) is None
+            for b in live
+        ):
             raise NotImplementedError(
                 "The scale-marginalized surface (scales='marginal', "
                 "epoch_positions, marginal_loglike) cannot score extra "
@@ -527,6 +532,7 @@ class _Surface:
             or any(
                 getattr(b, "prior_width", None) is not None
                 or getattr(b, "modes", None) is not None
+                or getattr(b, "scale_sd", None) is not None
                 for b in live
             )
         )
@@ -676,8 +682,9 @@ class _Surface:
             ):
                 gains = data.gains
                 x_g, jac_g = gain_inputs(data, prediction, resid, errors)[1:]
-                problem = gains.marginal_problem(
-                    x_g, jac_g, gains.widths_for(gain_terms)
+                widths = gains.widths_for(gain_terms)
+                problem = arrow_problem(
+                    x_g, *gain_columns(data, jac_g, widths)
                 )
                 terms.append(functools.partial(_arrow_term, problem, None))
             elif (
@@ -722,6 +729,7 @@ class _Surface:
                 if (
                     getattr(block, "prior_width", None) is not None
                     or getattr(block, "modes", None) is not None
+                    or getattr(block, "scale_sd", None) is not None
                 ):
                     problem = block.marginal_problem(
                         prediction[a:b], values[a:b]

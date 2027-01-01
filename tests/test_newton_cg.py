@@ -558,7 +558,7 @@ def test_forcing_state_continues_a_run():
 
 
 def test_context_cg_solve_and_certificate_share_kernels():
-    """``cg_solve_scaled`` and ``newton_certificate`` at a generic ``f``/``prior_level`` agree with the closure path, with one HVP trace."""
+    """``cg_solve_scaled`` and ``newton_certificate`` at a generic ``f``/``prior_level`` agree with the closure path, sharing one CG solver."""
     vg, hvp, traces = _ctx_problem()
     for seed in range(3):
         T, r, flux = _problem(seed)
@@ -584,9 +584,8 @@ def test_context_cg_solve_and_certificate_share_kernels():
             lambda v: Tj @ v, f, g, weight=W, flux=flux, rtol=1e-8, maxit=200
         )[0]
         onp.testing.assert_allclose(d1, d2, rtol=1e-10)
-    assert traces["hvp"] == 1, (
-        traces
-    )  # one CG trace shared by both entry points
+    # one CG trace shared by both entry points, one for the certificate's bound
+    assert traces["hvp"] == 2, traces
 
 
 def test_unhashable_callable_skips_the_cache():
@@ -1330,3 +1329,152 @@ def test_cg_device_on_an_apple_gpu(line_search):
     assert res.reason == "converged"
     # limit: science: pixels equal to 1e-6 of the peak, far below any noise
     assert _rel(res.f, base.f) < 1e-6
+
+
+def _dense_optimum(T, r, flux):
+    """The optimum of `_problem` by damped Newton with dense solves, in NumPy,
+    with its gradient function."""
+    q, a = flux / N, W / flux
+    grad = lambda f: T @ f - r + a * onp.log(f / q)  # noqa: E731
+    f = onp.full(N, q)
+    for _ in range(60):
+        df = -onp.linalg.solve(T + onp.diag(a / f), grad(f))
+        f = f + _boundary_step(f, df) * df
+    return f, grad
+
+
+def test_dtol_certifies_a_finished_image():
+    """At the optimum the residual is rounding noise, so "ew" alone stays loose."""
+    T, r, flux = _problem()
+    f, grad = _dense_optimum(T, r, flux)
+    g = grad(f)
+    # limit: rounding: the image is finished, to float64
+    assert onp.max(onp.abs(g)) < 1e-10
+    Tj, rj = np.asarray(T), np.asarray(r)
+    vg = lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj)  # noqa: E731
+    res = newton_cg(
+        vg,
+        lambda v: Tj @ v,
+        f,
+        weight=W,
+        flux=flux,
+        hessian_diag=np.diag(Tj),
+        dtol=1e-12,
+        max_steps=10,
+    )
+    assert res.reason == "converged" and res.steps == 0
+
+
+def test_relinearize_refuses_the_quadratic_line_search():
+    vg = lambda f, at: (0.5 * f @ f, f)  # noqa: E731
+    with pytest.raises(ValueError, match="line_search='exact'"):
+        newton_cg(
+            vg,
+            lambda v, at: v,
+            onp.full(N, 1.0),
+            weight=W,
+            flux=float(N),
+            relinearize=True,
+            line_search="quadratic",
+        )
+
+
+def test_log_quadratic_step_makes_one_line_search_product():
+    """One full step: the CG iterations of "exact", plus the trial's product."""
+    T, r, flux = _problem()
+    kw = dict(max_steps=1, positivity="log", cg_forcing="fixed")
+    exact = _run(T, r, flux, **kw)[0]
+    quad = _run(T, r, flux, line_search="quadratic", **kw)[0]
+    assert quad.hvps == exact.hvps + 1
+
+
+def test_dtol_does_not_certify_on_the_loose_solve():
+    """Just off the optimum the first, loose solve puts the decrement below
+    ``dtol`` although it is above: the solve at the floor must be the judge."""
+    T, r, flux = _problem()
+    opt, grad = _dense_optimum(T, r, flux)
+    a, q = W / flux, flux / N
+    f = opt * (1 + 1e-3 * onp.random.default_rng(0).normal(size=N))
+    g = grad(f)
+    decrement = (
+        lambda x: 0.5
+        * grad(x)
+        @ onp.linalg.solve(  # noqa: E731
+            T + onp.diag(a / x), grad(x)
+        )
+    )
+    dtol = 0.9 * decrement(f)
+    Tj, rj = np.asarray(T), np.asarray(r)
+    hv = lambda v: Tj @ v  # noqa: E731
+    kw = dict(weight=W, flux=flux, hessian_diag=np.diag(Tj))
+    delta = cg_solve_scaled(hv, f, g, rtol=0.5, maxit=300, **kw)[0]
+    # limit: science: both tests pass on the loose solve, not on the true value
+    assert -g @ (onp.sqrt(f) * delta) < dtol < decrement(f)
+    assert _gap(g, a, q, onp.diag(T)) < dtol
+    vg = lambda x: (0.5 * x @ Tj @ x - rj @ x, Tj @ x - rj)  # noqa: E731
+    res = newton_cg(vg, hv, f, dtol=dtol, max_steps=10, **kw)
+    assert res.reason == "converged" and res.steps > 0
+    # limit: science: the dtol asked of newton_cg
+    assert decrement(res.f) < dtol
+
+
+def _stiff_and_soft():
+    """A stiff and a soft mode, condition number 1e8: CG meets its floor after
+    one iteration, having barely seen the soft mode, which holds nearly all of
+    the decrement."""
+    n, a, stiff = 24, 1e-2, 1e6
+    u = onp.full(n, 1 / onp.sqrt(n))  # soft: only the entropy holds it
+    v = onp.tile([1.0, -1.0], n // 2) / onp.sqrt(n)
+    H = stiff * (onp.eye(n) - onp.outer(u, u))
+    g0 = v + 5e-4 * u
+    Hj, gj = np.asarray(H), np.asarray(g0)
+    vg = lambda f: (
+        0.5 * (f - 1) @ Hj @ (f - 1) + gj @ (f - 1),
+        Hj @ (f - 1) + gj,
+    )  # noqa: E731
+    decrement = (
+        lambda f: 0.5
+        * (  # noqa: E731
+            g := H @ (f - 1) + g0 + a * onp.log(f)
+        )
+        @ onp.linalg.solve(H + onp.diag(a / f), g)
+    )
+    dtol = 3e-6
+    # limit: science: the first step's stiff part alone would pass, the whole does not
+    assert 0.5 / stiff < dtol < decrement(onp.ones(n))
+    return n, a, H, Hj, vg, decrement, dtol
+
+
+def test_certificate_is_not_converged_on_a_badly_conditioned_underestimate():
+    n, a, H, Hj, vg, decrement, dtol = _stiff_and_soft()
+    out = newton_certificate(
+        vg,
+        lambda x: Hj @ x,
+        onp.ones(n),
+        weight=a * n,
+        flux=float(n),
+        hessian_diag=onp.diag(H),
+        dtol=dtol,
+    )
+    # limit: science: CG's decrement passes the dtol that the dense one fails
+    assert out["decrement"] < dtol < decrement(onp.ones(n))
+    assert not out["converged"]
+    # limit: rounding: the bound holds, up to n eps cond
+    assert out["decrement_upper"] >= decrement(onp.ones(n)) * (1 - 1e-6)
+
+
+def test_dtol_is_not_certified_on_a_badly_conditioned_underestimate():
+    n, a, H, Hj, vg, decrement, dtol = _stiff_and_soft()
+    res = newton_cg(
+        vg,
+        lambda x: Hj @ x,
+        onp.ones(n),
+        weight=a * n,
+        flux=float(n),
+        hessian_diag=onp.diag(H),
+        dtol=dtol,
+        max_steps=20,
+    )
+    assert res.reason == "converged" and res.steps > 0
+    # limit: science: the dtol asked of newton_cg
+    assert decrement(res.f) < dtol

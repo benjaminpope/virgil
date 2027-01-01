@@ -120,6 +120,7 @@ def gain_inputs(data, prediction, resid, errors):
     members, xs, jacs = [], [], []
     for k, block in enumerate(table):
         a, b = block.data
+        x = resid[a:b] / errors[a:b]
         if k == 0:
             jac = gain_jacobian(data, prediction[a:b])
         elif (
@@ -128,13 +129,59 @@ def gain_inputs(data, prediction, resid, errors):
             and b > a
             and data.extras[k - 2].gain_legs()
         ):
-            jac = prediction[a:b]
+            extra = data.extras[k - 2]
+            jac = extra.gain_jacobian(prediction[a:b])
+            if getattr(extra, "noise", None) is not None:
+                reference = prediction[a:b] - resid[a:b]
+                x = extra.whiten(prediction[a:b], reference, errors[a:b])[0]
         else:
             continue
         members.append(block.name)
-        xs.append(resid[a:b] / errors[a:b])
+        xs.append(x)
         jacs.append(jac / errors[a:b])
     return tuple(members), np.concatenate(xs), np.concatenate(jacs)
+
+
+def gain_columns(data, jacobian, widths):
+    """``(rows, local, spanning)`` of ``data.gains`` on `gain_inputs`' ``x``.
+
+    A correlated block's columns are whitened as its residuals are, and its
+    rows shrink to its independent combinations.
+    """
+    gains = data.gains
+    local, spanning = gains._columns(jacobian, widths)
+    n_vis, n_amp = layout(data)[0].data[1], gains.n_vis
+    coupled = [
+        b
+        for b in data.extras
+        if n_amp != n_vis and b.gain_legs() and b.data().size
+    ]
+    if all(getattr(b, "noise", None) is None for b in coupled):
+        return gains.rows, local, spanning
+
+    flat = local.reshape(-1, local.shape[-1])
+    slot = np.arange(flat.shape[0])
+    position = np.full(n_amp + 1, flat.shape[0]).at[gains.rows.reshape(-1)]
+    position = position.set(slot)
+    kept, start = [np.arange(n_vis)], n_vis
+    for block in coupled:
+        stop = start + block.data().size
+        noise = getattr(block, "noise", None)
+        if noise is None:
+            kept.append(np.arange(start, stop))
+        else:
+            at = position[start:stop]
+            own = flat.at[at].get(mode="fill", fill_value=0)
+            flat = flat.at[at].set(noise.rotate(own), mode="drop")
+            if spanning is not None:
+                own = noise.rotate(spanning[start:stop])
+                spanning = spanning.at[start:stop].set(own)
+            kept.append(start + np.asarray(noise.slots))
+        start = stop
+    kept = np.concatenate(kept)
+    new = np.full(n_amp + 1, kept.size).at[kept].set(np.arange(kept.size))
+    spanning = None if spanning is None else spanning[kept]
+    return new[gains.rows], flat.reshape(local.shape), spanning
 
 
 def phase_block(data, resid, errors):
@@ -181,8 +228,8 @@ def white_blocks(
     if data.gains is not None:
         gains = data.gains
         coupled, x, jac = gain_inputs(data, prediction, resid, errors)
-        local, spanning = gains._columns(jac, gains.widths_for(gain_terms))
-        nuisances["gains"] = Nuisance(coupled, x, gains.rows, local, spanning)
+        columns = gain_columns(data, jac, gains.widths_for(gain_terms))
+        nuisances["gains"] = Nuisance(coupled, x, *columns)
 
     blocks = {}
     for k, block in enumerate(table):
@@ -192,7 +239,10 @@ def white_blocks(
         # A coupled block is not marginalized here: the gains' columns (with
         # the flux scale folded in) cover its rows, and its own would count
         # them twice.
-        elif k == 0 or block.name in coupled:
+        elif k == 0 or (
+            block.name in coupled
+            and getattr(data.extras[k - 2], "noise", None) is None
+        ):
             blocks[block.name] = WhiteBlock(
                 resid[a:b] / errors[a:b], errors[a:b]
             )

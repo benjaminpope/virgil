@@ -834,7 +834,9 @@ def fit(
         The data, fitted jointly; ``()`` if ``likelihoods`` has it all.
     regularizers : sequence, optional
         Loss penalties, e.g. [`virgil.imaging`][virgil.imaging]; see
-        [common arguments](../common_arguments.md).
+        [common arguments](../common_arguments.md). ``MaxEntropy`` on a
+        square-root image refuses a start with an empty pixel (not checked when
+        ``fit`` is traced, under ``jit`` or ``vmap``).
     noise : dict, optional
         Priors on error terms; see [common arguments](../common_arguments.md).
     init : dict, optional
@@ -932,6 +934,9 @@ def fit(
             dtype,
         )
         z0 = _initial_point(problem, init, dtype)
+        for r in problem.regularizers:
+            if hasattr(r, "check_start"):
+                r.check_start(_reference(problem.build(z0)), problem.priors)
         if not method:
             try:
                 jax.eval_shape(problem.residuals, z0)
