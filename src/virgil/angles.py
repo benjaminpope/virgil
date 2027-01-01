@@ -10,9 +10,12 @@ the derivation in ``docs/api/angles.md``.
 
 import jax
 import jax.numpy as np
+import numpy as onp
 import numpyro.distributions as dist
 from jax.scipy.special import i0e, ndtr
 from numpyro.distributions import constraints
+
+from ._utils import concrete
 
 __all__ = ["AngleVector", "is_angle_vector", "vector_angle", "vector_site"]
 
@@ -32,6 +35,12 @@ def vector_angle(vector):
     [0°, 360°), measured from its first component towards its second."""
     vector = np.asarray(vector)
     return np.mod(np.rad2deg(np.arctan2(vector[..., 1], vector[..., 0])), 360)
+
+
+def _safe_norm(vector):
+    """The length of ``vector``, with a zero (not NaN) gradient at the origin."""
+    r2 = np.sum(vector**2, axis=-1)
+    return np.where(r2 > 0, np.sqrt(np.where(r2 > 0, r2, 1.0)), 0.0)
 
 
 class AngleVector(dist.Distribution):
@@ -88,7 +97,8 @@ class AngleVector(dist.Distribution):
         ):
             if value is not None and np.ndim(value) != 0:
                 raise ValueError(f"AngleVector: {name} must be a scalar.")
-        if kappa is not None and not bool(np.all(np.asarray(kappa) >= 0)):
+        value = None if kappa is None else concrete(kappa)
+        if value is not None and not onp.all(value >= 0):
             raise ValueError("AngleVector: kappa must be non-negative.")
         self.mean_deg = (
             None
@@ -121,6 +131,9 @@ class AngleVector(dist.Distribution):
         dtype = vector.dtype
         x, y = vector[..., 0], vector[..., 1]
         r2 = x**2 + y**2
+        # The direction is undefined at the origin: keep it and its gradient
+        # finite there.
+        r2 = np.where(r2 > 0, r2, 1.0)
         mean = np.deg2rad(np.asarray(self.mean_deg, dtype))
         if self.axial:
             unit = np.stack([(x**2 - y**2) / r2, 2.0 * x * y / r2], -1)
@@ -137,18 +150,18 @@ class AngleVector(dist.Distribution):
         """
         vector = np.asarray(vector, dtype=np.result_type(vector, float))
         dtype = vector.dtype
-        r = np.sqrt(np.sum(vector**2, axis=-1))
-        ring = np.atleast_1d((r - 1.0) / np.asarray(self.ring_width, dtype))
+        r = _safe_norm(vector)
+        ring = ((r - 1.0) / np.asarray(self.ring_width, dtype))[..., None]
         if self.uniform:
             return ring
         unit, mean = self._directions(vector)
         kappa = np.asarray(self.kappa, dtype)
-        return np.concatenate([ring, np.sqrt(kappa) * (unit - mean)])
+        return np.concatenate([ring, np.sqrt(kappa) * (unit - mean)], -1)
 
     def log_prob(self, value):
         value = np.asarray(value, dtype=np.result_type(value, float))
         dtype = value.dtype
-        r = np.sqrt(np.sum(value**2, axis=-1))
+        r = _safe_norm(value)
         w = np.asarray(self.ring_width, dtype)
         # log ∫₀^∞ r exp(-(r - 1)²/2s²) dr, the ring's normalizer.
         log_norm = np.log(

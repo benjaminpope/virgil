@@ -1348,8 +1348,16 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         """Whether the likelihood's covariance depends on the model: with
         gains, or with marginalized flux scales (``extras``). Least squares
         then does not give the likelihood, so ``fit`` uses L-BFGS."""
-        return self.gains is not None or any(
+        return self._has_gain_modes or any(
             b.model_dependent_covariance for b in self.extras
+        )
+
+    @property
+    def _has_gain_modes(self):
+        """Whether calibration gains act on these data (an epoch split off
+        may keep the declared gain terms but no mode)."""
+        return self.gains is not None and getattr(
+            self.gains, "has_modes", True
         )
 
     @property
@@ -2224,6 +2232,10 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         marginalized gains and extra-observable nuisance modes are drawn
         along with diagonal noise. ``T3AMP`` carries the noise bias of its
         errors, with or without ``key`` and at any ``noise_scale``.
+
+        ``noise_scale`` scales the measurement noise only: gains, closure-phase
+        offsets and nuisances are drawn whenever ``key`` is given, so pass no
+        ``key`` for a copy that follows the model alone.
         """
         noise_scale = float(noise_scale)
         if noise_scale < 0.0:

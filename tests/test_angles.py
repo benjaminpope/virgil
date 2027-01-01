@@ -305,3 +305,30 @@ def test_angle_vectors_mix_with_other_priors_in_numpyro():
     assert float(value) == pytest.approx(
         float(AngleVector().log_prob(np.array([0.0, -2.0]))), rel=1e-6
     )
+
+
+@pytest.mark.parametrize(
+    "prior",
+    [
+        AngleVector(),
+        AngleVector(30.0, 4.0),
+        AngleVector(30.0, 4.0, axial=True),
+    ],
+    ids=["uniform", "von_mises", "axial"],
+)
+def test_the_gradient_is_finite_at_the_origin(prior):
+    origin = np.zeros(2)
+    assert np.all(np.isfinite(jax.grad(prior.log_prob)(origin)))
+    rows = jax.jacfwd(prior.residuals)(origin)
+    assert np.all(np.isfinite(rows))
+
+
+def test_a_traced_concentration_and_batched_vectors():
+    vectors = np.array([[1.0, 0.0], [0.0, 2.0], [-1.0, 1.0]])
+    traced = jax.jit(lambda k: AngleVector(30.0, k).log_prob(vectors))(4.0)
+    prior = AngleVector(30.0, 4.0)
+    assert onp.allclose(traced, prior.log_prob(vectors))
+    rows = prior.residuals(vectors)
+    assert onp.allclose(rows, np.stack([prior.residuals(v) for v in vectors]))
+    with pytest.raises(ValueError, match="non-negative"):
+        AngleVector(30.0, -1.0)

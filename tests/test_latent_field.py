@@ -344,3 +344,20 @@ def test_a_nan_decoder_output_raises_rather_than_becoming_zero_flux():
 
     with pytest.raises(ValueError, match="NaN"):
         Image(LatentField(onp.zeros(3), broken), SCALE)
+
+
+def test_a_float32_decoder_hidden_in_a_closure_fits():
+    # The field cannot cast weights it cannot see, so it casts the latent.
+    net = jax.tree_util.tree_map(
+        lambda x: (4.0 * x).astype("float32") if eqx.is_array(x) else x,
+        _conv(),
+    )
+
+    def scene(latent):
+        field = LatentField(latent, lambda z: net(z))
+        return System(star=PointSource(), env=Image(field, SCALE, flux=0.4))
+
+    data = _data(scene(onp.array([2.0, -1.5, 1.5])), 3.5e-6, seed=0)
+    priors = {"latent": dist.Normal(np.zeros(3), 1.0).to_event(1)}
+    result = fit(scene, priors, data, init={"latent": onp.zeros(3)})
+    assert result.info["chi2_red"] < 1.5

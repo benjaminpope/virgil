@@ -486,7 +486,7 @@ def _nuisance_names(data):
     return [
         name
         for name, value in (
-            ("gains", data.gains),
+            ("gains", data.gains if data._has_gain_modes else None),
             ("closure-phase offsets", data.phase_offsets),
         )
         if value is not None

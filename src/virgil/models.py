@@ -39,6 +39,7 @@ Contents, in file order (each family has a banner comment):
 """
 
 import dataclasses
+import copy
 import math
 import textwrap
 import warnings
@@ -1248,6 +1249,9 @@ class UniformDisk(Component):
         self.diam = np.asarray(diam, dtype=float)
         self._place(flux, dra, ddec)
 
+    def _shape_checks(self):
+        return (("diam", self.diam, lambda x: x >= 0.0, "non-negative"),)
+
     def _centred_cvis(self, uu, vv):
         return cvis_uniform_disk(uu, vv, self.diam)
 
@@ -1445,7 +1449,10 @@ class LimbDarkenedDisk(_LimbDarkenedDisk):
     profiles use
     [`QuadraticLimbDarkenedDisk`][virgil.models.QuadraticLimbDarkenedDisk]. The
     order is at most 22, as the Bessel functions needed are of order at most
-    12. The visibility is analytic
+    12. The terms cancel more as the order grows: in float32 the error in the
+    visibility is below 0.001 to order 16, 0.003 at order 18 and 0.04 at order
+    22 (a unit coefficient), so use float64 (``fit``'s default) above order 16.
+    The visibility is analytic
     ([`cvis_limb_darkened_disk`][virgil.models.cvis_limb_darkened_disk]).
 
     Source: Quirrenbach et al. (1996), eq. 3,
@@ -2592,7 +2599,7 @@ class LinearImage(_BrightnessImage):
     pixels: jax.Array
     support: jax.Array | None
     pixel_scale_mas: float = eqx.field(static=True)
-    rotation_deg: float = eqx.field(static=True)
+    rotation_deg: float | str = eqx.field(static=True)
     ft: str = eqx.field(static=True)
     blur_fwhm_mas: float | None = eqx.field(static=True)
     parametrization: str = eqx.field(static=True)
@@ -2628,6 +2635,7 @@ class LinearImage(_BrightnessImage):
             rotation_deg,
             ft,
             blur_fwhm_mas,
+            allow_grid=True,
         )
         if concrete(np.any(~np.isfinite(pixels))):
             raise ValueError("pixels must be finite.")
@@ -3130,6 +3138,10 @@ class _RadialProfile(zdx.Base):
         """Concrete (inner, outer) radius of the support, for ``suggest_n_r``."""
         raise NotImplementedError
 
+    def _bounds(self):
+        """`extent` for a traced profile (``(None, None)`` if unknown)."""
+        return None, None
+
     def _n_needed(self, q_max):
         """Nodes for oscillations up to the frequency ``q_max`` (cycles/rad)."""
         lo, hi = self.extent()
@@ -3175,6 +3187,9 @@ class ThinRing(_RadialProfile):
         s = np.maximum(0.5 * pixel_scale_mas, 1e-9)
         norm = math.sqrt(2.0 * math.pi) * s * np.maximum(self.radius, s)
         return np.exp(-0.5 * ((r - self.radius) / s) ** 2) / norm
+
+    def _bounds(self):
+        return np.max(self.radius), np.max(self.radius)
 
     def extent(self):
         radius = float(onp.max(onp.asarray(self.radius)))
@@ -3237,6 +3252,13 @@ class GaussianRing(_RadialProfile):
 
     def intensity(self, r, pixel_scale_mas):
         return np.exp(-0.5 * ((r - self.radius) / self.sigma) ** 2)
+
+    def _bounds(self):
+        radius, s = np.max(self.radius), np.max(self.sigma)
+        return (
+            np.maximum(radius - _POLAR_TAIL_WIDTHS * s, 0.0),
+            radius + _POLAR_TAIL_WIDTHS * s,
+        )
 
     def extent(self):
         radius, s = (
@@ -3316,6 +3338,10 @@ class RadialPowerLaw(_RadialProfile):
             * _soft_step(r - self.r_in, self.edge_sigma)
             * _soft_step(self.r_out - r, self.edge_sigma)
         )
+
+    def _bounds(self):
+        lo, hi = self._range()
+        return np.min(lo), np.max(hi)
 
     def extent(self):
         lo, hi = self._range()
@@ -3407,6 +3433,10 @@ class ExpTail(_RadialProfile):
             inside = inside & (s <= self.cutoff)
         return np.where(inside, np.exp(-s), 0.0)
 
+    def _bounds(self):
+        r_in, s = np.max(self.r_in), np.max(self.scale_length)
+        return r_in, r_in + (10.0 if self.cutoff is None else self.cutoff) * s
+
     def extent(self):
         r_in, s = (
             float(onp.max(onp.asarray(a)))
@@ -3485,6 +3515,9 @@ class Gap(_RadialProfile):
 
     def intensity(self, r, pixel_scale_mas):
         return self.base.intensity(r, pixel_scale_mas) * self._factor(r)
+
+    def _bounds(self):
+        return self.base._bounds()
 
     def extent(self):
         return self.base.extent()
@@ -3606,6 +3639,10 @@ class RadialSum(_RadialProfile):
                 r, pixel_scale_mas
             ) / np.sum(w)
         return total
+
+    def _bounds(self):
+        lo, hi = zip(*(t.profile._bounds() for t in self.parts))
+        return np.min(np.stack(lo)), np.max(np.stack(hi))
 
     def extent(self):
         extents = [t.profile.extent() for t in self.parts]
@@ -3769,6 +3806,22 @@ def _linear_interp(r, nodes, values):
 _GP_NODES = 16
 
 
+def _with_auto_range(obj, r_in, r_out):
+    """``obj`` on ``[r_in, r_out]``, marked as following the disk's profile,
+    unless it was given a range of its own (or there is none to give)."""
+    if r_in is None or (obj.r_in is not None and not obj.auto_range):
+        return obj
+    out = eqx.tree_at(
+        lambda p: (p.r_in, p.r_out),
+        obj,
+        (np.asarray(r_in, dtype=float), np.asarray(r_out, dtype=float)),
+        is_leaf=lambda x: x is None,
+    )
+    out = copy.copy(out)
+    object.__setattr__(out, "auto_range", True)
+    return out
+
+
 class _RadialGPBase(zdx.Base):
     r"""The Gaussian process shared by [`RadialGP`][virgil.models.RadialGP] (a
     profile) and [`RadialGPFunction`][virgil.models.RadialGPFunction] (a
@@ -3795,6 +3848,7 @@ class _RadialGPBase(zdx.Base):
     r_out: Any
     nu: float = eqx.field(static=True)
     jitter: float = eqx.field(static=True)
+    auto_range: bool = eqx.field(static=True)
 
     def _init_process(self, name, r_in, r_out, sigma, ell, mu, z, nu, jitter):
         if (r_in is None) != (r_out is None):
@@ -3811,6 +3865,7 @@ class _RadialGPBase(zdx.Base):
         self.r_out = None if r_out is None else np.asarray(r_out, dtype=float)
         self.nu = _check_nu(nu, name)
         self.jitter = float(jitter)
+        self.auto_range = False
         _check_shape_params(
             name,
             (
@@ -3820,19 +3875,9 @@ class _RadialGPBase(zdx.Base):
         )
 
     def with_range(self, r_in, r_out):
-        """This process on ``[r_in, r_out]`` (and ``_GP_NODES`` latents) if it
-        has no range or latents yet; otherwise unchanged."""
-        out = self
-        if out.r_in is None and r_in is not None:
-            out = eqx.tree_at(
-                lambda p: (p.r_in, p.r_out),
-                out,
-                (
-                    np.asarray(r_in, dtype=float),
-                    np.asarray(r_out, dtype=float),
-                ),
-                is_leaf=lambda x: x is None,
-            )
+        """This process on ``[r_in, r_out]`` (and ``_GP_NODES`` latents) unless
+        a range was given to it."""
+        out = _with_auto_range(self, r_in, r_out)
         if out.z is None:
             out = eqx.tree_at(
                 lambda p: p.z,
@@ -3994,6 +4039,9 @@ class RadialGP(_RadialGPBase, _RadialProfile):
         inside = (r >= self.r_in) & (r <= self.r_out)
         return np.where(inside, np.exp(_linear_interp(r, nodes, g)), 0.0)
 
+    def _bounds(self):
+        return self.r_in, self.r_out
+
     def extent(self):
         return float(onp.asarray(self.r_in)), float(onp.asarray(self.r_out))
 
@@ -4136,6 +4184,7 @@ class MultipoleKernel(zdx.Base):
     n: int = eqx.field(static=True)
     nu_r: float = eqx.field(static=True)
     nu_theta: float = eqx.field(static=True)
+    auto_range: bool = eqx.field(static=True)
 
     def __init__(
         self,
@@ -4160,6 +4209,7 @@ class MultipoleKernel(zdx.Base):
         self.r_out = None if r_out is None else np.asarray(r_out, dtype=float)
         self.r_ref = None if r_ref is None else np.asarray(r_ref, dtype=float)
         self.n = int(n)
+        self.auto_range = False
         self.nu_r = _check_nu(nu_r, "MultipoleKernel")
         self.nu_theta = _check_nu(nu_theta, "MultipoleKernel")
         _check_shape_params(
@@ -4172,15 +4222,8 @@ class MultipoleKernel(zdx.Base):
         )
 
     def with_range(self, r_in, r_out):
-        """This prior on ``[r_in, r_out]`` if it has no range; else unchanged."""
-        if self.r_in is not None or r_in is None:
-            return self
-        return eqx.tree_at(
-            lambda p: (p.r_in, p.r_out),
-            self,
-            (np.asarray(r_in, dtype=float), np.asarray(r_out, dtype=float)),
-            is_leaf=lambda x: x is None,
-        )
+        """This prior on ``[r_in, r_out]`` unless a range was given to it."""
+        return _with_auto_range(self, r_in, r_out)
 
     def _check_range(self):
         if self.r_in is None:
@@ -4979,6 +5022,29 @@ def _dot(matrix, x):
 # ---------------------------------------------------------------------------
 
 
+@jax.custom_jvp
+def _refuse_frozen_tangent(inputs):
+    """``inputs`` unchanged; raise if anything differentiates them."""
+    return inputs
+
+
+def _refuse_frozen_tangent_jvp(primals, tangents):
+    if any(
+        not isinstance(t, jax.custom_derivatives.SymbolicZero)
+        for t in jax.tree_util.tree_leaves(tangents)
+    ):
+        raise ValueError(
+            "This disk's geometry is frozen (freeze_geometry), so it cannot "
+            "be fitted: inc, pa, height, the radial nodes (a ring's radius or "
+            "width, say) or the wavelengths are being differentiated. Fit the "
+            "unfrozen disk."
+        )
+    return primals[0], tangents[0]
+
+
+_refuse_frozen_tangent.defjvp(_refuse_frozen_tangent_jvp, symbolic_zeros=True)
+
+
 class _FrozenGeometry(zdx.Base):
     """The cached matrices of ``MultipoleDisk.freeze_geometry``: the baselines,
     nodes and geometry they were built for (to check against at every call)
@@ -5120,15 +5186,7 @@ class MultipoleDisk(Component):
             raise ValueError(f"n_r must be a positive integer, not {n_r!r}.")
         self.n_r = int(n_r)
         self.profile = profile.with_rule(self.n_r)
-        try:
-            support = self.profile.extent()
-        except (
-            TypeError,
-            ValueError,
-            jax.errors.TracerArrayConversionError,
-            jax.errors.ConcretizationTypeError,
-        ):
-            support = None, None  # not concrete
+        support = self._support()
         if harmonics is not None:
             harmonics = _with_gp_range(harmonics, *support)
         if spectral_index is not None:
@@ -5176,6 +5234,29 @@ class MultipoleDisk(Component):
         )
         self._place(flux, dra, ddec)
 
+    def _support(self):
+        """The profile's (inner, outer) radius, concrete or traced."""
+        try:
+            return self.profile.extent()
+        except (
+            jax.errors.TracerArrayConversionError,
+            jax.errors.ConcretizationTypeError,
+        ):
+            return self.profile._bounds()
+        except (TypeError, ValueError):
+            return None, None
+
+    def _ranged(self, obj):
+        """``obj`` with every radial range it took from the profile brought up
+        to date with the profile as it is now (``set`` may have moved it)."""
+        auto = any(
+            getattr(x, "auto_range", False)
+            for x in jax.tree_util.tree_leaves(
+                obj, is_leaf=lambda x: hasattr(x, "auto_range")
+            )
+        )
+        return _with_gp_range(obj, *self._support()) if auto else obj
+
     def is_physical(self):
         valid = super().is_physical() & self.profile.is_physical()
         if self.blur_fwhm is not None:
@@ -5184,11 +5265,11 @@ class MultipoleDisk(Component):
             valid = valid & self.height.is_physical()
         if self.harmonics is not None and self.harmonics.degree:
             valid = valid & (self.min_intensity() >= -1e-6)
-            prior = getattr(self.harmonics, "prior", None)
+            prior = getattr(self._ranged(self.harmonics), "prior", None)
             if prior is not None:
                 valid = valid & prior.is_physical()
         if isinstance(self.spectral_index, RadialGPFunction):
-            valid = valid & self.spectral_index.is_physical()
+            valid = valid & self._ranged(self.spectral_index).is_physical()
         if self.wavel0 is not None:
             valid = valid & np.all(self.wavel0 > 0.0)
         return valid
@@ -5213,7 +5294,7 @@ class MultipoleDisk(Component):
         if self.harmonics is None or not self.harmonics.degree:
             return np.asarray(1.0)
         r, w = self.profile.quadrature()
-        return self.harmonics.min_intensity(r, n_theta)
+        return self._ranged(self.harmonics).min_intensity(r, n_theta)
 
     def suggest_n_r(self, data):
         """A starting number of nodes for ``data``'s longest baselines.
@@ -5264,7 +5345,7 @@ class MultipoleDisk(Component):
 
     def _alpha(self, r):
         """The spectral index at the radii ``r``."""
-        alpha = self.spectral_index
+        alpha = self._ranged(self.spectral_index)
         if isinstance(alpha, _RadialFunction):
             return alpha(r)
         return alpha + 0.0 * r
@@ -5300,7 +5381,7 @@ class MultipoleDisk(Component):
         w = self._chromatic(r, w, wavel)
         c = s = None
         if self.harmonics is not None and self.harmonics.degree:
-            c, s = self.harmonics.coefficients(r)
+            c, s = self._ranged(self.harmonics).coefficients(r)
         height = None if self.height is None else self.height(r)
 
         def full():
@@ -5335,8 +5416,12 @@ class MultipoleDisk(Component):
             ok = cache.matches(uu, vv, r_c, self.inc, self.pa, height_c)
         if not isinstance(ok, jax.core.Tracer):
             return cache.cvis(w, c, s, self.blur_fwhm) if ok else full()
+        # The cached matrices have no derivative by what they were built from.
+        uu, vv, r, inc, pa, height = _refuse_frozen_tangent(
+            (uu, vv, r, self.inc, self.pa, height)
+        )
         return jax.lax.cond(
-            cache.matches(uu, vv, r, self.inc, self.pa, height),
+            cache.matches(uu, vv, r, inc, pa, height),
             lambda: cache.cvis(w, c, s, self.blur_fwhm),
             full,
         )
@@ -5349,7 +5434,8 @@ class MultipoleDisk(Component):
         profile, harmonics or spectral index is one matrix-vector product per
         call (and per order) instead of the Bessel functions of every baseline
         and node. Never automatic: call it once the geometry is settled, and
-        fit the returned model. The cache checks its baselines, nodes and
+        fit the returned model; differentiating anything frozen raises
+        ``ValueError``. The cache checks its baselines, nodes and
         geometry at every call and silently falls back to the full computation
         (correct, not faster) for any other, so changing a frozen quantity
         loses the speed-up. Build it in the precision you evaluate in (inside
@@ -5429,14 +5515,14 @@ class MultipoleDisk(Component):
         visit(self.profile, "profile")
         if self.harmonics is not None:
             if getattr(self.harmonics, "prior", None) is not None:
-                sites["harmonics"] = self.harmonics
+                sites["harmonics"] = self._ranged(self.harmonics)
             elif isinstance(self.harmonics, Harmonics):
                 for name in ("c", "s", "re", "im"):
                     visit(getattr(self.harmonics, name), f"harmonics.{name}")
             else:
                 visit(self.harmonics, "harmonics")
         if isinstance(self.spectral_index, RadialGPFunction):
-            sites["spectral_index"] = self.spectral_index
+            sites["spectral_index"] = self._ranged(self.spectral_index)
         return sites
 
     def _centred_image(self, xx, yy, pixel_scale_mas):
@@ -5467,7 +5553,9 @@ class MultipoleDisk(Component):
             )
             lift = self.height(radii) * np.sin(self.inc * dtor)
             if self.harmonics is not None and self.harmonics.degree:
-                factor = self.harmonics.factor(radii[:, None], theta[None, :])
+                factor = self._ranged(self.harmonics).factor(
+                    radii[:, None], theta[None, :]
+                )
             else:
                 factor = np.ones((n_rad, n_theta))
             weights = brightness[:, None] * factor / n_theta
@@ -5495,7 +5583,9 @@ class MultipoleDisk(Component):
             if self.harmonics is not None and self.harmonics.degree:
                 # The azimuth runs from the deprojected North towards East.
                 theta = safe_azimuth(xx_ell, yy_ell)
-                image = image * self.harmonics.factor(r_ell, theta)
+                image = image * self._ranged(self.harmonics).factor(
+                    r_ell, theta
+                )
         if self.blur_fwhm is None:
             return image
         return _blur_in_plane(

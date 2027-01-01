@@ -5,6 +5,7 @@ import jax.numpy as np
 import numpy as onp
 import pytest
 
+from virgil.detection import bootstrap_null
 from virgil.fitting import fit
 from virgil.likelihood import model_loglike, whitened_residuals
 from virgil.models import BinaryModelCartesian
@@ -510,3 +511,20 @@ def test_wavel_ref_is_a_checked_float_and_jits():
     for bad in (0.0, -1e-6, float("nan")):
         with pytest.raises(ValueError, match="wavel_ref"):
             data.with_gains(chromatic=0.02, wavel_ref=bad)
+
+
+def test_an_epoch_left_with_no_gain_mode_has_no_model_covariance():
+    data = _data(n_frame=2)
+    mode = onp.zeros((1, data.u.size))
+    mode[0, data.u.size // 2 :] = 1.0  # frame 1 only
+    first, second = data.with_gains(modes=mode).split_by_epoch()
+    assert not first.has_model_covariance
+    assert second.has_model_covariance
+    # The declared term is still accepted, and changes nothing.
+    assert float(
+        model_loglike(TRUTH, first, vis_gain_modes=0.5)
+    ) == pytest.approx(
+        float(model_loglike(TRUTH, data.split_by_epoch()[0])), rel=1e-6
+    )
+    simulate = bootstrap_null(TRUTH, first)
+    assert simulate(jax.random.PRNGKey(0)).vis.shape == first.vis.shape

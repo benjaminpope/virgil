@@ -622,3 +622,85 @@ def test_a_rim_seen_from_behind_finds_the_same_ring_angle():
     assert float(behind._ring_angle(75.0)) == pytest.approx(
         float(front._ring_angle(75.0)), abs=1e-4
     )
+
+
+def _frozen_ring(inc=47.0):
+    u, v = _uv()
+    data = SimpleNamespace(u=u, v=v, wavel=np.full(u.shape, WAVEL))
+    ring = models.GaussianRing(5.0, 1.0)
+    disk = models.MultipoleDisk(ring, inc=inc, pa=20.0)
+    return disk, data, disk.freeze_geometry(data)
+
+
+@pytest.mark.parametrize("path", ["inc", "pa", "profile.radius"])
+def test_differentiating_a_frozen_geometry_is_refused(path):
+    # The cached matrices have no derivative, so a fit would stop where it
+    # started and report convergence.
+    _, data, frozen = _frozen_ring()
+
+    def power(x):
+        model = frozen.set(path, x)
+        return np.sum(np.abs(model.model(data.u, data.v, data.wavel)) ** 2)
+
+    with pytest.raises(ValueError, match="frozen"):
+        jax.jit(jax.grad(power))(frozen.get(path))
+
+
+def test_a_frozen_disk_still_differentiates_what_is_not_frozen():
+    disk, data, frozen = _frozen_ring()
+
+    def power(x, model):
+        model = model.set("flux", x)
+        return np.sum(np.abs(model.model(data.u, data.v, data.wavel)) ** 2)
+
+    assert float(jax.jit(jax.grad(power))(0.5, frozen)) == pytest.approx(
+        float(jax.grad(power)(0.5, disk)), rel=1e-5
+    )
+
+
+@pytest.mark.parametrize("which", ["harmonics", "spectral_index"])
+def test_a_gp_radial_grid_follows_the_profile(which):
+    def disk(radius):
+        parts = {
+            "harmonics": models.Harmonics(
+                degree=1, prior=models.MultipoleKernel(2.0, 1.0)
+            ),
+            "spectral_index": models.RadialGPFunction(),
+        }
+        kwargs = {which: parts[which]}
+        if which == "spectral_index":
+            kwargs["wavel0"] = WAVEL
+        return models.MultipoleDisk(models.GaussianRing(radius, 1.0), **kwargs)
+
+    def gp(model):
+        site = model.gp_sites()[which]
+        return site.prior if which == "harmonics" else site
+
+    moved, built = disk(5.0).set("profile.radius", 24.0), disk(24.0)
+    assert float(gp(moved).r_in) == pytest.approx(float(gp(built).r_in))
+    assert float(gp(moved).r_out) == pytest.approx(float(gp(built).r_out))
+
+
+def test_a_gp_radial_range_given_by_hand_is_kept():
+    kernel = models.MultipoleKernel(2.0, 1.0, r_in=1.0, r_out=9.0)
+    disk = models.MultipoleDisk(
+        models.GaussianRing(5.0, 1.0),
+        harmonics=models.Harmonics(degree=1, prior=kernel),
+    ).set("profile.radius", 24.0)
+    prior = disk.gp_sites()["harmonics"].prior
+    assert (float(prior.r_in), float(prior.r_out)) == (1.0, 9.0)
+
+
+def test_a_traced_radius_gives_a_gp_disk_its_grid():
+    u, v = _uv()
+
+    def power(radius):
+        disk = models.MultipoleDisk(
+            models.GaussianRing(radius, 1.0),
+            harmonics=models.Harmonics(
+                degree=1, prior=models.MultipoleKernel(2.0, 1.0)
+            ),
+        )
+        return np.sum(np.abs(disk.model(u, v, WAVEL)) ** 2)
+
+    assert float(jax.jit(power)(5.0)) == pytest.approx(float(power(5.0)))
