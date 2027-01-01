@@ -279,7 +279,7 @@ def _eccentric(rows):
     return rows
 
 
-def test_six_newly_failed_fits_are_not_offset_by_six_cures():
+def test_six_fits_lost_with_no_true_mode_are_not_offset_by_six_cures():
     old = _eccentric(bad(make(), range(100, 106)))
     new = _eccentric(make())
     for i in range(6):

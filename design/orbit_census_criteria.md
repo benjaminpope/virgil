@@ -269,8 +269,9 @@ b + c > 0.4 n the result is `NOT SHOWN`.
 | Errors | rung below | No system in any stratum is an `error` in the new run only, after the rerun |
 
 Misses row, clarified 2027-01-01, before any run on unseen seeds (Ben approves by merging): a system is cured only
-if it has a fit in both runs; in the assertion-5 row a newly failed fit counts as a violation, as the script has always
-done, which is stricter than the words "a system with no fit has no miss".
+if it has a fit in both runs; in the assertion-5 row a failed system is still judged by its true cell's distance, as the
+script has always done (a violation if over the bar, as when that cell has no mode), which is stricter than the words
+"a system with no fit has no miss".
 
 Every rung passes all rows that apply to its class.
 
