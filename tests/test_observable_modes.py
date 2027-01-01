@@ -10,7 +10,7 @@ import pytest
 from scipy.linalg import block_diag
 from scipy.stats import multivariate_normal
 
-from tests._shared import PAIRS, TRIANGLES  # noqa: E402
+from tests._shared import triangle_correlation, PAIRS, TRIANGLES  # noqa: E402
 from tests.test_evidence import _score, _white
 from virgil._precision import cast_tree
 from virgil.epochs import _Surface, _blocks, marginal_loglike
@@ -826,6 +826,16 @@ def test_joint_vis2_corrflux_gain_modes_dense_mvn_and_zero_bleed():
             op_rows.append(row)
         cf_block, t3_block = d64.extras
         n_cf = cf_block.values.size
+        # T3AMP is compared with its noise-biased mean, and triangles of a
+        # frame are correlated by a third of the baselines they share.
+        sl_t3 = slice(n_vis + n_cf, pred.size)
+        pred = pred.copy()
+        noiseless = pred[sl_t3].copy()
+        pred[sl_t3] = onp.hypot(noiseless, errs[sl_t3])
+        d_mean = noiseless**2 / pred[sl_t3]  # per common d log|V|
+        t3_noise = (
+            triangle_correlation(d64, t3_block) - onp.eye(t3_block.i1.size)
+        ) * onp.outer(errs[sl_t3], errs[sl_t3])
         for k, s in enumerate(cf_block.sample):
             row = onp.zeros(n_u)
             row[int(s)] = pred[n_vis + k]
@@ -835,7 +845,7 @@ def test_joint_vis2_corrflux_gain_modes_dense_mvn_and_zero_bleed():
         ):
             row = onp.zeros(n_u)
             for leg in (int(i1), int(i2), int(i3)):
-                row[leg] += pred[n_vis + n_cf + k]
+                row[leg] += d_mean[k]
             op_rows.append(row)
         op = onp.stack(op_rows, axis=0)
 
@@ -848,11 +858,16 @@ def test_joint_vis2_corrflux_gain_modes_dense_mvn_and_zero_bleed():
         sl_cf = slice(n_vis, n_vis + n_cf)
         cov_joint[sl_cf, sl_cf] += cf_extra_cov
 
-        j_vec = onp.concatenate([2.0 * pred[:n_vis], pred[n_vis:]])
+        cov_joint[sl_t3, sl_t3] += t3_noise
+        j_vec = onp.concatenate(
+            [2.0 * pred[:n_vis], pred[n_vis : n_vis + n_cf], d_mean]
+        )
         got_cov = onp.asarray(
             d64.gains.covariance(errs, j_vec, d64.gains.widths)
         )
-        onp.testing.assert_allclose(got_cov, cov_joint, rtol=1e-12, atol=1e-12)
+        diagonal = cov_joint.copy()  # covariance() takes a diagonal D
+        diagonal[sl_t3, sl_t3] -= t3_noise
+        onp.testing.assert_allclose(got_cov, diagonal, rtol=1e-12, atol=1e-12)
 
         expected = float(
             multivariate_normal.logpdf(vals, mean=pred, cov=cov_joint)

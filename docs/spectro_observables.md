@@ -257,6 +257,62 @@ preferable where available. The residuals are treated as linear (Gaussian),
 which holds while differential phases stay well below π. A channel flagged on
 any baseline of a frame is dropped from that frame.
 
+## Triple amplitudes beside closure phases
+
+`extras=("t3amp",)` fits `T3AMP` with the closure phases:
+
+```python
+data = OIData(path, extras=("t3amp",))
+```
+
+Two things are accounted for:
+
+- **Shared baselines.** Triangles of one frame and channel that share a
+  baseline are correlated as |T||T|ᵀ/3, with T the triangle-by-baseline matrix
+  ([Kammerer et al. 2020](references.md#kammerer2020) give the signed form for
+  closure phases). This assumes independent, equal noise on every baseline;
+  where stations differ in noise, quoted errors may be too large or too small.
+  In a linear calculation with one station twice as noisy as the rest, the error
+  on an offset common to all triangles is within 5% of the true scatter, and
+  errors on differences between triangles are off by up to about 30%.
+  Four telescopes give 4 independent triple amplitudes; six give 15 from 20
+  triangles. χ² per degree of freedom, error scales and the evidence count the
+  independent ones. Calibration gains are marginalized with `VISAMP` and V²
+  through the same correlation.
+- **Noise bias.** The modulus of a noisy triple product is biased high
+  ([Gudbjartsson & Patz 1995](references.md#gudbjartsson1995)), by about
+  `T3AMPERR`² / (2 `T3AMP`). The data are compared with
+  √(model² + `T3AMPERR`²). This assumes additive noise, equal and independent
+  on the real and imaginary parts of the triple product, with `T3AMPERR` its
+  size. `data.model()` still returns the noiseless |V₁V₂V₃|. The bias uses
+  `T3AMPERR` as read: error scales and floors widen the error bars and leave it
+  alone.
+  The correction assumes `T3AMPERR` is additive noise. Where it is mostly
+  calibration error, `T3AMP` is over-corrected by a fraction
+  `T3AMPERR`² / (2 `T3AMP`²), about 0.1% for 5% errors.
+  Simulated
+  data carry the same bias, set by `T3AMPERR` whether or not noise is added and
+  whatever its `noise_scale`.
+
+virgil does not correct:
+
+- the photon bias of the triple product
+  ([Wirnitzer 1985](references.md#wirnitzer1985));
+- the calibration of `T3AMP`, which must be done in reduction;
+- noise shared with V² from the same frames, so the two count some photons
+  twice.
+
+Gains are linearized about the model. Images reconstructed with `T3AMP` have
+not been validated.
+
+In tests against simulated bispectra, fits of closure phases and `T3AMP` were
+good away from visibility nulls when an amplitude scale per exposure was free,
+but biased by up to 2.6 quoted errors where the lowest bispectrum S/N fell
+below about 2; near nulls, use the [bispectrum](#the-bispectrum) method.
+virgil has no free scale for `T3AMP` alone:
+[`with_gains`](api/oidata.md) marginalizes gains on |V| per frame within a
+width you state, and these move V² and `T3AMP` together.
+
 ## The bispectrum
 
 !!! warning "Experimental"

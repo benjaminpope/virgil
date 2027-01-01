@@ -259,6 +259,14 @@ class _Block(eqx.Module):
         """The number of rows :meth:`whiten` returns."""
         return self.n_data
 
+    def expected(self, prediction):
+        """What the data average to under ``prediction``."""
+        return prediction
+
+    def gain_jacobian(self, prediction):
+        """d(prediction)/dln|V| of a common gain, for blocks with legs."""
+        return prediction
+
     def whiten(self, prediction, data, errors):
         """Whitened residuals and their effective errors."""
         return (prediction - data) / errors, errors
@@ -270,13 +278,16 @@ class _Block(eqx.Module):
         """Sample index arrays contributing ``+δ log |V|`` to each row, or ``()``."""
         return ()
 
-    def simulated(self, prediction, cvis, noise, key=None):
-        """These data replaced by ``prediction`` plus ``noise`` × errors.
+    def draw(self, key):
+        """Unit-variance noise for :meth:`simulated`, one per value."""
+        return jax.random.normal(key, self.values.shape)
 
-        ``noise`` is a standard normal draw shaped like ``values`` (or
-        ``None``).
+    def simulated(self, prediction, cvis, noise, key=None):
+        """These data replaced by :meth:`expected` plus ``noise`` × errors.
+
+        ``noise`` is a scaled :meth:`draw` (or ``None``).
         """
-        values = prediction
+        values = self.expected(prediction)
         if noise is not None:
             values = values + self.errors * noise
         return eqx.tree_at(lambda b: b.values, self, values)
@@ -308,19 +319,67 @@ class VisibilityAmplitude(_Block):
 
 
 class TripleAmplitude(_Block):
-    """|V_ab V_bc V_ac| of closure triangles (``T3AMP``, ``"t3amp"``)."""
+    """|V_ab V_bc V_ac| of closure triangles (``T3AMP``, ``"t3amp"``).
+
+    Triangles that share a baseline in a frame and channel are correlated as
+    |T||T|ᵀ/3 (T the triangle-by-baseline matrix), so only the independent
+    combinations count. ``T3AMP`` is the modulus of a noisy complex number,
+    compared with √(m² + σ²), m the model's triple amplitude and σ the error
+    as read: scaling or flooring errors leaves this bias alone.
+
+    Source: Kammerer et al. (2020), [references](../references.md#kammerer2020);
+    Rician noise bias of Gudbjartsson & Patz (1995),
+    [references](../references.md#gudbjartsson1995).
+    """
 
     i1: onp.ndarray
     i2: onp.ndarray
     i3: onp.ndarray
+    noise: ClosureNoise | None = None  # None only with no triangle
+    quoted: jax.Array | None = None  # errors as read, once they are changed
     kind: str = eqx.field(static=True, default="t3amp")
 
     def gain_legs(self):
         return (self.i1, self.i2, self.i3)
 
+    @property
+    def n_independent(self):
+        return 0 if self.noise is None else self.noise.size
+
+    @property
+    def n_white(self):
+        return self.n_independent
+
     def predict(self, model, cvis):
         amp = np.abs(cvis)
         return amp[self.i1] * amp[self.i2] * amp[self.i3]
+
+    @property
+    def _bias_errors(self):
+        return self.errors if self.quoted is None else self.quoted
+
+    def expected(self, prediction):
+        # deliberate: E|m + n| ≈ √(m² + σ²) for complex noise n of equal,
+        # independent parts of width σ (E|m + n|² = m² + 2σ², Var ≈ σ²).
+        return np.hypot(prediction, self._bias_errors)
+
+    def gain_jacobian(self, prediction):
+        return prediction**2 / self.expected(prediction)
+
+    def with_errors(self, errors):
+        kept = eqx.tree_at(
+            lambda b: b.quoted,
+            self,
+            self._bias_errors,
+            is_leaf=lambda x: x is None,
+        )
+        return _Block.with_errors(kept, errors)
+
+    def whiten(self, prediction, data, errors):
+        resid = self.expected(prediction) - data
+        if self.noise is None:
+            return resid / errors, errors
+        return self.noise.whiten(resid, errors)
 
     def _kept(self, keep, new_index):
         """``(rows, legs)`` of the triangles that ``keep`` leaves whole."""
@@ -338,8 +397,31 @@ class TripleAmplitude(_Block):
         return rows, legs
 
     def subset(self, keep, new_index, flux_keep=None):
+        """The triangles kept; :meth:`with_noise` must follow."""
         rows, legs = self._kept(keep, new_index)
-        return TripleAmplitude(self.values[rows], self.errors[rows], *legs)
+        quoted = None if self.quoted is None else self.quoted[rows]
+        return TripleAmplitude(
+            self.values[rows], self.errors[rows], *legs, quoted=quoted
+        )
+
+    def with_noise(self, closure_noise):
+        """This block with its triangles' correlations."""
+        if not self.i1.size:
+            return self
+        legs = (self.i1, self.i2, self.i3)
+        return eqx.tree_at(
+            lambda b: b.noise,
+            self,
+            closure_noise(legs, force=True, unsigned=True),
+            is_leaf=lambda x: x is None,
+        )
+
+    def draw(self, key):
+        """Noise drawn per baseline, so correlated as the likelihood has it."""
+        if self.noise is None:
+            return super().draw(key)
+        n = self.i1.size
+        return self.noise.sample(key, np.ones(n), n)
 
 
 class BispectrumBlock(TripleAmplitude):
@@ -361,6 +443,8 @@ class BispectrumBlock(TripleAmplitude):
     tangential: ClosureNoise | None = None
     kind: str = eqx.field(static=True, default="bispectrum")
 
+    draw = _Block.draw  # one per value, coloured in `simulated`
+
     def gain_legs(self):
         return ()  # gains are refused with a bispectrum
 
@@ -373,6 +457,9 @@ class BispectrumBlock(TripleAmplitude):
     @property
     def n_white(self):
         return self.n_independent
+
+    def expected(self, prediction):
+        return prediction  # no modulus is taken
 
     def predict(self, model, cvis):
         b = cvis[self.i1] * cvis[self.i2] * np.conj(cvis[self.i3])
