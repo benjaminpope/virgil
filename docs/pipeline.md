@@ -94,7 +94,7 @@ res.summary["star"]["diam_mas"], res.model(), res.model("uniform")
 | Stage | What it does | Reuses |
 | --- | --- | --- |
 | `load`, `overview` | As for `BinaryPipeline` | |
-| `fit` | A scan of the uniform-disk diameter (a uniform disk's closure phases flip at every null, so its chi-squared is not smooth and a scan is the reliable fit), then `fit` of each other model from the scanned diameter, with chi-squared evaluated in float64 | `likelihood_grid`, `fit` |
+| `fit` | A scan of the uniform-disk diameter (a uniform disk's closure phases flip at every null, so its chi-squared is not smooth and a scan is the reliable fit), then `fit` of each other model from the scanned diameter, with chi-squared evaluated in float64. Each is fitted from the scanned diameter, the best diameter near it and the best point of a coarse grid over the diameter and the shape priors; this cures some stalls on a visibility null, not all. A model that stops on a visibility null is very sensitive to rounding: re-evaluating it in float32, or on another machine, can give a different score | `likelihood_grid`, `fit` |
 | `posterior` | NUTS for every fitted model | `numpyro_model`, `chain_init_params` |
 | `quicklook` | The main cell is the squared visibilities against spatial frequency with the model curves | |
 

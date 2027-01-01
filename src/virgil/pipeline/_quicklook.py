@@ -9,6 +9,7 @@ refining the analysis by hand.
 
 from __future__ import annotations
 
+import textwrap
 import json
 import os
 import sys
@@ -233,11 +234,17 @@ def _star_cells(run, summary, path):  # deliberate: dispatch-table callable
                 "## Fit quality\n\n"
                 "The correlation plot compares the preferred model "
                 f"({source} predictive mean) with the data.",
-                "data = res.data()\n"
-                "fit = res.fit_result()\n"
-                f"{draws}"
-                "pred = posterior_predictive_summary(draws, fit.model, data, params)\n"
-                f'fig = plotting.plot_data_model_correlation(data, {{"{source}": pred}})'
+                "import jax\n\n"
+                "# float64, as fitted: float32 can flip a phase at a null\n"
+                "with jax.enable_x64(True):\n"
+                + textwrap.indent(
+                    "data = res.data()\n"
+                    "fit = res.fit_result()\n"
+                    f"{draws}"
+                    "pred = posterior_predictive_summary(draws, fit.model, data, params)\n"
+                    f'fig = plotting.plot_data_model_correlation(data, {{"{source}": pred}})',
+                    "    ",
+                )
                 if has_data
                 else 'display(Image("plots/fit_correlation.png"))',
             )

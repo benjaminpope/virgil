@@ -354,11 +354,7 @@ def test_band_limit_matches_the_diagnosis_reference():
 # certificate-driven rounds the fit is now reported failed (limit, one round, guard
 # fired, after 20000 steps; z_max 14 on one machine and 910 on another) instead of
 # converged, but the optimizer still does not reach the certificate (#751): the
-# strict xfail stays until it does.
-_RING_STALLS = pytest.mark.xfail(
-    strict=True,
-    reason="the optax L-BFGS ring fit hits the step limit uncertified (z_max >> 0.1)",
-)
+# case is listed in tests/known_issues.toml until it does.
 
 
 @pytest.mark.parametrize(
@@ -368,9 +364,7 @@ _RING_STALLS = pytest.mark.xfail(
         (_disc, 10.0),
         (_ring, 5.0),
         # Nightly: it runs to the step limit, about two minutes on CI.
-        pytest.param(
-            _ring, 10.0, marks=[_RING_STALLS, pytest.mark.integration]
-        ),
+        pytest.param(_ring, 10.0, marks=pytest.mark.integration),
     ],
 )
 def test_converged_gate_holds_across_morphology_and_resolution(shape, scale):
