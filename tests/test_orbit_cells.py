@@ -11,6 +11,7 @@ import jax.numpy as np
 import numpy as onp
 import pytest
 from scipy import integrate, stats
+from scipy.special import logsumexp
 from scipy.stats import qmc
 
 pytest.importorskip("jaxoplanet")
@@ -1587,3 +1588,62 @@ def test_the_add_one_results_join_the_survivors_instead_of_replacing_them(
     for x in survivors:
         assert any(onp.array_equal(x, b) for b in batch)
     assert any(onp.array_equal(other, b) for b in batch)
+
+
+def _brute_outlier(peak, prior, s_max=10.0):
+    """``b_k`` of one peak by a fine trapezoid over its error scales."""
+    lim = math.log(s_max)
+    n_blocks = len(peak.n)
+    n_uniform, n_end = (4001, 2000) if n_blocks == 1 else (301, 200)
+    end = lim - onp.geomspace(1e-5, 2 * lim, n_end)
+    u = onp.unique(
+        onp.concatenate([onp.linspace(-lim, lim, n_uniform), end, -end])
+    )
+    u = u[onp.abs(u) <= lim]
+    w = onp.gradient(u)
+    w[[0, -1]] *= 0.5
+    grid = onp.stack(
+        [g.ravel() for g in onp.meshgrid(*[u] * n_blocks, indexing="ij")], 1
+    )
+    ln_w = sum(
+        g.ravel()
+        for g in onp.meshgrid(
+            *[onp.log(w / (2 * lim))] * n_blocks, indexing="ij"
+        )
+    )
+    prec = onp.einsum("mg,gij->mij", onp.exp(-2 * grid), peak.hessian)
+    cov = onp.linalg.inv(prec)
+    log_l = (
+        peak.loglike
+        - grid @ peak.n
+        - 0.5 * (onp.exp(-2 * grid) - 1) @ peak.chi2
+    )
+    log_p = prior.log_density(peak.mean, sigma_f=onp.sqrt(cov[:, 4, 4]))
+    state = 2.5 * math.log(2 * math.pi) + 0.5 * onp.linalg.slogdet(cov)[1]
+    return float(logsumexp(ln_w + log_l + state + log_p))
+
+
+@pytest.mark.parametrize("ratio", [1.0, 4.0, 90.0, 150.0, 1000.0])
+@pytest.mark.parametrize(
+    "n", [(8.0,), (24.0,), (200.0,), (40.0, 15.0), (12.0, 12.0)]
+)
+def test_the_outlier_density_integrates_the_error_scale(n, ratio):
+    """Against brute-force quadrature, up to and past the scale's limit."""
+    hess = onp.diag([400.0, 400.0, 11.0, 11.0, 11.0])
+    share = [1.0] if len(n) == 1 else [onp.array([0.65, 0.35, 0.6, 0.4, 0.7])]
+    if len(n) == 2:
+        share.append(1.0 - share[0])
+    blocks = onp.stack([hess * k for k in share])
+    n = onp.array(n)
+    both = len(n) == 1 or n[0] == n[1]
+    ratios = n * (ratio if both else onp.array([ratio, 1.0]))
+    peak = NightPeak(
+        onp.array([3.0, 4.0, 0.1, -0.2, -2.0]),
+        onp.linalg.inv(blocks.sum(0)), 110.0, n, ratios, blocks,
+    )  # fmt: skip
+    night = NightSummary(0.0, T_SS, 6, ("vis",) * len(n), (peak,), -20.0)
+    dom = oc_cells.PeriodDomain(p_cut=7.0, p_max=17.0, overridden=True)
+    prior = oc_cells.outlier_prior(dom, n=256, seed=4)
+    got = oc_cells.outlier_log_density((night,), prior)[0]
+    err = got - _brute_outlier(peak, prior)
+    assert abs(err) < 0.01

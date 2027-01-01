@@ -89,6 +89,7 @@ __provisional__ = ("*",)
 
 # Declared prior bounds, inherited from the engine (design §10).
 S_MAX = 10.0  # inlier scale: ln s uniform on ±ln S_MAX (covers χ²/N <= 100)
+N_SCALE = 24  # quadrature nodes per block of the outlier density's scale
 A_RANGE = (1.0, 30.0)  # mas
 # Between-night astrometric jitter σ_J (mas), added in quadrature to a night's
 # quoted position error (an offset of the night's position, none on its
@@ -484,15 +485,50 @@ def outlier_prior(
     )
 
 
-def outlier_log_density(summaries, prior, s_max=S_MAX):
-    """Each night's log outlier density ``b_k`` (Laplace form, design §2.3).
+def _scale_nodes(peak, s_max):
+    """``(u, ln w)``: quadrature nodes ``u = ln s_g`` of a peak's error scales,
+    ``(M, G)``, and their weights under the log-uniform prior on
+    ``[1/s_max, s_max]``; a block that cannot be rescaled stays at ``s = 1``.
 
-    ``b_k = ln Σ_peaks L_j (2π)^{5/2} |Σ_j|^{1/2} π_out(m_j)`` with each peak's
-    own error scales integrated (log-uniform on ``[1/s_max, s_max]``, by
-    Laplace; fixed at 1 for a peak that is not ``rescalable``). On a
-    single-exposure night the velocity is integrated out of ``π_out``, leaving
-    the ``(p, ln f)`` Laplace form. A night without a peak gets its
-    no-companion likelihood.
+    Each block is integrated by Gauss-Legendre over the support of its
+    likelihood: a Gaussian of width ``1/sqrt(2n)`` about the best scale, or,
+    at a limit of the prior, the one-sided exponential of the slope there.
+    """
+    lim = math.log(s_max)
+    x, w = onp.polynomial.legendre.leggauss(N_SCALE)
+    centre = onp.log(peak.best_scale(s_max))
+    u, ln_w = [], []
+    for n, chi2, c in zip(peak.n, peak.chi2, centre):
+        if not (n > 0 and peak.rescalable):
+            u.append(onp.zeros(1))
+            ln_w.append(onp.zeros(1))
+            continue
+        half = 8.0 / math.sqrt(2.0 * n)
+        slope = abs(chi2 * math.exp(-2.0 * c) - n)  # 0 away from a limit
+        if slope > 1e-6 * n:
+            half = min(half, 40.0 / slope)
+        # the state's volume grows as up to s^5, which moves the peak up
+        volume = 2.5 / n - 0.5 * math.log(max(1.0 - 5.0 / n, 0.05))
+        lo, hi = max(c - half, -lim), min(c + half + volume, lim)
+        u.append(0.5 * (hi - lo) * x + 0.5 * (hi + lo))
+        ln_w.append(onp.log(w * 0.5 * (hi - lo) / (2.0 * lim)))
+    grid = onp.meshgrid(*u, indexing="ij")
+    weights = onp.meshgrid(*ln_w, indexing="ij")
+    return (
+        onp.stack([g.ravel() for g in grid], axis=1),
+        sum(g.ravel() for g in weights),
+    )
+
+
+def outlier_log_density(summaries, prior, s_max=S_MAX):
+    """Each night's log outlier density ``b_k`` (design §2.3).
+
+    ``b_k = ln Σ_peaks ∫ L_j(s) (2π)^{5/2} |Σ_j(s)|^{1/2} π_out(m_j) π(s) ds``:
+    a Laplace integral over the night's state at each error scale, integrated
+    numerically over the scales (log-uniform on ``[1/s_max, s_max]``; fixed at
+    1 for a peak that is not ``rescalable``). On a single-exposure night the
+    velocity is integrated out of ``π_out``, leaving the ``(p, ln f)`` form. A
+    night without a peak gets its no-companion likelihood.
 
     Parameters
     ----------
@@ -510,37 +546,27 @@ def outlier_log_density(summaries, prior, s_max=S_MAX):
     for s in summaries:
         terms = []
         for p in s.peaks:
-            # a scale does not factor out of gains or closure offsets: unit scale
-            ok = (p.n > 0) & p.rescalable
-            hat = onp.clip(
-                onp.sqrt(p.chi2 / onp.where(ok, p.n, 1.0)), 1 / s_max, s_max
-            )
-            hat = onp.where(ok, hat, 1.0)
-            occam = onp.sum(
-                onp.where(
-                    ok,
-                    0.5 * onp.log(onp.pi / onp.where(ok, p.n, 1.0))
-                    - onp.log(2 * onp.log(s_max)),
-                    0.0,
-                )
-            )
-            cov = p.covariance(hat)
+            u, ln_w = _scale_nodes(p, s_max)
+            log_scale = -(u @ p.n) - 0.5 * ((onp.exp(-2.0 * u) - 1.0) @ p.chi2)
+            prec = onp.einsum("mg,gij->mij", onp.exp(-2.0 * u), p.hessian)
+            # as NightPeak.covariance: an unconstrained direction is huge
+            w, v = onp.linalg.eigh(0.5 * (prec + prec.transpose(0, 2, 1)))
+            w = onp.maximum(w, onp.finfo(float).eps * w[:, -1:])
+            cov = onp.einsum("mik,mk,mjk->mij", v, 1.0 / w, v)
             # a single exposure leaves the velocity unconstrained: integrate
             # it against its prior instead of taking its (huge) Laplace width
             dims = [0, 1, 4] if s.t_ss == 0 else [0, 1, 2, 3, 4]
-            _, logdet = onp.linalg.slogdet(cov[onp.ix_(dims, dims)])
+            _, logdet = onp.linalg.slogdet(cov[:, dims][:, :, dims])
+            log_prior = prior.log_density(
+                p.mean,
+                velocity=len(dims) == 5,
+                sigma_f=onp.sqrt(cov[:, 4, 4]),
+            )
             terms.append(
                 p.loglike
-                + p.log_scale(hat)
-                + occam
                 + 0.5 * len(dims) * math.log(2 * math.pi)
-                + 0.5 * logdet
                 + float(
-                    prior.log_density(
-                        p.mean,
-                        velocity=len(dims) == 5,
-                        sigma_f=math.sqrt(cov[4, 4]),
-                    )[0]
+                    onp_logsumexp(ln_w + log_scale + 0.5 * logdet + log_prior)
                 )
             )
         out.append(float(onp_logsumexp(terms)) if terms else s.loglike_null)
