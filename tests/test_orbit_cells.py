@@ -1182,6 +1182,10 @@ def test_a_low_ess_cell_fails_the_system_only_if_it_could_matter(
 
     monkeypatch.setattr(oc_cells, "position_leg", leg)
     monkeypatch.setattr(oc_cells, "_draw", lambda f, k: None)
+    # fake cells have no space to draw from: no tighter bound
+    monkeypatch.setattr(
+        oc_cells, "_prior_bound", lambda *a: (onp.inf, onp.nan)
+    )
     out = oc_cells.position_cells(
         s, domain, jax.random.key(0), log_outlier=onp.full(len(TIMES), LOG_B),
         jitter=0.0,
@@ -1295,6 +1299,10 @@ def test_a_floor_cell_fails_the_system_only_if_it_could_matter(
 
     monkeypatch.setattr(oc_cells, "position_leg", leg)
     monkeypatch.setattr(oc_cells, "_draw", lambda f, k: None)
+    # fake cells have no space to draw from: no tighter bound
+    monkeypatch.setattr(
+        oc_cells, "_prior_bound", lambda *a: (onp.inf, onp.nan)
+    )
     out = oc_cells.position_cells(
         s, domain, jax.random.key(0), log_outlier=onp.full(len(TIMES), LOG_B),
         jitter=0.0,
@@ -1433,6 +1441,10 @@ def test_position_cells_fails_on_a_flagged_cell_within_the_bound(monkeypatch):
 
         monkeypatch.setattr(oc_cells, "position_leg", leg)
         monkeypatch.setattr(oc_cells, "_draw", lambda f, k: None)
+        # fake cells have no space to draw from: no tighter bound
+        monkeypatch.setattr(
+            oc_cells, "_prior_bound", lambda *a: (onp.inf, onp.nan)
+        )
         return oc_cells.position_cells(
             s, domain, jax.random.key(0),
             log_outlier=onp.full(len(TIMES), LOG_B), jitter=0.0,
@@ -1703,6 +1715,58 @@ def test_only_an_unreliable_estimate_is_repeated(monkeypatch):
         assert (ev.ess, len(keys), len(widened)) == (ess[-1], calls, calls - 1)
         # the first run keeps the given key, so its draws do not change
         assert keys[0] is key
+
+
+@pytest.mark.parametrize("p, m", [(0.5, 100), (0.01, 400), (1e-4, 20000)])
+def test_the_prior_bound_covers_a_known_evidence(p, m):
+    """``L = M`` with probability ``p``, else 0, so ``Z = p M``: the bound
+    misses it in at most ``eta`` of trials and is not slack."""
+    log_sup, eta = 400.0, 0.05
+    rng = onp.random.default_rng(0)
+    hits = rng.binomial(m, p, size=2000)
+    draws = onp.where(onp.arange(m) < hits[:, None], log_sup, -onp.inf)
+    bounds = onp.array(
+        [oc_cells._log_z_bound(row, log_sup, eta) for row in draws]
+    )
+    log_z = math.log(p) + log_sup
+    assert onp.mean(bounds < log_z) <= eta
+    # within the factor that m draws can resolve, and never above twice M
+    c = 2.0 * math.log(1.0 / eta) / m
+    assert onp.median(bounds) - log_z < math.log(1.0 + 3.0 * c / p + 0.5)
+    assert bounds.max() <= log_sup + math.log(2.0)
+
+
+def test_a_flagged_cell_that_the_prior_bound_rules_out_does_not_fail(
+    monkeypatch,
+):
+    cells = [types.SimpleNamespace(log_mass=math.log(0.5))] * 2
+
+    def fit(log_z, unreliable):
+        return types.SimpleNamespace(
+            log_l_sup=log_z + 5.0, failed=False, at_floor=False,
+            unreliable=unreliable, modes=[_MODE],
+        )  # fmt: skip
+
+    fits = [fit(0.0, False), fit(-10.0, True)]
+    log_p = onp.log(0.5) + onp.array([0.0, -10.0])
+    asked = []
+
+    def prior_bound(f, gap, key, eta):
+        asked.append((gap, eta))
+        return -12.0, f.log_l_sup + 1.0
+
+    monkeypatch.setattr(oc_cells, "_prior_bound", prior_bound)
+    assert oc_cells._matters(cells, fits, log_p, 1e-3)[1][1]
+    bound = oc_cells._bound_cells(cells, fits, log_p, 1e-3, jax.random.key(0))
+    upper, matters, flagged, _ = oc_cells._matters(
+        cells, fits, log_p, 1e-3, bound
+    )
+    assert flagged[1] and not matters[1]
+    assert upper[1] == math.log(0.5) - 12.0
+    # only the flagged cell is drawn, at eta = delta / n, by its gap
+    assert len(asked) == 1 and asked[0][1] == 5e-4
+    onp.testing.assert_allclose(asked[0][0], -5.0 + math.log(2 / 1e-3))
+    assert fits[1].log_l_sup == -4.0
 
 
 @pytest.mark.integration

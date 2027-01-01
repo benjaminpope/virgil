@@ -89,6 +89,8 @@ __provisional__ = ("*",)
 
 # Declared prior bounds, inherited from the engine (design §10).
 S_MAX = 10.0  # inlier scale: ln s uniform on ±ln S_MAX (covers χ²/N <= 100)
+N_BOUND = 2**20  # most prior draws to bound a flagged cell (gaps to ~10 nats)
+CHUNK_BOUND = 2**14  # prior draws per batched call (budget)
 N_SCALE = 24  # quadrature nodes per block of the outlier density's scale
 A_RANGE = (1.0, 30.0)  # mas
 # Between-night astrometric jitter σ_J (mas), added in quadrature to a night's
@@ -2350,10 +2352,95 @@ def jitter_quantile(draws, q):
     )
 
 
-def _matters(cells, fits, log_p, delta):
+def _log_z_bound(log_l, log_sup, eta):
+    """An upper bound on ``ln Z = ln E[L]``, true with probability ``1 - eta``,
+    from ``ln L`` at ``m`` independent draws of the normalized prior and
+    ``M = exp(log_sup) >= sup L``.
+
+    ``L`` lies in ``[0, M]``, so ``E[L²] <= M Z`` and, for the mean ``Ẑ`` of
+    the ``m`` draws, ``P(Ẑ <= Z - t) <= exp(-m t² / (2 M Z))``. At probability
+    ``eta`` that gives ``Z - Ẑ <= √(c Z)``, ``c = 2 M ln(1/eta) / m``; solved
+    for ``Z``: ``Z <= (√c + √(c + 4 Ẑ))² / 4``. Unlike ``sup L`` alone, this
+    uses how little of the prior reaches the peak.
+    """
+    m = len(log_l)
+    log_c = math.log(2.0 * math.log(1.0 / eta) / m) + log_sup
+    log_z = float(onp_logsumexp(log_l)) - math.log(m)
+    top = max(log_c, log_z)
+    c, z = math.exp(log_c - top), math.exp(log_z - top)
+    return top + 2.0 * math.log(0.5 * (math.sqrt(c) + math.sqrt(c + 4.0 * z)))
+
+
+_loglikes = jax.jit(
+    jax.vmap(lambda x, space: space.loglike(x), in_axes=(0, None))
+)
+
+
+def _prior_bound(fit, gap, key, eta):
+    """``(ln Z bound, largest ln L)`` of a cell from fresh draws of its prior.
+
+    The number of draws, ``4 ln(1/eta) e^gap`` (at most ``N_BOUND``), is fixed
+    before drawing from ``gap``, the nats by which the cell's ``sup L`` bound
+    misses the threshold. ``M`` of [`_log_z_bound`][virgil.orbit_cells._log_z_bound]
+    is the highest value found, here or by the search: as for ``sup L``, the
+    bound holds if the search found the cell's top mode. ``(inf, nan)`` if a
+    draw has no value.
+    """
+    n = 4.0 * math.log(1.0 / eta) * math.exp(min(gap, 40.0))
+    n_chunks = math.ceil(min(n, N_BOUND) / CHUNK_BOUND)
+    space = fit.space
+    with run_in(onp.dtype(space.dtype).name):
+        log_l = onp.concatenate(
+            [
+                onp.asarray(
+                    _loglikes(space.sample(k, CHUNK_BOUND), space), float
+                )
+                for k in jax.random.split(key, n_chunks)
+            ]
+        )
+    if onp.isnan(log_l).any():
+        return onp.inf, onp.nan
+    sup = max(fit.log_l_sup, float(log_l.max()))
+    return _log_z_bound(log_l, sup, eta), sup
+
+
+def _bound_cells(cells, fits, log_p, delta, key):
+    """``upper`` of the flagged cells that matter and have a mode, tightened by
+    [`_prior_bound`][virgil.orbit_cells._prior_bound] at ``eta = δ / n`` each;
+    the threshold of [`_matters`][virgil.orbit_cells._matters] is unchanged.
+    Returns ``ln mass + ln bound`` per cell (``inf`` where none was made) and
+    raises ``log_l_sup`` to the largest value drawn."""
+    n = len(cells)
+    upper, matters, flagged, _ = _matters(cells, fits, log_p, delta)
+    threshold = _reference(fits, log_p) - math.log(n / delta)
+    bound = onp.full(n, onp.inf)
+    for i, (cell, fit) in enumerate(zip(cells, fits)):
+        gap = upper[i] - threshold
+        if not (flagged[i] and matters[i] and fit.modes and onp.isfinite(gap)):
+            continue
+        log_z, sup = _prior_bound(
+            fit, gap, jax.random.fold_in(key, i), delta / n
+        )
+        bound[i] = cell.log_mass + log_z
+        if onp.isfinite(sup):
+            fit.log_l_sup = sup
+    return bound
+
+
+def _reference(fits, log_p):
+    """``R``: the largest ``ln mass + ln Ẑ`` of a cell that is neither failed
+    nor unreliable (``-inf`` if there is none)."""
+    ok = onp.array([not (f.failed or f.unreliable) for f in fits])
+    ok &= onp.isfinite(log_p)
+    return log_p[ok].max() if ok.any() else -onp.inf
+
+
+def _matters(cells, fits, log_p, delta, bound=onp.inf):
     """``(upper, matters, flagged, omitted_bound)`` of the cells.
 
-    ``upper = ln mass + ln sup L`` bounds a cell's ``ln (mass Z_N)``. With
+    ``upper``, the smaller of ``ln mass + ln sup L`` and ``bound``
+    ([`_bound_cells`][virgil.orbit_cells._bound_cells]), bounds a cell's
+    ``ln (mass Z_N)``. With
     ``R`` the largest ``ln mass + ln Ẑ`` of a cell that is neither failed nor
     unreliable, a flagged cell is negligible iff ``upper < R - ln(n/δ)``: the
     negligible cells hold at most ``δ`` of the mass in all (up to the
@@ -2364,11 +2451,10 @@ def _matters(cells, fits, log_p, delta):
     """
     n = len(cells)
     upper = onp.array([c.log_mass + f.log_l_sup for c, f in zip(cells, fits)])
+    upper = onp.minimum(upper, bound)  # nan stays nan
     flagged = onp.array([bool(f.at_floor or f.unreliable) for f in fits])
     no_mode = onp.array([len(f.modes) == 0 for f in fits])
-    ok = onp.array([not (f.failed or f.unreliable) for f in fits])
-    ok &= onp.isfinite(log_p)
-    r = log_p[ok].max() if ok.any() else -onp.inf
+    r = _reference(fits, log_p)
     # a nan bound compares false: it matters
     matters = no_mode | ~(upper < r - math.log(n / delta))
     neg = flagged & ~matters
@@ -2557,7 +2643,10 @@ def position_cells(
             fit.unreliable = bool(ev.ess < ESS_FAIL)
             fit.nonfinite = bool(ev.n_nonfinite > 0)
     log_p = onp.array([c.log_mass + f.log_z for c, f in zip(cells, fits)])
-    upper, matters, flagged, omitted = _matters(cells, fits, log_p, delta)
+    bound = _bound_cells(cells, fits, log_p, delta, jax.random.fold_in(key, 2))
+    upper, matters, flagged, omitted = _matters(
+        cells, fits, log_p, delta, bound
+    )
     failed = onp.array(
         [f.nonfinite or (fl and m) for f, fl, m in zip(fits, flagged, matters)]
     )
