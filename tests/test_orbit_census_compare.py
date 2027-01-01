@@ -279,14 +279,20 @@ def _eccentric(rows):
     return rows
 
 
-def test_six_fits_lost_with_no_true_mode_are_not_offset_by_six_cures():
-    old = _eccentric(bad(make(), range(100, 106)))
+def test_six_fits_lost_with_no_true_mode_are_harm_in_assertion_5():
+    old = _eccentric(bad(make(), range(100, 106)))  # unresolved, no violation
     new = _eccentric(make())
     for i in range(6):
         new[i].update(status="failed", maha2=math.inf)
     r = cmpr(new, old)
     assert (r["all"]["b"], r["all"]["c"]) == (6, 6)  # the net count passes
     assert r["rows"]["assertion 5"] == "harm" and r["verdict"] == "HARM"
+    # the row is a net count too: six cures of its own violations offset them
+    for i in range(100, 106):
+        old[i]["maha2"] = 1e3
+    r = cmpr(new, old)
+    assert (r["assertion 5"]["b"], r["assertion 5"]["c"]) == (6, 6)
+    assert r["rows"]["assertion 5"] == "pass" and r["verdict"] == "MERGE"
 
 
 @pytest.mark.parametrize("row", ["sky misses", "assertion 5"])
