@@ -68,7 +68,7 @@ Within the provisional radio imaging, four pieces are **experimental**: the pre-
 
 Three more pieces are **experimental**:
 
-- the bispectrum likelihood ([`with_bispectrum`](spectro_observables.md#the-bispectrum)), tested in simulation only, not on real data;
+- the bispectrum likelihood ([`with_bispectrum`](spectro_observables.md#the-bispectrum)), which is **not validated**: it failed a validation in simulation and has not been tested on real data (see [the limits of its error bars](spectro_observables.md#limits-of-the-triple-amplitude-error-bars));
 - `error_scale` and `detection.rescale_errors` on data with calibration gains, closure-phase offsets or extra observables: do not rely on their scales there without an independent check;
 - the `cg_device` argument of [`newton_cg`][virgil.newton_cg.newton_cg] (an image solve in float32 on an Apple GPU), whose GPU path CI cannot test.
 
