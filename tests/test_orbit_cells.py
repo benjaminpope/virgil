@@ -1720,16 +1720,21 @@ def test_a_circular_orbit_without_noise_is_not_unreliable():
 
 
 def test_only_an_unreliable_estimate_is_repeated(monkeypatch):
-    keys, widened = [], []
+    keys, widened, runs, pairs = [], [], [], []
 
     def evidence(target, space, mixture, key, n, **kw):
         keys.append(key)
-        return types.SimpleNamespace(ess=space.ess[len(keys) - 1])
+        runs.append(types.SimpleNamespace(ess=space.ess[len(keys) - 1]))
+        return runs[-1]
 
     monkeypatch.setattr(oc_cells, "importance_evidence", evidence)
-    monkeypatch.setattr(
-        oc_cells, "pool_evidence", lambda first, second, **kw: second
-    )
+    pooled = types.SimpleNamespace(pooled=True)
+
+    def pool(first, second, **kw):
+        pairs.append((first, second))
+        return pooled
+
+    monkeypatch.setattr(oc_cells, "pool_evidence", pool)
     monkeypatch.setattr(oc_cells, "_mixture", lambda space, modes: modes)
     monkeypatch.setattr(
         oc_cells, "_half_nat_modes", lambda s, m: widened.append(m) or m
@@ -1737,12 +1742,28 @@ def test_only_an_unreliable_estimate_is_repeated(monkeypatch):
     key = jax.random.key(0)
     cat = types.SimpleNamespace(log_b=onp.zeros(3))
     for ess, calls in ([(50.0,), 1], [(3.0, 60.0), 2]):
-        keys.clear(), widened.clear()
+        keys.clear(), widened.clear(), runs.clear(), pairs.clear()
         space = types.SimpleNamespace(cat=cat, ess=ess)
         ev = oc_cells._cell_evidence(space, [_MODE], key, 100)
-        assert (ev.ess, len(keys), len(widened)) == (ess[-1], calls, calls - 1)
+        assert (len(keys), len(widened)) == (calls, calls - 1)
+        if calls == 1:
+            assert ev is runs[0] and not pairs
+        else:  # the pool of both runs is returned, not either run
+            assert ev is pooled
+            assert len(pairs) == 1 and pairs[0][0] is runs[0]
+            assert pairs[0][1] is runs[1]
         # the first run keeps the given key, so its draws do not change
         assert keys[0] is key
+
+
+def test_the_new_keys_are_not_split_children():
+    # fold_in(key, i) is split(key, n)[i], so the repeat's and the prior
+    # draws' keys must lie beyond any count of cells or chunks
+    key = jax.random.key(0)
+    children = onp.asarray(jax.random.key_data(jax.random.split(key, 2**16)))
+    for data in (oc_cells.KEY_REPEAT, oc_cells.KEY_BOUND):
+        new = onp.asarray(jax.random.key_data(jax.random.fold_in(key, data)))
+        assert not (children == new).all(axis=1).any()
 
 
 def _normal_log_prior(x):
