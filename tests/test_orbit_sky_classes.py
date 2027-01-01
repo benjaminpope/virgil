@@ -1,6 +1,7 @@
 """ThieleInnesOrbit and StateVectorOrbit as the orbit of a scene."""
 
 import jax
+import jax.numpy as np
 import numpy as onp
 import pytest
 
@@ -90,3 +91,37 @@ def test_a_face_on_thiele_innes_binary_has_a_gradient():
         grads = jax.grad(dra, argnums=(0, 1, 2, 3))(*face_on)
         assert all(onp.isfinite(g) for g in grads)
         assert grads[1] != 0.0 and grads[3] != 0.0  # dra = B X + G Y
+
+
+@pytest.mark.parametrize("ecc, inc", [(0.4, 0.0), (0.0, 55.0), (0.0, 0.0)])
+def test_the_state_vector_gradient_holds_face_on_and_circular(ecc, inc):
+    with jax.enable_x64(True):
+        kepler = KeplerOrbit(101.0, 7.0, ecc, inc, 40.0, 70.0, 8.0, t_ref=T0)
+        state = StateVectorOrbit.from_kepler(kepler)
+        names = ("dra", "ddec", "vra", "vdec", "dz", "vz", "mu")
+        x = onp.array([float(getattr(state, n)) for n in names])
+
+        def sky(v):
+            scene = OrbitalBinary(StateVectorOrbit(*v, t_ref=T0), 0.1)
+            binary = scene.at(T0 + 13.0)
+            return np.stack([binary.dra, binary.ddec])
+
+        got = jax.jacfwd(sky)(x)
+        onp.testing.assert_allclose(
+            jax.jacrev(sky)(x), got, rtol=1e-9, atol=1e-12
+        )
+        for i in range(7):
+            step = onp.zeros(7)
+            step[i] = 1e-5 * max(abs(x[i]), 1.0)
+            fd = (sky(x + step) - sky(x - step)) / (2 * step[i])
+            onp.testing.assert_allclose(got[:, i], fd, rtol=1e-6, atol=1e-7)
+
+
+def test_the_state_vector_orbit_follows_kepler_over_many_periods():
+    with jax.enable_x64(True):
+        kepler = KeplerOrbit(101.0, 7.0, 0.95, 55.0, 40.0, 70.0, 8.0, t_ref=T0)
+        state = StateVectorOrbit.from_kepler(kepler)
+        dt = np.linspace(-1000.0, 1000.0, 4001)
+        onp.testing.assert_allclose(
+            state._relative(dt), kepler._relative(dt), rtol=0, atol=1e-8
+        )

@@ -541,8 +541,8 @@ class ThieleInnesOrbit(zdx.Base):
 
     def _relative(self, dt):
         # Positions stay linear in the constants: the angles of `to_kepler`
-        # have no gradient face-on. `dz` has an arbitrary sign and no user, so
-        # no gradient goes through it to the parameters.
+        # have no gradient face-on. `dz` has an arbitrary sign and nothing may
+        # fit it, so it carries no gradient.
         x, y = _unit_orbit(dt, self.period, self.dt_peri, self.ecc)
         dz = jax.lax.stop_gradient(self).to_kepler()._relative(dt)[2]
         return np.stack([self.B * x + self.G * y, self.A * x + self.F * y, dz])
@@ -1116,7 +1116,33 @@ class StateVectorOrbit(zdx.Base):
         return KeplerOrbit(*elements, t_ref=self.t_ref)
 
     def _relative(self, dt):
-        return self.to_kepler()._relative(dt)
+        # Lagrange's f and g, not `to_kepler`: its angles have no gradient
+        # face-on, and a wrong one for a circular orbit.
+        r0 = np.stack([self.dra, self.ddec, self.dz])
+        v0 = np.stack([self.vra, self.vdec, self.vz])
+        r_norm = np.linalg.norm(r0)
+        a = 1.0 / (2.0 / r_norm - np.dot(v0, v0) / self.mu)
+        n = np.sqrt(self.mu / a**3)  # rad/yr
+        ec = 1.0 - r_norm / a  # e cos E and e sin E at t_ref
+        es = np.dot(r0, v0) / np.sqrt(self.mu * a)
+        years = dt / 365.25
+        dM = n * years
+
+        # The change of eccentric anomaly, solved without gradients
+        c, s, m = jax.lax.stop_gradient((ec, es, dM))
+        ecc, E0 = np.hypot(c, s), np.arctan2(s, c)
+        x, y = _unit_orbit(E0 - s + m, 2 * np.pi, 0.0, ecc)
+        dE = np.arctan2(y / np.sqrt(1.0 - ecc**2), x + ecc) - E0
+        dE += 2 * np.pi * np.round((m - dE) / (2 * np.pi))
+        # two Newton steps restore the first and second derivatives
+        for _ in range(2):
+            residual = dE - ec * np.sin(dE) + es * (1.0 - np.cos(dE)) - dM
+            dE -= residual / (1.0 - ec * np.cos(dE) + es * np.sin(dE))
+
+        f = 1.0 - a / r_norm * (1.0 - np.cos(dE))
+        g = years + (np.sin(dE) - dE) / n
+        shape = (3,) + (1,) * np.ndim(dE)
+        return f * r0.reshape(shape) + g * v0.reshape(shape)
 
     def _frame(self, dt):  # deliberate: also called by models.py
         return self.to_kepler()._frame(dt)
