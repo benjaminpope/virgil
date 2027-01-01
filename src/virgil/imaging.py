@@ -379,6 +379,32 @@ class MaxEntropy(_ImageRegulariser):
             q = np.asarray(self.prior) / np.sum(self.prior)
         return b, q
 
+    def check_start(self, model, priors):
+        """Refuse a fit that starts with a square-root pixel at exactly 0: its
+        gradient is 0 there, so the fit cannot move it. Not checked where the
+        start is traced (``fit`` under ``jit`` or ``vmap``)."""
+        image = self.image(model)
+        name = f"{self.path}.pixels" if self.path else "pixels"
+        if (
+            not isinstance(image, LinearImage)
+            or image.parametrization != "sqrt"
+            or name not in priors
+            or isinstance(image.pixels, jax.core.Tracer)
+        ):
+            return
+        empty = onp.asarray(image.pixels) == 0.0
+        if image.support is not None:
+            empty &= onp.asarray(image.support, bool)
+        if self.prior is not None:
+            empty &= onp.asarray(self.prior) > 0.0
+        if empty.any():
+            raise ValueError(
+                f"{name!r} starts with {empty.sum()} empty pixel(s): at zero "
+                "flux a square-root pixel has no gradient, so the fit cannot "
+                "move it. Start from a small positive value, or leave the "
+                "pixel out with a support."
+            )
+
     def value(self, model):
         b, q = self._brightness_and_default(model)
         # 0 ln 0 = 0, and an empty pixel passes no gradient (ln 0 gives NaN)
@@ -5676,7 +5702,9 @@ def kkt_report(
 
     **Not proved.** For nonlinear data or a non-convex penalty the certificate
     is local (a saddle can pass); check ``chi2_red_raw`` and start from more
-    than one image. At Level 1 ``decrement_upper`` is ``None``.
+    than one image. Level 1 can certify a square-root image with pixels at
+    exactly 0, because their gradient is zero there. At Level 1
+    ``decrement_upper`` is ``None``.
 
     The report holds ``"images"`` by path (``z_max``, ``z_rms``,
     ``dark_fraction``, ``dead_fraction``, ``support_pull``), ``"nuisances"``

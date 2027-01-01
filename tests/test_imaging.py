@@ -220,6 +220,29 @@ def test_max_entropy_on_an_empty_pixel_is_finite_and_agrees_with_its_residuals()
         assert np.all(np.isfinite(jax.grad(f)(image).pixels))
 
 
+@pytest.mark.parametrize("method", [None, "lm"])
+def test_max_entropy_refuses_a_start_it_cannot_move(method):
+    pixels = np.full((NPIX, NPIX), 1.0 / NPIX).at[0, 0].set(0.0)
+    image = LinearImage(
+        pixels, SCALE, parametrization="sqrt", reference_flux=1.0
+    )
+    priors, reg = image_priors(image), MaxEntropy(1.0)
+    with pytest.raises(ValueError, match="'pixels' starts with 1 empty pixel"):
+        fit(image, priors, DATA, [reg], method=method)
+    # the same zero off the support is not fitted, so it is no fault
+    support = onp.ones((NPIX, NPIX), bool)
+    support[0, 0] = False
+    inside = LinearImage(
+        pixels,
+        SCALE,
+        parametrization="sqrt",
+        reference_flux=1.0,
+        support=support,
+    )
+    result = fit(inside, image_priors(inside), DATA, [reg], method=method)
+    assert result.model.pixels[0, 0] == 0.0
+
+
 def test_max_entropy_residuals_are_accurate_in_float32_near_the_default():
     q = np.ones((NPIX, NPIX)) / NPIX**2
     t = np.linspace(-0.02, 0.02, NPIX * NPIX).reshape(NPIX, NPIX)
