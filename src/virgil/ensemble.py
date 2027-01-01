@@ -57,6 +57,7 @@ from .imaging import (
     nyquist_pixel_scale,
     starting_image,
 )
+from ._geometry import rotate
 from ._precision import cast_tree, run_in
 from .metrics import align, resample
 from .models import EllipticalGaussian, Image, PointSource, System
@@ -1002,22 +1003,44 @@ def _corner(curve):
         return None
 
 
+# Squares per common pixel along each side, to integrate a rotated member's
+# pixels over the common grid: edges are placed to an eighth of a pixel.
+_SUBPIXELS = 8
+
+
 # deliberate: renders a rotated member onto the common grid without cropping; pinned by test_rotated_member_is_rendered_onto_the_common_grid_without_cropping
 def _on_common_grid(image, npix, scale):
     """The image's pixels on the common grid, flux conserved.
 
-    A rotated image (an anisotropic Gaussian process) is rendered straight
+    A rotated image (an anisotropic Gaussian process) is integrated straight
     onto the common grid, so that its corners are not cropped by a rotation
-    within its own frame; others are resampled.
+    within its own frame; others are resampled. As in ``resample``, each pixel
+    is uniform: it is cut into small squares, and each square's flux goes to
+    the common pixel holding its centre.
     """
     if float(image._numeric_frame()) == 0.0:
         return onp.asarray(
             resample(image, image.pixel_scale_mas, npix, scale), dtype=float
         )
-    sky = onp.asarray(image.render(npix, npix * scale), dtype=float)
-    # unit total, as ``brightness`` has; summing that in float32 would put
-    # the platform's rounding (~5e-7) into the flux
-    return sky / sky.sum()
+    pixels = onp.asarray(image.smoothed(), dtype=float)
+    own = image.pixel_scale_mas
+    k = int(onp.ceil(_SUBPIXELS * own / scale))
+    # The squares' centres in mas in the image's frame, row 0 up and column 0
+    # East.
+    up, east = (
+        (0.5 * (n * k - 1) - onp.arange(n * k)) * own / k for n in pixels.shape
+    )
+    x, y = onp.meshgrid(east, up)
+    x, y = rotate(x, y, float(image._numeric_frame()))
+    edges = (onp.arange(npix + 1) - 0.5 * npix) * scale
+    sky, _, _ = onp.histogram2d(
+        (y + float(image.ddec)).ravel(),
+        (x + float(image.dra)).ravel(),
+        bins=(edges, edges),
+        weights=pixels.repeat(k, axis=0).repeat(k, axis=1).ravel(),
+    )
+    # Row 0 North and column 0 East; unit total, as ``brightness`` has.
+    return sky[::-1, ::-1] / sky.sum()
 
 
 def _parts(model, star):
@@ -1172,7 +1195,7 @@ def combine(data, groups, *, spec=None, star=True):
     flips = [False] * len(live)
     if not star:
         v2_only = not any(
-            d.has_phases or any(b.kind == "dphi" for b in d.extras)
+            d.has_phases or any(b.kind == "visphi" for b in d.extras)
             for d in datasets
         )
         shift = (

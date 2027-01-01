@@ -60,6 +60,9 @@ def _array_and_scale(image, pixel_scale_mas):
             else image.brightness
         )
         pixels = np.asarray(pixels)
+        # A LinearImage's flux is its pixel sum; its brightness is unit-sum.
+        if hasattr(image, "total_flux"):
+            pixels = pixels * image.total_flux
         # An image on a rotated grid is scored as the sky: North up.
         frame = (
             image._numeric_frame() if hasattr(image, "_numeric_frame") else 0.0
@@ -81,11 +84,10 @@ def _array_and_scale(image, pixel_scale_mas):
             )
             big = int(np.ceil(n * (c + s))) + 1
             big += (big - n) % 2
-            # The pixel grid's own offset and scale, as for a North-up Image.
-            placed = dataclasses.replace(
-                image, dra=0.0, ddec=0.0, pixel_scale_mas=scale
-            )
-            sky = np.asarray(placed.render(big, big * scale))
+            # Without the offset, and in the image's own pixels, so that a
+            # given scale only relabels them, as for a North-up Image.
+            placed = image.set(["dra", "ddec"], [0.0, 0.0])
+            sky = np.asarray(placed.render(big, big * image.pixel_scale_mas))
             lo = (big - n) // 2
             pixels = sky[lo : lo + n, lo : lo + n] * (
                 np.sum(pixels) / np.sum(sky)
@@ -94,6 +96,17 @@ def _array_and_scale(image, pixel_scale_mas):
     if pixel_scale_mas is None:
         raise ValueError("Give pixel_scale_mas for an array (not an Image).")
     return np.asarray(image), float(pixel_scale_mas)
+
+
+def _truth_pixels(truth, scale):
+    """``truth``'s pixels, refusing an ``Image`` of another pixel size."""
+    own = getattr(truth, "pixel_scale_mas", scale)
+    if not onp.isclose(own, scale):
+        raise ValueError(
+            f"The truth's pixels are {own} mas and the image's {scale} mas; "
+            "use resample first."
+        )
+    return _array_and_scale(truth, scale)[0]
 
 
 def _check_same_shape(a, b):
@@ -261,7 +274,7 @@ def rms_convolved(
         scale = None
     else:
         e, scale = _array_and_scale(image, pixel_scale_mas)
-        r, _ = _array_and_scale(truth, scale)
+        r = _truth_pixels(truth, scale)
     _check_same_shape(e, r)
     e, r = _unit_sum(e), _unit_sum(r)
     if beam is not None:
@@ -346,7 +359,7 @@ def align(image, truth, max_shift_mas, pixel_scale_mas=None):
         North.
     """
     e, scale = _array_and_scale(image, pixel_scale_mas)
-    r, _ = _array_and_scale(truth, scale)
+    r = _truth_pixels(truth, scale)
     _check_same_shape(e, r)
     n = int(onp.floor(max_shift_mas / scale + 1e-9))
     if n < 1:
@@ -412,8 +425,8 @@ def score(
         The reconstruction and the true image, each an
         [`Image`][virgil.models.Image] or an array.
     pixel_scale_mas, truth_pixel_scale_mas : float, optional
-        Pixel sizes in mas, for arrays. The truth's defaults to the
-        image's.
+        Pixel sizes in mas, for arrays. An array truth's defaults to
+        ``pixel_scale_mas``; an ``Image`` keeps its own.
     beam : Beam, optional
         If given, also report the rms difference after convolving with it.
     v2_only : bool, optional
@@ -433,7 +446,7 @@ def score(
         given. All are floats except ``rotated``.
     """
     e, scale = _array_and_scale(image, pixel_scale_mas)
-    if truth_pixel_scale_mas is None:
+    if truth_pixel_scale_mas is None and not hasattr(truth, "pixel_scale_mas"):
         truth_pixel_scale_mas = pixel_scale_mas
     r, truth_scale = _array_and_scale(truth, truth_pixel_scale_mas)
     if e.shape != r.shape or not onp.isclose(scale, truth_scale):
@@ -538,6 +551,11 @@ def ring_features(
     ``η`` (circular mean) and ``A`` are averaged over radius after taking the
     phase and ratio; ``pa_std`` is the circular standard deviation.
 
+    ``η`` has no meaning for a ring with no ``m = 1`` mode: pixelization and
+    noise then set it, and neither ``A`` nor ``pa_std`` has a fixed threshold
+    for that. Read ``pa`` only where ``asymmetry`` clearly exceeds what a
+    symmetric ring rendered on the same pixels gives.
+
     The diameter and width are biased by the finite resolution of the image
     (a blurred or wide ring reads larger or wider): calibrate against
     rendered truth for each method before comparing across methods.
@@ -561,6 +579,8 @@ def ring_features(
         Central region is ``r < central_ratio · r_pk`` (Paper IV 0.25; 0.2 in some later work).
     floor_ratio : float
         ``I_floor`` is sampled at ``floor_ratio · r_pk`` (Paper IV 2.5; 2.0 in some later work).
+        The circle is shrunk to stay inside the image; if that brings it onto
+        the ring, only the angles inside the image at this radius are used.
     refine : bool
         Polish the best trial centre with Nelder-Mead.
 
@@ -622,28 +642,48 @@ def ring_features(
 
     # Width: FWHM of I - floor, floor = <I(2 r_pk, theta)>.
     prof = _polar(pix, ps, ra0, dec0, r, theta)
+
+    def _widths(floor_radius, angles):
+        """FWHM per angle above the mean at ``floor_radius`` over ``angles``."""
+        ring = _polar(pix, ps, ra0, dec0, onp.array([floor_radius]), angles)
+        floor = float(onp.mean(ring))
+        widths = onp.zeros(n_theta)
+        for j in range(n_theta):
+            y = onp.maximum(prof[:, j] - floor, 0.0)
+            k = int(onp.argmax(y))
+            lvl = 0.5 * y[k]
+            lo, hi = 0.0, r[-1]
+            if y[k] <= 0:
+                continue  # dark azimuth: width 0
+            for i in range(k, 0, -1):
+                if y[i - 1] < lvl <= y[i]:
+                    lo = r[i - 1] + (lvl - y[i - 1]) / (y[i] - y[i - 1]) * dr
+                    break
+            for i in range(k, len(r) - 1):
+                if y[i + 1] < lvl <= y[i]:
+                    hi = r[i] + (y[i] - lvl) / (y[i] - y[i + 1]) * dr
+                    break
+            widths[j] = hi - lo
+        return widths
+
     # The floor ring is kept inside the image.
-    r_floor = min(floor_ratio * rmean, half - max(abs(ra0), abs(dec0)))
-    floor = float(
-        onp.mean(_polar(pix, ps, ra0, dec0, onp.array([r_floor]), theta))
-    )
-    widths = onp.zeros(n_theta)
-    for j in range(n_theta):
-        y = onp.maximum(prof[:, j] - floor, 0.0)
-        k = int(onp.argmax(y))
-        lvl = 0.5 * y[k]
-        lo, hi = 0.0, r[-1]
-        if y[k] <= 0:
-            continue  # dark azimuth: width 0
-        for i in range(k, 0, -1):
-            if y[i - 1] < lvl <= y[i]:
-                lo = r[i - 1] + (lvl - y[i - 1]) / (y[i] - y[i - 1]) * dr
-                break
-        for i in range(k, len(r) - 1):
-            if y[i + 1] < lvl <= y[i]:
-                hi = r[i] + (y[i] - lvl) / (y[i] - y[i + 1]) * dr
-                break
-        widths[j] = hi - lo
+    r_want = floor_ratio * rmean
+    r_floor = min(r_want, half - max(abs(ra0), abs(dec0)))
+    widths = _widths(r_floor, theta)
+    if r_floor < r_want:
+        # Off centre, the shrunk circle can fall on the ring itself. If it is
+        # within one width of the crest, use the angles at which the wanted
+        # radius is still inside the image.
+        ny, nx = pix.shape
+        north = dec0 + r_want * onp.cos(theta)
+        east = ra0 + r_want * onp.sin(theta)
+        inside = (onp.abs(north) <= 0.5 * (ny - 1) * ps) & (
+            onp.abs(east) <= 0.5 * (nx - 1) * ps
+        )
+        if inside.any():
+            outer = _widths(r_want, theta[inside])
+            if r_floor < rmean + onp.mean(outer):
+                widths = outer
     width = float(onp.mean(widths))
 
     # m = 1 mode over the annulus r_pk +- w/2.

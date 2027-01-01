@@ -6,6 +6,7 @@ import pytest
 
 from virgil import metrics
 from virgil.imaging import Beam
+from virgil.models import Image, LinearImage
 from virgil.scenes import gaussian_blob
 
 NPIX = 32
@@ -263,3 +264,44 @@ def test_ring_ratio_keywords():
     # A floor nearer the ring is higher, so the width is smaller.
     assert f.width < base.width
     assert f.diameter == pytest.approx(base.diameter, abs=0.1)
+
+
+@pytest.mark.parametrize("rotation", [0.0, 30.0])
+def test_a_linear_image_keeps_its_total_flux(rotation):
+    pixels = onp.zeros((NPIX, NPIX))
+    pixels[12:20, 10:18] = 0.1  # well inside, so no rotation crops it
+    image = LinearImage(pixels, SCALE, rotation_deg=rotation)
+    out = metrics.resample(image, None, NPIX, SCALE)
+    assert float(out.sum()) == pytest.approx(6.4, rel=1e-5)
+    score = metrics.score(image, image)
+    assert score["ncc"] == pytest.approx(1.0, abs=1e-5)
+
+
+def test_a_given_scale_does_not_override_the_truth_images_own():
+    truth = _scene()
+    image = Image.from_brightness(truth, SCALE)
+    fine = metrics.resample(truth, SCALE, 2 * NPIX, 0.5)
+    out = metrics.score(fine, image, pixel_scale_mas=0.5)
+    assert out["ncc"] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_align_and_rms_convolved_refuse_a_truth_of_another_scale():
+    truth = Image.from_brightness(_scene(), 2.0)
+    beam = Beam(2.0, 2.0, 0.0)
+    for call in (
+        lambda: metrics.align(_scene(), truth, 2.0, SCALE),
+        lambda: metrics.rms_convolved(_scene(), truth, SCALE, beam),
+    ):
+        with pytest.raises(ValueError, match="resample"):
+            call()
+
+
+def test_ring_width_when_the_floor_circle_is_clipped_onto_the_ring():
+    # 16 mas off centre in a 64 mas field: 2.5 radii leaves the image, and the
+    # circle that just fits (16 mas) lies on the 12 mas ring's flank.
+    sigma = 5.0 / 2.355
+    ring = _ring(n=64, radius=12.0, sigma=sigma, dra=16.0)
+    f = metrics.ring_features(ring, 1.0, search_mas=20.0, n_search=11)
+    assert f.centre[0] == pytest.approx(16.0, abs=0.3)
+    # Analytic FWHM; half a pixel for the bilinear sampling.
+    assert f.width == pytest.approx(5.0, abs=0.5)
