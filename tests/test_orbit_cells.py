@@ -1647,3 +1647,59 @@ def test_the_outlier_density_integrates_the_error_scale(n, ratio):
     got = oc_cells.outlier_log_density((night,), prior)[0]
     err = got - _brute_outlier(peak, prior)
     assert abs(err) < 0.01
+
+
+@pytest.mark.integration
+@x64
+def test_a_circular_orbit_without_noise_is_not_unreliable():
+    """The likelihood is quartic in zeta at e = 0, so the Laplace width is the
+    prior's and nearly every draw is wasted (virgil-validation F36)."""
+    times = onp.array([0.0, 2.0, 5.0, 9.0, 14.0, 19.0, 24.0])
+    orbit = KeplerOrbit(12.0, 0.0, 0.0, 45.0, 0.0, 105.0, 9.0)
+    cov = onp.diag([0.05**2] * 2 + [0.3**2] * 2 + [0.05**2])
+    nights = []
+    for t, state in zip(times, _night_state(orbit, times)):
+        peak = NightPeak(
+            onp.append(state, math.log(0.14)), cov, 110.0, onp.array([24.0]),
+            onp.array([24.0]), onp.linalg.inv(cov)[None],
+        )  # fmt: skip
+        nights.append(NightSummary(float(t), T_SS, 6, BLOCKS, (peak,), -20.0))
+    dom = oc_cells.PeriodDomain(p_cut=7.0, p_max=17.0, overridden=True)
+    bounds = dict(a_range=(2.0, 20.0), e_max=0.8, flux_floor=1e-3)
+    prior = oc_cells.outlier_prior(dom, n=2048, seed=4, **bounds)
+    i, j = oc_cells.choose_anchors(nights)
+    cell = next(
+        c
+        for c in oc_cells.make_cells(times[i], times[j], dom)
+        if c.p_lo < 12.0 <= c.p_hi
+    )
+    fit = oc_cells.position_leg(
+        nights, oc_cells.outlier_log_density(nights, prior), cell,
+        jax.random.key(0), t_anchor=times[i], t_nights=times, jitter=0.0,
+        posterior_draws=False, **bounds,
+    )  # fmt: skip
+    assert not fit.unreliable and not fit.at_floor
+    assert fit.evidence.ess > 5 * oc_cells.ESS_FAIL
+
+
+def test_only_an_unreliable_estimate_is_repeated(monkeypatch):
+    keys, widened = [], []
+
+    def evidence(target, space, mixture, key, n, **kw):
+        keys.append(key)
+        return types.SimpleNamespace(ess=space.ess[len(keys) - 1])
+
+    monkeypatch.setattr(oc_cells, "importance_evidence", evidence)
+    monkeypatch.setattr(oc_cells, "_mixture", lambda space, modes: modes)
+    monkeypatch.setattr(
+        oc_cells, "_half_nat_modes", lambda s, m: widened.append(m) or m
+    )
+    key = jax.random.key(0)
+    cat = types.SimpleNamespace(log_b=onp.zeros(3))
+    for ess, calls in ([(50.0,), 1], [(3.0, 60.0), 2]):
+        keys.clear(), widened.clear()
+        space = types.SimpleNamespace(cat=cat, ess=ess)
+        ev = oc_cells._cell_evidence(space, [_MODE], key, 100)
+        assert (ev.ess, len(keys), len(widened)) == (ess[-1], calls, calls - 1)
+        # the first run keeps the given key, so its draws do not change
+        assert keys[0] is key

@@ -1920,9 +1920,51 @@ def _ln_beta(a, b):
     return math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
 
 
+_objectives = jax.jit(jax.vmap(_objective, in_axes=(0, None)))
+
+
+def _half_nat_modes(space, modes):
+    """``modes`` with each width along a covariance axis replaced by the
+    distance at which the objective has fallen by half a nat (the larger side,
+    at most 3 Laplace widths). The Laplace ``ln Z`` of each, which weights the
+    mixture and enters ``at_floor``, is unchanged.
+
+    For a mode whose Hessian says little about its width: near ``e = 0`` the
+    likelihood is quartic in ``ζ``, and the prior sets the Laplace width.
+    """
+    t = onp.geomspace(1e-3, 3.0, 128)  # distance in Laplace widths
+    out = []
+    for m in modes:
+        x, cov = onp.asarray(m.x, float), onp.asarray(m.cov, float)
+        e, v = onp.linalg.eigh(cov)
+        axes = (v * onp.sqrt(e)).T  # one Laplace width along each axis
+        steps = t[:, None, None] * axes  # (t, axis, d)
+        points = onp.concatenate([x[None], (x + steps).reshape(-1, len(x))])
+        points = onp.concatenate([points, (x - steps).reshape(-1, len(x))])
+        f = onp.asarray(_objectives(np.asarray(points, space.dtype), space))
+        fallen = ~(f[0] - f[1:].reshape(2, len(t), len(x)) <= 0.5)
+        width = onp.where(fallen.any(1), t[fallen.argmax(1)], t[-1]).max(0)
+        wide = (v * (e * width**2)) @ v.T
+        out.append(
+            Mode(
+                m.x,
+                m.log_target - float(onp.sum(onp.log(width))),
+                wide,
+                m.n_inliers,
+            )
+        )
+    return out
+
+
 def _cell_evidence(space, modes, key, n_is):
     """Defensive importance sampling of a cell on ``modes`` (and the images of
-    the target's symmetries)."""
+    the target's symmetries).
+
+    An unreliable estimate (ESS below ``ESS_FAIL``) is repeated once, with a
+    fresh key and the half-nat widths of
+    [`_half_nat_modes`][virgil.orbit_cells._half_nat_modes]. Any proposal gives
+    a valid estimate, so this changes its variance and not its target.
+    """
     mixture = _mixture(space, modes)
     n_k = len(space.cat.log_b)
     # ln Z of the all-outlier target: Σ b_k + ln E[ε^K] = ln B(a+K, b) - ln B(a, b)
@@ -1930,10 +1972,18 @@ def _cell_evidence(space, modes, key, n_is):
     floor = float(onp.sum(space.cat.log_b)) + (
         _ln_beta(a + n_k, b) - _ln_beta(a, b)
     )
-    return importance_evidence(
-        _target, space, mixture, key, n_is, inliers_fn=_inliers,
-        log_floor=floor, m_min=M_MIN,
-    )  # fmt: skip
+
+    def sample(mixture, key):
+        return importance_evidence(
+            _target, space, mixture, key, n_is, inliers_fn=_inliers,
+            log_floor=floor, m_min=M_MIN,
+        )  # fmt: skip
+
+    ev = sample(mixture, key)
+    if ev.ess < ESS_FAIL and modes:
+        wide = _mixture(space, _half_nat_modes(space, modes))
+        ev = sample(wide, jax.random.fold_in(key, 1))
+    return ev
 
 
 def position_leg(
