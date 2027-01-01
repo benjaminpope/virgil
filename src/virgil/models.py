@@ -81,7 +81,7 @@ from ._utils import (
     dtor,
     mas2rad,
 )
-from .orbits import _days_since, _check_mjd_without_t_ref
+from .orbits import ThieleInnesOrbit, _days_since, _check_mjd_without_t_ref
 from .spectra import Spectrum, _planck_ratio, flux_at
 
 __provisional__ = (
@@ -6187,6 +6187,11 @@ class Attached(SourceModel):
     def __init__(
         self, component, orbit, anchor="secondary", bind=None, offsets=None
     ):
+        if isinstance(orbit, ThieleInnesOrbit):
+            raise TypeError(
+                "Attached cannot use a ThieleInnesOrbit: positions alone do "
+                "not fix the sign of the line-of-sight motion, so not the frame."
+            )
         bind = dict(bind or {})
         for attr, angle in bind.items():
             if not hasattr(component, attr):
