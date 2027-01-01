@@ -203,6 +203,23 @@ def test_max_entropy_residuals_square_to_its_value():
         assert np.all(np.isfinite(grad.log_brightness))
 
 
+def test_max_entropy_on_an_empty_pixel_is_finite_and_agrees_with_its_residuals():
+    pixels = np.full((NPIX, NPIX), 1.0 / NPIX).at[0, 0].set(0.0)
+    image = LinearImage(
+        pixels, SCALE, parametrization="sqrt", reference_flux=1.0
+    )
+    reg = MaxEntropy(2.0)
+    # Skilling's Σ b ln(b/q) - b + q by hand, the empty pixel giving q
+    b, q = onp.asarray(pixels, float) ** 2, 1.0 / NPIX**2
+    lit = b[b > 0]
+    expected = 2.0 * (onp.sum(lit * onp.log(lit / q) - lit) + 1.0)
+    assert reg.value(image) == pytest.approx(expected, rel=1e-5)
+    r = reg.residuals(image)
+    assert 0.5 * np.sum(r**2) == pytest.approx(expected, rel=1e-5)
+    for f in (reg.value, lambda m: np.sum(reg.residuals(m) ** 2)):
+        assert np.all(np.isfinite(jax.grad(f)(image).pixels))
+
+
 def test_max_entropy_residuals_are_accurate_in_float32_near_the_default():
     q = np.ones((NPIX, NPIX)) / NPIX**2
     t = np.linspace(-0.02, 0.02, NPIX * NPIX).reshape(NPIX, NPIX)

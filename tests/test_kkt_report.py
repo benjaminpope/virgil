@@ -24,6 +24,7 @@ from virgil.imaging import (
     KKT_W_TOL,
     TSV,
     Z_TOL,
+    Centroid,
     Laplacian,
     LogSum,
     MaxEntropy,
@@ -754,6 +755,49 @@ def test_guard_fires_on_a_soft_mode_displacement_below_z_tol():
     assert report["z_max"] < Z_TOL  # the diagonal test alone would pass it
     assert report["decrement_lower"] <= dense * (1 + 1e-9)
     assert report["decrement_lower"] > GUARD_NATS
+
+
+def test_guard_fires_with_a_centroid_prior():
+    # A Centroid prior must not switch the soft-mode guard off: 1 nat along the
+    # softest mode, with z_max below Z_TOL.
+    start, priors, term, regs, truth = _linear_problem(8, 40)
+    regs = [*regs, Centroid(100.0, path="env")]
+    problem = _Objective(
+        start, priors, (), regs, likelihoods=[term], boxed=True
+    )
+    z = problem.init({"env.pixels": truth})
+    loss = lambda f: problem.loss({**z, "env.pixels": f.reshape(8, 8)})  # noqa: E731
+    x = onp.asarray(truth, float).ravel()
+    for _ in range(6):  # Newton to the penalized optimum
+        x = x - onp.linalg.solve(jax.hessian(loss)(x), jax.grad(loss)(x))
+    values, vecs = onp.linalg.eigh(onp.asarray(jax.hessian(loss)(x)))
+    moved = x + onp.sqrt(2.0 / values[0]) * vecs[:, 0]
+    result = FitResult(start, {"env.pixels": moved.reshape(8, 8)}, {})
+    report = kkt_report(result, priors, (), regs, likelihoods=[term])
+    assert report["z_max"] < Z_TOL
+    assert report["guard"] == "fired" and not report["certified"]
+    assert report["guard_convex"] is False  # free flux: b/Σb is not convex
+
+
+@pytest.mark.parametrize(
+    "prior, value, precision",
+    [
+        (dist.LogNormal(0.0, 0.5), onp.exp(0.8), 1 / 0.5**2),  # in ln x
+        (dist.TruncatedNormal(2.0, 0.4, low=0.0), 0.6, (0.6 / 0.4) ** 2),
+    ],
+)
+def test_a_gaussian_priors_precision_is_kept(prior, value, precision):
+    # In ln x, the fitted coordinate: 1/σ² of a log-normal, and (x/σ)² of a
+    # normal in x.
+    eta = np.zeros((4, 4))
+    scene = System(star=PointSource(), env=Image(eta, 20.0, flux=0.5))
+    priors = {**image_priors(scene), "env.flux": prior}
+    problem = _Objective(scene, priors, DATA, [], boxed=False)
+    z = problem.init({"env.log_brightness": eta, "env.flux": value})
+    curvature = imaging_module._prior_curvature(
+        problem, "env.flux", z["env.flux"]
+    )
+    assert curvature == pytest.approx(precision, rel=1e-9)
 
 
 def test_guard_is_skipped_for_a_non_convex_penalty():

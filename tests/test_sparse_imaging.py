@@ -27,6 +27,7 @@ from virgil.models import (
 )
 from virgil.oidata import OIData
 from virgil.scenes import gaussian_blob
+from virgil.spectra import PowerLaw, Sum
 
 NPIX, SCALE = 16, 12.0
 DATA = OIData(ami_grid_record(pitch_m=0.5))
@@ -372,6 +373,23 @@ def test_clean_with_a_spectrum_is_sparco():
     assert len(sparco.chi2_red) < len(grey.chi2_red)
     with pytest.raises(ValueError, match="needs a base"):
         clean(data, NPIX, scale, spectrum=shape)
+
+
+def test_clean_takes_a_spectrum_without_a_ratio():
+    # A Sum has no "ratio" to set: CLEAN scales it to the components' flux.
+    spectrum = Sum(continuum=PowerLaw(1.0, wavel0=4.8e-6))
+    result = clean(
+        _companion_data(),
+        NPIX,
+        SCALE,
+        base=PointSource(),
+        spectrum=spectrum,
+        max_iterations=5,
+        refit_every=0,
+    )
+    total = result.components.sum()
+    assert total > 0
+    assert np.isclose(result.model.clean.flux(), total)
 
 
 def test_clean_ends_with_a_major_cycle():
