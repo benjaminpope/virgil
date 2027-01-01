@@ -612,3 +612,20 @@ def test_a_members_warnings_are_saved_and_replayed(
     saved.write_text(json.dumps(["old message"]))
     with pytest.warns(UserWarning, match="old message"):
         pipe.run_member(1)
+
+
+def test_data_with_only_amplitude_and_differential_phase(tmp_path):
+    from tests.test_observables import _tables
+    from virgil.oidata import OIData
+    from virgil.oifits import build_hdulist, read_oifits
+
+    kinds = ("visamp", "visphi")
+    tables = build_hdulist(_tables(amptyp="absolute"))
+    data = OIData(read_oifits(tables, extras=kinds))
+    settings = {**SMALL, "members": 1, "max_steps": 5}
+    pipeline = ImagingPipeline(
+        data.select(observables=kinds), output=tmp_path / "run", **settings
+    )
+    res = pipeline.run(through="combine")
+    assert set(res.summary["fit"]["chi2_red_by_observable"]) > set(kinds)
+    assert res.grid()["evidence_iso"]

@@ -504,7 +504,9 @@ def plot_v2_models(data, fitted, ax=None, curves=400):
     top = (used if used.size else all_freq).max()
     grid = onp.linspace(1e-3, 1.05 * top, curves)
     for label, model in fitted.items():
-        curve = onp.abs(onp.asarray(model.model(grid, 0.0 * grid, 1.0)))
+        mid = float(onp.median(wavel))
+        curve = model.model(grid * mid, 0.0 * grid, mid)
+        curve = onp.abs(onp.asarray(curve))
         ax.plot(grid / 1e6, curve**power, label=label)
     positive = vis[vis > 0] if plotted else vis[:0]
     floor = min(1e-4, float(positive.min()) / 3.0) if positive.size else 1e-4
@@ -522,11 +524,13 @@ def plot_v2_models(data, fitted, ax=None, curves=400):
 
 
 # deliberate: first visibility sign change of a model; test_resolution_uses_the_fitted_models_first_null checks it against the disk
-def _first_null(model, diam_mas, n=_NULL_POINTS):
-    """θB/λ at the model's first visibility sign change (else uniform-disk)."""
+def _first_null(model, diam_mas, n=_NULL_POINTS, wavel=1.0):
+    """θB/λ at the model's first visibility sign change (else uniform-disk),
+    at ``wavel`` metres (which matters for chromatic models)."""
     scale = float(rad2mas) / float(diam_mas)  # f for θf = 1
     grid = onp.linspace(1e-3, _NULL_REACH, n) * scale
-    vis = onp.real(onp.asarray(model.model(grid, 0.0 * grid, 1.0)))
+    vis = model.model(grid * wavel, 0.0 * grid, wavel)
+    vis = onp.real(onp.asarray(vis))
     flips = onp.flatnonzero(onp.sign(vis[1:]) * onp.sign(vis[:-1]) < 0)
     if not flips.size:
         return _checks_star.FIRST_NULL
@@ -834,7 +838,11 @@ def _fit_in_lobes(p, entry, lobes, noise):
         "chi2": best.chi2,
         "chi2_fitted": best.chi2_fitted,
         "m2loglike": best.m2loglike,
-        "first_null": _first_null(best.model, float(best.values["diam"])),
+        "first_null": _first_null(
+            best.model,
+            float(best.values["diam"]),
+            wavel=float(onp.median(onp.asarray(p.processed.wavel))),
+        ),
         "diam_bounds_mas": list(best.lobe["bounds"]),
         "lobes": table,
         "chi2_reduced": best.chi2 / n,
@@ -1216,16 +1224,18 @@ def _model_sampler_checks(models, best):
         )
 
     checks = run(best, models[best])
-    raw = [c.status for c in checks]
+    own = [c.status for c in checks]
+    raw = list(own)
     for name, other in models.items():
         if name == best:
             continue
+        # A rival's trouble never replaces the selected model's own words.
         # Compare on the raw status, then show a rival's failure as a warning
         # (it must not be hidden by an earlier rival's milder one).
         for i, oc in enumerate(run(name, other)):
-            if _checks.STATUSES.index(oc.status) > _checks.STATUSES.index(
-                raw[i]
-            ):
+            if own[i] == "pass" and _checks.STATUSES.index(
+                oc.status
+            ) > _checks.STATUSES.index(raw[i]):
                 raw[i] = oc.status
                 checks[i] = dataclasses.replace(
                     oc,
@@ -1311,9 +1321,9 @@ def _fit_checks(fit, registry):
     rivals = scales([k for k in fit["names"] if k != fit["best"]])
     if rivals:
         other = _checks.error_scale(rivals, n=fit["n_independent"])
-        if verdict is None or _checks.STATUSES.index(
-            other.status
-        ) > _checks.STATUSES.index(verdict.status):
+        if verdict is None or (
+            verdict.status == "pass" and other.status != "pass"
+        ):
             verdict = dataclasses.replace(
                 other,
                 status="warn" if other.status == "fail" else other.status,
@@ -1326,4 +1336,4 @@ def _fit_checks(fit, registry):
     ]
     if at_bound:
         checks.append(_checks.at_bound(at_bound, start=True))
-    return checks
+    return checks + _checks.unconverged(reports[fit["best"]].get("converged"))

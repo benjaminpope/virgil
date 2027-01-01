@@ -94,7 +94,11 @@ def test_a_042_run_folder_loads_and_resumes_without_rerunning(
     assert result.status == "complete"
     assert [c.name for c in result.checks]
     _artefacts(result, run, name)
+    # 0.4.2 worded this message more strongly; the check is unchanged.
     before = (run / "summary.json").read_text()
+    before = before.replace(
+        "is inaccurate; use a finer", "may be inaccurate; use a finer"
+    )
 
     record = json.loads((run / "run.json").read_text())
     # Only the orbit keeps its inputs: the others' data are in the run folder.

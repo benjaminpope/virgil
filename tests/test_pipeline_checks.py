@@ -1592,3 +1592,75 @@ def test_an_error_scale_that_did_not_converge_does_not_pass():
     found = [c for c in found if c.name == "error_scale"]
     assert [c.status for c in found] == ["warn", "warn"]
     assert all("did not converge" in c.message for c in found)
+
+
+def test_length_scale_warns_when_one_candidate_has_no_evidence():
+    assert checks_disk.length_scale([None, 1.0], [1, 2], 1.0).status == "warn"
+
+
+def test_a_rivals_scale_failure_keeps_the_chosen_models_warning():
+    from virgil.pipeline import star
+
+    def report(scale):
+        errors = {"vis": scale}
+        return {"chi2_reduced": 1.0, "error_scales": errors, "at_bound": []}
+
+    fit = {
+        "names": ["a", "b"],
+        "best": "a",
+        "comparisons": [],
+        "n_independent": 1000,
+        "models": {"a": report(2.2), "b": report(30.0)},
+    }
+    registry = {
+        k: type("M", (), {"label": k, "n_params": 1})() for k in fit["names"]
+    }
+    check = {c.name: c for c in star._fit_checks(fit, registry)}["error_scale"]
+    assert check.status == "warn" and "not selected" not in check.message
+
+
+def test_a_rivals_sampler_failure_keeps_the_chosen_models_warning(monkeypatch):
+    from virgil.pipeline import star
+    from virgil.pipeline._checks import Check
+
+    def check(status, message):
+        return Check("rhat", status, None, None, message)
+
+    monkeypatch.setattr(
+        star, "_sampler_checks", lambda report, **_: list(report["checks"])
+    )
+    models = {
+        k: {"prior_bound_fraction": {}, "checks": [check(s, m)]}
+        for k, s, m in (("a", "warn", "own words"), ("b", "fail", "rival"))
+    }
+    assert star._model_sampler_checks(models, "a")[0].message == "own words"
+
+
+def test_only_the_chosen_models_failed_convergence_fails():
+    from virgil.pipeline import star
+
+    def verdict(chosen, rival):
+        flags = {"a": chosen, "b": rival}
+        fit = {
+            "names": ["a", "b"],
+            "best": "a",
+            "comparisons": [],
+            "n_independent": 81,
+            "models": {
+                k: {
+                    "chi2_reduced": 1.0,
+                    "error_scales": None,
+                    "at_bound": [],
+                    "converged": v,
+                }
+                for k, v in flags.items()
+            },
+        }
+        registry = {
+            k: type("M", (), {"label": k, "n_params": 1})() for k in flags
+        }
+        checks = star._fit_checks(fit, registry)
+        return [c.status for c in checks if c.name == "converged"]
+
+    assert verdict(False, True) == ["fail"]
+    assert verdict(True, False) == []

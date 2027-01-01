@@ -1194,3 +1194,15 @@ def test_residual_moments_leave_out_only_the_penalty_rows(
     start = data.vis.size + data.cp_noise.size
     penalty = onp.s_[start : start + data.phi.size]
     assert onp.array_equal(seen["tested"], onp.delete(seen["all"], penalty))
+
+
+def test_residual_normality_is_judged_on_the_fitted_errors(data, tmp_path):
+    # V² errors quoted 5 times too small: the fitted scale absorbs them, and
+    # the scaled residuals are Gaussian (unscaled, excess kurtosis is near 4).
+    import equinox as eqx
+
+    low = eqx.tree_at(lambda d: d.d_vis, data, data.d_vis / 5.0)
+    settings = {**TINY, "error_scale": "fit", "quicklook_execute": False}
+    pipeline = BinaryPipeline(low, output=tmp_path / "run", **settings)
+    pipeline.run(through="fit")
+    assert abs(pipeline._report("fit")["residual_excess_kurtosis"]) < 1.5

@@ -700,11 +700,18 @@ class Result:
 
     def grid(self):
         """Grid results: ``"axes"`` (usable as ``grid=``) plus one map per name."""
-        stage = {"star": "fit", "disk": "geometry"}.get(
-            self.run["pipeline"], "search"
-        )
+        stage = {
+            "star": "fit",
+            "disk": "geometry",
+            "image": "hyperparameters",
+        }.get(self.run["pipeline"], "search")
         path = self._stage_file("grids.h5", stage)
         out = {"axes": read_h5(path, "axes")}
+        if stage == "hyperparameters":  # one evidence grid per prior
+            for group in ("evidence_iso", "evidence_aniso"):
+                if maps := read_h5(path, group):
+                    out[group] = maps
+            return out
         for group in ("search", "limits", "scan", "geometry"):
             # Each group is written by the stage of its name (the star's
             # scan by its fit); a group left by an unfinished stage is not
