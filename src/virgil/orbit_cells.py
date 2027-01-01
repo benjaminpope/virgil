@@ -512,7 +512,10 @@ def outlier_log_density(summaries, prior, s_max=S_MAX):
         for p in s.peaks:
             # a scale does not factor out of gains or closure offsets: unit scale
             ok = (p.n > 0) & p.rescalable
-            hat = p.best_scale(s_max)
+            hat = onp.clip(
+                onp.sqrt(p.chi2 / onp.where(ok, p.n, 1.0)), 1 / s_max, s_max
+            )
+            hat = onp.where(ok, hat, 1.0)
             occam = onp.sum(
                 onp.where(
                     ok,
@@ -644,10 +647,12 @@ def _peak_terms(cat, ln_s, jitter, state, dtype):
         cat.n * ln_s + 0.5 * cat.chi2 * (s**-2 - 1.0), axis=-1
     )
     d = state[:, None, :] - cat.mean
-    # one frame measures no velocity: its huge variance is only a
-    # regularization, which in float32 would still penalize a fast orbit
-    velocity = np.arange(5) // 2 == 1
-    d = np.where(cat.single[:, None, None] & velocity, 0.0, d)
+    if onp.dtype(dtype) == onp.float32:
+        # One frame measures no velocity: its huge variance is only a
+        # regularization, which penalizes a fast orbit. In float64 the penalty
+        # is below 1e-6 nats, and the compiled program stays as it was.
+        velocity = np.arange(5) // 2 == 1
+        d = np.where(cat.single[:, None, None] & velocity, 0.0, d)
     quad = np.einsum("kja,kjab,kjb->kj", d, inv, d)
     log_det = 0.5 * (np.linalg.slogdet(cov)[1] - np.linalg.slogdet(total)[1])
     # a large negative number, not -inf: no NaN in a gradient through a

@@ -707,7 +707,8 @@ def test_one_frame_carries_no_velocity_penalty(dtype):
                 oc_cells._peak_terms(cat, zero, 0.0, state, dtype)[0, 0]
             )
 
-        assert term(20.0) == term(0.0)
+        tol = 1e-6 if dtype == "float64" else 0.0
+        assert abs(term(20.0) - term(0.0)) <= tol
 
 
 @pytest.mark.integration
