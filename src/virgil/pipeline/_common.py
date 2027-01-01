@@ -444,15 +444,16 @@ def _save_fit(folder, fit, params):
     _io.write_json(folder / "info.json", fit.info)
 
 
-def _save_map_correlation(p, model, values, params):
+def _save_map_correlation(p, model, values, params, data=None):
     """Save ``plots/fit_correlation.png``: ``model`` at the MAP ``values``
-    of ``params`` against ``p.processed``."""
+    of ``params`` against ``data`` (by default ``p.processed``)."""
     from ..likelihood import posterior_predictive_summary
     from ..plotting import plot_data_model_correlation
 
+    data = p.processed if data is None else data
     one = {k: onp.asarray([float(onp.asarray(values[k]))]) for k in params}
-    pred = posterior_predictive_summary(one, model, p.processed, params)
-    fig, _ = plot_data_model_correlation(p.processed, {"MAP fit": pred})
+    pred = posterior_predictive_summary(one, model, data, params)
+    fig, _ = plot_data_model_correlation(data, {"MAP fit": pred})
     _save(fig, p.output / "plots" / "fit_correlation.png")
 
 

@@ -717,11 +717,11 @@ def _fit_scanned(p, entry, start, grid, noise):
     return model, values, {**info, "scales": "profiled"}
 
 
-def _grid_start(entry, priors, data, grid, batch_size):
-    """The best point of the diameter ``grid`` crossed with three quantiles of
-    each other prior, or None for a model with no other parameter or a prior
-    without quantiles."""
-    names = entry.params[1:]
+def _grid_start(entry, priors, data, start, grid, batch_size):
+    """``start`` moved to the best point of the diameter ``grid`` crossed with
+    three quantiles of each shape prior. None for a model with no shape
+    parameter, a prior without quantiles or no finite value."""
+    names = entry.shape
     if not names:
         return None
     try:
@@ -732,14 +732,15 @@ def _grid_start(entry, priors, data, grid, batch_size):
         return None
     best = None
     for values in itertools.product(*levels):
-        start = {"diam": grid[0], **dict(zip(names, values))}
+        trial = {**start, **dict(zip(names, values))}
         m2, _ = _m2loglike_grid(
-            entry.build, start, data, grid, None, batch_size
+            entry.build, trial, data, grid, None, batch_size
         )
-        i = int(onp.nanargmin(m2))
-        if best is None or m2[i] < best[0]:
-            best = (m2[i], {**start, "diam": float(grid[i])})
-    return best[1]
+        m2 = onp.where(onp.isfinite(m2), m2, onp.inf)
+        i = int(onp.argmin(m2))
+        if onp.isfinite(m2[i]) and (best is None or m2[i] < best[0]):
+            best = (m2[i], {**trial, "diam": float(grid[i])})
+    return None if best is None else best[1]
 
 
 def _fit_lobe(p, entry, lobe, noise):
@@ -772,7 +773,7 @@ def _fit_lobe(p, entry, lobe, noise):
                 {**start, "diam": start["diam"]},
                 {**start, "diam": float(grid[int(onp.nanargmin(m2loglike))])},
                 _grid_start(
-                    entry, priors, data, grid, p.settings["batch_size"]
+                    entry, priors, data, start, grid, p.settings["batch_size"]
                 ),
             ]
             starts = [
@@ -1069,8 +1070,13 @@ def _fit(p):
     _save_fit(
         p.output / "models" / "best", fits[best], list(registry[best].params)
     )
-    _save_map_correlation(
-        p, fits[best].model, fits[best].values, list(registry[best].params)
+    # deliberate: in float32 a fit on a visibility null can flip a phase
+    in_float64(_save_map_correlation)(
+        p,
+        fits[best].model,
+        fits[best].values,
+        list(registry[best].params),
+        data=p.processed,
     )
     fig = plot_v2_models(
         p.processed, {registry[n].label: fits[n].model for n in p.names}

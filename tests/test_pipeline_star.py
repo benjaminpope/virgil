@@ -1250,7 +1250,7 @@ def test_the_score_of_a_stop_on_a_null_is_the_fits_own(
     pipeline.run(through="load")
     pipeline._starts["limb_darkened"] = {"q1": 0.5, "q2": 0.2}
     monkeypatch.setattr(star, "_inside", lambda *args: 6.043549)
-    monkeypatch.setattr(star, "_grid_start", lambda *args: None, raising=False)
+    monkeypatch.setattr(star, "_grid_start", lambda *args: None)
     lobe = {"diam": 6.043549, "bounds": (0.25, 8.8), "scan_delta_chi2": 0.0}
     got = star._fit_lobe(pipeline, star.models()["limb_darkened"], lobe, None)
     # info["loss"] is the fit's own chi-squared / 2.
@@ -1265,10 +1265,40 @@ def test_the_score_of_a_stop_on_a_null_is_the_fits_own(
 
 def test_a_second_shape_start_cures_the_stall_past_a_null(full_run):
     # Both starts at the default shape stall past the null, at -2 ln L =
-    # -292.0. Nelder-Mead from many starts reaches -305.11.
+    # -292.0. The reference is -305.11: Nelder-Mead on -2 ln L in float64
+    # over (diam, q1, q2), diam in (5.5, 6.6), from (5.96, .24, .41),
+    # (6, .36, .29) and six uniform draws (seed 0) in [5.8, 6.2] x [0, 1]^2.
     _, result = full_run
     report = json.loads(
         (result.path / "stages" / "fit" / "report.json").read_text()
     )
     fit = report["models"]["limb_darkened"]
-    assert fit["m2loglike"] == pytest.approx(-305.11, abs=0.1)
+    assert fit["m2loglike"] <= -305.0  # lower is a better optimum
+
+
+def test_the_grid_start_is_skipped_if_nothing_is_finite(data, monkeypatch):
+    entry = star.models()["limb_darkened"]
+    nan = onp.full(3, onp.nan)
+    monkeypatch.setattr(star, "_m2loglike_grid", lambda *args: (nan, {}))
+    priors = entry.priors(1.0, 10.0)
+    grid = onp.array([5.0, 6.0, 7.0])
+    assert (
+        star._grid_start(entry, priors, data, {"diam": 6.0}, grid, 1) is None
+    )
+
+
+def test_the_correlation_plot_is_evaluated_in_float64(
+    data, tmp_path, monkeypatch
+):
+    seen = []
+    real = virgil.likelihood.posterior_predictive_summary
+
+    def spy(*args):
+        seen.append(jax.config.jax_enable_x64)
+        return real(*args)
+
+    monkeypatch.setattr(virgil.likelihood, "posterior_predictive_summary", spy)
+    StarPipeline(
+        data, "uniform", output=tmp_path, quicklook_execute=False, **TINY
+    ).run(through="fit")
+    assert seen == [True]
