@@ -288,7 +288,9 @@ def test_a_given_scale_does_not_override_the_truth_images_own():
 def test_align_and_rms_convolved_refuse_a_truth_of_another_scale():
     truth = Image.from_brightness(_scene(), 2.0)
     beam = Beam(2.0, 2.0, 0.0)
+    image = Image.from_brightness(_scene(), SCALE)
     for call in (
+        lambda: metrics.rms_convolved(image, truth),
         lambda: metrics.align(_scene(), truth, 2.0, SCALE),
         lambda: metrics.rms_convolved(_scene(), truth, SCALE, beam),
     ):

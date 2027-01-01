@@ -98,14 +98,19 @@ def _array_and_scale(image, pixel_scale_mas):
     return np.asarray(image), float(pixel_scale_mas)
 
 
-def _truth_pixels(truth, scale):
-    """``truth``'s pixels, refusing an ``Image`` of another pixel size."""
+def _check_truth_scale(truth, scale):
+    """Refuse a truth ``Image`` whose pixel size is not ``scale``."""
     own = getattr(truth, "pixel_scale_mas", scale)
     if not onp.isclose(own, scale):
         raise ValueError(
             f"The truth's pixels are {own} mas and the image's {scale} mas; "
             "use resample first."
         )
+
+
+def _truth_pixels(truth, scale):
+    """``truth``'s pixels, on the image's grid of pixel size ``scale``."""
+    _check_truth_scale(truth, scale)
     return _array_and_scale(truth, scale)[0]
 
 
@@ -265,6 +270,8 @@ def rms_convolved(
         The rms difference.
     """
     if beam is None:
+        if hasattr(image, "pixel_scale_mas"):
+            _check_truth_scale(truth, image.pixel_scale_mas)
         e, r = (
             _array_and_scale(x, None)[0]
             if hasattr(x, "brightness")
