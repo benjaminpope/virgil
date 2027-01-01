@@ -273,6 +273,43 @@ def test_misses_are_compared_on_the_systems_that_miss_in_one_run_only():
     assert cmpr(new, make(n=200), half=100)["verdict"] == "HARM"
 
 
+def _eccentric(rows):
+    for r in rows.values():
+        r.update(ecc=0.5, maha2=1.0, maha_df=10)
+    return rows
+
+
+def test_six_fits_lost_with_no_true_mode_are_harm_in_assertion_5():
+    old = _eccentric(bad(make(), range(100, 106)))  # unresolved, no violation
+    new = _eccentric(make())
+    for i in range(6):
+        new[i].update(status="failed", maha2=math.inf)
+    r = cmpr(new, old)
+    assert (r["all"]["b"], r["all"]["c"]) == (6, 6)  # the net count passes
+    assert r["rows"]["assertion 5"] == "harm" and r["verdict"] == "HARM"
+    # the row is a net count too: six cures of its own violations offset them
+    for i in range(100, 106):
+        old[i]["maha2"] = 1e3
+    r = cmpr(new, old)
+    assert (r["assertion 5"]["b"], r["assertion 5"]["c"]) == (6, 6)
+    assert r["rows"]["assertion 5"] == "pass" and r["verdict"] == "MERGE"
+
+
+@pytest.mark.parametrize("row", ["sky misses", "assertion 5"])
+def test_a_miss_lost_into_a_failed_fit_is_not_a_cure(row):
+    miss = dict(sky_miss=1) if row == "sky misses" else dict(maha2=1e3)
+    old, new = _eccentric(make()), _eccentric(make())
+    for i in range(6):  # six old misses lose their fit
+        old[i].update(miss)
+        new[i].update(status="failed")  # its distance is still small
+    for i in range(10, 20):  # ten new misses
+        new[i].update(miss)
+    r = cmpr(new, old)
+    assert r[row]["c"] == 0 and r["rows"][row] == "harm"
+    # and a fit gained from a failure cures nothing either
+    assert cmpr(old, new)[row]["c"] == 10
+
+
 def test_undetectable_systems_never_gate_but_an_error_does():
     old = make()
     for i in range(30):
@@ -357,6 +394,21 @@ def test_a_rebuild_needs_one_r_for_each_drop_below_it():
     res, _ = cmp.ladder(base + [_row("B3r", "b3r")], runs.__getitem__, HALF)
     assert res[-1]["rung"] == "B3r" and res[-1]["below"] == "B0"
     assert res[-1]["verdict"] == "MERGE"
+
+
+def test_nothing_is_judged_above_a_missing_rebuild():
+    runs = _ladder_runs()
+    runs["b2"] = copy.deepcopy(runs["b1"])
+    for i in range(100, 103):  # B2: clean on B1, so it needs a rebuild
+        runs["b2"][i]["sky_q99"] = 1.0
+    runs["b3r"] = make()  # would merge if judged against B0
+    rungs = [
+        _row("B0", "b0", "baseline"), _row("B1", "b1"), _row("B2", "b2"),
+        _row("B3", "b3"), _row("B3r", "b3r"),
+    ]  # fmt: skip
+    res, head = cmp.ladder(rungs, runs.__getitem__, HALF)
+    assert [r["verdict"] for r in res] == ["HARM", "REBUILD"]
+    assert "B2r" in res[-1]["note"] and head == runs["b0"]
 
 
 def test_a_failed_rebuild_is_a_further_drop():

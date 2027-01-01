@@ -9,6 +9,7 @@ phases that flip there, so its sampler diagnostics are expected to fail).
 import dataclasses
 import json
 import math
+import types
 
 import jax
 import matplotlib.pyplot as plt
@@ -184,15 +185,23 @@ def test_pipeline_specific_contract():
 
 @pytest.mark.integration
 def test_summary_keys_snapshot(full_run):
-    _, res = full_run
+    pipeline, res = full_run
     keys = {
         k: (set(v) if isinstance(v, dict) else None)
         for k, v in res.summary.items()
     }
     assert keys == SUMMARY_KEYS
-    # stage_warnings appears only when a stage warned (e.g. a fit that did
-    # not converge on the tiny data).
-    names = [c.name for c in res.checks if c.name != "stage_warnings"]
+    # These two appear only when triggered: a stage warned, or the chosen
+    # model's fit did not converge.  Here the limb-darkened fit stops at its
+    # step limit (against a visibility null), which depends on the platform,
+    # so the check is compared with the fit's own flag.
+    fit = pipeline._report("fit")
+    converged = fit["models"][fit["best"]]["converged"]
+    assert [c.status for c in res.checks if c.name == "converged"] == (
+        [] if converged else ["fail"]
+    )
+    extra = ("stage_warnings", "converged")
+    names = [c.name for c in res.checks if c.name not in extra]
     assert names == CHECKS
     assert all(isinstance(c, Check) for c in res.checks)
 
@@ -1210,3 +1219,21 @@ def test_v2_plot_without_visibilities(data):
     fig = star.plot_v2_models(phase_only, {"uniform": UniformDisk(6.0)})
     assert len(fig.axes[0].lines) == 1  # the model curve only
     plt.close(fig)
+
+
+def test_v2_plot_and_first_null_use_the_data_wavelength(data):
+    # A disk of 6 mas in the H and K bands, 3 mas at the 1 m once assumed.
+    def chromatic(u, v, wavel):
+        return UniformDisk(6.0 if wavel > 1.5e-6 else 3.0).model(u, v, wavel)
+
+    chrom = types.SimpleNamespace(model=chromatic)
+    assert star._first_null(chrom, 6.0, wavel=2e-6) == pytest.approx(
+        star._first_null(UniformDisk(6.0), 6.0)
+    )
+    figs = [
+        star.plot_v2_models(data, {"m": m}) for m in (chrom, UniformDisk(6.0))
+    ]
+    got, want = (f.axes[0].lines[-1].get_ydata() for f in figs)
+    onp.testing.assert_allclose(got, want)
+    for fig in figs:
+        plt.close(fig)

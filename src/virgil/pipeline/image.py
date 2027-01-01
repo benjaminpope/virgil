@@ -432,6 +432,7 @@ def _hyperparameters(p):  # deliberate: stage callable
         full=True,
     )
     return {
+        "converged": best.result.info.get("converged"),
         "sigma": float(best.sigma),
         "length_mas": float(best.length_mas),
         "length_beam": float(best.length_mas / ov["beam"]["minor_mas"]),
@@ -519,15 +520,13 @@ def _combine(p):  # deliberate: stage callable
 
     data, ov = p.processed, p._report("overview")
     spec, star, draws, _ = _member_setup(p)
-    # V² and closure phases are judged separately.
-    blocks = [
-        (k, block)
-        for k, block in (("vis", data.vis), ("phi", data.phi))
-        if onp.size(block)
-    ]
-    parts = [data.select(observables=k) for k, _ in blocks]
+    # V² and closure phases are judged separately; data with neither, by
+    # their extra blocks.
+    blocks = [k for k in ("vis", "phi") if onp.size(getattr(data, k))]
+    blocks = blocks or [block.kind for block in data.extras]
+    parts = [data.select(observables=k) for k in blocks]
     nan = float("nan")
-    groups = []
+    groups, converged = [], {}
     for k, draw in sorted(draws.items()):
         folder = p.output / "members" / f"{k:03d}"
         model = _io.load_model(folder)
@@ -536,6 +535,7 @@ def _combine(p):  # deliberate: stage callable
             "ndata": [d.n_independent for d in parts],
         }
         result = FitResult(model, _io.load_model_values(folder), info)
+        converged[k] = _io.read_json(folder / "info.json").get("converged")
         groups.append(Group(draw, None, (GPFit("gp", nan, nan, nan, result),)))
     ens = combine(parts, groups, spec=spec, star=star)
 
@@ -581,7 +581,8 @@ def _combine(p):  # deliberate: stage callable
         "short_baseline_error": sb_error,
         "flip_dchi2": float(diagnosis.checks["flip_dchi2"]),
         "edge_flux": edge_flux,
-        "chi2_red_mixture": dict(zip((k for k, _ in blocks), ens.chi2_red)),
+        "chi2_red_mixture": dict(zip(blocks, ens.chi2_red)),
+        "converged": all(converged[m.draw.index] is not False for m in kept),
         "star_fraction": 1.0 - fraction,
         "n_members": len(ens.members),
         "n_kept": len(kept),
@@ -657,4 +658,7 @@ def _run_checks(settings, reports):
                 shared=not settings["member_grids"],
             ),
         ]
+    checks += _checks.unconverged(
+        *(r.get("converged") for r in (hyper, fit) if r)
+    )
     return checks

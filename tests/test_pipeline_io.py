@@ -455,3 +455,13 @@ def test_resume_of_another_platform_gauge_and_of_changed_data(tmp_path):
 def _legacy(data):
     with _io.legacy_fingerprints():
         return _io.data_fingerprint(data)
+
+
+def test_resume_ignores_a_setting_that_no_longer_exists(tmp_path):
+    from virgil.pipeline import BinaryPipeline
+
+    pipe = BinaryPipeline(_four_station_data(), output=tmp_path / "run")
+    record = _record(pipe)
+    record["config"]["removed_setting"] = 3
+    with pytest.warns(UserWarning, match="removed_setting"):
+        pipe._check_resume(record)
