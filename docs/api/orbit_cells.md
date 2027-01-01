@@ -18,7 +18,7 @@ posterior draws are an HMC resample-move.
 - Discarding a cell assumes the search found that cell's highest peak.
 - For a pair of nearly equal fluxes the brighter/fainter label may be undetermined, and true peaks at a flux ratio of 1 can be lost.
 - With calibration gains or closure-phase offsets the error scale is fixed at 1.
-- Use float64.
+- Use float64, above all for two close frames.
 - The priors are declared, not fitted: semimajor axis 1 to 30 mas, eccentricity up to 0.9, extra position scatter 0.001 to 3 mas. Change them if your target lies outside.
 - The Laplace evidence of a mode is not an absolute evidence.
 

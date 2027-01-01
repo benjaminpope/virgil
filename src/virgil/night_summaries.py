@@ -438,8 +438,9 @@ def keep_peaks(summaries, log_outlier, delta=DELTA, s_max=10.0):
     """The peaks the position-level likelihood needs.
 
     A peak is kept iff ``(1 - ε_lo) L_j(ŝ) ≥ δ ε_lo e^{b_k}``, ``L_j(ŝ)`` its
-    likelihood at its best error scale (``NightPeak.best_scale``), so that the
-    choice does not depend on how large the quoted errors are: an orbit through it
+    likelihood at its best error scale (``NightPeak.best_scale``). For a
+    rescalable peak whose scale is within the clip ``[1/s_max, s_max]``, the
+    choice does not depend on how large the quoted errors are. An orbit through it
     contributes at best ``(1 - ε) L_j`` to the night's mixture factor
     ``(1 - ε) e^{ℓ_k} + ε e^{b_k}``, with no Occam factor. ``ε_lo`` is the
     smallest Gauss–Jacobi node of the ``EPS_PRIOR`` integral of ε, with

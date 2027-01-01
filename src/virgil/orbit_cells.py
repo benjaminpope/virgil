@@ -650,7 +650,7 @@ def _peak_terms(cat, ln_s, jitter, state, dtype):
     if onp.dtype(dtype) == onp.float32:
         # One frame measures no velocity: its huge variance is only a
         # regularization, which penalizes a fast orbit. In float64 the penalty
-        # is below 1e-6 nats, and the compiled program stays as it was.
+        # is negligible at realistic errors, and the program stays as it was.
         velocity = np.arange(5) // 2 == 1
         d = np.where(cat.single[:, None, None] & velocity, 0.0, d)
     quad = np.einsum("kja,kjab,kjb->kj", d, inv, d)
@@ -938,8 +938,9 @@ def _objective(x, space):
     The Laplace ``ln Z`` of this objective is not the evidence of the target:
     the radial volume is counted twice, so a mode is about 1.7 nats high, and
     it counts one of the 16 symmetric images (-2.8 nats): about -1.1 nats in
-    all, common to every mode. It serves only to compare modes (pruning, the
-    ``at_floor`` check); the reported evidence is importance sampling. A
+    all, common to every mode, so it cancels when modes are compared with
+    each other (pruning) but not in the ``at_floor`` check, which compares a
+    mode with an absolute level. The reported evidence is importance sampling. A
     [`Mode`][virgil.mode_search.Mode] records the objective at the mode, so
     that its Laplace ``ln Z`` and the pruning scores are on one footing.
     """

@@ -39,10 +39,10 @@ def test_the_binary_follows_the_kepler_orbit(make):
             onp.testing.assert_allclose(
                 [b.dra, b.ddec], [dra[i], ddec[i]], rtol=1e-9
             )
-        got = orbit._relative(MJD - T0)[2]
-        if isinstance(orbit, ThieleInnesOrbit):  # the sign is not determined
-            got, dz = abs(got), abs(dz)
-        onp.testing.assert_allclose(got, dz, rtol=1e-9)
+        if isinstance(orbit, StateVectorOrbit):  # Thiele–Innes: dz arbitrary
+            onp.testing.assert_allclose(
+                orbit._relative(MJD - T0)[2], dz, rtol=1e-9
+            )
 
 
 def test_a_state_vector_binds_a_scene_part_to_its_frame():
@@ -80,17 +80,33 @@ def test_epoch_snapshots_follow_the_kepler_orbit(make):
             )
 
 
-def test_a_face_on_thiele_innes_binary_has_a_gradient():
+def _sky(orbit):
+    binary = OrbitalBinary(orbit, 0.1).at(T0 + 13.0)
+    return np.stack([binary.dra, binary.ddec])
+
+
+def _thiele_innes_gradient(constants):
+    def sky(v):
+        return _sky(ThieleInnesOrbit(101.0, 7.0, 0.4, *v, t_ref=T0))
+
+    return jax.jacrev(sky)(np.asarray(constants))
+
+
+@pytest.mark.parametrize(
+    "constants",
+    [(8.0, -1.0, 1.0, 8.0), (8.0, 1.0, 1.0, -8.0), (8.0, 1e-6, 0.0, 8.0)],
+    ids=["face-on", "retrograde", "nearly face-on"],
+)
+@pytest.mark.parametrize("x64", [True, False])
+def test_a_face_on_thiele_innes_binary_has_a_gradient(constants, x64):
     with jax.enable_x64(True):
-
-        def dra(a, b, f, g):
-            orbit = ThieleInnesOrbit(101.0, 7.0, 0.4, a, b, f, g, t_ref=T0)
-            return OrbitalBinary(orbit, 0.1).at(T0 + 13.0).dra
-
-        face_on = (8.0, -1.0, 1.0, 8.0)  # A = G, B = -F
-        grads = jax.grad(dra, argnums=(0, 1, 2, 3))(*face_on)
-        assert all(onp.isfinite(g) for g in grads)
-        assert grads[1] != 0.0 and grads[3] != 0.0  # dra = B X + G Y
+        k = KeplerOrbit(101.0, 7.0, 0.4, 0.0, 0.0, 0.0, 1.0, t_ref=T0)
+        x, y = k._relative(13.0)[1::-1]  # the unit orbit's X and Y
+    with jax.enable_x64(x64):
+        got = _thiele_innes_gradient(constants)
+    # ddec = A X + F Y and dra = B X + G Y
+    want = [[0.0, x, 0.0, y], [x, 0.0, y, 0.0]]
+    onp.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-6)
 
 
 @pytest.mark.parametrize("ecc, inc", [(0.4, 0.0), (0.0, 55.0), (0.0, 0.0)])
@@ -100,6 +116,8 @@ def test_the_state_vector_gradient_holds_face_on_and_circular(ecc, inc):
         state = StateVectorOrbit.from_kepler(kepler)
         names = ("dra", "ddec", "vra", "vdec", "dz", "vz", "mu")
         x = onp.array([float(getattr(state, n)) for n in names])
+        if inc == 0.0:
+            x[4:6] = 0.0  # dz and vz exactly in the sky plane
 
         def sky(v):
             scene = OrbitalBinary(StateVectorOrbit(*v, t_ref=T0), 0.1)
