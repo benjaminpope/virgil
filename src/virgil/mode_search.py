@@ -415,8 +415,8 @@ def resample_move(
     Systematic resampling of ``ev.x`` by ``ev.log_w``, then ``n_moves`` BlackJAX
     HMC transitions per draw: step size by dual averaging to ``ACCEPT`` over
     ``N_WARM`` warm-up transitions on a pilot of the resampled set, jittered by
-    ``±JITTER``, trajectory ``⌈π/(2ε)⌉`` capped at ``L_MAX``, mass matrix
-    ``cov`` (the dominant mode's, else the weighted sample covariance). The
+    ``±JITTER``, trajectory ``⌈π/(2ε)⌉`` capped at ``L_MAX``, inverse mass
+    matrix ``cov`` (default: the weighted sample covariance of ``ev.x``). The
     weighted draws are already exact: the moves only rejuvenate duplicates.
 
     Source: Gilks & Berzuini (2001), Hoffman & Gelman (2014), Neal (2011).

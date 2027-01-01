@@ -497,6 +497,13 @@ class ThieleInnesOrbit(zdx.Base):
         Thiele–Innes constants (mas).
     t_ref : float, optional
         Reference time (MJD, static float64).
+
+    Notes
+    -----
+    Positions do not fix the sign of the line-of-sight motion (``dz``):
+    [`RVData`][virgil.orbits.RVData] and scene parts fixed to the orbit's
+    frame ([`Attached`][virgil.models.Attached]) refuse this class. Fit a
+    ``KeplerOrbit`` or ``StateVectorOrbit`` for those.
     """
 
     period: jax.Array
@@ -531,6 +538,9 @@ class ThieleInnesOrbit(zdx.Base):
         dt = _days_since(mjd, self.t_ref)
         x, y = _unit_orbit(dt, self.period, self.dt_peri, self.ecc)
         return self.B * x + self.G * y, self.A * x + self.F * y
+
+    def _relative(self, dt):
+        return self.to_kepler()._relative(dt)
 
     def to_kepler(self):
         """The :class:`KeplerOrbit` with these sky positions.
@@ -1100,6 +1110,12 @@ class StateVectorOrbit(zdx.Base):
         )
         return KeplerOrbit(*elements, t_ref=self.t_ref)
 
+    def _relative(self, dt):
+        return self.to_kepler()._relative(dt)
+
+    def _frame(self, dt):  # deliberate: also called by models.py
+        return self.to_kepler()._frame(dt)
+
     def relative(self, mjd):
         """``(dra, ddec, dz)`` (mas), as for
         [`KeplerOrbit.relative`][virgil.orbits.KeplerOrbit.relative]."""
@@ -1186,6 +1202,12 @@ class RVData(zdx.Base):
         distance_pc : float
             Distance (pc), which turns mas/day into km/s.
         """
+        if isinstance(orbit, ThieleInnesOrbit):
+            raise TypeError(
+                "RVData cannot use a ThieleInnesOrbit: positions alone do not "
+                "fix the sign of the line-of-sight motion. Fit a KeplerOrbit "
+                "or StateVectorOrbit with radial velocities."
+            )
         dt = self.dt + (self.t_ref - orbit.t_ref)
         vz = _velocity(orbit._relative, dt)[2]  # mas/day, positive receding
         v_rel = vz * distance_pc * _KMS_PER_MAS_DAY_PC

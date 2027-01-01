@@ -1,0 +1,78 @@
+"""ThieleInnesOrbit and StateVectorOrbit as the orbit of a scene."""
+
+import jax
+import numpy as onp
+import pytest
+
+from tests.test_epochs import _night
+from virgil.epochs import Epochs
+from virgil.models import Attached, OrbitalBinary, PointSource
+from virgil.orbits import (
+    KeplerOrbit,
+    RVData,
+    StateVectorOrbit,
+    ThieleInnesOrbit,
+)
+
+T0 = 60000.0
+MJD = T0 + onp.array([0.0, 13.0, 47.0, 88.0])
+
+
+def _kepler():
+    return KeplerOrbit(101.0, 7.0, 0.4, 55.0, 40.0, 70.0, 8.0, t_ref=T0)
+
+
+def _thiele_innes(k):
+    a, b, f, g = k.thiele_innes()[:4]
+    return ThieleInnesOrbit(k.period, k.dt_peri, k.ecc, a, b, f, g, t_ref=T0)
+
+
+@pytest.mark.parametrize("make", [_thiele_innes, StateVectorOrbit.from_kepler])
+def test_the_binary_follows_the_kepler_orbit(make):
+    with jax.enable_x64(True):
+        k = _kepler()
+        orbit = make(k)
+        dra, ddec, dz = k.relative(MJD)
+        for i, t in enumerate(MJD):
+            b = OrbitalBinary(orbit, 0.1).at(t)
+            onp.testing.assert_allclose(
+                [b.dra, b.ddec], [dra[i], ddec[i]], rtol=1e-9
+            )
+        # Omega < 180 here, so both give the line of sight of this orbit
+        got = orbit._relative(MJD - T0)[2]
+        onp.testing.assert_allclose(got, dz, rtol=1e-9)
+
+
+def test_a_state_vector_binds_a_scene_part_to_its_frame():
+    with jax.enable_x64(True):
+        k = _kepler()
+        got = Attached(PointSource(0.1), StateVectorOrbit.from_kepler(k))
+        want = Attached(PointSource(0.1), k)
+        a, b = got.at(MJD[1]), want.at(MJD[1])
+        onp.testing.assert_allclose(
+            [a.dra, a.ddec], [b.dra, b.ddec], rtol=1e-9
+        )
+
+
+def test_a_thiele_innes_orbit_refuses_radial_velocities():
+    data = RVData(MJD, onp.zeros(4), onp.ones(4), t_ref=T0)
+    with pytest.raises(TypeError, match="sign of the line-of-sight"):
+        data.model(_thiele_innes(_kepler()), 0.5, 0.0, 100.0)
+
+
+def test_a_thiele_innes_orbit_refuses_a_frame():
+    with pytest.raises(TypeError, match="sign of the line-of-sight"):
+        Attached(PointSource(0.1), _thiele_innes(_kepler()))
+
+
+@pytest.mark.parametrize("make", [_thiele_innes, StateVectorOrbit.from_kepler])
+def test_epoch_snapshots_follow_the_kepler_orbit(make):
+    epochs = Epochs({"a": _night(T0), "b": _night(T0 + 30.0)})
+    with jax.enable_x64(True):
+        k = _kepler()
+        got = epochs.snapshots(OrbitalBinary(make(k), 0.1))
+        want = epochs.snapshots(OrbitalBinary(k, 0.1))
+        for a, b in zip(got, want):
+            onp.testing.assert_allclose(
+                [a.dra, a.ddec], [b.dra, b.ddec], rtol=1e-9
+            )

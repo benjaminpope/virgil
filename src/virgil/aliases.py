@@ -192,7 +192,7 @@ def alias_bands(times, p_range):
     Returns
     -------
     list of AliasBand
-        Ordered by ``N`` (longest period last).
+        Ordered by ``N`` (longest period first).
     """
     times = onp.asarray(times, float)
     span = float(onp.ptp(times))

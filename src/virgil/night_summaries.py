@@ -105,6 +105,16 @@ class NightPeak:
         """``Σ`` at error ``scale`` (see ``precision``)."""
         return _inverse(self.precision(scale))
 
+    def best_scale(self, s_max):
+        """The error scale of each block that maximizes ``log_scale``,
+        ``√(χ²/n)`` clipped to ``[1 / s_max, s_max]``; 1 for an empty block or
+        a peak that cannot be rescaled."""
+        ok = (self.n > 0) & self.rescalable
+        hat = onp.clip(
+            onp.sqrt(self.chi2 / onp.where(ok, self.n, 1.0)), 1 / s_max, s_max
+        )
+        return onp.where(ok, hat, 1.0)
+
     def log_scale(self, scale):
         """``ln L_j(s) - ln L_j(1)`` for block scales ``s``: ``-Σ_g [n_g ln
         s_g + (χ²_g / 2)(s_g⁻² - 1)]`` (the mean is held at its ``s = 1``
@@ -424,10 +434,12 @@ def _eps_rule(n, a, b):
     return (1.0 + x) / 2.0, onp.log(w / w.sum())
 
 
-def keep_peaks(summaries, log_outlier, delta=DELTA):
+def keep_peaks(summaries, log_outlier, delta=DELTA, s_max=10.0):
     """The peaks the position-level likelihood needs.
 
-    A peak is kept iff ``(1 - ε_lo) L_j ≥ δ ε_lo e^{b_k}``: an orbit through it
+    A peak is kept iff ``(1 - ε_lo) L_j(ŝ) ≥ δ ε_lo e^{b_k}``, ``L_j(ŝ)`` its
+    likelihood at its best error scale (``NightPeak.best_scale``), so that the
+    choice does not depend on how large the quoted errors are: an orbit through it
     contributes at best ``(1 - ε) L_j`` to the night's mixture factor
     ``(1 - ε) e^{ℓ_k} + ε e^{b_k}``, with no Occam factor. ``ε_lo`` is the
     smallest Gauss–Jacobi node of the ``EPS_PRIOR`` integral of ε, with
@@ -442,6 +454,8 @@ def keep_peaks(summaries, log_outlier, delta=DELTA):
         normalization (``NightPeak.loglike``).
     delta : float, optional
         Reporting precision (default ``DELTA``).
+    s_max : float, optional
+        Bound of the error scale, as for ``outlier_log_density`` (default 10).
 
     Returns
     -------
@@ -457,7 +471,8 @@ def keep_peaks(summaries, log_outlier, delta=DELTA):
         keep = tuple(
             p
             for p in s.peaks
-            if onp.log1p(-eps) + p.loglike >= onp.log(delta * eps) + b
+            if onp.log1p(-eps) + p.loglike + p.log_scale(p.best_scale(s_max))
+            >= onp.log(delta * eps) + b
         )
         out.append(dataclasses.replace(s, peaks=keep))
     return tuple(out)
