@@ -758,6 +758,76 @@ def test_mirrored_t3_coordinates_raise_even_when_all_legs_match():
         assert read_oifits(hdul)["phi"].size == len(TRIANGLES)
 
 
+def _with_late_v2(tables):
+    """``tables`` as HDUs, the V² of (1, 3) stamped outside the exposure."""
+    hdul = build_hdulist(tables)
+    vis2 = hdul["OI_VIS2"].data
+    vis2["INT_TIME"] = 30.0
+    late = (vis2["STA_INDEX"] == (1, 3)).all(axis=1)
+    vis2["MJD"][late] += 136.0 / 86400.0
+    return hdul
+
+
+@pytest.mark.parametrize("fill", [0.0, onp.nan], ids=["zero", "nan"])
+def test_flagged_triangles_need_no_baseline(fill):
+    # A calibrated GRAVITY file with every closure phase flagged, no (u, v)
+    # for the failed rows, and one V² stamped 136 s after the others.
+    hdul = _with_late_v2(_tables())
+    vis2, t3 = hdul["OI_VIS2"].data, hdul["OI_T3"].data
+    failed = ~(vis2["STA_INDEX"] == (1, 3)).all(axis=1)
+    vis2["FLAG"][failed] = True
+    vis2["UCOORD"][failed] = vis2["VCOORD"][failed] = fill
+    t3["FLAG"] = True
+    for n in COORDS:
+        t3[n] = fill
+
+    record = read_oifits(hdul)
+    assert record["phi_flag"].all()
+    # One stand-in at (0, 0) for (1, 3), shared by its two triangles.
+    assert record["u"].size == len(PAIRS) + 1
+    assert record["u"][-1] == record["v"][-1] == 0.0
+    with pytest.warns(UserWarning, match="Every closure phase is flagged"):
+        data = OIData(hdul)
+    assert data.vis.size == 1 and not data.cp_flag
+    assert np.isfinite(model_loglike(TRUTH, data))
+
+
+@pytest.mark.parametrize("v2", [True, False], ids=["v2", "closure_only"])
+def test_stand_in_legs_are_never_matched(v2):
+    # A failed triangle comes first: the good rows sharing its legs at the
+    # same time must not pick up a stand-in (or a zero) for their (u, v).
+    tables = _tables()
+    if not v2:
+        del tables["OI_VIS2"]
+    hdul = _with_late_v2(tables) if v2 else build_hdulist(tables)
+    t3 = hdul["OI_T3"].data
+    t3["FLAG"][0] = True
+    for n in COORDS:
+        t3[n][0] = 0.0
+
+    if v2:
+        with pytest.warns(UserWarning, match="1 closure-phase triangle leg"):
+            data = OIData(hdul)
+    else:
+        data = OIData(hdul)
+    assert data.phi.size == len(TRIANGLES) - 1
+    assert np.allclose(data.model(TRUTH), data.flatten_data()[0], atol=1e-5)
+
+
+@pytest.mark.parametrize("amplitude_only", [False, True])
+def test_unflagged_triangle_without_coordinates_still_raises(amplitude_only):
+    hdul = _with_late_v2(_tables())
+    t3 = hdul["OI_T3"].data
+    for n in COORDS:
+        t3[n] = 0.0
+    if amplitude_only:  # a usable T3AMP is data too
+        t3["T3PHI"] = onp.nan
+        t3["T3AMP"] = 0.1
+        t3["T3AMPERR"] = 0.01
+    with pytest.raises(ValueError, match="cannot be placed"):
+        read_oifits(hdul)
+
+
 def _without_v2_of(pair, waves):
     """The complete file, and copies with ``pair``'s V² removed or flagged."""
     from virgil.oifits import build_hdulist

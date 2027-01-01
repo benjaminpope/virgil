@@ -298,6 +298,27 @@ def _phase_scale(hdu, column):
     )
 
 
+def _empty_triangles(hdu, mask, nwave):
+    """``OI_T3`` rows with no unflagged closure phase or triple amplitude."""
+    bad = onp.ones((int(mask.sum()), nwave), dtype=bool)
+    for name in ("T3PHI", "T3AMP"):
+        if {name, f"{name}ERR"} <= set(hdu.columns.names):
+            values = _column(hdu, name, mask, nwave)
+            errors = _column(hdu, f"{name}ERR", mask, nwave)
+            bad &= _flags(hdu, mask, nwave, values, errors)
+    return bad.all(axis=1)
+
+
+def _placeable(u, v):
+    """Whether ``OI_T3`` coordinates can place a baseline."""
+    return bool(onp.isfinite(u) and onp.isfinite(v) and (u != 0 or v != 0))
+
+
+def _unplaced(empty, u1, v1, u2, v2):
+    """A triangle with no data and no usable coordinates: nothing to check."""
+    return bool(empty and not (_placeable(u1, v1) and _placeable(u2, v2)))
+
+
 class _BaselineLookup:
     """Find the sample index of a baseline at a given epoch and channel.
 
@@ -315,12 +336,25 @@ class _BaselineLookup:
         self._lenders = frozenset()  # of those, the ones with no OI_T3
         self._lent = {}  # lender -> the one OI_T3 INSNAME using it
 
-    def add(self, ins, pair, mjd, exposure, start, nwave, wave=None, time=0.0):
+    def add(
+        self,
+        ins,
+        pair,
+        mjd,
+        exposure,
+        start,
+        nwave,
+        wave=None,
+        time=0.0,
+        findable=True,
+    ):
+        """Record a row; with ``findable=False`` nothing can match it."""
         if wave is not None:
             self._waves.setdefault(ins, onp.asarray(wave, dtype=float))
-        key = (ins, int(pair[0]), int(pair[1]))
-        row = (float(mjd), exposure, start, nwave, float(time))
-        self._rows.setdefault(key, []).append(row)
+        if findable:
+            key = (ins, int(pair[0]), int(pair[1]))
+            row = (float(mjd), exposure, start, nwave, float(time))
+            self._rows.setdefault(key, []).append(row)
         self._order.append((start, nwave, float(mjd), ins, float(time)))
         self._pairs.append((int(pair[0]), int(pair[1])))
         self._parent[start] = start
@@ -496,7 +530,10 @@ def _read_visibilities(tables, wavelengths, target_id, extras=()):
             mjd = _mjd(hdu, mask)
             time = _time(hdu, mask)
             ins = _lookup_key(hdu)
+            empty = _empty_triangles(hdu, mask, nwave)
             for row, (a, b, c) in enumerate(sta_index):
+                if _unplaced(empty[row], u1[row], v1[row], u2[row], v2[row]):
+                    continue  # _read_closure_phases adds its stand-ins
                 legs = (
                     ((a, b), u1[row], v1[row]),
                     ((b, c), u2[row], v2[row]),
@@ -520,9 +557,9 @@ def _read_visibilities(tables, wavelengths, target_id, extras=()):
 
         n = start
         record = {
-            "u": onp.concatenate(u),
-            "v": onp.concatenate(v),
-            "wavel": onp.concatenate(wavel),
+            "u": onp.concatenate([onp.zeros(0), *u]),
+            "v": onp.concatenate([onp.zeros(0), *v]),
+            "wavel": onp.concatenate([onp.zeros(0), *wavel]),
             "vis": onp.full(n, onp.nan),
             "d_vis": onp.full(n, onp.nan),
             "vis_flag": onp.ones(n, dtype=bool),
@@ -615,9 +652,7 @@ def _check_t3_coordinates(legs_uv, founds, record, ins, triangle, mjd):
     for k, found in enumerate(founds):
         if found is None:
             uu, vv = legs_uv[k]
-            if not (onp.isfinite(uu) and onp.isfinite(vv)) or (
-                uu == 0 and vv == 0
-            ):
+            if not _placeable(uu, vv):
                 raise ValueError(
                     f"{where} has a leg with no visibility row, and its OI_T3 "
                     f"coordinates ({uu}, {vv}) are NaN or zero, so the leg "
@@ -627,9 +662,7 @@ def _check_t3_coordinates(legs_uv, founds, record, ins, triangle, mjd):
         if found is None or found[0] >= record["u"].size:
             continue
         ut, vt = legs_uv[j]
-        if not (onp.isfinite(ut) and onp.isfinite(vt)) or (
-            ut == 0 and vt == 0
-        ):
+        if not _placeable(ut, vt):
             continue
         us, vs = record["u"][found[0]], record["v"][found[0]]
         if onp.hypot(us - ut, vs - vt) > 0.1 * max(onp.hypot(us, vs), 1.0):
@@ -647,13 +680,16 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
 
     Legs with no visibility row get flagged samples appended to ``record`` and
     registered in ``lookup``; see
-    [closure-phase triangles](../oifits_files.md#closure-phases).
+    [closure-phase triangles](../oifits_files.md#closure-phases). A fully
+    flagged triangle with unusable coordinates gets stand-ins that nothing
+    else can match.
     """
     phi, d_phi, phi_flag = [], [], []
     i_cps = ([], [], [])
     extra = {"u": [], "v": [], "wavel": []}
     n_samples = record["u"].size
     n_unmatched = 0  # legs with no visibility row in either orientation
+    stand_ins = {}  # (ins, a, b, mjd, time) -> stand-in sample
     lookup.set_closure_tables(
         _lookup_key(hdu)
         for hdu in tables["OI_T3"]
@@ -672,6 +708,7 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
         time = _time(hdu, mask)
         ins = _lookup_key(hdu)
         channels = onp.arange(nwave)
+        empty = _empty_triangles(hdu, mask, nwave)
         coords = (
             [
                 _column(hdu, name, mask)
@@ -689,7 +726,7 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
                 if found is not None and found[1] != nwave:
                     found = None
                 founds.append(found)
-            legs_uv = None
+            legs_uv, unplaced = None, False
             if coords is not None or None in founds:
                 if coords is None:
                     coords = [
@@ -703,21 +740,27 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
                     ]
                 u1, v1, u2, v2 = (x[row] for x in coords)
                 legs_uv = ((u1, v1), (u2, v2), (u1 + u2, v1 + v2))
-                _check_t3_coordinates(
-                    legs_uv, founds, record, ins, (a, b, c), mjd[row]
-                )
+                unplaced = _unplaced(empty[row], u1, v1, u2, v2)
+                if not unplaced:
+                    _check_t3_coordinates(
+                        legs_uv, founds, record, ins, (a, b, c), mjd[row]
+                    )
             for k, (leg, pair) in enumerate(zip(i_cps, pairs)):
                 found = founds[k]
                 if found is None:
                     reverse = lookup.find_leg(
                         ins, pair[::-1], mjd[row], wave, time[row]
                     )
-                    if reverse is None or reverse[1] != nwave:
-                        n_unmatched += 1
-                    else:
+                    reversed_leg = reverse is not None and reverse[1] == nwave
+                    if reversed_leg:
                         # The same baseline: keep it in the triangle's frame.
                         starts.append(reverse[0])
-                    uu, vv = legs_uv[k]
+                    key = (ins, *map(int, pair), mjd[row], time[row])
+                    found = stand_ins.get(key) if unplaced else None
+                if found is None:
+                    if not (reversed_leg or unplaced):
+                        n_unmatched += 1
+                    uu, vv = (0.0, 0.0) if unplaced else legs_uv[k]
                     lookup.add(
                         ins,
                         pair,
@@ -727,8 +770,11 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
                         nwave,
                         wave,
                         time[row],
+                        findable=not unplaced,
                     )
                     found = (n_samples, nwave)
+                    if unplaced:
+                        stand_ins[key] = found
                     n_samples += nwave
                     extra["u"].append(onp.full(nwave, uu))
                     extra["v"].append(onp.full(nwave, vv))
