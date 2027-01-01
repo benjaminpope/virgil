@@ -1,1 +1,1 @@
-A `MultipoleDisk` Gaussian process given no radial range can be built with a traced profile radius, inside `jax.jit` or a model function.
+A `MultipoleDisk` Gaussian process given no radial range now follows the profile as its radius changes, including in fits and inside `jax.jit`. Its `r_in` and `r_out` stay `None`, so `prior.nodes()`, `.draws()` and `harmonics.coefficients(r)` called on it directly now raise (use `disk.gp_sites()`), and a detection null distribution saved for such a model no longer matches.

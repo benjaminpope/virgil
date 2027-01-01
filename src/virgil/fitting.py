@@ -190,6 +190,10 @@ class _Objective(eqx.Module):
     likelihoods: tuple
     flat: bool = eqx.field(static=True)
     boxed: bool = eqx.field(static=True)
+    # Whether any dataset's covariance depends on the model
+    # (``OIData.has_model_covariance``); read here, where the data are
+    # concrete, as ``fit`` picks its method inside ``jax.eval_shape``.
+    _has_gains: bool = eqx.field(static=True)
 
     def __init__(
         self,
@@ -206,6 +210,9 @@ class _Objective(eqx.Module):
         self.flat = flat
         self.boxed = boxed
         self.data = tuple(data) if isinstance(data, (list, tuple)) else (data,)
+        self._has_gains = any(
+            getattr(d, "has_model_covariance", False) for d in self.data
+        )
         self.likelihoods = tuple(likelihoods)
         self.priors = {path: _traced(p) for path, p in priors.items()}
         self.regularizers = tuple(regularizers)
@@ -250,14 +257,6 @@ class _Objective(eqx.Module):
                         )
                 if is_flux_param(path):
                     _check_positive_flux_prior(path, prior)
-
-    @property
-    def _has_gains(self):
-        """Whether any dataset's covariance depends on the model: gains, or
-        marginalized flux scales (``OIData.has_model_covariance``)."""
-        return any(
-            getattr(d, "has_model_covariance", False) for d in self.data
-        )
 
     @property
     def paths(self):

@@ -313,7 +313,8 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         The decoder's input; any shape.
     decoder : callable
         A jax-traceable ``decoder(latent)``, e.g. an ``equinox.Module``;
-        its arrays are held fixed by ``fit``.
+        its arrays are held fixed by ``fit``. A float32 decoder is evaluated
+        in float32, also inside a float64 fit.
     channel : int, optional
         The channel of a cube-valued decoder (default ``None``: a 2D image).
     output : {"linear", "log"}, optional

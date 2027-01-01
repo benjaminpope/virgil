@@ -2206,7 +2206,8 @@ def _profile_curves(model, r):
             has_alpha = True
         alpha += i0 * a
         if part.harmonics is not None and part.harmonics.degree:
-            h = onp.asarray(part.harmonics.image_harmonics(r))
+            ranged = part._ranged(part.harmonics)
+            h = onp.asarray(ranged.image_harmonics(r))
             first = onp.abs(h[1])
             lop += i0 * onp.broadcast_to(first, r.shape)
             has_lop = True

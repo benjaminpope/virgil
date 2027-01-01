@@ -3,6 +3,7 @@
 import jax
 import jax.numpy as np
 import numpy as onp
+import numpyro.distributions as dist
 import pytest
 
 from virgil.detection import bootstrap_null
@@ -521,6 +522,15 @@ def test_an_epoch_left_with_no_gain_mode_has_no_model_covariance():
     assert not first.has_model_covariance
     assert second.has_model_covariance
     # The declared term is still accepted, and changes nothing.
+    # fit takes the least-squares solver, as for data without gains.
+    plain = data.split_by_epoch()[0]
+    priors = {"flux": dist.Uniform(0.0, 0.2)}
+    results = [fit(TRUTH, priors, d) for d in (first, plain)]
+    assert [r.info["method"] for r in results] == ["lm", "lm"]
+    assert float(results[0].values["flux"]) == pytest.approx(
+        float(results[1].values["flux"]), rel=1e-6
+    )
+    assert fit(TRUTH, priors, first, method="lm").info["method"] == "lm"
     assert float(
         model_loglike(TRUTH, first, vis_gain_modes=0.5)
     ) == pytest.approx(
