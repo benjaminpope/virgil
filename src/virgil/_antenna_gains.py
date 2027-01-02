@@ -104,7 +104,9 @@ def marginal(model, vis, w, interval, a1, a2, n_s, n_a, tau_a, tau_p, steps):
     the solution. Returns ``(lam, phi, norm, step)``, ``lam`` and ``phi`` of shape
     ``(S, N)`` and ``norm`` the ``½ log det H`` terms plus the prior
     normalization (without the ½ Σ prior χ², which the residuals carry);
-    ``step`` is the size of the last step (small once converged).
+    ``step`` is the size of the last step (small once converged) and ``left``
+    the Newton decrement ``½ gᵀH⁻¹g`` at the solution: about how many nats
+    ln L is short of the converged gains.
     """
     k1 = interval * n_a + a1
     k2 = interval * n_a + a2
@@ -114,8 +116,7 @@ def marginal(model, vis, w, interval, a1, a2, n_s, n_a, tau_a, tau_p, steps):
         v = np.exp(lam[k1] + lam[k2] + 1j * (phi[k1] - phi[k2])) * model
         return v, vis - v
 
-    def step(carry, _):
-        lam, phi = carry
+    def newton(lam, phi):
         v, r = state(lam, phi)
         z = w * np.conj(r) * v
         a, b = np.real(z), np.imag(z)
@@ -124,11 +125,15 @@ def marginal(model, vis, w, interval, a1, a2, n_s, n_a, tau_a, tau_p, steps):
         h_lam, h_phi = _hessians(
             w * np.abs(v) ** 2, k1, k2, n_s, n_a, tau_a, tau_p
         )
-        d_lam = _solve(h_lam, g_lam.reshape(n_s, n_a))
-        d_phi = _solve(h_phi, g_phi.reshape(n_s, n_a))
+        d_lam = _solve(h_lam, g_lam.reshape(n_s, n_a)).reshape(-1)
+        d_phi = _solve(h_phi, g_phi.reshape(n_s, n_a)).reshape(-1)
+        return g_lam, g_phi, d_lam, d_phi
+
+    def step(carry, _):
+        lam, phi = carry
+        _, _, d_lam, d_phi = newton(lam, phi)
         # a step beyond one e-fold or one radian is not trusted
-        d_lam = np.clip(d_lam.reshape(-1), -1.0, 1.0)
-        d_phi = np.clip(d_phi.reshape(-1), -1.0, 1.0)
+        d_lam, d_phi = np.clip(d_lam, -1.0, 1.0), np.clip(d_phi, -1.0, 1.0)
         size = np.maximum(np.max(np.abs(d_lam)), np.max(np.abs(d_phi)))
         return (lam - d_lam, phi - d_phi), size
 
@@ -141,4 +146,12 @@ def marginal(model, vis, w, interval, a1, a2, n_s, n_a, tau_a, tau_p, steps):
     norm = 0.5 * (_logdet(h_lam) + _logdet(h_phi)) + n_s * n_a * (
         np.log(tau_a) + np.log(tau_p)
     )
-    return lam.reshape(n_s, n_a), phi.reshape(n_s, n_a), norm, sizes[-1]
+    g_lam, g_phi, d_lam, d_phi = newton(lam, phi)
+    left = 0.5 * (g_lam @ d_lam + g_phi @ d_phi)
+    return (
+        lam.reshape(n_s, n_a),
+        phi.reshape(n_s, n_a),
+        norm,
+        sizes[-1],
+        left,
+    )

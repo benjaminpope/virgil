@@ -221,7 +221,9 @@ def test_squared_visibilities_with_a_star_warn_of_the_180_degree_turn():
     # kernel phases fix the orientation
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        combine(DATASETS, [_group(0, [TRUTH] * 3)], spec=EnsembleSpec(min_kept=1))
+        combine(
+            DATASETS, [_group(0, [TRUTH] * 3)], spec=EnsembleSpec(min_kept=1)
+        )
 
 
 def test_identical_members_have_zero_spread():
