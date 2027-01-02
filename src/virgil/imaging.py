@@ -3525,7 +3525,8 @@ def error_scale(
     and refit, until ``s`` settles at 1: the latents are held at the fitted MAP,
     so one call can be tens of percent from the evidence maximum. A call that
     does not converge also returns 1, with a warning (``report["converged"]``
-    is then False). Refit before choosing hyperparameters (bars that are too large make the evidence
+    is then False). A noise group with under one effective degree of freedom
+    keeps 1 too, with a warning. Refit before choosing hyperparameters (bars that are too large make the evidence
     over-regularize). ``s > 2`` means a failed model or calibration problem, not
     a noise fix, and warns.
 

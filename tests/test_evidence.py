@@ -1757,5 +1757,6 @@ def test_laplace_draws_use_the_priors_of_the_other_parameters(monkeypatch):
     laplace_samples(result, data, 400, jax.random.PRNGKey(1), priors=priors)
     flux, dra = seen["companion.flux"], seen["companion.dra"]
     assert onp.all((flux >= 1e-5) & (flux <= 1e-2))
-    # limit: statistical: 400 draws give sd to 3.5%, so 1.2 is 5.7 of those
-    assert dra.std() < 1.2 * 0.05
+    # limit: statistical: 400 draws give sd to 3.5%, so 0.8 and 1.2 are 5.7
+    # of those, p = 1e-8
+    assert 0.8 * 0.05 < dra.std() < 1.2 * 0.05

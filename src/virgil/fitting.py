@@ -862,7 +862,7 @@ def fit(
         A converged ``float32`` LM or L-BFGS fit is restarted from its end point
         until the loss falls by no more than its ``float32`` rounding, since one
         round can stop far short; ``steps`` counts every round, and ``converged``
-        is False if the loss still falls after five restarts.
+        is False if the loss still falls after eight restarts.
     likelihoods : sequence, optional
         Further terms, e.g. [`PositionData.term`][virgil.orbits.PositionData.term].
     time_limit : float, optional
