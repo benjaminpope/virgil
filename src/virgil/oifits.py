@@ -314,9 +314,12 @@ def _placeable(u, v):
     return bool(onp.isfinite(u) and onp.isfinite(v) and (u != 0 or v != 0))
 
 
-def _unplaced(empty, u1, v1, u2, v2):
-    """A triangle with no data and no usable coordinates: nothing to check."""
-    return bool(empty and not (_placeable(u1, v1) and _placeable(u2, v2)))
+def _unreadable(empty, legs_uv, founds=(None, None, None)):
+    """A triangle with no data, missing a leg its (u, v) cannot place."""
+    return bool(empty) and any(
+        found is None and not _placeable(*uv)
+        for found, uv in zip(founds, legs_uv)
+    )
 
 
 class _BaselineLookup:
@@ -336,25 +339,12 @@ class _BaselineLookup:
         self._lenders = frozenset()  # of those, the ones with no OI_T3
         self._lent = {}  # lender -> the one OI_T3 INSNAME using it
 
-    def add(
-        self,
-        ins,
-        pair,
-        mjd,
-        exposure,
-        start,
-        nwave,
-        wave=None,
-        time=0.0,
-        findable=True,
-    ):
-        """Record a row; with ``findable=False`` nothing can match it."""
+    def add(self, ins, pair, mjd, exposure, start, nwave, wave=None, time=0.0):
         if wave is not None:
             self._waves.setdefault(ins, onp.asarray(wave, dtype=float))
-        if findable:
-            key = (ins, int(pair[0]), int(pair[1]))
-            row = (float(mjd), exposure, start, nwave, float(time))
-            self._rows.setdefault(key, []).append(row)
+        key = (ins, int(pair[0]), int(pair[1]))
+        row = (float(mjd), exposure, start, nwave, float(time))
+        self._rows.setdefault(key, []).append(row)
         self._order.append((start, nwave, float(mjd), ins, float(time)))
         self._pairs.append((int(pair[0]), int(pair[1])))
         self._parent[start] = start
@@ -532,13 +522,13 @@ def _read_visibilities(tables, wavelengths, target_id, extras=()):
             ins = _lookup_key(hdu)
             empty = _empty_triangles(hdu, mask, nwave)
             for row, (a, b, c) in enumerate(sta_index):
-                if _unplaced(empty[row], u1[row], v1[row], u2[row], v2[row]):
-                    continue  # _read_closure_phases adds its stand-ins
                 legs = (
                     ((a, b), u1[row], v1[row]),
                     ((b, c), u2[row], v2[row]),
                     ((a, c), u1[row] + u2[row], v1[row] + v2[row]),
                 )
+                if _unreadable(empty[row], [leg[1:] for leg in legs]):
+                    continue  # no samples at made-up (u, v)
                 for pair, uu, vv in legs:
                     if (
                         lookup.find(ins, pair, mjd[row], time=time[row])
@@ -681,15 +671,14 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
     Legs with no visibility row get flagged samples appended to ``record`` and
     registered in ``lookup``; see
     [closure-phase triangles](../oifits_files.md#closure-phases). A fully
-    flagged triangle with unusable coordinates gets stand-ins that nothing
-    else can match.
+    flagged triangle that cannot be placed is left out; the second value
+    returned marks the samples read, of all those in the ``OI_T3`` tables.
     """
-    phi, d_phi, phi_flag = [], [], []
+    phi, d_phi, phi_flag, kept = [], [], [], []
     i_cps = ([], [], [])
     extra = {"u": [], "v": [], "wavel": []}
     n_samples = record["u"].size
     n_unmatched = 0  # legs with no visibility row in either orientation
-    stand_ins = {}  # (ins, a, b, mjd, time) -> stand-in sample
     lookup.set_closure_tables(
         _lookup_key(hdu)
         for hdu in tables["OI_T3"]
@@ -709,6 +698,7 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
         ins = _lookup_key(hdu)
         channels = onp.arange(nwave)
         empty = _empty_triangles(hdu, mask, nwave)
+        read = onp.ones(len(sta_index), dtype=bool)
         coords = (
             [
                 _column(hdu, name, mask)
@@ -726,7 +716,7 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
                 if found is not None and found[1] != nwave:
                     found = None
                 founds.append(found)
-            legs_uv, unplaced = None, False
+            legs_uv = None
             if coords is not None or None in founds:
                 if coords is None:
                     coords = [
@@ -740,27 +730,24 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
                     ]
                 u1, v1, u2, v2 = (x[row] for x in coords)
                 legs_uv = ((u1, v1), (u2, v2), (u1 + u2, v1 + v2))
-                unplaced = _unplaced(empty[row], u1, v1, u2, v2)
-                if not unplaced:
-                    _check_t3_coordinates(
-                        legs_uv, founds, record, ins, (a, b, c), mjd[row]
-                    )
+                if _unreadable(empty[row], legs_uv, founds):
+                    read[row] = False  # no data, and nowhere to put a leg
+                    continue
+                _check_t3_coordinates(
+                    legs_uv, founds, record, ins, (a, b, c), mjd[row]
+                )
             for k, (leg, pair) in enumerate(zip(i_cps, pairs)):
                 found = founds[k]
                 if found is None:
                     reverse = lookup.find_leg(
                         ins, pair[::-1], mjd[row], wave, time[row]
                     )
-                    reversed_leg = reverse is not None and reverse[1] == nwave
-                    if reversed_leg:
+                    if reverse is None or reverse[1] != nwave:
+                        n_unmatched += 1
+                    else:
                         # The same baseline: keep it in the triangle's frame.
                         starts.append(reverse[0])
-                    key = (ins, *map(int, pair), mjd[row], time[row])
-                    found = stand_ins.get(key) if unplaced else None
-                if found is None:
-                    if not (reversed_leg or unplaced):
-                        n_unmatched += 1
-                    uu, vv = (0.0, 0.0) if unplaced else legs_uv[k]
+                    uu, vv = legs_uv[k]
                     lookup.add(
                         ins,
                         pair,
@@ -770,11 +757,8 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
                         nwave,
                         wave,
                         time[row],
-                        findable=not unplaced,
                     )
                     found = (n_samples, nwave)
-                    if unplaced:
-                        stand_ins[key] = found
                     n_samples += nwave
                     extra["u"].append(onp.full(nwave, uu))
                     extra["v"].append(onp.full(nwave, vv))
@@ -785,6 +769,7 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
         phi.append(values.reshape(-1))
         d_phi.append(errors.reshape(-1))
         phi_flag.append(flag.reshape(-1))
+        kept.append(onp.repeat(read, nwave))
 
     if n_unmatched:
         warnings.warn(
@@ -808,15 +793,20 @@ def _read_closure_phases(tables, wavelengths, target_id, lookup, record):
             [record["vis_flag"], onp.ones(n_extra, dtype=bool)]
         )
 
-    return {
-        "phi": onp.concatenate(phi),
-        "d_phi": onp.concatenate(d_phi),
-        "phi_flag": onp.concatenate(phi_flag),
-        "i_cps1": onp.concatenate(i_cps[0]).astype(int),
-        "i_cps2": onp.concatenate(i_cps[1]).astype(int),
-        "i_cps3": onp.concatenate(i_cps[2]).astype(int),
+    kept = onp.concatenate(kept)
+    i_cps1, i_cps2, i_cps3 = (
+        onp.concatenate([onp.zeros(0, int), *leg]).astype(int) for leg in i_cps
+    )
+    closures = {
+        "phi": onp.concatenate(phi)[kept],
+        "d_phi": onp.concatenate(d_phi)[kept],
+        "phi_flag": onp.concatenate(phi_flag)[kept],
+        "i_cps1": i_cps1,
+        "i_cps2": i_cps2,
+        "i_cps3": i_cps3,
         "cp_flag": True,
     }
+    return closures, kept
 
 
 # deliberate: absolute phases (VISPHI) from OI_VIS rows aligned to the visibility samples, for files whose phases are not closure phases
@@ -874,7 +864,9 @@ def _read_absolute_phases(tables, wavelengths, target_id, lookup, n_samples):
 
 
 # deliberate: reads the requested extra observables into the finished record, whose sample order they must follow
-def _read_extras(tables, wavelengths, target_id, lookup, record, extras):
+def _read_extras(
+    tables, wavelengths, target_id, lookup, record, extras, t3_kept
+):
     """Read the requested extra observables into ``record`` (in place)."""
     if not extras:
         return
@@ -895,7 +887,9 @@ def _read_extras(tables, wavelengths, target_id, lookup, record, extras):
             flag = _flags(hdu, mask, nwave, values, errors)
             for key, x in zip(out, (values, errors, flag)):
                 out[key].append(x.reshape(-1))
-        record["t3amp"] = {key: onp.concatenate(x) for key, x in out.items()}
+        record["t3amp"] = {
+            key: onp.concatenate(x)[t3_kept] for key, x in out.items()
+        }
     if "visamp" in extras:
         if "OI_VIS" not in tables:
             raise ValueError("extras 'visamp' needs an OI_VIS table.")
@@ -1140,12 +1134,12 @@ def _read_hdulist(
         target_id = int(target)
 
     record, lookup = _read_visibilities(tables, wavelengths, target_id, extras)
+    t3_kept = None
     if "OI_T3" in tables:
-        record.update(
-            _read_closure_phases(
-                tables, wavelengths, target_id, lookup, record
-            )
+        closures, t3_kept = _read_closure_phases(
+            tables, wavelengths, target_id, lookup, record
         )
+        record.update(closures)
     elif "visphi" not in extras and any(
         "VISPHI" in h.columns.names for h in tables.get("OI_VIS", [])
     ):
@@ -1166,7 +1160,9 @@ def _read_hdulist(
             cp_flag=False,
         )
 
-    _read_extras(tables, wavelengths, target_id, lookup, record, extras)
+    _read_extras(
+        tables, wavelengths, target_id, lookup, record, extras, t3_kept
+    )
     record["mjd"], record["frame"] = lookup.times(frame_mjd)
     record["stations"] = lookup.stations()
     widths = None
@@ -1216,7 +1212,11 @@ def _concat_records(records):
                 f"Files disagree on {key}: they must all hold the same kinds "
                 "of visibility and phase observables."
             )
-    with_phases = {onp.size(record["phi"]) > 0 for record in records}
+    # A file whose closure phases were all left out still holds that kind.
+    with_phases = {
+        bool(record["cp_flag"]) or onp.size(record["phi"]) > 0
+        for record in records
+    }
     if len(with_phases) > 1:
         raise ValueError(
             "Some files have phases and others do not: read them "

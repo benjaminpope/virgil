@@ -46,7 +46,7 @@ A leg with no such visibility row it may use, or stored only reversed as $(b, a)
 
 For a triangle with a leg that has no visibility row, the reader raises unless those coordinates are finite and non-zero (older AMI and legacy writers leave them NaN or 0). Whenever they are finite and non-zero they must agree within 10% with the triangle's legs that do have a visibility row, since a table written with the opposite baseline direction would fit a mirrored closure phase; NaN or zero coordinates on a fully matched triangle are ignored.
 
-A triangle with no unflagged closure phase or `T3AMP` need not be placed (a calibrated GRAVITY file can hold failed rows with zero coordinates and no matching baseline). If its coordinates are NaN or zero they are not checked, and each leg with no visibility row gets a flagged stand-in sample at $(0, 0)$ that no other row can use.
+A triangle with no unflagged closure phase or `T3AMP` that cannot be placed (a leg with no visibility row, and NaN or zero coordinates for it) is left out instead, as some calibrated GRAVITY files need. No sample is made up for it.
 
 ## Frames and times {#frames}
 

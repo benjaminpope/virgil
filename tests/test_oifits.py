@@ -782,10 +782,10 @@ def test_flagged_triangles_need_no_baseline(fill):
         t3[n] = fill
 
     record = read_oifits(hdul)
+    # The two triangles with a (1, 3) leg are left out; no sample is made up.
+    assert record["phi"].size == len(TRIANGLES) - 2
     assert record["phi_flag"].all()
-    # One stand-in at (0, 0) for (1, 3), shared by its two triangles.
-    assert record["u"].size == len(PAIRS) + 1
-    assert record["u"][-1] == record["v"][-1] == 0.0
+    assert record["u"].size == len(PAIRS)
     with pytest.warns(UserWarning, match="Every closure phase is flagged"):
         data = OIData(hdul)
     assert data.vis.size == 1 and not data.cp_flag
@@ -793,25 +793,62 @@ def test_flagged_triangles_need_no_baseline(fill):
 
 
 @pytest.mark.parametrize("v2", [True, False], ids=["v2", "closure_only"])
-def test_stand_in_legs_are_never_matched(v2):
+def test_unplaceable_triangle_leaves_the_others_intact(v2):
     # A failed triangle comes first: the good rows sharing its legs at the
-    # same time must not pick up a stand-in (or a zero) for their (u, v).
+    # same time must not pick up its zeros as their (u, v).
     tables = _tables()
     if not v2:
         del tables["OI_VIS2"]
     hdul = _with_late_v2(tables) if v2 else build_hdulist(tables)
     t3 = hdul["OI_T3"].data
+    rows = onp.arange(1.0, len(TRIANGLES) + 1).reshape(t3["T3AMP"].shape)
+    t3["T3AMP"], t3["T3AMPERR"] = rows, 0.1
     t3["FLAG"][0] = True
     for n in COORDS:
         t3[n][0] = 0.0
 
     if v2:
         with pytest.warns(UserWarning, match="1 closure-phase triangle leg"):
-            data = OIData(hdul)
+            record = read_oifits(hdul, extras=("t3amp",))
     else:
-        data = OIData(hdul)
+        record = read_oifits(hdul, extras=("t3amp",))
+    # With V² the row cannot be placed; without, the other rows place it.
+    read = [2.0, 3.0, 4.0] if v2 else [1.0, 2.0, 3.0, 4.0]
+    assert record["t3amp"]["value"].ravel().tolist() == read
+    data = OIData(record)
     assert data.phi.size == len(TRIANGLES) - 1
-    assert np.allclose(data.model(TRUTH), data.flatten_data()[0], atol=1e-5)
+    model = data.model(TRUTH)[: data.vis.size + data.phi.size]
+    observed = data.flatten_data()[0][: model.size]
+    assert np.allclose(model, observed, atol=1e-5)
+
+
+def test_third_t3_leg_must_be_placeable_too():
+    hdul = _with_late_v2(_tables())
+    t3 = hdul["OI_T3"].data
+    t3["FLAG"][0] = True
+    t3["U2COORD"][0] = -t3["U1COORD"][0]
+    t3["V2COORD"][0] = -t3["V1COORD"][0]
+    with pytest.warns(UserWarning, match="closure-phase triangle leg"):
+        assert read_oifits(hdul)["phi"].size == len(TRIANGLES) - 1
+
+
+def test_file_with_no_readable_triangle_still_combines():
+    hdul = build_hdulist(_tables())
+    vis2, t3 = hdul["OI_VIS2"].data, hdul["OI_T3"].data
+    vis2["INT_TIME"] = 30.0
+    vis2["MJD"] += 136.0 / 86400.0  # no V² row shares the triangles' time
+    t3["FLAG"] = True
+    for n in COORDS:
+        t3[n] = 0.0
+
+    record = read_oifits(hdul)
+    assert record["phi"].size == record["i_cps1"].size == 0
+    with pytest.warns(UserWarning, match="Every closure phase is flagged"):
+        data = OIData(hdul)
+    assert data.vis.size == len(PAIRS) and not data.cp_flag
+    both = read_oifits([hdul, build_hdulist(_tables())])
+    assert both["phi"].size == len(TRIANGLES)
+    assert OIData(both).phi.size == len(TRIANGLES)
 
 
 @pytest.mark.parametrize("amplitude_only", [False, True])
