@@ -484,6 +484,31 @@ def test_offset_with_gains_is_pinned_by_the_phase_prior():
     assert onp.all(onp.abs(onp.asarray(result.values["cal.offset"])) < 0.8)
 
 
+def test_gain_shortfall_is_the_ln_l_still_to_be_had():
+    # the warning threshold is in nats: compare with a converged solve
+    scene = _scene("binary")
+    v = _vals(dra=30.0, ddec=-20.0, q=0.5)
+    data, *_ = _data(scene, v, phase=0.3, amp=0.1, sigma=0.02)
+
+    def solve(steps):
+        nuis = _nuis(
+            data,
+            antenna_gains=True,
+            gain_steps=steps,
+            gain_amp_width=0.2,
+            gain_phase_width=1.0,
+        )
+        term = data.term(scene, nuis)
+        r, log_norm = term.residuals_and_log_norm(v)
+        return term, -0.5 * onp.sum(onp.asarray(r) ** 2) - float(log_norm)
+
+    term, short = solve(2)
+    gained = solve(30)[1] - short
+    assert float(term._gain_convergence(v)[1]) == pytest.approx(
+        gained, rel=0.2
+    )
+
+
 @pytest.mark.parametrize("gain_steps, converged", [(1, False), (8, True)])
 def test_unconverged_antenna_gains_warn(gain_steps, converged):
     # one Gauss-Newton step from g = 1 cannot follow phase errors of a radian

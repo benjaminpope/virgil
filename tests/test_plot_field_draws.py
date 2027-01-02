@@ -260,4 +260,6 @@ def test_a_cut_is_not_drawn_beyond_the_image():
         if line.get_label().startswith(("vertical", "horizontal")):
             assert onp.abs(s).max() == 16.0  # both span the longer side
             assert onp.isnan(y[onp.abs(s) > half]).all()
-            assert onp.isfinite(y[onp.abs(s) < half - 1.0]).all()
+            inside = y[onp.abs(s) <= half]
+            # a uniform image: a flat cut right out to the pixel edges
+            onp.testing.assert_allclose(inside, inside.max())

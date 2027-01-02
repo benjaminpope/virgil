@@ -1831,7 +1831,8 @@ def _cut(image, pa_deg, pixel_scale, offsets):
     t = onp.deg2rad(pa_deg)
     row = (image.shape[0] - 1) / 2 - offsets * onp.cos(t) / pixel_scale
     col = (image.shape[1] - 1) / 2 - offsets * onp.sin(t) / pixel_scale
-    cut = map_coordinates(image, [row, col], order=1)
+    # "nearest" holds the outer pixel out to its edge, not zero past its centre
+    cut = map_coordinates(image, [row, col], order=1, mode="nearest")
     # beyond the outer pixel edges there is no image to draw
     (ny, nx), tol = image.shape, 1e-6
     outside = (onp.abs(row - (ny - 1) / 2) > ny / 2 + tol) | (

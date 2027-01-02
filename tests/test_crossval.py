@@ -112,7 +112,11 @@ def test_ridge_cv_matches_closed_form_and_one_se(ridge):
     assert 0 < best < len(LAMBDAS) - 1 and not out["edge"]
     # the one-SE rule prefers a larger (more regularized) lambda
     assert out["one_se"] > out["best"]
-    assert out["mean"][out["one_se"]] <= out["mean"][best] + out["se"][best]
+    # within one standard error of the fold-by-fold differences from the best
+    diff = expected - expected[best]
+    near = diff.mean(axis=1) <= diff.std(axis=1, ddof=1) / onp.sqrt(4)
+    near[best] = True
+    assert out["one_se"] == max(onp.flatnonzero(near), key=LAMBDAS.__getitem__)
     onp.testing.assert_allclose(out["score"], expected.sum(axis=1), rtol=1e-5)
 
 

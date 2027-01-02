@@ -676,15 +676,15 @@ def test_clipped_limits_reach_their_check_with_the_count():
 
 
 def test_grid_map_draws_an_uneven_axis_where_it_is():
-    grid = {"dra": onp.array([0.0, 1.0, 10.0]), "ddec": [0.0, 1.0, 10.0]}
-    values = onp.zeros((3, 3))
-    values[1, 1] = 1.0
+    grid = {"dra": onp.array([0.0, 1.0, 10.0]), "ddec": [0.0, 2.0, 3.0, 20.0]}
+    values = onp.zeros((3, 4))  # (dra, ddec)
+    values[1, 2] = 1.0
     _, ax = plot_grid_map(values, grid, kind="sigma", log=False)
     mesh = ax.collections[0]
     edges = mesh.get_coordinates()  # (ny + 1, nx + 1, (x, y))
-    i, j = onp.unravel_index(onp.argmax(mesh.get_array()), (3, 3))
-    assert edges[i, j].tolist() == [0.5, 0.5]
-    assert edges[i + 1, j + 1].tolist() == [5.5, 5.5]
+    i, j = onp.unravel_index(onp.argmax(mesh.get_array()), (4, 3))
+    assert edges[i, j].tolist() == [0.5, 2.5]
+    assert edges[i + 1, j + 1].tolist() == [5.5, 11.5]
     plt.close("all")
 
 
