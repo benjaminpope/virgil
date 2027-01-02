@@ -112,7 +112,11 @@ def test_ridge_cv_matches_closed_form_and_one_se(ridge):
     assert 0 < best < len(LAMBDAS) - 1 and not out["edge"]
     # the one-SE rule prefers a larger (more regularized) lambda
     assert out["one_se"] > out["best"]
-    assert out["mean"][out["one_se"]] <= out["mean"][best] + out["se"][best]
+    # within one standard error of the fold-by-fold differences from the best
+    diff = expected - expected[best]
+    near = diff.mean(axis=1) <= diff.std(axis=1, ddof=1) / onp.sqrt(4)
+    near[best] = True
+    assert out["one_se"] == max(onp.flatnonzero(near), key=LAMBDAS.__getitem__)
     onp.testing.assert_allclose(out["score"], expected.sum(axis=1), rtol=1e-5)
 
 
@@ -324,6 +328,23 @@ def test_aggregate_is_silent_when_every_fit_converged():
     assert out["n_unconverged"] == 0
 
 
+@pytest.mark.filterwarnings("ignore:1 of 8 fits did not converge")
+@pytest.mark.parametrize("last_converged, chosen", [(True, 1), (False, 0)])
+def test_one_se_skips_a_setting_with_an_unconverged_fold(
+    last_converged, chosen
+):
+    # one terrible fold gives a large paired error, so setting 2.0 is "near"
+    scores = {1.0: [9.0] * 4, 2.0: [8.9, 8.9, 8.9, 1000.0]}
+    records = [
+        {**_record(s, k, v), "converged": (s, k) != (2.0, 3) or last_converged}
+        for s, row in scores.items()
+        for k, v in enumerate(row)
+    ]
+    out = aggregate(records)
+    assert out["best"] == 0
+    assert out["one_se"] == chosen
+
+
 def test_aggregate_without_a_converged_key_is_silent():
     records = [_record(s, k, 1.0 + s) for s in (0.1, 1.0) for k in range(3)]
     with warnings.catch_warnings():
@@ -516,3 +537,36 @@ def test_antenna_gain_priors_are_not_counted_in_the_raw_chi2():
     data_chi2 = onp.sum(rows[: 2 * len(data)] ** 2)
     assert onp.sum(rows[2 * len(data) :] ** 2) > 1.0  # the priors do matter
     assert record["chi2"] == pytest.approx(data_chi2, rel=1e-6)
+
+
+def test_one_se_pairs_the_folds():
+    # Folds of very different sizes: setting 10 is worse than 1 in every
+    # fold, 2 is level with it on average. Their sums scatter by far more.
+    base = onp.array([20.0, 100.0, 500.0])
+    diffs = {1.0: [0.0, 0.0, 0.0], 2.0: [-1.0, 1.0, 0.3], 10.0: [3, 4, 5]}
+    records = [
+        _record(s, k, base[k] + d[k])
+        for s, d in diffs.items()
+        for k in range(3)
+    ]
+    out = aggregate(records)
+    assert out["settings"][out["best"]] == 1.0
+    assert out["settings"][out["one_se"]] == 2.0
+
+
+def test_one_missing_chi2_keeps_the_other_settings():
+    records = [
+        {
+            **_record(s, k, s + k),
+            "chi2": None if (s, k) == (2.0, 1) else 2.0,
+            "group_labels": [0, 1],
+            "group_score": [1.0, 1.0],
+            "group_chi2": [None, None] if (s, k) == (2.0, 1) else [1.0, 3.0],
+            "group_n": [5, 5],
+        }
+        for s in (1.0, 2.0)
+        for k in range(3)
+    ]
+    out = aggregate(records)
+    onp.testing.assert_equal(out["chi2"], [6.0, onp.nan])
+    onp.testing.assert_equal(out["group_chi2"], [[3.0, 9.0], [onp.nan] * 2])

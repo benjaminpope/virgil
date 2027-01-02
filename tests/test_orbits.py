@@ -585,6 +585,18 @@ def test_total_mass_and_distance_are_inverse():
     ) == pytest.approx(123.0)
 
 
+def test_axial_von_mises_batch_of_means_draws_independent_deviates():
+    from virgil.orbits import AxialVonMises
+
+    means = onp.array([10.0, 100.0, 200.0])
+    prior = AxialVonMises(means, 4.0)
+    for shape in [(), (5,)]:
+        draws = onp.asarray(prior.sample(jax.random.PRNGKey(0), shape))
+        assert draws.shape == shape + (3,)
+        deviates = (draws - means + 90.0) % 180.0 - 90.0
+        assert len(onp.unique(deviates.round(3))) == deviates.size
+
+
 def test_axial_von_mises_is_a_normalized_prior_with_period_180():
     from virgil.orbits import AxialVonMises
 

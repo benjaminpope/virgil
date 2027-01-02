@@ -236,3 +236,30 @@ def test_disk_tracks_keep_their_zero():
         bold, zero = lines[3 * k + 1], lines[3 * k + 2]
         gap = onp.asarray(bold.get_ydata()) - zero.get_ydata()[0]
         onp.testing.assert_allclose(gap, expect, atol=1e-5)
+
+
+@pytest.mark.parametrize("shape", [(16, 32), (32, 16)])
+@pytest.mark.parametrize("cuts", ["principal", "axes"])
+def test_cut_limits_follow_the_longer_side(shape, cuts):
+    imgs = onp.random.default_rng(0).random((5, *shape)) + 0.5
+    _, ax = plot_field_draws(images=imgs, pixel_scale_mas=0.5, cuts=cuts)
+    left, right = ax["d"].get_xlim()
+    # 32 pixels of 0.5 mas: pixel centres to +-7.75, outer edges to +-8
+    half = 7.75 if cuts == "principal" else 8.0
+    assert sorted((left, right)) == pytest.approx([-half, half])
+
+
+def test_a_cut_is_not_drawn_beyond_the_image():
+    imgs = onp.ones((5, 32, 16))
+    _, ax = plot_field_draws(
+        images=imgs, pixel_scale_mas=1.0, cuts="axes", n_cuts=1
+    )
+    for line in ax["d"].get_lines():
+        s, y = (onp.asarray(a) for a in line.get_data())
+        half = 16.0 if "vertical" in line.get_label() else 8.0
+        if line.get_label().startswith(("vertical", "horizontal")):
+            assert onp.abs(s).max() == 16.0  # both span the longer side
+            assert onp.isnan(y[onp.abs(s) > half]).all()
+            inside = y[onp.abs(s) <= half]
+            # a uniform image: a flat cut right out to the pixel edges
+            onp.testing.assert_allclose(inside, inside.max())

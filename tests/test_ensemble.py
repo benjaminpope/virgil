@@ -198,6 +198,34 @@ def test_too_few_members_warns():
         combine(DATASETS, groups, spec=spec)
 
 
+def test_squared_visibilities_with_a_star_warn_of_the_180_degree_turn():
+    data = [_v2_data(TRUTH)]
+    results = [
+        FitResult(
+            TRUTH,
+            {},
+            {"chi2": _chi2(TRUTH, data), "ndata": [data[0].n_independent]},
+        )
+    ] * 3
+    weights = onp.array([1e3, 1e2, 1e1])
+    curve = LCurve(
+        weights,
+        onp.array([1000.0, 100.0, 50.0]),
+        onp.ones((3, 1)),
+        onp.array([1.0, 2.0, 4.0]),
+        results,
+    )
+    group = Group(Draw(0, "tsv", NPIX, SCALE, "flat", tuple(weights)), curve)
+    with pytest.warns(UserWarning, match="180° rotation"):
+        combine(data, [group], spec=EnsembleSpec(min_kept=1))
+    # kernel phases fix the orientation
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        combine(
+            DATASETS, [_group(0, [TRUTH] * 3)], spec=EnsembleSpec(min_kept=1)
+        )
+
+
 def test_identical_members_have_zero_spread():
     groups = [_group(i, [TRUTH, TRUTH, TRUTH]) for i in range(2)]
     result = combine(DATASETS, groups)

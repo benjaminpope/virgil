@@ -1,0 +1,1 @@
+`detection.bootstrap_null(..., method="resample")` is removed: it left the residuals' mean in, and with a strong companion its detection power collapsed (0.01 against 0.86 for sign flips, flux ratio 0.0015 toy). It now raises; use the default `method="sign_flip"`.

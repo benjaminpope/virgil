@@ -101,12 +101,10 @@ which discriminates best:
   - **residual bootstrap**: residuals of the data about the null's
     prediction (phases wrapped into [−π, π)), whitened (visibilities by
     σ, uncorrelated phases by σ, closure phases from four or more
-    telescopes with `ClosureNoise.whiten`), sign-flipped or resampled with
-    replacement, re-coloured (`ClosureNoise.colour`) so that the
+    telescopes with `ClosureNoise.whiten`), sign-flipped, re-coloured (`ClosureNoise.colour`) so that the
     triangles' correlations survive, and added to the prediction of the
     scene being simulated. Sign flipping keeps each whitened residual's
-    magnitude, so heteroscedastic or mis-estimated errors survive, and is
-    the default. It needs the null to fit the data, is biased when a real
+    magnitude, so heteroscedastic or mis-estimated errors survive. It needs the null to fit the data, is biased when a real
     companion is present, loses correlations beyond the closure-phase
     covariance, and inherits that covariance's equal-baseline-noise
     approximation (`_closure.py`). Data with gains, closure-phase offsets
@@ -156,7 +154,7 @@ local_nsigma(delta_chi2) -> array
 
 ```python
 gaussian_null(template, null_scene, *, error_scale=1.0)
-bootstrap_null(data, null_scene, *, method="sign_flip" | "resample")
+bootstrap_null(data, null_scene, *, method="sign_flip")
     # each -> simulate(key, scene=None) -> OIData
 rescale_errors(data, null_scene) -> (data, {"vis": s_vis, "phi": s_phi})
 injection_grid(separations, fluxes, n_pa, key)  # dict of dra, ddec, flux
@@ -355,8 +353,8 @@ correction over the box is what Stage 2 measures.
     in a Python loop (a `tqdm.auto` bar), because a `lax.map` over all
     the draws would recompile for every number of draws, so null and
     injected runs of different sizes would compile twice.
-  - `noise` also accepts a simulator, to pass `error_scale` or
-    `method="resample"` without more keywords.
+  - `noise` also accepts a simulator, to pass `error_scale` without more
+    keywords.
   - `rescale_errors` returns the scaled data and the factors; extra
     observables keep their errors. Its degrees of freedom are
     `n_independent`'s, not reduced by the null's fitted parameters.

@@ -673,3 +673,30 @@ def test_clipped_limits_reach_their_check_with_the_count():
         )
     (found,) = stage_warning_checks(_record_warnings("limits", caught))
     assert found.name == "limits_clipped" and found.value == 2
+
+
+def test_grid_map_draws_an_uneven_axis_where_it_is():
+    grid = {"dra": onp.array([0.0, 1.0, 10.0]), "ddec": [0.0, 2.0, 3.0, 20.0]}
+    values = onp.zeros((3, 4))  # (dra, ddec)
+    values[1, 2] = 1.0
+    _, ax = plot_grid_map(values, grid, kind="sigma", log=False)
+    mesh = ax.collections[0]
+    edges = mesh.get_coordinates()  # (ny + 1, nx + 1, (x, y))
+    i, j = onp.unravel_index(onp.argmax(mesh.get_array()), (4, 3))
+    assert edges[i, j].tolist() == [0.5, 2.5]
+    assert edges[i + 1, j + 1].tolist() == [5.5, 11.5]
+    plt.close("all")
+
+
+def test_grid_map_refuses_a_mistyped_flux_param():
+    grid = {"dra": onp.arange(3.0), "flux": onp.arange(1.0, 4.0)}
+    with pytest.raises(ValueError, match="flx"):
+        plot_grid_map(onp.ones((3, 3)), grid, flux_param="flx")
+    plt.close("all")
+
+
+def test_contrast_curve_truth_marker_is_from_the_centre():
+    profile = {k: onp.ones(3) for k in ("r", "median", "q16", "q84")}
+    _, ax = plot_contrast_curve(profile, truth=(5.0, 0.0, 0.1), center=(3, 0))
+    assert ax.get_lines()[-1].get_xdata()[0] == pytest.approx(2.0)
+    plt.close("all")
