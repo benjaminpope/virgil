@@ -393,10 +393,13 @@ def aggregate(records, larger_is_simpler=True):
         ``folds``; ``fold_scores`` of shape ``(n_settings, n_folds)``;
         ``score`` (the sum over folds), ``mean`` and ``sd`` (over folds, ``ddof
         = 1``), ``se`` (``sd/√n_folds``); ``chi2``, the raw χ² summed over folds
-        (``None`` if absent); ``best`` (index of the smallest mean; a setting whose mean is NaN ranks
+        (NaN for a setting missing it in any fold, ``None`` if absent
+        altogether); ``best`` (index of the smallest mean; a setting whose mean is NaN ranks
         last, with a warning),
-        ``one_se`` (index of the most regularized setting whose mean is within
-        one ``se`` of the best's) and ``edge``, true if either is the first or
+        ``one_se`` (index of the most regularized setting whose fold-by-fold
+        score differences from the best have a mean within one standard error
+        of zero; folds of different sizes cancel in the differences, not in
+        ``se``) and ``edge``, true if either is the first or
         last of a numeric grid; and, with groups, ``groups`` (labels) and
         ``group_score``, ``group_chi2`` and ``group_n`` of shape
         ``(n_settings, n_groups)`` summed over folds, with ``group_best``,
@@ -493,15 +496,25 @@ def aggregate(records, larger_is_simpler=True):
         "mean": mean,
         "sd": sd,
         "se": se,
-        "chi2": None if onp.isnan(chi2).any() else chi2.sum(axis=1),
+        "chi2": None if onp.isnan(chi2).all() else chi2.sum(axis=1),
         "best": best,
         "one_se": None,
         "edge": None,
         "n_unconverged": len(unconverged),
     }
     if numeric:
-        tol = se[best] if onp.isfinite(se[best]) else 0.0  # one fold: no se
-        within = onp.flatnonzero(mean <= mean[best] + tol)
+        # Paired by fold: what every setting shares in a fold (its size, its
+        # hard points) cancels.
+        with onp.errstate(invalid="ignore"):  # inf - inf
+            diff = scores - scores[best]
+            tol = (
+                diff.std(axis=1, ddof=1) / math.sqrt(len(folds))
+                if len(folds) > 1
+                else 0.0  # one fold: no standard error
+            )
+            near = diff.mean(axis=1) <= tol
+        near[best] = True
+        within = onp.flatnonzero(near)
         # settings is sorted: the most regularized is an end of ``within``.
         one_se = int(within[-1] if larger_is_simpler else within[0])
         out["one_se"] = one_se
@@ -519,19 +532,19 @@ def _group_curves(records, index, find, n_settings):
     score = onp.zeros((n_settings, len(labels)))
     chi2 = onp.zeros((n_settings, len(labels)))
     count = onp.zeros((n_settings, len(labels)), dtype=int)
-    has_chi2 = all(
-        r["group_chi2"] and None not in r["group_chi2"] for r in records
+    has_chi2 = any(
+        c is not None for r in records for c in r["group_chi2"] or ()
     )
     for r in records:
         i = index[json.dumps(r["setting"])]
         for g, s, c, m in zip(
             r["group_labels"],
             r["group_score"],
-            r["group_chi2"],
+            r["group_chi2"] or [None] * len(r["group_labels"]),
             r["group_n"],
         ):
             score[i, col[g]] += s
-            chi2[i, col[g]] += c if has_chi2 else 0.0
+            chi2[i, col[g]] += onp.nan if c is None else c
             count[i, col[g]] += m
     return {
         "groups": labels,

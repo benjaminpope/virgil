@@ -516,3 +516,36 @@ def test_antenna_gain_priors_are_not_counted_in_the_raw_chi2():
     data_chi2 = onp.sum(rows[: 2 * len(data)] ** 2)
     assert onp.sum(rows[2 * len(data) :] ** 2) > 1.0  # the priors do matter
     assert record["chi2"] == pytest.approx(data_chi2, rel=1e-6)
+
+
+def test_one_se_pairs_the_folds():
+    # Folds of very different sizes: setting 10 is worse than 1 in every
+    # fold, 2 is level with it on average. Their sums scatter by far more.
+    base = onp.array([20.0, 100.0, 500.0])
+    diffs = {1.0: [0.0, 0.0, 0.0], 2.0: [-1.0, 1.0, 0.3], 10.0: [3, 4, 5]}
+    records = [
+        _record(s, k, base[k] + d[k])
+        for s, d in diffs.items()
+        for k in range(3)
+    ]
+    out = aggregate(records)
+    assert out["settings"][out["best"]] == 1.0
+    assert out["settings"][out["one_se"]] == 2.0
+
+
+def test_one_missing_chi2_keeps_the_other_settings():
+    records = [
+        {
+            **_record(s, k, s + k),
+            "chi2": None if (s, k) == (2.0, 1) else 2.0,
+            "group_labels": [0, 1],
+            "group_score": [1.0, 1.0],
+            "group_chi2": [None, None] if (s, k) == (2.0, 1) else [1.0, 3.0],
+            "group_n": [5, 5],
+        }
+        for s in (1.0, 2.0)
+        for k in range(3)
+    ]
+    out = aggregate(records)
+    onp.testing.assert_equal(out["chi2"], [6.0, onp.nan])
+    onp.testing.assert_equal(out["group_chi2"], [[3.0, 9.0], [onp.nan] * 2])

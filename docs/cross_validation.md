@@ -65,7 +65,8 @@ The fits stay on the direct radio term (`chi2="auto"` is switched off for them).
 `aggregate` returns arrays and dicts, with no plotting: `settings`,
 `fold_scores` (settings × folds), `score` (the sum over folds), `mean` and
 `sd` over folds, `se = sd/√K`, `best` (the smallest mean), `one_se` (the most
-regularized setting whose mean is within one `se` of the best), `edge` (true
+regularized setting whose fold-by-fold score differences from the best have a
+mean within one standard error of zero), `edge` (true
 if either is at an end of the grid, so extend the grid), `n_unconverged` (the
 number of fits that did not converge, say at `time_limit`: their scores stay in
 every number above, with a warning that names them), and per-group curves
