@@ -1,0 +1,1 @@
+`laplace_samples` now uses the priors of the other free parameters given in a `priors` dict. It draws them in their own units and redraws any outside a prior's support, so there are no more negative fluxes, and a parameter at a bound has a Gaussian truncated there; it raises `ValueError` if hardly any draw is inside.

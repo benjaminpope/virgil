@@ -491,11 +491,16 @@ def test_combine_inverts_members_only_without_phases(make_data, registered):
     inverted = Image.from_brightness(blob[::-1, ::-1], SCALE)
     v2_data = [make_data(ref)]
     weights = onp.array([1e3, 1e2, 1e1])
+    # V² alone gives the inverted image ref's χ² exactly, so state that one:
+    # computed, the two differ by rounding, which would then order the members.
     results = [
         FitResult(
             m,
             {},
-            {"chi2": _chi2(m, v2_data), "ndata": [v2_data[0].n_independent]},
+            {
+                "chi2": _chi2(ref if registered else m, v2_data),
+                "ndata": [v2_data[0].n_independent],
+            },
         )
         for m in (ref, ref, inverted)
     ]

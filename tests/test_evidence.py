@@ -1,13 +1,16 @@
+import dataclasses
 import warnings
 
 import equinox as eqx
 import jax
 import jax.numpy as np
 import numpy as onp
+import numpyro.distributions as dist
 import pytest
 import scipy.linalg
 import scipy.optimize
 
+from virgil import imaging
 from virgil._noise_scale import WhiteProblem, white_problem
 from virgil._precision import cast_tree, run_in
 from virgil.coverage import VLTI_UTS, vlti_oidata
@@ -93,6 +96,25 @@ def test_classic_maxent_lies_inside_the_sweep_and_is_bracketed():
         [3e4, 1e5],
     )
     assert strong.classic_maxent(data) is None
+
+    # A fit that did not converge is used, with a warning if it brackets the
+    # crossing, or if there is none.
+    def capped(curve, i):
+        results = list(curve.results)
+        results[i] = dataclasses.replace(
+            results[i], info=results[i].info | {"converged": False}
+        )
+        return dataclasses.replace(curve, results=results)
+
+    distance = onp.abs(onp.log(onp.asarray(curve.weights) / weight))
+    i, far = int(distance.argmin()), int(distance.argmax())  # beside, far
+    with pytest.warns(UserWarning, match="bracketing the crossing"):
+        assert capped(curve, i).classic_maxent(data) == weight
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert capped(curve, far).classic_maxent(data) == weight
+    with pytest.warns(UserWarning, match="no crossing"):
+        assert capped(strong, 0).classic_maxent(data) is None
 
 
 def test_classic_maxent_matches_an_independent_calculation():
@@ -1719,3 +1741,81 @@ def test_non_finite_evidences_get_no_weight():
     assert w[0, 1] == 0.0 and w[1, 0] == 0.0 and w.sum() == pytest.approx(1.0)
     with pytest.raises(ValueError, match="finite"):
         evidence_weights(onp.full(3, onp.nan), [1.0, 2.0, 3.0])
+
+
+def test_laplace_draws_use_the_priors_of_the_other_parameters(monkeypatch):
+    # A companion flux the data hardly constrain: its position and flux keep
+    # their priors' widths and bounds.
+    n = 8
+    field = GaussianField(
+        onp.zeros((n, n)),
+        1.0,
+        2.0,
+        mean=onp.asarray(GaussianDisk(3.0).render(n, n * H)),
+    )
+    truth = System(
+        star=PointSource(),
+        companion=PointSource(flux=1e-3, dra=5.0, ddec=0.0),
+        env=Image(field, H, flux=0.1),
+    )
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(0))
+    priors = {
+        "companion.flux": dist.LogUniform(1e-5, 1e-2),
+        "companion.dra": dist.Normal(5.0, 0.05),
+    }
+    result = fit(truth, {**image_priors(truth), **priors}, data)
+    # The draws of the other parameters are not returned: read them on the
+    # way to the models' chi2.
+    seen = {}
+    chi2 = imaging._draw_chi2
+
+    def spy(model, data, regularizers, paths, pieces):
+        seen.update(zip(paths, (onp.asarray(x) for x in pieces)))
+        return chi2(model, data, regularizers, paths, pieces)
+
+    monkeypatch.setattr(imaging, "_draw_chi2", spy)
+    laplace_samples(result, data, 400, jax.random.PRNGKey(1), priors=priors)
+    flux, dra = seen["companion.flux"], seen["companion.dra"]
+    assert onp.all((flux >= 1e-5) & (flux <= 1e-2))
+    # limit: statistical: 400 draws give sd to 3.5%, so 0.8 and 1.2 are 5.7
+    # of those, p = 1e-8
+    assert 0.8 * 0.05 < dra.std() < 1.2 * 0.05
+
+
+@pytest.mark.parametrize(
+    "prior", [dist.Uniform(0.0, 1.0), dist.HalfNormal(0.1)]
+)
+def test_laplace_draws_of_a_flux_at_its_bound_are_a_truncated_gaussian(
+    monkeypatch, prior
+):
+    # A companion fainter than its flux error: the Gaussian is cut at zero,
+    # and no wider than the data allow (the flux sd is about 2e-3).
+    n = 8
+    field = GaussianField(
+        onp.zeros((n, n)),
+        1.0,
+        2.0,
+        mean=onp.asarray(GaussianDisk(3.0).render(n, n * H)),
+    )
+    truth = System(
+        star=PointSource(),
+        companion=PointSource(flux=1e-3, dra=5.0, ddec=0.0),
+        env=Image(field, H, flux=0.1),
+    )
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(0))
+    priors = {"companion.flux": prior, "companion.dra": dist.Normal(5.0, 0.05)}
+    result = fit(truth, {**image_priors(truth), **priors}, data)
+    seen = {}
+    chi2 = imaging._draw_chi2
+
+    def spy(model, data, regularizers, paths, pieces):
+        seen.update(zip(paths, (onp.asarray(x) for x in pieces)))
+        return chi2(model, data, regularizers, paths, pieces)
+
+    monkeypatch.setattr(imaging, "_draw_chi2", spy)
+    laplace_samples(result, data, 400, jax.random.PRNGKey(1), priors=priors)
+    flux = seen["companion.flux"]
+    assert onp.all(flux >= 0.0)
+    # limit: science: flux draws of order the bound (1) or the prior (0.1)
+    # would be wrong by far more than this
+    assert onp.quantile(flux, 0.99) < 0.03

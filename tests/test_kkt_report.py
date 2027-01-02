@@ -2563,3 +2563,13 @@ def test_a_flux_outside_its_prior_is_an_error():
             point = FitResult(best.model, values, info)
             with pytest.raises(ValueError, match="outside its prior"):
                 kkt_report(point, bounded, data, reg)
+
+
+@pytest.mark.parametrize("bad", [onp.nan, 0.0])
+def test_level_1_refuses_a_point_with_no_loss(bad):
+    flat = onp.full((8, 8), 0.5 / 64)
+    scene = System(env=LinearImage(flat, 20.0, reference_flux=1.0))
+    result = FitResult(scene, {"env.pixels": onp.full((8, 8), bad)}, {})
+    with pytest.warns(UserWarning, match="not finite"):
+        report = kkt_report(result, image_priors(scene), DATA, level=1)
+    assert not report["converged"] and not report["certified"]

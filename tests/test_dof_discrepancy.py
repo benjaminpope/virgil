@@ -356,3 +356,13 @@ def test_existing_discrepancy_on_a_known_curve():
     curve = LCurve(w, chi2, chi2 / 100.0, 1.0 + 0.0 * t, [])
     assert np.isclose(curve.discrepancy(target=11.0), 10.0, rtol=0.05)
     assert curve.discrepancy(target=0.5) is None
+    # A fit that did not converge is not used, however far off its χ² is.
+    ok = [types.SimpleNamespace(info={"converged": True}) for _ in w]
+    ok[3] = types.SimpleNamespace(info={"converged": False})
+    wild = onp.asarray(chi2).copy()
+    wild[3] = 1.0
+    curve = LCurve(w, wild, wild / 100.0, 1.0 + 0.0 * t, ok)
+    assert np.isclose(curve.discrepancy(target=11.0), 10.0, rtol=0.05)
+    ok[1:] = [ok[3]] * (len(w) - 1)
+    with pytest.raises(ValueError, match="needs two converged"):
+        curve.discrepancy()

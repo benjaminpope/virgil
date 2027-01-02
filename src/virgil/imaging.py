@@ -1994,6 +1994,49 @@ class LCurve:
     others: tuple = ()
     ndata: object = None
 
+    def _converged(self):
+        """Which fits did not report ``converged=False``."""
+        if len(self.results) != len(self.weights):
+            return onp.ones(len(self.weights), bool)
+        return onp.array(
+            [
+                getattr(r, "info", {}).get("converged") is not False
+                for r in self.results
+            ],
+            bool,
+        )
+
+    def _converged_pair(self, finite, caller):
+        """Indices of the converged fits that are ``finite``; ``ValueError`` if
+        leaving the others out leaves fewer than two."""
+        usable = finite & self._converged()
+        kept = onp.flatnonzero(usable)
+        if kept.size < min(2, len(usable)):
+            raise ValueError(
+                f"{caller} needs two converged fits with a finite χ²: only "
+                f"{kept.size} of {len(usable)} are. Raise max_steps and sweep "
+                "again."
+            )
+        return kept
+
+    def _warn_left_out(self, kept, i, caller):
+        """Warn if unconverged fits lie beyond the last fit ``kept``, or between
+        ``kept[i]`` and ``kept[i + 1]``, where the crossing was found."""
+        dropped = onp.flatnonzero(~self._converged())
+        if not dropped.size or not kept.size:
+            return
+        beyond = (dropped < kept[0]) | (dropped > kept[-1])
+        across = False
+        if i is not None:
+            across = (dropped > kept[i]) & (dropped < kept[i + 1])
+        if onp.any(beyond | across):
+            warnings.warn(
+                f"{caller}: left out unconverged fits beyond the ones used or "
+                "next to the crossing, which may hide or move it. Raise "
+                "max_steps and sweep again.",
+                stacklevel=external_stacklevel(),
+            )
+
     def corner(self):
         """The weight at the L-curve's corner, where it turns most sharply.
 
@@ -2029,22 +2072,12 @@ class LCurve:
             else 0.0
         )
         penalty = penalty.astype(float)
-        # a fit that reported ``converged=False`` is left out
-        kept = onp.ones(len(weights), bool)
-        if len(self.results) == len(weights):
-            kept = onp.array(
-                [
-                    getattr(r, "info", {}).get("converged") is not False
-                    for r in self.results
-                ],
-                bool,
-            )
         ok = (
             onp.isfinite(chi2)
             & onp.isfinite(penalty)
             & (chi2 > 0)
             & (penalty > 0)
-            & kept
+            & self._converged()
         )
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
         order = onp.argsort(-weights, kind="stable")  # strong to weak
@@ -2098,16 +2131,23 @@ class LCurve:
         sweep never crosses the target. The truth has χ² per point 1 ± √(2/N), so 1
         is the natural target; it relies on correct error bars and over-regularizes
         if they are underestimated.
+
+        Fits that did not converge (or with a non-finite χ²) are left out, as
+        in :meth:`corner`; ``ValueError`` if that leaves fewer than two.
         """
-        binding = np.max(
-            np.reshape(self.chi2_red, (len(self.weights), -1)), axis=1
+        binding = onp.max(
+            onp.reshape(self.chi2_red, (len(self.weights), -1)), axis=1
         )
+        kept = self._converged_pair(onp.isfinite(binding), "discrepancy")
+        binding, weights = binding[kept], onp.asarray(self.weights)[kept]
         above = binding > target
         crossings = np.nonzero(above[:-1] & ~above[1:])[0]
         if crossings.size == 0:
+            self._warn_left_out(kept, None, "discrepancy")
             return None
         i = int(crossings[0])
-        t = np.log(self.weights[i : i + 2])
+        self._warn_left_out(kept, i, "discrepancy")
+        t = onp.log(weights[i : i + 2])
         c = binding[i : i + 2]
         fraction = (c[0] - target) / (c[0] - c[1])
         return float(np.exp(t[0] + fraction * (t[1] - t[0])))
@@ -2142,7 +2182,8 @@ class LCurve:
         (inside the support, flux above zero); it must be positive definite
         (MaxEntropy, TSV).
 
-        The root is interpolated linearly in ``ln w``. Where ``m`` changes
+        Fits that did not converge are left out of the sweep, as in
+        :meth:`corner`. The root is interpolated linearly in ``ln w``. Where ``m`` changes
         sign more than once, ``roots`` lists every crossing and the one at the
         largest weight (the strongest regularization) is chosen. Refits then
         take up to ``max_secant`` secant steps until ``|m| ≤ 3 se(G)``.
@@ -2213,8 +2254,13 @@ class LCurve:
                 weight=weight,
             )
 
-        weights = onp.asarray(self.weights, dtype=float)
-        points = [evaluate(r, float(w)) for w, r in zip(weights, self.results)]
+        kept = self._converged_pair(
+            onp.isfinite(onp.asarray(self.chi2, float)), "dof_discrepancy"
+        )
+        weights = onp.asarray(self.weights, dtype=float)[kept]
+        points = [
+            evaluate(self.results[k], float(w)) for k, w in zip(kept, weights)
+        ]
         m = onp.array([pt["m"] for pt in points])
         crossings = _dof_roots(weights, points, n_real, noise_scale2)
         fields = dict(
@@ -2317,7 +2363,10 @@ class LCurve:
         sweep and the crossing is interpolated linearly in ``log w``; ``None`` if
         the sweep does not bracket it. Like [`log_evidence`][virgil.imaging.log_evidence]
         it uses the quoted errors, and rejects a sweep fitted with ``noise=`` terms
-        or one model per dataset.
+        or one model per dataset. Fits that did not converge are used, with a
+        warning if one brackets the crossing, or if there is no crossing: a fit
+        stopped short usually still places the weight better than its
+        neighbours do.
 
         Parameters
         ----------
@@ -2360,7 +2409,21 @@ class LCurve:
         finite = onp.isfinite(gap)
         gap = gap[finite]
         weights = onp.asarray(self.weights, dtype=float)[finite]
+        converged = self._converged()
         crossings = onp.nonzero(onp.sign(gap[:-1]) != onp.sign(gap[1:]))[0]
+        if crossings.size:
+            converged = converged[finite][crossings[0] : crossings[0] + 2]
+        if not converged.all():
+            warnings.warn(
+                "classic_maxent: "
+                + (
+                    "a fit bracketing the crossing did not converge"
+                    if crossings.size
+                    else "no crossing, and some fits did not converge"
+                )
+                + ". Raise max_steps and sweep again.",
+                stacklevel=external_stacklevel(),
+            )
         if crossings.size == 0:
             return None
         i = int(crossings[0])
@@ -3149,6 +3212,10 @@ def _warn_misfit(chi2, chi2_map, expected, n_data):
         )
 
 
+# deliberate: 1 draw in 1000 inside the supports, a budget cap.
+_DRAW_ROUNDS = 1000
+
+
 def laplace_samples(
     model,
     data,
@@ -3166,15 +3233,20 @@ def laplace_samples(
     The whitened latents ``z`` are drawn from ``N(z₀, (I + JᵀJ)⁻¹)`` about the
     MAP ``z₀``, the approximation of [`log_evidence`][virgil.imaging.log_evidence].
     With ``priors``, the latents' covariance is the marginal one of the full
-    Hessian ``diag(I, 0) + JᵀJ``, with the other parameters' columns in ``J``
-    (their prior precision is not added, unlike in ``log_evidence``).
-    Exact only for a linear model, assumes correct error bars, uses the quoted
+    Hessian, with the other parameters' columns in ``J``. They are drawn in
+    their own units, each prior adding minus the Hessian of its log density at
+    the MAP (a Normal ``1/σ²``, a uniform nothing, and nothing where that would
+    be negative, as for a log-uniform), and a draw outside a prior's support is
+    drawn again, so a parameter at a bound has a Gaussian truncated there;
+    ``ValueError`` if hardly any draws are inside. A log-uniform parameter's
+    posterior is narrower towards zero than this. Exact only for a linear model, assumes correct error bars, uses the quoted
     errors and is conditional on the hyperparameters held in ``model`` (or sample
     them, as for [`log_evidence`][virgil.imaging.log_evidence]).
 
-    Each draw's raw χ² on the quoted errors is returned. The Gaussian predicts
-    its mean to be the MAP's plus ``γ = Σ s²/(1 + s²)`` over the singular
-    values ``s`` of ``J`` (the effective number of fitted parameters), so this
+    Each draw's raw χ² on the quoted errors is returned. The Gaussian, before
+    any truncation, predicts its mean to be the MAP's plus
+    ``γ = Σ s²/(1 + s²)`` over the singular values ``s`` of ``J`` (the effective
+    number of fitted parameters; the extra parameters add theirs), so this
     warns when the median draw exceeds that by more than ``3 sqrt(2 N)``, ``N``
     the number of residuals, after allowing the median three of its standard
     errors (so a few draws, or a poor MAP fit, do not warn), or when any χ² is
@@ -3206,8 +3278,8 @@ def laplace_samples(
         [`SourceModel.render`][virgil.models.SourceModel.render]); one alone
         raises ``ValueError``.
     priors : dict or sequence of str, optional
-        Free parameters (priors or paths) besides the latents; they enter the
-        Hessian through ``JᵀJ``, with no unit-Gaussian prior.
+        Free parameters besides the latents: a dict of their priors, or bare
+        paths, which are taken as flat and unbounded, as angle vectors are.
     regularizers : sequence, optional
         Fit regularizers; probabilistic ones (``Centroid``) enter ``J``.
 
@@ -3267,16 +3339,23 @@ def _laplace_draws(
     draws += e2 - (e2 @ vt.T) @ vt
     gamma = float(onp.sum(singular**2 / (1.0 + singular**2)))
     if extra_paths:
+        precision, inside = _prior_terms(
+            priors, extra_paths, zs[len(fields) :]
+        )
         jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
         c = vt @ (onp.asarray(jac_z, dtype=float).T @ jac_extra)
         a_inv_b = vt.T @ (c / (1.0 + singular[:, None] ** 2))
         schur = jac_extra.T @ jac_extra - (c.T / (1.0 + singular**2)) @ c
-        _, third = jax.random.split(second)
-        e3 = onp.asarray(
-            jax.random.normal(third, (n, jac_extra.shape[1])), float
+        schur += precision
+        # The latents' draw given the others is Gaussian and unbounded, so
+        # redrawing the others alone truncates the joint Gaussian exactly.
+        draws_extra = _truncated_normal(
+            jax.random.split(second)[1],
+            onp.linalg.inv(schur),
+            z[n_z:],
+            inside,
+            n,
         )
-        chol = onp.linalg.cholesky(onp.linalg.inv(schur))
-        draws_extra = e3 @ chol.T
         # The draw's residual change is J_z u + (J_e - J_z A⁻¹B) δ_e, with u and
         # δ_e ~ N(0, S⁻¹) independent: the second term's mean square adds.
         shift = jac_extra - onp.asarray(jac_z, dtype=float) @ a_inv_b
@@ -3316,6 +3395,63 @@ def _laplace_draws(
             _render_latents(model, where, values, int(npix), float(fov_mas))
         )
     return out, chi2_map + gamma, int(r.size)
+
+
+def _prior_terms(priors, paths, values):
+    """``(precision, inside)`` of the parameters at ``paths``, flattened:
+    minus the Hessian of each prior's log density at ``values``, and the rows
+    of an array of draws that lie in every support. Bare paths and angle
+    vectors are flat."""
+    given = priors if isinstance(priors, dict) else {}
+    ends = onp.cumsum([0] + [v.size for v in values])
+    precision = onp.zeros((ends[-1], ends[-1]))
+    supports = []
+    with run_in("float64"):
+        for p, v, start, stop in zip(paths, values, ends, ends[1:]):
+            if p not in given or is_angle_vector(given[p]):
+                continue
+            log_prob = lambda x, prior=given[p]: np.sum(prior.log_prob(x))  # noqa: E731
+            curvature = -jax.hessian(log_prob)(np.asarray(v, float))
+            w, vec = onp.linalg.eigh(
+                onp.nan_to_num(onp.reshape(curvature, (v.size, v.size)))
+            )
+            # A log density that curves upwards (log-uniform) is left out, so
+            # that the Gaussian's covariance stays positive definite.
+            block = (vec * onp.maximum(w, 0.0)) @ vec.T
+            precision[start:stop, start:stop] = block
+            supports.append((start, stop, v.shape, given[p].support))
+
+    def inside(draws):
+        keep = onp.ones(len(draws), bool)
+        with run_in("float64"):
+            for start, stop, shape, support in supports:
+                x = draws[:, start:stop].reshape((len(draws), *shape))
+                ok = onp.asarray(support(np.asarray(x)))
+                keep &= ok.reshape(len(draws), -1).all(axis=1)
+        return keep
+
+    return precision, inside
+
+
+def _truncated_normal(key, covariance, centre, inside, n):
+    """``n`` deviations from ``N(0, covariance)`` whose ``centre`` plus
+    deviation is ``inside``, by drawing again."""
+    chol = onp.linalg.cholesky(covariance)
+    kept, total = [], 0
+    for i in range(_DRAW_ROUNDS):
+        batch = jax.random.fold_in(key, i) if i else key
+        e = onp.asarray(jax.random.normal(batch, (n, len(centre))), float)
+        draws = e @ chol.T
+        kept.append(draws[inside(centre + draws)])
+        total += len(kept[-1])
+        if total >= n:
+            return onp.concatenate(kept)[:n]
+    raise ValueError(
+        f"laplace_samples: only {total} of {_DRAW_ROUNDS * n} Gaussian draws "
+        "lie inside the priors' supports, so the Gaussian is no guide to this "
+        "posterior (parameters at bounds, or barely constrained). Fix them, "
+        "or sample with NUTS (virgil.fitting.numpyro_model)."
+    )
 
 
 @eqx.filter_jit
@@ -3438,7 +3574,8 @@ def error_scale(
     and refit, until ``s`` settles at 1: the latents are held at the fitted MAP,
     so one call can be tens of percent from the evidence maximum. A call that
     does not converge also returns 1, with a warning (``report["converged"]``
-    is then False). Refit before choosing hyperparameters (bars that are too large make the evidence
+    is then False). A noise group with under one effective degree of freedom
+    keeps 1 too, with a warning. Refit before choosing hyperparameters (bars that are too large make the evidence
     over-regularize). ``s > 2`` means a failed model or calibration problem, not
     a noise fix, and warns.
 
@@ -5764,8 +5901,8 @@ def kkt_report(
                 "dataclasses.replace(result, model=<the fitted function>); "
                 f"a prior has no site in the model ({error.args[0]})."
             ) from error
-        if level == 2 and (why := _unevaluable(problem, result.values)):
-            return _no_report(why)
+        if why := _unevaluable(problem, result.values):
+            return _no_report(why) if level == 2 else _refusal(why, level)
         z = problem.init(result.values)
         kinds = _image_kinds(problem, problem.build(z))
         if _dark(problem, kinds, result.values):  # as `fit` does

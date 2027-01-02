@@ -198,6 +198,10 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         s/√(2(N−γ))`` ignores the β-dependence of γ and the coupling between
         groups, so it is too small when nuisances or flat columns take much
         of a group (0.8-1.0 of the exact value).
+        A group whose ``n_minus_gamma`` falls under 1 during the solve is held
+        at ``s = 1`` (``s_se`` NaN), with a warning giving that value; its
+        reported ``gamma`` and ``n_minus_gamma`` are those at ``s = 1``, which
+        can be well over 1.
     """
     groups = (problem.groups if groups is None else groups).check()
     with run_in("float64"):
@@ -432,20 +436,25 @@ def _group_scales(problem, groups, dense, flat, prior):
                 "no scale can be estimated."
             )
 
+    # groups whose scale the data do not determine: held at 1
+    fixed = onp.zeros(k, bool)
+
     def state(beta):
         r2, gam = solve(beta)[:2]
         dof = n_g - gam
-        if onp.any(dof <= 0):
-            bad = groups.labels[int(onp.argmin(dof))]
+        if onp.any(dof[~fixed] <= 0):
+            bad = groups.labels[
+                int(onp.argmin(onp.where(fixed, onp.inf, dof)))
+            ]
             raise ValueError(
                 f"Noise group {bad!r} has no degrees of freedom left "
                 "(N - gamma <= 0)."
             )
-        h = beta * r2 + gam - n_g
-        return r2, gam, h, onp.max(onp.abs(h) / dof)
+        h = onp.where(fixed, 0.0, beta * r2 + gam - n_g)
+        return r2, gam, h, onp.max(onp.abs(h) / onp.where(fixed, 1.0, dof))
 
     def em(beta, r2, gam):
-        return n_g / (r2 + gam / beta)
+        return onp.where(fixed, 1.0, n_g / (r2 + gam / beta))
 
     def attempt(beta):
         """``state(beta)``, or None where it is singular or not finite."""
@@ -455,43 +464,62 @@ def _group_scales(problem, groups, dense, flat, prior):
             return None
         return out if onp.isfinite(out[3]) else None
 
-    beta = n_g / r2_1
-    r2, gam, h, res = state(beta)
-    n_em = n_newton = 0
-    stuck = False  # an EM step failed too: the maximum is at s = 0
-    while res > _EM_TOL and n_em < 1000 and not stuck:
-        trial = em(beta, r2, gam)
-        new = attempt(trial)
-        stuck = new is None
-        if not stuck:
-            beta, (r2, gam, h, res), n_em = trial, new, n_em + 1
-    eps = 1e-6
-    while res > _NEWTON_TOL and n_newton < 50 and not stuck:
-        n_newton += 1
-        new = None
-        try:
-            jac = onp.empty((k, k))
-            for j in range(k):
-                up, dn = beta.copy(), beta.copy()
-                up[j] *= onp.exp(eps)
-                dn[j] *= onp.exp(-eps)
-                jac[:, j] = (state(up)[2] - state(dn)[2]) / (2 * eps)
-            trial = beta * onp.exp(onp.linalg.solve(jac, -h))
-            new = attempt(trial)
-        except (ValueError, onp.linalg.LinAlgError):
-            pass
-        if new is None or not new[3] < res:
-            # Newton failed or raised max|h|: take an EM step instead
+    def estimate():
+        beta = onp.where(fixed, 1.0, n_g / r2_1)
+        r2, gam, h, res = state(beta)
+        n_em = n_newton = 0
+        stuck = False  # an EM step failed too: the maximum is at s = 0
+        while res > _EM_TOL and n_em < 1000 and not stuck:
             trial = em(beta, r2, gam)
             new = attempt(trial)
-            if new is None:
-                break
-        beta, (r2, gam, h, res) = trial, new
+            stuck = new is None
+            if not stuck:
+                beta, (r2, gam, h, res), n_em = trial, new, n_em + 1
+        eps = 1e-6
+        while res > _NEWTON_TOL and n_newton < 50 and not stuck:
+            n_newton += 1
+            new = None
+            try:
+                jac = onp.empty((k, k))
+                for j in range(k):
+                    up, dn = beta.copy(), beta.copy()
+                    up[j] *= onp.exp(eps)
+                    dn[j] *= onp.exp(-eps)
+                    jac[:, j] = (state(up)[2] - state(dn)[2]) / (2 * eps)
+                jac[fixed], jac[:, fixed] = 0.0, 0.0
+                jac[fixed, fixed] = 1.0
+                trial = beta * onp.exp(onp.linalg.solve(jac, -h))
+                new = attempt(trial)
+            except (ValueError, onp.linalg.LinAlgError):
+                pass
+            if new is None or not new[3] < res:
+                # Newton failed or raised max|h|: take an EM step instead
+                trial = em(beta, r2, gam)
+                new = attempt(trial)
+                if new is None:
+                    break
+            beta, (r2, gam, h, res) = trial, new
+        return beta, r2, gam, res, n_em + n_newton
+
+    beta, r2, gam, res, iterations = estimate()
+    # s² = r2 / (N − γ): under one effective degree of freedom there is less
+    # than one datum's worth of information on the scale.
+    while onp.any(low := ~fixed & (n_g - gam < 1.0)):
+        for g in onp.flatnonzero(low):
+            warnings.warn(
+                f"Noise group {groups.labels[g]!r} has under one effective "
+                f"degree of freedom (N - gamma = {n_g[g] - gam[g]:.2g}), so "
+                "the data do not determine its error scale: 1 is used, and "
+                "its errors stay as quoted.",
+                stacklevel=external_stacklevel(),
+            )
+        fixed |= low
+        beta, r2, gam, res, iterations = estimate()
     converged = bool(res <= _NEWTON_TOL)
     if not converged:
         warnings.warn(
             f"Noise scales did not converge (residual {res:.2e} after "
-            f"{n_em} EM and {n_newton} Newton steps).",
+            f"{iterations} EM and Newton steps).",
             stacklevel=3,
         )
     s = 1.0 / onp.sqrt(beta)
@@ -509,13 +537,15 @@ def _group_scales(problem, groups, dense, flat, prior):
                 "gamma": float(gam[g]),
                 "n_minus_gamma": float(dof[g]),
                 "s": float(s[g]),
-                "s_se": float(s[g] / onp.sqrt(2 * dof[g])),
+                "s_se": float(
+                    "nan" if fixed[g] else s[g] / onp.sqrt(2 * dof[g])
+                ),
             }
             for g, label in enumerate(groups.labels)
         },
         "n_flat": int(flat.shape[1]),
         "converged": converged,
-        "iterations": n_em + n_newton,
+        "iterations": iterations,
         "residual": float(res),
     }
     if onp.any(s > 2):

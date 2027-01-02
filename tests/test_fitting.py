@@ -23,6 +23,7 @@ from virgil.fitting import (
     _GradientStoppedLM,
     _hessian_diagonal,
     _lm_residuals,
+    _box,
     _Objective,
     _scale_by_guarded_lbfgs,
     _shrunk_image,
@@ -34,6 +35,8 @@ from virgil.imaging import (
     Centroid,
     MaxEntropy,
     StarletL1,
+    Laplacian,
+    LogSum,
     image_priors,
     l_curve,
 )
@@ -3100,3 +3103,54 @@ def test_the_shrink_test_needs_a_lone_penalized_image_below_a_tenth_of_its_flux(
     assert not _shrunk_image(unit, tsv)
     assert not _shrunk_image(System(star=PointSource(), env=low), tsv)
     assert not _shrunk_image(low, tsv, likelihoods=[object()])  # radio terms
+    assert _shrunk_image(low, [Laplacian(1.0)])
+    assert _shrunk_image(low, [LogSum(1.0)])
+    assert _shrunk_image(System(env=low), tsv)  # a scene of images only
+
+
+@pytest.mark.parametrize("method", ["lm", "lbfgs"])
+def test_a_float32_fit_from_a_far_start_reaches_the_float64_answer(method):
+    data = OIData(ami_grid_record(pitch_m=0.5))
+    data = data.with_model(
+        BinaryModelCartesian(150.0, -80.0, 0.0042), key=jax.random.PRNGKey(0)
+    )
+    priors = {"flux": dist.Uniform(0.0, 0.5)}
+    start = BinaryModelCartesian(150.0, -80.0, 0.3)
+    one, two = (
+        fit(start, priors, data, method=method, dtype=dtype)
+        for dtype in ("float32", "float64")
+    )
+    assert one.info["converged"]
+    # limit: science: the error on this flux is 1.4e-4, ten times the limit
+    assert abs(float(one.values["flux"] - two.values["flux"])) < 1.4e-5
+
+
+def test_a_float32_restart_that_runs_out_of_steps_is_not_the_last(monkeypatch):
+    # The first restart gains nothing but used all its steps, so one more
+    # is tried; it gains, and two idle ones then end the fit.
+    from virgil import fitting
+
+    monkeypatch.setattr(
+        fitting, "_forward_summary", lambda problem, z: (10.0 - z,)
+    )
+    rounds = iter([0.0, 1.0, 1.0, 1.0])
+
+    def solve(z, room):
+        return next(rounds), room, False, "limit", 0.0
+
+    z, steps, converged, stop, _ = fitting._refit(
+        None, solve, (0.0, 2, True, None, 0.0), 1000
+    )
+    assert (z, converged, stop) == (1.0, True, None)
+    assert steps == 2 + 2 + 2 + 4 + 4
+
+
+def test_a_function_model_returning_a_list_keeps_the_pixel_bound():
+    def model(**p):
+        return [LinearImage(p["pixels"], 0.8, reference_flux=1.0)] * 2
+
+    pixels = onp.full((4, 4), 1 / 16)
+    priors = {"pixels": dist.Uniform(-pixels, 16 * pixels).to_event(2)}
+    problem = _Objective(model, priors, [DATA, DATA], (), boxed=True)
+    lower, _ = _box(problem, problem.init({"pixels": pixels}))
+    assert onp.all(onp.asarray(lower) == 0.0)
