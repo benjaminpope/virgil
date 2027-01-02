@@ -1053,12 +1053,6 @@ def test_sign_flip_bootstrap_keeps_each_whitened_residual_magnitude():
         signs.add(tuple(onp.sign(w_draw * w).astype(int)))
         assert onp.array_equal(onp.asarray(draw.d_vis), data.d_vis)
     assert len(signs) == 5
-    # Resampling draws the whitened visibility residuals with replacement.
-    resample = bootstrap_null(NULL, data, method="resample")
-    draw = resample(jax.random.PRNGKey(1))
-    z = resid / onp.asarray(data.d_vis)
-    z_draw = (onp.asarray(draw.vis) - 1.0) / onp.asarray(data.d_vis)
-    assert all(onp.min(onp.abs(z - x)) < 1e-4 for x in z_draw)
 
 
 @pytest.mark.validates("virgil.detection.bootstrap_null", roots=["statistics"])
@@ -1100,8 +1094,9 @@ def test_bootstrap_keeps_the_closure_phase_covariance_on_average():
 
 def test_bootstrap_rejects_unsupported_data():
     data = TEMPLATE.with_model(NULL, key=jax.random.PRNGKey(0))
-    with pytest.raises(ValueError, match="method"):
-        bootstrap_null(NULL, data, method="jackknife")
+    for method in ("jackknife", "resample"):
+        with pytest.raises(ValueError, match="sign_flip"):
+            bootstrap_null(NULL, data, method=method)
     # Any gain model is refused (a placeholder stands in for one).
     gains = eqx.tree_at(
         lambda d: d.gains, data, "gains", is_leaf=lambda x: x is None

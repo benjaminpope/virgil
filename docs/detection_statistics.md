@@ -117,9 +117,8 @@ check (virgil-validation) passes.
 
 **Residual bootstrap** ([`bootstrap_null`][virgil.detection.bootstrap_null];
 Efron 1979). The residuals about the null scene's prediction are whitened,
-sign-flipped (`"sign_flip"`, a wild bootstrap, the default) or resampled with
-replacement (`"resample"`), re-coloured, and added to the prediction of the
-scene being simulated:
+sign-flipped (a wild bootstrap), re-coloured, and added to the prediction of
+the scene being simulated:
 
 - visibilities are independent per sample, whitened as $r/\sigma$;
 - unprojected phases are first wrapped into $[-\pi, \pi)$. Uncorrelated phases
@@ -127,14 +126,13 @@ scene being simulated:
   $2\sin(\Delta/2)/\sigma$ to $O(\Delta^3)$; both are odd in $\Delta$, so a
   sign flip flips the likelihood's whitened residual exactly;
 - closure phases from four or more telescopes are whitened into independent
-  combinations with `ClosureNoise.whiten`, flipped or resampled, and
+  combinations with `ClosureNoise.whiten`, flipped, and
   re-coloured with `ClosureNoise.colour`, keeping the triangles' correlations;
 - projected phases (kernel or DISCO phases) are linear and not wrapped.
 
 Sign flipping keeps each whitened residual's magnitude, so heteroscedastic or
 mis-estimated errors survive into every draw, and it removes any mean offset.
-Resampling mixes residuals of different samples (within the visibilities, and
-within the phases). Caveats:
+Caveats:
 
 - The null must fit: residuals from a poor fit carry the misfit into every
   draw.

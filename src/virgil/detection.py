@@ -433,19 +433,14 @@ class _BootstrapNull(eqx.Module):
         )
 
     def _shuffle(self, key, white):
-        """Sign-flipped or resampled (with replacement) residuals."""
+        """Sign-flipped residuals."""
         n = white.shape[0]
         if n == 0:
             return white
-        if self.method == "sign_flip":
-            return white * jax.random.rademacher(key, (n,), white.dtype)
-        return white[jax.random.randint(key, (n,), 0, n)]
+        return white * jax.random.rademacher(key, (n,), white.dtype)
 
     def describe(self):
         return {"kind": "bootstrap", "method": self.method}
-
-
-BOOTSTRAP_METHODS = ("sign_flip", "resample")
 
 
 def gaussian_null(null_scene, template, *, error_scale=1.0):
@@ -609,8 +604,8 @@ def _flat_columns(model, data, paths):
 def bootstrap_null(null_scene, data, *, method="sign_flip"):
     """A simulator of the null hypothesis by residual bootstrap.
 
-    The residuals of ``data`` about ``null_scene`` are whitened, sign-flipped or
-    resampled, re-coloured (keeping closure-phase correlations) and added to the
+    The residuals of ``data`` about ``null_scene`` are whitened, sign-flipped,
+    re-coloured (keeping closure-phase correlations) and added to the
     simulated scene's prediction. The null must fit, and a companion in the data
     biases the null distribution upward; see
     [Detection statistics](../detection_statistics.md#null).
@@ -623,9 +618,8 @@ def bootstrap_null(null_scene, data, *, method="sign_flip"):
         The scene without a companion, fitted to ``data``.
     data : OIData
         The real data, concrete, without gains, closure-phase offsets or extras.
-    method : {"sign_flip", "resample"}, optional
-        A wild bootstrap keeping each residual's magnitude, or resampling with
-        replacement.
+    method : {"sign_flip"}, optional
+        A wild bootstrap keeping each residual's magnitude.
 
     Returns
     -------
@@ -635,9 +629,10 @@ def bootstrap_null(null_scene, data, *, method="sign_flip"):
         errors.
     """
     require_model(null_scene, "bootstrap_null(null_scene, data)")
-    if method not in BOOTSTRAP_METHODS:
+    if method != "sign_flip":
         raise ValueError(
-            f"method must be one of {BOOTSTRAP_METHODS}, not {method!r}."
+            f"method must be 'sign_flip' (the default), not {method!r}; "
+            "'resample' was removed."
         )
     if data.vis_encoding != "split":
         raise ValueError(
