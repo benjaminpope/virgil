@@ -1,0 +1,1 @@
+Plots: `plot_grid_map` draws unevenly spaced grid axes at their true positions and refuses a mistyped `flux_param`; `plot_contrast_curve` places the truth marker relative to `center`; `plot_field_draws` cuts span the longer side of a non-square image, and are blank beyond it.

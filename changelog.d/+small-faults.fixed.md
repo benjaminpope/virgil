@@ -1,0 +1,1 @@
+`orbits.AxialVonMises.sample` with an array of means and one `kappa` draws independent deviates (it repeated one deviate, or raised), and a value on the last bin edge of `DetectionMC.completeness` is counted in the last bin.

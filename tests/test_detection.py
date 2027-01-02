@@ -25,6 +25,7 @@ from virgil.detection import (
     _constrained_profile,
     _describe,
     _fingerprint,
+    _bin,
     bootstrap_null,
     detection_statistics,
     gaussian_null,
@@ -1090,6 +1091,14 @@ def test_bootstrap_keeps_the_closure_phase_covariance_on_average():
     assert onp.mean(diag) == pytest.approx(
         1.0, abs=5.0 * onp.sqrt(2.0 / (15 * n_eff))
     )
+
+
+def test_a_value_on_the_last_bin_edge_is_in_the_last_bin():
+    edges = [0.0, 10.0, 20.0]
+    # one ulp above 20, as a hypot of offsets can be
+    values = [0.0, 10.0, 20.0, onp.nextafter(20.0, 30.0), 20.1, -0.1]
+    index, _ = _bin(values, edges, geometric=False)
+    assert list(index) == [0, 1, 1, 1, -1, -1]
 
 
 def test_bootstrap_rejects_unsupported_data():

@@ -626,6 +626,8 @@ def _grid_axes(values, grid, kind, flux_param):
         try:
             flux_key = resolve_flux_param(keys, flux_param)
         except ValueError:
+            if flux_param is not None:  # a mistyped name
+                raise
             return values, keys
         if kind != "loglike":
             raise ValueError(
@@ -792,21 +794,31 @@ def plot_grid_map(
     norm = None
     if log and finite.size and onp.all(finite > 0):
         norm = matplotlib.colors.LogNorm()
-    # ``imshow`` places ``extent`` at the outer pixel edges: pad the sample
-    # positions (pixel centres) by half a spacing
-    extent = []
-    for axis in (grid[x_key], grid[y_key]):
-        axis = onp.asarray(axis, dtype=float).reshape(-1)
-        half = 0.5 * (axis[1] - axis[0]) if axis.size > 1 else 0.5
-        extent += [float(axis[0] - half), float(axis[-1] + half)]
-    im = ax.imshow(
-        image,
-        origin="lower",
-        extent=extent,
-        cmap=cmap,
-        norm=norm,
-        aspect="equal" if is_sky else "auto",
-    )
+    axes = [
+        onp.asarray(grid[key], dtype=float).reshape(-1)
+        for key in (x_key, y_key)
+    ]
+    style = dict(cmap=cmap, norm=norm)
+    steps = [onp.diff(axis) for axis in axes]
+    if all(onp.allclose(d, d[:1], rtol=1e-3, atol=0.0) for d in steps):
+        # ``imshow`` places ``extent`` at the outer pixel edges: pad the
+        # sample positions (pixel centres) by half a spacing
+        extent = []
+        for axis in axes:
+            half = 0.5 * (axis[1] - axis[0]) if axis.size > 1 else 0.5
+            extent += [float(axis[0] - half), float(axis[-1] + half)]
+        im = ax.imshow(
+            image,
+            origin="lower",
+            extent=extent,
+            aspect="equal" if is_sky else "auto",
+            **style,
+        )
+    else:  # imshow would space the samples evenly
+        im = ax.pcolormesh(
+            *(_cell_edges(axis, False) for axis in axes), image, **style
+        )
+        ax.set_aspect("equal" if is_sky else "auto")
     fig.colorbar(im, ax=ax, label=label, pad=0.01)
     if is_sky and star:
         ax.scatter(0, 0, s=140, c="white", edgecolors="k", marker="*")
@@ -935,7 +947,7 @@ def plot_contrast_curve(
     if truth is not None:
         true_dra, true_ddec, true_flux = truth
         ax.plot(
-            onp.hypot(true_dra, true_ddec),
+            onp.hypot(true_dra - center[0], true_ddec - center[1]),
             _convert_flux(true_flux, units),
             marker="*",
             c="k",
@@ -1819,7 +1831,13 @@ def _cut(image, pa_deg, pixel_scale, offsets):
     t = onp.deg2rad(pa_deg)
     row = (image.shape[0] - 1) / 2 - offsets * onp.cos(t) / pixel_scale
     col = (image.shape[1] - 1) / 2 - offsets * onp.sin(t) / pixel_scale
-    return map_coordinates(image, [row, col], order=1)
+    cut = map_coordinates(image, [row, col], order=1)
+    # beyond the outer pixel edges there is no image to draw
+    (ny, nx), tol = image.shape, 1e-6
+    outside = (onp.abs(row - (ny - 1) / 2) > ny / 2 + tol) | (
+        onp.abs(col - (nx - 1) / 2) > nx / 2 + tol
+    )
+    return onp.where(outside, onp.nan, cut)
 
 
 def _draw_cuts(ax, curves, nfaint):
@@ -2114,7 +2132,8 @@ def plot_field_draws(
                 d.plot(s_row, tv[:, ncol // 2], "C0--", lw=1.2)
                 d.plot(s_col, tv[nrow // 2, :], "C1--", lw=1.2)
         else:
-            s = onp.linspace(-ncol * h / 2, ncol * h / 2, 200)
+            half = max(nrow, ncol) * h / 2
+            s = onp.linspace(-half, half, 200)
             curves = []
             for j, (pa, label) in enumerate(axes_pa):
                 y = level(onp.stack([_cut(im, pa, h, s) for im in imgs]))
@@ -2126,7 +2145,9 @@ def plot_field_draws(
             d.plot([], [], "k--", lw=1.2, label="truth")
         if posterior and cuts == "axes":
             d.set_ylim(-3.05, 0.6)
-        d.set_xlim(curves[0][0][0][0], curves[0][0][0][-1])
+        # the longest cut's ends, in the direction its offsets run
+        x = max((c[0][0] for c in curves), key=lambda s: abs(s[0]))
+        d.set_xlim(x[0], x[-1])
         if cuts == "principal" and not posterior:
             d.axhline(0, color="k", lw=0.5)
         d.set_xlabel("offset along cut [mas]")

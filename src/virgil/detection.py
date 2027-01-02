@@ -1509,7 +1509,8 @@ class DetectionMC:
         fap : float
             False-alarm probability of the detection threshold.
         sep_bins, flux_bins : array-like, optional
-            Bin edges (mas, and flux); by default each distinct injected value
+            Bin edges (mas, and flux), the last bin including its upper edge;
+            by default each distinct injected value
             (six significant figures) is a bin, which suits
             [`injection_grid`][virgil.detection.injection_grid].
 
@@ -1696,7 +1697,10 @@ class DetectionMC:
 
 
 def _bin(values, edges, geometric):
-    """Bin indices (-1 outside) and labels: distinct values or centres."""
+    """Bin indices (-1 outside) and labels: distinct values or centres.
+
+    As in ``numpy.histogram``, the last bin includes its upper edge.
+    """
     if edges is None:
         # distinct values, to 6 significant figures (0 stays 0)
         x = onp.asarray(values, dtype=float)
@@ -1709,6 +1713,9 @@ def _bin(values, edges, geometric):
         return index.reshape(-1), labels
     edges = onp.asarray(edges, dtype=float)
     index = onp.searchsorted(edges, values, side="right") - 1
+    # to rounding: a separation is a hypot of its offsets
+    top = onp.isclose(values, edges[-1], rtol=1e-12, atol=0.0)
+    index = onp.where(top, edges.size - 2, index)
     index = onp.where((index >= 0) & (index < edges.size - 1), index, -1)
     lo, hi = edges[:-1], edges[1:]
     labels = 0.5 * (lo + hi)
