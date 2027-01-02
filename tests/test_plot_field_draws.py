@@ -258,5 +258,6 @@ def test_a_cut_is_not_drawn_beyond_the_image():
         s, y = (onp.asarray(a) for a in line.get_data())
         half = 16.0 if "vertical" in line.get_label() else 8.0
         if line.get_label().startswith(("vertical", "horizontal")):
+            assert onp.abs(s).max() == 16.0  # both span the longer side
             assert onp.isnan(y[onp.abs(s) > half]).all()
             assert onp.isfinite(y[onp.abs(s) < half - 1.0]).all()
