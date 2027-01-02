@@ -1,0 +1,1 @@
+`fit(dtype="float32")` with `"lm"` or `"lbfgs"` no longer stops far from the optimum and says it converged: it now restarts from where it stopped until the loss gains nothing beyond float32 rounding. It takes more steps; float64 fits are unchanged.

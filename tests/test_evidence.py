@@ -4,10 +4,12 @@ import equinox as eqx
 import jax
 import jax.numpy as np
 import numpy as onp
+import numpyro.distributions as dist
 import pytest
 import scipy.linalg
 import scipy.optimize
 
+from virgil import imaging
 from virgil._noise_scale import WhiteProblem, white_problem
 from virgil._precision import cast_tree, run_in
 from virgil.coverage import VLTI_UTS, vlti_oidata
@@ -1719,3 +1721,41 @@ def test_non_finite_evidences_get_no_weight():
     assert w[0, 1] == 0.0 and w[1, 0] == 0.0 and w.sum() == pytest.approx(1.0)
     with pytest.raises(ValueError, match="finite"):
         evidence_weights(onp.full(3, onp.nan), [1.0, 2.0, 3.0])
+
+
+def test_laplace_draws_use_the_priors_of_the_other_parameters(monkeypatch):
+    # A companion flux the data hardly constrain: its position and flux keep
+    # their priors' widths and bounds.
+    n = 8
+    field = GaussianField(
+        onp.zeros((n, n)),
+        1.0,
+        2.0,
+        mean=onp.asarray(GaussianDisk(3.0).render(n, n * H)),
+    )
+    truth = System(
+        star=PointSource(),
+        companion=PointSource(flux=1e-3, dra=5.0, ddec=0.0),
+        env=Image(field, H, flux=0.1),
+    )
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(0))
+    priors = {
+        "companion.flux": dist.LogUniform(1e-5, 1e-2),
+        "companion.dra": dist.Normal(5.0, 0.05),
+    }
+    result = fit(truth, {**image_priors(truth), **priors}, data)
+    # The draws of the other parameters are not returned: read them on the
+    # way to the models' chi2.
+    seen = {}
+    chi2 = imaging._draw_chi2
+
+    def spy(model, data, regularizers, paths, pieces):
+        seen.update(zip(paths, (onp.asarray(x) for x in pieces)))
+        return chi2(model, data, regularizers, paths, pieces)
+
+    monkeypatch.setattr(imaging, "_draw_chi2", spy)
+    laplace_samples(result, data, 400, jax.random.PRNGKey(1), priors=priors)
+    flux, dra = seen["companion.flux"], seen["companion.dra"]
+    assert onp.all((flux >= 1e-5) & (flux <= 1e-2))
+    # limit: statistical: 400 draws give sd to 3.5%, so 1.2 is 5.7 of those
+    assert dra.std() < 1.2 * 0.05

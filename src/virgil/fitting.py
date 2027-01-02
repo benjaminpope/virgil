@@ -859,6 +859,10 @@ def fit(
         Adam's rate: a float or an optax schedule (a callable of the step).
     dtype : {"float64", "float32"}, optional
         Precision; see [common arguments](../common_arguments.md#dtype).
+        A converged ``float32`` LM or L-BFGS fit is restarted from its end point
+        until the loss falls by no more than its ``float32`` rounding, since one
+        round can stop far short; ``steps`` counts every round, and ``converged``
+        is False if the loss still falls after five restarts.
     likelihoods : sequence, optional
         Further terms, e.g. [`PositionData.term`][virgil.orbits.PositionData.term].
     time_limit : float, optional
@@ -984,10 +988,10 @@ def fit(
         )
         parts = {"extra": {}, "rounds": []}  # what the last round reported
 
-        def solve(start, room):
+        def solve(start, room, done=None):
             """One round from ``start``: ``(z, steps, converged, stop, grad_norm)``."""
             budget.start(limit)
-            budget.offset = limit - room
+            budget.offset = limit - room if done is None else done
             if method == "lbfgsb":
                 *out, extra = _lbfgsb(
                     problem,
@@ -1074,6 +1078,14 @@ def fit(
                 (limit, traced_scale),
             )
             decided = None if certificate is None else certificate["certified"]
+        # float32's tolerance floor is set by the starting gradient
+        if decided is None and dtype == "float32" and method != "adam":
+            z, steps, converged, stop, grad_norm = _refit(
+                problem,
+                solve,
+                (z, steps, converged, stop, grad_norm),
+                (limit, scale),
+            )
         budget.close()  # before any warning, which would print through the bar
         z = _recentre(problem, z)
         model = problem.build(z)
@@ -1440,6 +1452,37 @@ def _certified(problems, solve, first, limits):
                 else "stalled"
             )
             return z, steps, False, stop, grad_norm, verdict
+
+
+def _refit(problem, solve, first, limits):
+    """Restart a converged ``float32`` fit from its end while the loss still
+    falls: ``(z, steps, converged, stop, grad_norm)``."""
+    z, steps, converged, stop, grad_norm = first
+    if not converged:
+        return first
+    limit, ndata = limits
+    loss = float(_forward_summary(problem, z)[0])
+    # The roundings of a float32 sum of ``ndata`` terms add as a random walk,
+    # to about sqrt(ndata) u: a smaller gain cannot be told from none.
+    rounding = float(onp.finfo(onp.float32).eps) * math.sqrt(ndata)
+    again = max(steps, 1)
+    for _ in range(_REFIT_MAX):
+        # the first run's steps, doubled after each gain: a round that cannot
+        # meet float32's tolerance spends all it is given
+        room = min(limit - steps, again)
+        if room <= 0:
+            return z, steps, False, "limit", grad_norm
+        new, more, _, ended, norm = solve(z, room, steps)
+        steps += more
+        gain = loss - float(_forward_summary(problem, new)[0])
+        if gain > 0:  # never true of a NaN
+            z, grad_norm, loss = new, norm, loss - gain
+        if ended == "time":
+            return z, steps, False, ended, grad_norm
+        if not gain > rounding * abs(loss):
+            return z, steps, True, None, grad_norm
+        again *= 2
+    return z, steps, False, "stalled", grad_norm
 
 
 # deliberate: fit is over the 120-line cap and the size gate bars growing it, so its convergence verdict (Adam's gradient test, non-finite loss, bound stall) lives here
@@ -1969,6 +2012,11 @@ _RESTART_GAIN = 1e-7
 # deliberate: each restart costs a few evaluations at a true noise-floor stall,
 # so the cap bounds that waste; 5 is a budget convention, not swept.
 _RESTART_MAX = 5
+# float32 refits of "lm" and "lbfgs" (`_refit`), each twice as long as the one
+# before after a gain.
+# deliberate: 5 left 8 of 100 faint-companion LM fits reporting "stalled"; with
+# 8 all converged. A budget cap, also bounded by max_steps.
+_REFIT_MAX = 8
 
 
 def _lm_fn(z, args):
@@ -2819,26 +2867,36 @@ def _warn_verdict(converged, failure, softmax32):
 
 
 def _shrunk_image(model, regularizers, likelihoods=()):
-    """Whether a lone ``LinearImage`` under TV, TSV or ``StarletL1`` (not
-    ``regularize_unit_sum``) ended below a tenth of its ``reference_flux``.
+    """Whether a scene of only ``LinearImage``s (not ``regularize_unit_sum``)
+    under TV, TSV, ``Laplacian``, ``LogSum`` or ``StarletL1`` ended with each
+    below a tenth of its ``reference_flux``.
 
-    The flux of such an image shrinks freely: no ``OIData`` fixes it, DISCO
-    included, because the image is normalized to unit sum before the data see
-    it, and the penalty rewards a smaller image. Radio terms, passed as
+    The flux of such a scene shrinks freely: no ``OIData`` fixes it, DISCO
+    included, because it is normalized to unit sum before the data see it, and
+    the penalty rewards a smaller image. Radio terms, passed as
     ``likelihoods``, do fix it, and so does a star beside the image.
     """
-    from .imaging import TSV, TV, StarletL1  # imaging imports this module
-    from .models import Blurred, LinearImage, Rotated
+    # imaging imports this module
+    from .imaging import TSV, TV, Laplacian, LogSum, StarletL1
+    from .models import Blurred, LinearImage, Rotated, System
 
-    scene = model
-    while isinstance(scene, (Rotated, Blurred)):
-        scene = scene.source
+    def shrunk(scene):
+        while isinstance(scene, (Rotated, Blurred)):
+            scene = scene.source
+        if isinstance(scene, System):
+            return all(map(shrunk, scene.components.values()))
+        return (
+            isinstance(scene, LinearImage)
+            and not scene.regularize_unit_sum
+            and bool(scene.total_flux < 0.1 * scene.reference_flux)
+        )
+
+    penalties = (TV, TSV, Laplacian, LogSum, StarletL1)
     return (
-        isinstance(scene, LinearImage)
-        and not scene.regularize_unit_sum
-        and any(isinstance(r, (TV, TSV, StarletL1)) for r in regularizers)
+        isinstance(model, SourceModel)
+        and any(isinstance(r, penalties) for r in regularizers)
         and not likelihoods
-        and bool(scene.total_flux < 0.1 * scene.reference_flux)
+        and shrunk(model)
     )
 
 
@@ -2848,7 +2906,7 @@ def _warn_shrunk(shrunk):
     if not shrunk or "shrink" in (said or ()):
         return
     warnings.warn(
-        "fit: the TV, TSV or StarletL1 penalty has shrunk this LinearImage to "
+        "fit: the image penalty has shrunk each LinearImage of this scene to "
         "under a tenth of its reference_flux, because these data "
         "do not fix the flux, so the penalty's weight means little. Try "
         "LinearImage(..., regularize_unit_sum=True).",
@@ -3033,16 +3091,21 @@ def _box(problem, z, strict=True, pixels=None):
             lo, hi = onp.full(shape, -onp.inf), onp.full(shape, onp.inf)
             flat_real = False
         parent, _, name = path.rpartition(".")
-        # a function's parameter need not be in the model
-        image = model if not parent else _get_or_none(model, parent)
-        box = None if image is None else _box_bounds(image, name)
-        # A function model gets the box only where the built model holds the
-        # parameter itself at ``path``: a transform of it has bounds of its own.
-        if function and box is not None:
-            if not onp.array_equal(model.get(path), values[path]):
-                box = None
-        if box is not None:
+        boxes = []
+        # a function may return one model per dataset
+        for one in model if isinstance(model, (list, tuple)) else [model]:
+            # a function's parameter need not be in the model
+            image = one if not parent else _get_or_none(one, parent)
+            box = None if image is None else _box_bounds(image, name)
+            # A function model gets the box only where the built model holds the
+            # parameter itself at ``path``: a transform of it has its own bounds.
+            if box is None or (
+                function and not onp.array_equal(one.get(path), values[path])
+            ):
+                continue
+            boxes.append(box)
             lo, hi = onp.maximum(lo, box[0]), onp.minimum(hi, box[1])
+        if boxes:
             if pixels is not None:
                 pixels.append(onp.ravel(z[path]))
         elif function and flat_real:

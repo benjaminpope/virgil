@@ -1994,6 +1994,30 @@ class LCurve:
     others: tuple = ()
     ndata: object = None
 
+    def _converged(self):
+        """Which fits did not report ``converged=False``."""
+        if len(self.results) != len(self.weights):
+            return onp.ones(len(self.weights), bool)
+        return onp.array(
+            [
+                getattr(r, "info", {}).get("converged") is not False
+                for r in self.results
+            ],
+            bool,
+        )
+
+    def _converged_pair(self, usable, caller):
+        """Indices of the ``usable`` fits; ``ValueError`` if leaving the others
+        out leaves fewer than two."""
+        kept = onp.flatnonzero(usable)
+        if kept.size < min(2, len(usable)):
+            raise ValueError(
+                f"{caller} needs two converged fits with a finite χ²: only "
+                f"{kept.size} of {len(usable)} are. Raise max_steps and sweep "
+                "again."
+            )
+        return kept
+
     def corner(self):
         """The weight at the L-curve's corner, where it turns most sharply.
 
@@ -2029,22 +2053,12 @@ class LCurve:
             else 0.0
         )
         penalty = penalty.astype(float)
-        # a fit that reported ``converged=False`` is left out
-        kept = onp.ones(len(weights), bool)
-        if len(self.results) == len(weights):
-            kept = onp.array(
-                [
-                    getattr(r, "info", {}).get("converged") is not False
-                    for r in self.results
-                ],
-                bool,
-            )
         ok = (
             onp.isfinite(chi2)
             & onp.isfinite(penalty)
             & (chi2 > 0)
             & (penalty > 0)
-            & kept
+            & self._converged()
         )
         weights, chi2, penalty = weights[ok], chi2[ok], penalty[ok]
         order = onp.argsort(-weights, kind="stable")  # strong to weak
@@ -2098,16 +2112,23 @@ class LCurve:
         sweep never crosses the target. The truth has χ² per point 1 ± √(2/N), so 1
         is the natural target; it relies on correct error bars and over-regularizes
         if they are underestimated.
+
+        Fits that did not converge (or with a non-finite χ²) are left out, as
+        in :meth:`corner`; ``ValueError`` if that leaves fewer than two.
         """
-        binding = np.max(
-            np.reshape(self.chi2_red, (len(self.weights), -1)), axis=1
+        binding = onp.max(
+            onp.reshape(self.chi2_red, (len(self.weights), -1)), axis=1
         )
+        kept = self._converged_pair(
+            self._converged() & onp.isfinite(binding), "discrepancy"
+        )
+        binding, weights = binding[kept], onp.asarray(self.weights)[kept]
         above = binding > target
         crossings = np.nonzero(above[:-1] & ~above[1:])[0]
         if crossings.size == 0:
             return None
         i = int(crossings[0])
-        t = np.log(self.weights[i : i + 2])
+        t = onp.log(weights[i : i + 2])
         c = binding[i : i + 2]
         fraction = (c[0] - target) / (c[0] - c[1])
         return float(np.exp(t[0] + fraction * (t[1] - t[0])))
@@ -2142,7 +2163,8 @@ class LCurve:
         (inside the support, flux above zero); it must be positive definite
         (MaxEntropy, TSV).
 
-        The root is interpolated linearly in ``ln w``. Where ``m`` changes
+        Fits that did not converge are left out of the sweep, as in
+        :meth:`corner`. The root is interpolated linearly in ``ln w``. Where ``m`` changes
         sign more than once, ``roots`` lists every crossing and the one at the
         largest weight (the strongest regularization) is chosen. Refits then
         take up to ``max_secant`` secant steps until ``|m| ≤ 3 se(G)``.
@@ -2213,8 +2235,14 @@ class LCurve:
                 weight=weight,
             )
 
-        weights = onp.asarray(self.weights, dtype=float)
-        points = [evaluate(r, float(w)) for w, r in zip(weights, self.results)]
+        kept = self._converged_pair(
+            self._converged() & onp.isfinite(onp.asarray(self.chi2, float)),
+            "dof_discrepancy",
+        )
+        weights = onp.asarray(self.weights, dtype=float)[kept]
+        points = [
+            evaluate(self.results[k], float(w)) for k, w in zip(kept, weights)
+        ]
         m = onp.array([pt["m"] for pt in points])
         crossings = _dof_roots(weights, points, n_real, noise_scale2)
         fields = dict(
@@ -3166,8 +3194,11 @@ def laplace_samples(
     The whitened latents ``z`` are drawn from ``N(z₀, (I + JᵀJ)⁻¹)`` about the
     MAP ``z₀``, the approximation of [`log_evidence`][virgil.imaging.log_evidence].
     With ``priors``, the latents' covariance is the marginal one of the full
-    Hessian ``diag(I, 0) + JᵀJ``, with the other parameters' columns in ``J``
-    (their prior precision is not added, unlike in ``log_evidence``).
+    Hessian, with the other parameters' columns in ``J``. Those with a prior
+    distribution are drawn in the unconstrained coordinates ``fit`` works in,
+    with that prior's curvature there (and the coordinate's Jacobian, as for
+    [`gauss_newton_mass`][virgil.fitting.gauss_newton_mass]), so they stay
+    within its support; a Gaussian is a poor guide to one at a bound.
     Exact only for a linear model, assumes correct error bars, uses the quoted
     errors and is conditional on the hyperparameters held in ``model`` (or sample
     them, as for [`log_evidence`][virgil.imaging.log_evidence]).
@@ -3206,8 +3237,9 @@ def laplace_samples(
         [`SourceModel.render`][virgil.models.SourceModel.render]); one alone
         raises ``ValueError``.
     priors : dict or sequence of str, optional
-        Free parameters (priors or paths) besides the latents; they enter the
-        Hessian through ``JᵀJ``, with no unit-Gaussian prior.
+        Free parameters besides the latents: a dict of their priors
+        (elementwise, else ``NoLeastSquaresForm``), or bare paths, which are
+        drawn in their own units as if flat. Angle vectors count as flat.
     regularizers : sequence, optional
         Fit regularizers; probabilistic ones (``Centroid``) enter ``J``.
 
@@ -3267,10 +3299,16 @@ def _laplace_draws(
     draws += e2 - (e2 @ vt.T) @ vt
     gamma = float(onp.sum(singular**2 / (1.0 + singular**2)))
     if extra_paths:
-        jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
+        # In each prior's unconstrained coordinate y: J_y = J_x dx/dy.
+        extra_sizes = [x.size for x in zs[len(fields) :]]
+        y, slope, precision, to_values = _prior_coordinates(
+            model, priors, extra_paths, extra_sizes
+        )
+        jac_extra = onp.asarray(jac[:, n_z:], dtype=float) * slope
         c = vt @ (onp.asarray(jac_z, dtype=float).T @ jac_extra)
         a_inv_b = vt.T @ (c / (1.0 + singular[:, None] ** 2))
         schur = jac_extra.T @ jac_extra - (c.T / (1.0 + singular**2)) @ c
+        schur += onp.diag(precision)
         _, third = jax.random.split(second)
         e3 = onp.asarray(
             jax.random.normal(third, (n, jac_extra.shape[1])), float
@@ -3283,6 +3321,8 @@ def _laplace_draws(
         gamma += float(onp.trace(onp.linalg.solve(schur, shift.T @ shift)))
         draws = onp.hstack([draws - draws_extra @ a_inv_b.T, draws_extra])
     flat = z + draws
+    if extra_paths:
+        flat[:, n_z:] = to_values(y + draws[:, n_z:])
     edges = onp.cumsum([0] + [x.size for x in zs])
     pieces = [
         flat[:, edges[i] : edges[i + 1]].reshape((n,) + x.shape)
@@ -3316,6 +3356,53 @@ def _laplace_draws(
             _render_latents(model, where, values, int(npix), float(fov_mas))
         )
     return out, chi2_map + gamma, int(r.size)
+
+
+def _prior_coordinates(model, priors, paths, sizes):
+    """``fit``'s coordinates ``y`` of the parameters at ``paths``, flattened:
+    ``(y, dx/dy, prior precision, y_draws -> x_draws)``. Without a prior
+    distribution (or for an angle vector), ``y`` is the value ``x`` itself."""
+    given = priors if isinstance(priors, dict) else {}
+    own = {
+        p: given[p]
+        for p in paths
+        if p in given and not is_angle_vector(given[p])
+    }
+    y = onp.concatenate(
+        [onp.ravel(onp.asarray(model.get(p), float)) for p in paths]
+    )
+    slope, precision = onp.ones_like(y), onp.zeros_like(y)
+    if not own:
+        return y, slope, precision, lambda draws: draws
+    ends = onp.cumsum([0] + sizes)
+    where = {p: slice(a, b) for p, a, b in zip(paths, ends, ends[1:])}
+    with run_in("float64"):
+        problem = _Objective(cast_tree(model, "float64"), own, ())
+        start = problem.init()
+        curvature = onp.asarray(problem.curvature_diag(start, True))
+        maps, used = {}, 0
+        for p in problem.coordinate_keys:
+            maps[p] = problem.bijection(problem.priors[p])
+            one = np.ones_like(start[p])
+            slope[where[p]] = onp.ravel(
+                jax.jvp(maps[p], (start[p],), (one,))[1]
+            )
+            y[where[p]] = onp.ravel(start[p])
+            precision[where[p]] = curvature[used : used + start[p].size]
+            used += start[p].size
+
+    def to_values(draws):
+        out = draws.copy()
+        with run_in("float64"):
+            for p, bijection in maps.items():
+                shape = (len(draws), *onp.shape(start[p]))
+                values = bijection(
+                    np.asarray(draws[:, where[p]]).reshape(shape)
+                )
+                out[:, where[p]] = onp.reshape(values, (len(draws), -1))
+        return out
+
+    return y, slope, precision, to_values
 
 
 @eqx.filter_jit
@@ -5764,8 +5851,8 @@ def kkt_report(
                 "dataclasses.replace(result, model=<the fitted function>); "
                 f"a prior has no site in the model ({error.args[0]})."
             ) from error
-        if level == 2 and (why := _unevaluable(problem, result.values)):
-            return _no_report(why)
+        if why := _unevaluable(problem, result.values):
+            return _no_report(why) if level == 2 else _refusal(why, level)
         z = problem.init(result.values)
         kinds = _image_kinds(problem, problem.build(z))
         if _dark(problem, kinds, result.values):  # as `fit` does

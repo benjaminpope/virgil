@@ -1,0 +1,1 @@
+`laplace_samples` now uses the priors of the other free parameters given in a `priors` dict, and draws them in the coordinates `fit` works in, so they stay within their bounds (no more negative fluxes). A dict holding a prior that is not elementwise now raises `NoLeastSquaresForm`.

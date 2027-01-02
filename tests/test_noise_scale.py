@@ -864,12 +864,13 @@ def _one_gain_per_row(x, width):
 
 
 def test_the_maximum_at_zero_scale_inside_the_gain_width_is_exact():
-    """One row, one gain: s = sqrt(x² − t²) while x² > t²."""
+    """One gain per row, equal |x|: s = sqrt(x² − t²) while x² > t²."""
     with jax.enable_x64(True):
-        x = onp.array([0.7])
-        groups = NoiseGroups(("g",), (onp.arange(1),), (1,))
+        n = 64  # N − γ = n (1 − t²/x²) = 1.8: at least one degree of freedom
+        x = onp.full(n, 0.7)
+        groups = NoiseGroups(("g",), (onp.arange(n),), (n,))
         nuis = _one_gain_per_row(x, 0.69)
-        wp = _plain(x, groups, {"n": nuis}, {"n": onp.arange(1)})
+        wp = _plain(x, groups, {"n": nuis}, {"n": onp.arange(n)})
         rep = group_scales(wp)
         assert rep["converged"]
         onp.testing.assert_allclose(
@@ -879,18 +880,18 @@ def test_the_maximum_at_zero_scale_inside_the_gain_width_is_exact():
 
 def test_a_boundary_group_beside_a_plain_group_warns_instead_of_crashing():
     """Twelve gains, one row each, scatter 0.3 of the width: the maximum is
-    at s = 0. Seeds 1-4 raised a LinAlgError before; now one warning,
-    ``converged`` False, finite scales, and the plain group still fitted."""
+    at s = 0. Seeds 1-4 raised a LinAlgError before; now one warning, that
+    group held at 1, and the plain group still fitted."""
     with jax.enable_x64(True):
         rng, gidx, groups, x = _synthetic([12, 30], 1)
         x[:12] *= 0.3
         nuis = _one_gain_per_row(x[:12], 1.0)
         wp = _plain(x, groups, {"n": nuis}, {"n": onp.arange(12)})
-        with pytest.warns(UserWarning, match="did not converge"):
+        with pytest.warns(UserWarning, match="under one effective degree"):
             rep = group_scales(wp)
-        assert not rep["converged"]
+        assert rep["converged"]
         s = _s(rep)
-        assert onp.all(onp.isfinite(s)) and s[0] < 0.3
+        assert s[0] == 1.0 and onp.isnan(rep["groups"]["g0"]["s_se"])
         assert 0.5 < s[1] < 2  # the plain group: s² near χ²/N
 
 
@@ -1170,3 +1171,22 @@ def test_layout_puts_the_penalty_rows_after_the_closure_phases():
         lambda d: d.phi_mat, data, onp.eye(n_phi), is_leaf=lambda x: x is None
     )
     assert layout(projected)[1].penalty is None
+
+
+def test_a_group_with_under_one_degree_of_freedom_is_left_as_quoted():
+    """One datum and one gain in group "a": N − γ = s²/(s² + t²) < 1."""
+    with jax.enable_x64(True):
+        x = onp.random.default_rng(0).normal(size=21)
+        x[0] = 0.7
+        groups = NoiseGroups(
+            ("a", "b"), (onp.arange(1), onp.arange(1, 21)), (1, 20)
+        )
+        nuis = _one_gain_per_row(x[:1], 0.69)
+        wp = _plain(x, groups, {"n": nuis}, {"n": onp.arange(1)})
+        with pytest.warns(UserWarning, match="'a' has under one effective"):
+            rep = group_scales(wp)
+        assert rep["groups"]["a"]["s"] == 1.0
+        # limit: rounding: the plain group's REML scale is its rms
+        assert rep["groups"]["b"]["s"] == pytest.approx(
+            onp.sqrt(onp.mean(x[1:] ** 2)), rel=1e-10
+        )
