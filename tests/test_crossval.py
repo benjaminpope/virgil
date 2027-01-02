@@ -328,6 +328,23 @@ def test_aggregate_is_silent_when_every_fit_converged():
     assert out["n_unconverged"] == 0
 
 
+@pytest.mark.filterwarnings("ignore:1 of 8 fits did not converge")
+@pytest.mark.parametrize("last_converged, chosen", [(True, 1), (False, 0)])
+def test_one_se_skips_a_setting_with_an_unconverged_fold(
+    last_converged, chosen
+):
+    # one terrible fold gives a large paired error, so setting 2.0 is "near"
+    scores = {1.0: [9.0] * 4, 2.0: [8.9, 8.9, 8.9, 1000.0]}
+    records = [
+        {**_record(s, k, v), "converged": (s, k) != (2.0, 3) or last_converged}
+        for s, row in scores.items()
+        for k, v in enumerate(row)
+    ]
+    out = aggregate(records)
+    assert out["best"] == 0
+    assert out["one_se"] == chosen
+
+
 def test_aggregate_without_a_converged_key_is_silent():
     records = [_record(s, k, 1.0 + s) for s in (0.1, 1.0) for k in range(3)]
     with warnings.catch_warnings():

@@ -399,8 +399,10 @@ def aggregate(records, larger_is_simpler=True):
         ``one_se`` (index of the most regularized setting whose fold-by-fold
         score differences from the best have a mean within one standard error
         of zero; folds of different sizes cancel in the differences, not in
-        ``se``; a setting that fails badly in one fold has a large standard
-        error and so can pass) and ``edge``, true if either is the first or
+        ``se``). Settings with an unconverged fit are skipped, and ``best`` is
+        returned if none is left, converged or not. A converged setting that
+        fails badly in one fold has a large standard error and so can still be
+        chosen. ``edge`` is true if either is the first or
         last of a numeric grid; and, with groups, ``groups`` (labels) and
         ``group_score``, ``group_chi2`` and ``group_n`` of shape
         ``(n_settings, n_groups)`` summed over folds, with ``group_best``,
@@ -440,11 +442,13 @@ def aggregate(records, larger_is_simpler=True):
     chi2 = onp.full(shape, onp.nan)
     seen = set()
     unconverged = []
+    ok = onp.ones(len(settings), dtype=bool)  # every fold converged
     for r in records:
         i, j = index[json.dumps(r["setting"])], find[r["fold"]]
         converged = r.get("converged")  # absent from older saved records
         if converged is not None and not converged:
             unconverged.append((r["setting"], r["fold"]))
+            ok[i] = False
         if (i, j) in seen:
             raise ValueError(
                 f"duplicate record for setting {r['setting']!r}, fold "
@@ -515,7 +519,9 @@ def aggregate(records, larger_is_simpler=True):
             )
             near = diff.mean(axis=1) <= tol
         near[best] = True
-        within = onp.flatnonzero(near)
+        within = onp.flatnonzero(near & ok)
+        if not within.size:
+            within = onp.array([best])
         # settings is sorted: the most regularized is an end of ``within``.
         one_se = int(within[-1] if larger_is_simpler else within[0])
         out["one_se"] = one_se
