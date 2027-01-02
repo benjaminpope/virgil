@@ -1,5 +1,6 @@
 """OIFITS reading/writing and the OIData observables built from it."""
 
+import warnings
 import jax
 import jax.numpy as np
 import numpy as onp
@@ -1377,6 +1378,17 @@ def test_station_index_beyond_int16_is_refused(tmp_path):
     )
     with pytest.raises(ValueError, match="32767"):
         build_hdulist(tables)
+
+
+def test_writing_a_station_index_below_one_warns(tmp_path):
+    tables = _tables()
+    for name in ("OI_VIS2", "OI_T3"):
+        tables[name]["STA_INDEX"] = onp.asarray(tables[name]["STA_INDEX"]) - 1
+    with pytest.warns(UserWarning, match="STA_INDEX is below 1 in OI_VIS2"):
+        write_oifits(tables, tmp_path / "x.oifits")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        write_oifits(_tables(), tmp_path / "y.oifits")
 
 
 def test_eff_band_is_positive_when_the_width_is_unknown(tmp_path):

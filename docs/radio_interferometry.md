@@ -288,7 +288,9 @@ term = data.term(scene, nuis)  # then fit(..., likelihoods=[term], method="lbfgs
       `chi2_by_ddid` is taken at the solution. `fit(...).info["derived"]` holds
       `cal.gain_step`, the size of the last Gauss–Newton step: if it is not small,
       raise `gain_steps`.
-    - `sigmas="profile"` takes `ŝ` at the gain solution and holds it fixed.
+    - `sigmas="profile"` is refused with antenna gains. Fit the error scales
+      with `sigmas=True`, or fix them with `sigmas=False` on
+      `data.with_error_scale(...)`.
     - Memory is `n_interval × n_ant²` floats per Hessian block; independent
       intervals only (gains correlated in time are a later stage).
 

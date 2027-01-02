@@ -183,6 +183,32 @@ def test_the_total_stays_at_its_start_and_the_fit_does_not_stop_early():
     assert float(result.info["loss"] - again.info["loss"]) < 0.01
 
 
+def test_a_round_cut_short_by_a_held_total_restarts_whatever_it_gains(
+    monkeypatch,
+):
+    """Rescaling the total back ends a round early, above the gradient
+    tolerance: the restart floor is for stalls, not for these."""
+    import virgil.fitting as fitting
+
+    monkeypatch.setattr(fitting, "_RESTART_GAIN", 1e9)
+    with jax.enable_x64(False):
+        data = vlti_night(60000.0, frames=4).with_model(
+            _image(1.0), key=jax.random.PRNGKey(1), noise_scale=1.0
+        )
+        start = LinearImage(
+            np.full((4, 4), 1e-3 / 16), 4 * SCALE, regularize_unit_sum=True
+        )
+        info = fit(
+            start,
+            image_priors(start),
+            data,
+            [TSV(100.0, beam_mas=BEAM)],
+            method="lbfgsb",
+            certify=False,
+        ).info
+    assert info["restarts"] and info["converged"], info
+
+
 @pytest.mark.parametrize("reg", [*REGS, MaxEntropy(1.0)])
 def test_unconverged_tv_and_tsv_softmax_fits_name_the_setting(reg):
     data = vlti_night(60000.0, frames=4)

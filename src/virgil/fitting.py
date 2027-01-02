@@ -21,6 +21,7 @@ import dataclasses
 import math
 import time
 import warnings
+from functools import partial
 
 import equinox as eqx
 import jax
@@ -847,7 +848,9 @@ def fit(
         ``Uniform`` priors and linear ``LinearImage`` pixels).
     max_steps : int, optional
         Step limit (1000 LM, 20000 L-BFGS and L-BFGS-B, 2000 Adam); see
-        [fit stopping](../common_arguments.md#fit-stopping).
+        [fit stopping](../common_arguments.md#fit-stopping). An L-BFGS image
+        fit still uncertified there runs up to ``max_steps`` more with
+        ``precondition="diag"``, kept only if that certifies it.
     gtol : float, optional
         Gradient tolerance; see [fit stopping](../common_arguments.md#fit-stopping).
     max_step_size : float, optional
@@ -985,7 +988,7 @@ def fit(
         )
         parts = {"extra": {}, "rounds": []}  # what the last round reported
 
-        def solve(start, room):
+        def solve(start, room, diag=precondition):
             """One round from ``start``: ``(z, steps, converged, stop, grad_norm)``."""
             budget.start(limit)
             budget.offset = limit - room
@@ -1030,7 +1033,7 @@ def fit(
                     np.asarray(max_step_size),
                     _lbfgs_memory(lbfgs_memory, start),
                     budget,
-                    precondition,
+                    diag,
                 )
                 parts["rounds"] += rounds
             else:
@@ -1074,6 +1077,15 @@ def fit(
                 (z0, z, steps, converged, stop, grad_norm),
                 (limit, traced_scale),
             )
+            if method == "lbfgs" and not precondition:
+                outcome, precondition = _preconditioned_continuation(
+                    (problem, asked, hook),
+                    partial(solve, diag=True),
+                    (z, steps, converged, stop, grad_norm, certificate),
+                    (limit, traced_scale),
+                    parts["rounds"],
+                )
+                z, steps, converged, stop, grad_norm, certificate = outcome
             decided = None if certificate is None else certificate["certified"]
         budget.close()  # before any warning, which would print through the bar
         z = _recentre(problem, z)
@@ -1366,6 +1378,24 @@ def _at_bound(problem, values):
         ):
             found.append(site)
     return tuple(found)
+
+
+def _preconditioned_continuation(problems, solve, first, limits, rounds):
+    """``(outcome, used)`` of one more preconditioned run, of up to another
+    ``limit`` steps, from a fit that the step limit left uncertified; it
+    replaces ``first``, an outcome of ``_certified``, only if certified."""
+    z, steps, _, stop, _, verdict = first
+    if stop != "limit" or not verdict or verdict["certified"] is not False:
+        return first, False
+    kept = len(rounds)
+    again = _certified(problems, solve, (z, *solve(z, limits[0])), limits)
+    z, more, converged, stop, grad_norm, new = again
+    if not (new and new["certified"]):
+        del rounds[kept:]
+        return first, False
+    new["rounds"] += verdict["rounds"]
+    new["lifts"] += verdict["lifts"]
+    return (z, steps + more, converged, stop, grad_norm, new), True
 
 
 def _certified(problems, solve, first, limits):
@@ -3227,7 +3257,8 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         # mechanism is argued for optax (design D-I, 1.7).
         gain = start_value - value
         reason = "non-finite" if undefined else "stalled"
-        floor = 0.0 if undefined else _RESTART_GAIN
+        # a held total cuts the round short, so its gain may be tiny
+        floor = 0.0 if undefined or held else _RESTART_GAIN
         if (
             out_of_time
             or not gain > floor  # also true of a NaN
@@ -3321,7 +3352,7 @@ def _lbfgs(
         if converged or stop != "limit" or total >= limit:
             return z, total, converged, stop, grad_norm, rounds
         gain = before - float(_forward_summary(problem, z)[0])
-        if not gain > _RESTART_GAIN:  # also true of a NaN
+        if not gain > _RESTART_GAIN * float(scale):  # also true of a NaN
             size = limit  # little progress: the rest as one last round
 
 

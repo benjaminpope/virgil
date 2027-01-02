@@ -1495,6 +1495,18 @@ def build_hdulist(tables):
             hdu.header[key] = str(tables[name].get(key, default))
         hdus.append(hdu)
 
+    low = [
+        hdu.name
+        for hdu in hdus[1:]  # the primary HDU has no table
+        if "STA_INDEX" in hdu.columns.names
+        and onp.min(hdu.data["STA_INDEX"], initial=1) < 1
+    ]
+    if low:
+        warnings.warn(
+            f"STA_INDEX is below 1 in {', '.join(low)}, but OIFITS station "
+            "indices start at 1: other software may reject the file.",
+            stacklevel=external_stacklevel(),
+        )
     return fits.HDUList(hdus)
 
 

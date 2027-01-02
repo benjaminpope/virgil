@@ -562,3 +562,19 @@ def test_log_uniform_evidence_over_many_decades_in_float32(f_hat):
         shift + math.log(area / (hi - lo)), abs=1e-3
     )
     assert 0.0 < float(mean) < f_max and 0.0 < float(sd) < f_max
+
+
+def test_diverged_iterations_are_not_reported_as_fits():
+    from virgil.coverage import nrm_oidata
+
+    truth = BinaryModelCartesian(dra=100.0, ddec=50.0, flux=0.7)
+    data = nrm_oidata().with_model(
+        truth, key=jax.random.PRNGKey(0), noise_scale=1.0
+    )
+    axis = np.linspace(-150.0, 150.0, 13)
+    grid = {"dra": axis, "ddec": axis, "flux": np.array([1e-3])}
+    res = linear_flux_grid(BinaryModelCartesian, data, grid, n_iter=3)
+    flux = onp.asarray(res.flux)
+    assert onp.nanmax(onp.abs(flux)) < 100.0  # was 1e7
+    assert onp.isnan(flux).sum() > 10
+    assert onp.array_equal(onp.isnan(res.flux_error), onp.isnan(flux))

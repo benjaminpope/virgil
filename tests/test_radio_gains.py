@@ -340,7 +340,7 @@ def test_option_validation_and_diagnostics():
         _nuis(data, antenna_gains=True, gain_steps=0)
     with pytest.raises(ValueError, match="antenna_gains"):
         _nuis(data, fit_gain_widths=True)
-    nuis = _nuis(data, antenna_gains=True, sigmas="profile", gain_steps=8)
+    nuis = _nuis(data, antenna_gains=True, gain_steps=8)
     term = data.term(scene, nuis)
     v = _vals(x=0.0)
     assert float(term.gain_step(v)) < 1e-3  # converged
@@ -398,12 +398,12 @@ def test_no_recompile_when_values_change():
     assert len(traces) == 1
 
 
-def test_profiled_sigma_runs_and_matches_fitted_scale():
+def test_profiled_sigma_is_refused():
+    """The gradient through the gain solution and ŝ together is wrong."""
     scene = _scene()
-    data, *_ = _data(scene, _vals(x=0.0), sigma=0.01)
-    term = data.term(scene, _nuis(data, antenna_gains=True, sigmas="profile"))
-    s = onp.asarray(term.sigma_hat(_vals(x=0.0)))
-    assert s.shape == (1,) and 0.5 < s[0] < 1.5
+    data, *_ = _data(scene, _vals(x=0.0))
+    with pytest.raises(ValueError, match="sigmas=True.*with_error_scale"):
+        _nuis(data, antenna_gains=True, sigmas="profile")
 
 
 @pytest.mark.integration
