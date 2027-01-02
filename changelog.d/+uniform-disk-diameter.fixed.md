@@ -1,0 +1,1 @@
+`UniformDisk` refuses a negative diameter, which gives the same visibilities as a positive one. A fit of a model function that ends at a negative diameter now raises (use a positive prior such as `LogUniform`); fits of a template (path `"diam"`) are not checked.

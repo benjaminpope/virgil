@@ -1559,3 +1559,11 @@ def test_cone_modulation_is_checked_and_differentiable():
 
     grad = jax.jit(jax.grad(loss))(0.5)
     assert onp.isfinite(grad)
+
+
+def test_a_negative_uniform_disk_diameter_is_refused():
+    # The visibility is even in the diameter, so nothing else would object.
+    with pytest.raises(ValueError, match="non-negative"):
+        UniformDisk(-3.0)
+    assert not bool(UniformDisk(3.0).set("diam", -3.0).is_physical())
+    assert bool(UniformDisk(0.0).is_physical())

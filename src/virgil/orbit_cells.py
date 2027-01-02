@@ -156,7 +156,8 @@ class PeriodDomain:
         The inputs of ``p_max = 2π a_hi span / sigma_min`` (mas, days, mas);
         ``sigma_min`` is ``nan`` without a night with a peak.
     n0_mass : float
-        Prior mass of the long-period band ``N = 0`` (``P > span``).
+        Prior mass of ``P > span``, the span of all nights. Not the mass of
+        cell ``N = 0``, which is ``P > 2T`` for the anchors' span ``T``.
     """
 
     p_cut: float
@@ -212,7 +213,7 @@ def period_domain(
     -------
     PeriodDomain
         With the binding term of ``P_cut``, the inputs of ``P_max`` and the
-        prior mass of the ``N = 0`` band.
+        prior mass of ``P > span``.
     """
     times = onp.array([s.t_ref for s in summaries])
     sigma = onp.array([_sigma_p(s) for s in summaries])
@@ -290,7 +291,7 @@ class Cell:
     """One cell: ``p_lo <= P <= p_hi`` (days), ``N = round(T / P)``.
 
     ``log_mass`` is the cell's share of the period prior, ``ln[ln(p_hi / p_lo) /
-    ln(P_max / P_cut)]`` (the period prior is log-uniform). Cell ``N = 0`` is the long-period band (``P > T``, no
+    ln(P_max / P_cut)]`` (the period prior is log-uniform). Cell ``N = 0`` is the long-period band (``P > 2T``, no
     cycle count), which ends at ``P_max``.
     """
 
@@ -646,6 +647,12 @@ def _peak_terms(cat, ln_s, jitter, state, dtype):
         cat.n * ln_s + 0.5 * cat.chi2 * (s**-2 - 1.0), axis=-1
     )
     d = state[:, None, :] - cat.mean
+    if onp.dtype(dtype) == onp.float32:
+        # One frame measures no velocity: its huge variance is only a
+        # regularization, which penalizes a fast orbit. In float64 the penalty
+        # is negligible at realistic errors, and the program stays as it was.
+        velocity = np.arange(5) // 2 == 1
+        d = np.where(cat.single[:, None, None] & velocity, 0.0, d)
     quad = np.einsum("kja,kjab,kjb->kj", d, inv, d)
     log_det = 0.5 * (np.linalg.slogdet(cov)[1] - np.linalg.slogdet(total)[1])
     # a large negative number, not -inf: no NaN in a gradient through a
@@ -928,12 +935,14 @@ def _objective(x, space):
     ``√3`` with curvature 2, and leaves the angular curvature at a mode as it
     is. It places modes and their covariances; the evidence uses the target.
 
-    The ``+ 3 ln |y_z|`` is the Cartesian volume element of the chi-4 radial
-    prior, so the Laplace ``ln Z`` of this objective is that of the target: the
-    radial factor is ``√π e^-3/2 r0³`` against the exact ``2`` (``r0 = √3``),
-    an offset of 0.03 nats, common to every mode. A [`Mode`][virgil.mode_search.Mode]
-    records the objective at the mode, so that its Laplace ``ln Z`` and the
-    pruning scores are on one footing.
+    The Laplace ``ln Z`` of this objective is not the evidence of the target:
+    the radial volume is counted twice, so a mode is about 1.7 nats high, and
+    it counts one of the 16 symmetric images (-2.8 nats): about -1.1 nats in
+    all, common to every mode, so it cancels when modes are compared with
+    each other (pruning) but not in the ``at_floor`` check, which compares a
+    mode with an absolute level. The reported evidence is importance sampling. A
+    [`Mode`][virgil.mode_search.Mode] records the objective at the mode, so
+    that its Laplace ``ln Z`` and the pruning scores are on one footing.
     """
     return _target(x, space) + 3.0 * np.log(np.linalg.norm(x[_Z]))
 
@@ -958,8 +967,8 @@ def _best_peaks(x, space, sign=1.0):
 def _labels(x, space, sign=1.0):
     """Each night's best peak, or -1 (outlier) where the floor is higher.
 
-    At the prior mean ``ε̄ = ½`` the inlier and outlier weights ``1 - ε̄`` and
-    ``ε̄`` are equal, so the comparison is of ``ℓ̃_k`` and ``b_k``.
+    The comparison is of ``ℓ̃_k`` and ``b_k``, as if inlier and outlier had
+    equal weight (the prior mean of the outlier fraction is 0.1).
     """
     j, best = _best_peaks(x, space, sign)
     return np.where(best > space.cat.log_b, j, -1)

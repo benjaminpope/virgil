@@ -9,6 +9,7 @@ phases that flip there, so its sampler diagnostics are expected to fail).
 import dataclasses
 import json
 import math
+import types
 
 import jax
 import matplotlib.pyplot as plt
@@ -21,7 +22,7 @@ pytest.importorskip("nbclient")
 import virgil  # noqa: E402
 from tests._shared import executed_quicklook  # noqa: E402
 from virgil import UniformDisk  # noqa: E402
-from virgil._precision import in_float64  # noqa: E402
+from virgil._precision import in_float64, run_in  # noqa: E402
 from virgil.coverage import vlti_oidata  # noqa: E402
 from virgil.models import QuadraticLimbDarkenedDisk  # noqa: E402
 from virgil.pipeline import (  # noqa: E402
@@ -32,8 +33,10 @@ from virgil.pipeline import (  # noqa: E402
     load,
 )
 from virgil.pipeline import _checks as checks  # noqa: E402
+from virgil.pipeline import _io  # noqa: E402
 from virgil.pipeline import _checks_star as checks_star  # noqa: E402
 from virgil.pipeline import cli, star  # noqa: E402
+from virgil.pipeline._common import _m2loglike_64  # noqa: E402
 
 # The module's tests share expensive module-scoped fixtures: with
 # ``pytest -n N --dist loadgroup`` they run on one worker, which builds each
@@ -184,15 +187,23 @@ def test_pipeline_specific_contract():
 
 @pytest.mark.integration
 def test_summary_keys_snapshot(full_run):
-    _, res = full_run
+    pipeline, res = full_run
     keys = {
         k: (set(v) if isinstance(v, dict) else None)
         for k, v in res.summary.items()
     }
     assert keys == SUMMARY_KEYS
-    # stage_warnings appears only when a stage warned (e.g. a fit that did
-    # not converge on the tiny data).
-    names = [c.name for c in res.checks if c.name != "stage_warnings"]
+    # These two appear only when triggered: a stage warned, or the chosen
+    # model's fit did not converge.  Here the limb-darkened fit stops at its
+    # step limit (against a visibility null), which depends on the platform,
+    # so the check is compared with the fit's own flag.
+    fit = pipeline._report("fit")
+    converged = fit["models"][fit["best"]]["converged"]
+    assert [c.status for c in res.checks if c.name == "converged"] == (
+        [] if converged else ["fail"]
+    )
+    extra = ("stage_warnings", "converged")
+    names = [c.name for c in res.checks if c.name not in extra]
     assert names == CHECKS
     assert all(isinstance(c, Check) for c in res.checks)
 
@@ -1210,3 +1221,84 @@ def test_v2_plot_without_visibilities(data):
     fig = star.plot_v2_models(phase_only, {"uniform": UniformDisk(6.0)})
     assert len(fig.axes[0].lines) == 1  # the model curve only
     plt.close(fig)
+
+
+def test_v2_plot_and_first_null_use_the_data_wavelength(data):
+    # A disk of 6 mas in the H and K bands, 3 mas at the 1 m once assumed.
+    def chromatic(u, v, wavel):
+        return UniformDisk(6.0 if wavel > 1.5e-6 else 3.0).model(u, v, wavel)
+
+    chrom = types.SimpleNamespace(model=chromatic)
+    assert star._first_null(chrom, 6.0, wavel=2e-6) == pytest.approx(
+        star._first_null(UniformDisk(6.0), 6.0)
+    )
+    figs = [
+        star.plot_v2_models(data, {"m": m}) for m in (chrom, UniformDisk(6.0))
+    ]
+    got, want = (f.axes[0].lines[-1].get_ydata() for f in figs)
+    onp.testing.assert_allclose(got, want)
+    for fig in figs:
+        plt.close(fig)
+
+
+def test_a_gradient_fit_keeps_float64_at_a_null(data, tmp_path, monkeypatch):
+    # From (6.04, 0.5, 0.2) the fit stops on a null; returned in float32 it
+    # crossed, and the score was 108 too high. It stops within 1e-14 of the
+    # null, so even in float64 the side differs between machines: the score
+    # is not pinned, only that no precision is lost after the fit.
+    pipeline = StarPipeline(data, "limb_darkened", output=tmp_path, **TINY)
+    pipeline.run(through="load")
+    pipeline._starts["limb_darkened"] = {"q1": 0.5, "q2": 0.2}
+    monkeypatch.setattr(star, "_inside", lambda *args: 6.043549)
+    monkeypatch.setattr(star, "_grid_start", lambda *args: None)
+    lobe = {"diam": 6.043549, "bounds": (0.25, 8.8), "scan_delta_chi2": 0.0}
+    got = star._fit_lobe(pipeline, star.models()["limb_darkened"], lobe, None)
+    assert got.values["diam"].dtype == onp.float64
+    assert got.model.diam.dtype == onp.float64
+    # Saved and reloaded in float64, the score is the same.
+    star._save_fit(tmp_path / "saved", got, ["diam", "q1", "q2"])
+    with run_in("float64"):
+        saved = _io.load_model(tmp_path / "saved")
+    again = _m2loglike_64(saved, pipeline.processed)
+    assert float(again) == pytest.approx(got.m2loglike, abs=0.01)
+
+
+def test_a_second_shape_start_cures_the_stall_past_a_null(full_run):
+    # Both starts at the default shape stall past the null, at -2 ln L =
+    # -292.0. The reference is -305.11: Nelder-Mead on -2 ln L in float64
+    # over (diam, q1, q2), diam in (5.5, 6.6), from (5.96, .24, .41),
+    # (6, .36, .29) and six uniform draws (seed 0) in [5.8, 6.2] x [0, 1]^2.
+    _, result = full_run
+    report = json.loads(
+        (result.path / "stages" / "fit" / "report.json").read_text()
+    )
+    fit = report["models"]["limb_darkened"]
+    assert fit["m2loglike"] <= -305.0  # lower is a better optimum
+
+
+def test_the_grid_start_is_skipped_if_nothing_is_finite(data, monkeypatch):
+    entry = star.models()["limb_darkened"]
+    nan = onp.full(3, onp.nan)
+    monkeypatch.setattr(star, "_m2loglike_grid", lambda *args: (nan, {}))
+    priors = entry.priors(1.0, 10.0)
+    grid = onp.array([5.0, 6.0, 7.0])
+    assert (
+        star._grid_start(entry, priors, data, {"diam": 6.0}, grid, 1) is None
+    )
+
+
+def test_the_correlation_plot_is_evaluated_in_float64(
+    data, tmp_path, monkeypatch
+):
+    seen = []
+    real = virgil.likelihood.posterior_predictive_summary
+
+    def spy(*args):
+        seen.append(jax.config.jax_enable_x64)
+        return real(*args)
+
+    monkeypatch.setattr(virgil.likelihood, "posterior_predictive_summary", spy)
+    StarPipeline(
+        data, "uniform", output=tmp_path, quicklook_execute=False, **TINY
+    ).run(through="fit")
+    assert seen == [True]

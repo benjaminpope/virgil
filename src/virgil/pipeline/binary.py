@@ -664,14 +664,16 @@ def _fit(p):
         values,
         list(priors),
     )
-    chi2, resid = _chi2(result.model, data)
+    chi2, _ = _chi2(result.model, data)
+    # Normality is judged on the errors the fit used.
+    scales = _scales_of(values)
+    _, resid = _chi2(result.model, data, **scales)
     # The periodic penalty terms of correlated closure phases are not
     # meant to be normal: test only the independent whitened residuals.
     resid = onp.concatenate(
         [resid[b.rows[0] :][: b.n_independent] for b in layout(data)]
     )
     skew, kurt = _moments(resid)
-    scales = _scales_of(values)
     return {
         "params": {k: float(values[k]) for k in reported},
         "converged": result.info.get("converged"),
@@ -872,7 +874,7 @@ def _fit_checks(fit, companion, load):
                 companion["sep_mas"], load["resolution_mas"], load["fov_mas"]
             )
         )
-    return checks
+    return checks + _checks.unconverged(fit.get("converged"))
 
 
 def _summarize(settings, reports):

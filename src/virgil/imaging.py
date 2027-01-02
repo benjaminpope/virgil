@@ -3402,7 +3402,7 @@ def unscalable_nuisances(d):
     [`error_scale`][virgil.imaging.error_scale] weights all of these.
     """
     reasons = []
-    if d.gains is not None:
+    if d._has_gain_modes:
         reasons.append("calibration gains (with_gains)")
     if d.phase_offsets is not None:
         reasons.append("closure-phase offsets (with_closure_offsets)")
@@ -3745,7 +3745,7 @@ def _no_baselines(observations):
                 "The visibilities are a linear combination of samples "
                 "(vis_mat), so they have no baseline of their own."
             )
-        if d.gains is not None:
+        if d._has_gain_modes:
             return (
                 "The visibilities carry calibration gains, whose "
                 "marginalization mixes the residual rows, so a row does "

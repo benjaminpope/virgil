@@ -313,7 +313,8 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         The decoder's input; any shape.
     decoder : callable
         A jax-traceable ``decoder(latent)``, e.g. an ``equinox.Module``;
-        its arrays are held fixed by ``fit``.
+        its arrays are held fixed by ``fit``. A float32 decoder is evaluated
+        in float32, also inside a float64 fit.
     channel : int, optional
         The channel of a cube-valued decoder (default ``None``: a 2D image).
     output : {"linear", "log"}, optional
@@ -366,7 +367,7 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         if self.channel is not None:
             # jax clamps an out-of-range index, which would fit the wrong
             # filter.
-            shape = jax.eval_shape(decoder, self.latent).shape
+            shape = jax.eval_shape(self._decode, self.latent).shape
             if not (len(shape) == 3 and -shape[0] <= self.channel < shape[0]):
                 raise ValueError(
                     f"channel {channel} is not in a decoder output of shape "
@@ -378,10 +379,20 @@ class LatentField(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
         """The latent's shape."""
         return self.latent.shape
 
+    def _decode(self, latent):
+        """``decoder(latent)``. Float32 weights hidden in a closure cannot be
+        cast with the latent, so a float64 latent is then cast down."""
+        try:
+            return self.decoder(latent)
+        except TypeError:
+            if latent.dtype != np.float64:
+                raise
+            return self.decoder(latent.astype(np.float32)).astype(latent.dtype)
+
     def evaluate(self, pixel_scale_mas):
         """The log-brightness; the decoder sets the grid, so the scale is
         unused."""
-        out = self.decoder(self.latent)
+        out = self._decode(self.latent)
         if self.channel is not None:
             out = out[self.channel]
         if self.output == "log":

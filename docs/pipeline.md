@@ -94,7 +94,7 @@ res.summary["star"]["diam_mas"], res.model(), res.model("uniform")
 | Stage | What it does | Reuses |
 | --- | --- | --- |
 | `load`, `overview` | As for `BinaryPipeline` | |
-| `fit` | A scan of the uniform-disk diameter (a uniform disk's closure phases flip at every null, so its chi-squared is not smooth and a scan is the reliable fit), then `fit` of each other model from the scanned diameter, with chi-squared evaluated in float64 | `likelihood_grid`, `fit` |
+| `fit` | A scan of the uniform-disk diameter (a uniform disk's closure phases flip at every null, so its chi-squared is not smooth and a scan is the reliable fit), then `fit` of each other model from the scanned diameter, with chi-squared evaluated in float64. Each is fitted from the scanned diameter, the best diameter near it and the best point of a coarse grid over the diameter and the shape priors; this cures some stalls on a visibility null, not all. A model that stops on a visibility null is very sensitive to rounding: re-evaluating it in float32, or on another machine, can give a different score | `likelihood_grid`, `fit` |
 | `posterior` | NUTS for every fitted model | `numpyro_model`, `chain_init_params` |
 | `quicklook` | The main cell is the squared visibilities against spatial frequency with the model curves | |
 
@@ -287,7 +287,7 @@ Everything is JSON, HDF5, NumPy `.npz`, PNG, OIFITS or one notebook, with no pic
 | `model()`, `model_values()` | The best-fit model (`name=` picks one of several) with its values set, or the values as arrays |
 | `fit_result()` | The MAP fit as a `FitResult`, to continue with `fit` |
 | `samples()`, `sample_stats()` | Posterior samples and NUTS diagnostics, shaped `(chain, draw)` |
-| `grid()` | (`StarPipeline`: the uniform-disk delta chi-squared scan over `diam`; `DiskPipeline`: the single-ring `delta_chi2` over `cos_inc` and `pa`.) The grid axes (usable as `grid=`) and each map, such as `delta_chi2`, `snr` and `limit_flux` |
+| `grid()` | (`StarPipeline`: the uniform-disk delta chi-squared scan over `diam`; `DiskPipeline`: the single-ring `delta_chi2` over `cos_inc` and `pa`. `ImagingPipeline`: `evidence_iso` and `evidence_aniso`, each with `lengths_mas`, `sigmas` and `log_evidence`, and no `axes`.) The grid axes (usable as `grid=`) and each map, such as `delta_chi2`, `snr` and `limit_flux` |
 
 ## Checks
 
@@ -321,6 +321,7 @@ Checks are pure functions of plain numbers, so the same run always gives the sam
 | `render_consistency` (`DiskPipeline`, `"gp"`: χ²/N of the model and of its disk rendered to pixels, on the channel nearest the reference wavelength) | the rendered image's χ²/N differs by more than `render_tolerance` (0.1) plus 0.02: the image is not the model the fit found; refit with a larger `n_r` (`suggest_n_r` sizes the nodes for the visibilities, not for pixels). It also warns, without a number, when the check cannot run, as on lattice or DISCO data with several wavelengths | |
 | `at_bound` (`DiskPipeline`: the best model, and the single-ring geometry fit that seeds the inclination and position angle, as `geometry.<name>`) | any fitted parameter within 0.1% of a prior bound: the data do not constrain it there, or the prior is too tight (a geometry radius on the `r_in` hole is unresolved light, not a reason to lower `r_in`) | |
 | `laplace_pd` (`DiskPipeline`: the Laplace Hessian of the geometry fit and of the best ring fit; a parameter at an active bound, where −log L keeps falling past it, is held there) | | not positive definite: the fit is not at a likelihood maximum or a parameter is unconstrained, so those widths and any evidence that needs them are missing |
+| `converged` (only when triggered: `BinaryPipeline`, `StarPipeline`, `DiskPipeline` and `ImagingPipeline`, the optimizer's verdict on the fits of the chosen model) | | the fit did not converge: its numbers may be inaccurate (a model that was not selected never fails this way) |
 | `night_flags` (`OrbitPipeline`: nights whose position cannot seed an orbit; their data still count in the likelihood) | any night flagged | |
 | `labels_free` (`OrbitPipeline`: a point-reflected orbit with an evidence within 3 nats of the best) | the data do not say which star is which | |
 | `bands_failed` (`OrbitPipeline`: alias bands whose fit raised) | any band failed: the winner's margin does not cover it | |
@@ -340,7 +341,7 @@ A stage runs under `warnings.catch_warnings(record=True)` with the filter set to
 | Check | Raised by | Meaning |
 | --- | --- | --- |
 | `convergence` | the optimizer did not converge at some grid positions | value: the worst fraction of positions; values there may be inaccurate; fails when the optimizer failed at every position of a grid |
-| `flux_axis_resolution` | the flux axis does not resolve the likelihood peak (fewer than 2 steps across its FWHM) | `log_bayes_factor` is inaccurate; use a larger `n_flux` |
+| `flux_axis_resolution` | the flux axis does not resolve the likelihood peak (fewer than 2 steps across its FWHM) | `log_bayes_factor` may be inaccurate; use a larger `n_flux` |
 | `limits_clipped` | contrast limits fell outside the flux bounds | value: the number of clipped limits; widen `flux_range` |
 | `stage_warnings` | any other warning, except deprecation notices | value: the number of warnings; the message quotes the first three |
 

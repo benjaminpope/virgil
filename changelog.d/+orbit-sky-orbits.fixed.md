@@ -1,0 +1,1 @@
+`ThieleInnesOrbit` and `StateVectorOrbit` now work as the orbit of `OrbitalBinary` (and `StateVectorOrbit` of `Attached`); radial velocities and orbit-frame scene parts refuse a `ThieleInnesOrbit` with an explanation. A `StateVectorOrbit` position has correct gradients in face-on and circular orbits.

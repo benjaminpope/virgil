@@ -1,5 +1,6 @@
 """Night summaries: per-peak linear-motion fits at visibility level."""
 
+import dataclasses
 import types
 
 import equinox as eqx
@@ -189,7 +190,8 @@ def test_peaks_are_never_reported_on_a_bound():
 
 def test_the_keep_rule_threshold_is_derived_from_the_node_count():
     summary = _fit(_night())
-    best = summary.peaks[0].loglike
+    peak = summary.peaks[0]
+    best = peak.loglike + peak.log_scale(peak.best_scale(10.0))
 
     def kept(k, shift):
         return len(ns.keep_peaks((summary,) * k, best + shift)[0].peaks)
@@ -221,3 +223,20 @@ def test_a_resolved_primary_is_fitted_under_jit(wrap):
     assert onp.abs(pull).max() < 5.0
     # the resolved primary changes the fit relative to a point star
     assert not onp.allclose(peak.mean, _fit(data).peaks[0].mean)
+
+
+@pytest.mark.parametrize("c", [0.1, 0.3, 1.0, 3.0])
+def test_the_keep_rule_ignores_the_size_of_the_quoted_errors(c):
+    summary = _fit(_night())
+    p = summary.peaks[0]
+    # the same peak with every quoted error multiplied by c
+    rescaled = dataclasses.replace(
+        p,
+        loglike=p.loglike + p.log_scale(c),
+        chi2=p.chi2 / c**2,
+        hessian=p.hessian / c**2,
+        cov=p.cov * c**2,
+    )
+    best = p.loglike + p.log_scale(onp.sqrt(p.chi2 / p.n))
+    night = dataclasses.replace(summary, peaks=(rescaled,))
+    assert len(ns.keep_peaks((night,), best)[0].peaks) == 1

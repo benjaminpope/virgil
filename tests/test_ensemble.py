@@ -459,22 +459,44 @@ def test_without_a_star_members_are_recentred_on_the_best():
     assert onp.abs(moved - best).max() < 0.01
 
 
-def test_v2_only_combine_registers_point_inverted_members():
+def _v2_data(model):
     from virgil.coverage import vlti_oidata
 
+    data = vlti_oidata(hour_angles_h=(-1.0, 1.0), wavelengths_m=[3.5e-6])
+    data = data.with_model(model, key=jax.random.PRNGKey(2))
+    return data.select(observables="vis")
+
+
+def _v2_and_visphi_data(model):
+    from virgil.oifits import build_hdulist, read_oifits
+
+    from .test_observables import _tables
+
+    tables = build_hdulist(_tables(amptyp="absolute"))
+    data = OIData(read_oifits(tables, extras=("visphi",)))
+    data = data.with_model(model, key=jax.random.PRNGKey(2))
+    return data.select(observables=("vis", "visphi"))
+
+
+# Differential phases change sign under a 180 degree turn, so they fix the
+# orientation and an inverted member must stay as it was fitted.
+@pytest.mark.parametrize(
+    "make_data, registered", [(_v2_data, True), (_v2_and_visphi_data, False)]
+)
+def test_combine_inverts_members_only_without_phases(make_data, registered):
     blob = gaussian_blob(NPIX, SCALE, 30.0, dra=36.0, ddec=-24.0) + 0.4 * (
         gaussian_blob(NPIX, SCALE, 25.0, dra=-24.0, ddec=24.0)
     )
     ref = Image.from_brightness(blob, SCALE)
     inverted = Image.from_brightness(blob[::-1, ::-1], SCALE)
-    v2_data = [
-        vlti_oidata(hour_angles_h=(-1.0, 1.0), wavelengths_m=[3.5e-6])
-        .with_model(ref, key=jax.random.PRNGKey(2))
-        .select(observables="vis")
-    ]
+    v2_data = [make_data(ref)]
     weights = onp.array([1e3, 1e2, 1e1])
     results = [
-        FitResult(m, {}, {"chi2": _chi2(m, v2_data), "ndata": [18]})
+        FitResult(
+            m,
+            {},
+            {"chi2": _chi2(m, v2_data), "ndata": [v2_data[0].n_independent]},
+        )
         for m in (ref, ref, inverted)
     ]
     curve = LCurve(
@@ -482,7 +504,7 @@ def test_v2_only_combine_registers_point_inverted_members():
         # A stand-in L-curve with a clockwise corner at the middle point (the
         # fits' own chi2 is not monotone); combine reads chi2 from the results.
         onp.array([1000.0, 100.0, 50.0]),
-        onp.array([[r.info["chi2"][0] / 18] for r in results]),
+        onp.array([[r.info["chi2"][0] / r.info["ndata"][0]] for r in results]),
         onp.array([1.0, 2.0, 4.0]),
         results,
     )
@@ -491,12 +513,14 @@ def test_v2_only_combine_registers_point_inverted_members():
     result = combine(v2_data, [group], star=False, spec=spec)
     assert len(result.kept) == 2
     peak = float(result.mean.brightness.max())
-    assert onp.abs(result.std).max() < 0.02 * peak
+    # The members with ``ref`` sort first: they are the better fits.
     onp.testing.assert_allclose(
         result.model.member1.brightness,
-        result.model.member0.brightness,
+        (ref if registered else inverted).brightness,
         atol=1e-5,
     )
+    if registered:
+        assert onp.abs(result.std).max() < 0.02 * peak
 
 
 @pytest.mark.integration
@@ -867,3 +891,18 @@ def test_a_refined_evidence_grid_adds_the_midpoint():
             grid.log_evidence["iso"][0, j]
             == plain.log_evidence["iso"][0, j // 2]
         )
+
+
+def test_a_rotated_member_conserves_compact_flux():
+    # A point on a 1.5 mas grid over a blob, onto 1 mas pixels. A rotation
+    # too small to move anything must give the unrotated answer.
+    img = onp.array(gaussian_blob(32, 1.5, 8.0), dtype=float)
+    img[10, 20] += 1.0
+    plain, turned = (
+        _on_common_grid(
+            Image.from_brightness(img, 1.5, rotation_deg=angle), 48, 1.0
+        )
+        for angle in (0.0, 1e-6)
+    )
+    # limit: rounding: float32 pixels
+    onp.testing.assert_allclose(turned, plain, atol=1e-6)

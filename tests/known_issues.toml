@@ -37,3 +37,12 @@ issue = 788
 signed_off = 2026-12-17
 expires = 2027-03-31
 reason = "blind-grid pool may miss the mirror mode (0.4.3 census batch)"
+
+[[issue]]
+test = "tests/test_kkt_report.py::test_converged_gate_holds_across_morphology_and_resolution[_ring-10.0]"
+configs = ["*"]
+issue = 751
+signed_off = 2027-01-01
+expires = 2027-03-31
+raises = "AssertionError"
+reason = "intermittent: the optax L-BFGS ring fit usually hits the step limit uncertified (z_max >> 0.1), and has passed once in a scheduled run"

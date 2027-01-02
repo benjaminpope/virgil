@@ -18,6 +18,7 @@ pytest.importorskip("blackjax")
 
 from virgil import _orbit_coordinates as oc  # noqa: E402
 from virgil import orbit_cells as oc_cells  # noqa: E402
+from virgil._precision import run_in  # noqa: E402
 from virgil.aliases import alias_bands, period_cut  # noqa: E402
 from virgil.mode_search import Mode, laplace_log_evidence  # noqa: E402
 from virgil.night_summaries import NightPeak, NightSummary  # noqa: E402
@@ -684,6 +685,30 @@ def test_the_scale_start_is_the_conditional_mle_per_block_of_the_inliers():
         space, np.zeros(3), onp.array([1.0, 2.0, 0.5, 0.3]), -2.0, chi2, n
     )
     onp.testing.assert_allclose(space.decode(x)["ln_s"], -lnc, atol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_one_frame_carries_no_velocity_penalty(dtype):
+    # a 1 uas position and no velocity: the velocity precision is zero
+    sigma = 1e-3
+    hess = onp.diag([sigma**-2, sigma**-2, 0.0, 0.0, 400.0])
+    peak = NightPeak(
+        onp.array([3.0, 4.0, 0.0, 0.0, -2.0]), onp.linalg.pinv(hess), -30.0,
+        onp.array([N_OBS]), onp.array([N_OBS]), hess[None],
+    )  # fmt: skip
+    night = NightSummary(0.0, 0.0, 1, BLOCKS, (peak,), -200.0)
+    with run_in(dtype):
+        cat = oc_cells._Catalogue((night,), LOG_B).cast(dtype)
+        zero = np.zeros(len(cat.blocks), dtype)
+
+        def term(velocity):
+            state = np.array([[3.0, 4.0, velocity, velocity, -2.0]], dtype)
+            return float(
+                oc_cells._peak_terms(cat, zero, 0.0, state, dtype)[0, 0]
+            )
+
+        tol = 1e-6 if dtype == "float64" else 0.0
+        assert abs(term(20.0) - term(0.0)) <= tol
 
 
 @pytest.mark.integration

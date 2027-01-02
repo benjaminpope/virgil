@@ -55,6 +55,10 @@ The user-guide pages about these features carry the same notice: [orbits](orbit_
 
 The module `__provisional__` tuples (`("*",)` means the whole module) are authoritative for names, checked by `tests/test_stability.py`; the argument-level rows above are documented only here.
 
+## Experimental in 0.5.0
+
+[`virgil.orbit_cells`](api/orbit_cells.md), the alias-resolved orbit fit from nightly positions, is **experimental**: it ships beside the current engine, which `OrbitPipeline` still uses. Read [its limits](api/orbit_cells.md#limits) before relying on a result.
+
 ## Experimental in 0.4.3
 
 Within the provisional radio imaging, four pieces are **experimental**: the pre-registered regularizer-weight rule failed its convergence criterion on the IM Lup visibilities (fits at w/s² ≤ 316 stopped at `kkt_w` of 1.8e-4 to 7.8e-4 against the required 1e-4, so no weight was chosen), and the gate carries to 0.4.4 with its criteria unchanged. Check their results against an independent imager.
