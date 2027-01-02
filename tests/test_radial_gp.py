@@ -343,11 +343,12 @@ def test_multipole_kernel_harmonics_in_a_disk(form):
         n_r=24,
     )
     # The range is the profile's; the coefficients are the kernel's values.
-    assert onp.isclose(float(disk.harmonics.prior.r_in), 0.0)
-    assert float(disk.harmonics.prior.r_out) > 5.0
+    used = disk.gp_sites()["harmonics"]
+    assert onp.isclose(float(used.prior.r_in), 0.0)
+    assert float(used.prior.r_out) > 5.0
     r, _ = disk.profile.quadrature()
-    values = onp.asarray(disk.harmonics.prior.values(disk.harmonics.z, r))
-    pair = disk.harmonics._pair(r)
+    values = onp.asarray(used.prior.values(used.z, r))
+    pair = used._pair(r)
     assert onp.allclose(values[0], pair[0]) and onp.allclose(
         values[1], pair[1]
     )
