@@ -294,7 +294,9 @@ term = data.term(scene, nuis)  # then fit(..., likelihoods=[term], method="lbfgs
       times too small where the gains are poorly measured (signal-to-noise of
       about 3 or less per antenna gain). A gain solution in a local minimum is
       not detected.
-    - `sigmas="profile"` takes `ŝ` at the gain solution and holds it fixed.
+    - `sigmas="profile"` is refused with antenna gains. Fit the error scales
+      with `sigmas=True`, or fix them with `sigmas=False` on
+      `data.with_error_scale(...)`.
     - Memory is `n_interval × n_ant²` floats per Hessian block; independent
       intervals only (gains correlated in time are a later stage).
 

@@ -510,6 +510,13 @@ def _linear_flux_grid(
             0, n_iter, lambda _, c: linearize(c[0]), state
         )
         ok = curvature > 0.0
+        if n_iter:
+            # Diverged: worse than no companion by more than Δχ² = 1, or run
+            # off to where the error is 1000 times that at f = 0 (a huge flux
+            # is one displaced source, which fits as well as none).
+            last = residuals(flux, coord_vals)
+            ok &= np.sum(last * last) <= np.sum(null * null) + 1.0
+            ok &= curvature > 1e-6 * state[1]
         flux = np.where(ok, flux, np.nan)
         sigma = np.where(ok, 1.0 / np.sqrt(curvature), np.nan)
         if prior is None:
@@ -582,6 +589,10 @@ def linear_flux_grid(
         solved for) but must name the parameter.
     n_iter : int, optional
         Gauss-Newton relinearization steps after the first at ``f = 0``.
+        A position where they diverge is NaN in every field: the final
+        model is worse than no companion, or the flux error has grown more
+        than 1000-fold. One step can overshoot for a strong negative flux
+        (f = -0.3) and give NaN; ``n_iter=2`` recovers it.
     prior : numpyro LogUniform or Normal, optional
         Prior on ``f``, filling the posterior and Bayes-factor fields. It must
         be a scalar distribution with both bounds (``LogUniform``) or both
@@ -592,7 +603,8 @@ def linear_flux_grid(
     -------
     LinearFluxGrid
         Named tuple of arrays with one axis per coordinate key: ``flux``,
-        ``flux_error`` (NaN where the model ignores the flux), ``snr`` (flux over error), and
+        ``flux_error`` (NaN where the model ignores the flux or ``n_iter``
+        diverged), ``snr`` (flux over error), and
         with a ``prior`` ``posterior_mean``, ``posterior_sd`` and
         ``log_bayes_factor`` (per position; > 0 favours a companion; else ``None``).
 

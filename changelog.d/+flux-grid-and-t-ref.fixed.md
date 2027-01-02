@@ -1,0 +1,1 @@
+`linear_flux_grid(n_iter=...)` returns NaN where its iterations diverge, instead of a large wrong flux and Bayes factor. Orbit velocities, `ThieleInnesOrbit.sky`, `PositionData` and `RVData` now warn when an orbit left at `t_ref = 0` is given MJDs.

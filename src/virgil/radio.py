@@ -655,8 +655,8 @@ class ComplexVisData(eqx.Module):
         """
         n = len(self.ddid_ids)
         if isinstance(scale, SigmaScale):
-            if scale.by != "ddid" or tuple(scale.labels) != tuple(
-                self.ddid_ids
+            if scale.by != "ddid" or tuple(scale.labels) != (
+                self._ddid_labels()
             ):
                 raise ValueError(
                     "The SigmaScale must come from sigma_scale(by='ddid') of "
@@ -666,7 +666,8 @@ class ComplexVisData(eqx.Module):
             used = none & (onp.asarray(scale.n_rows) > 0)
             if used.any():
                 warnings.warn(
-                    f"No pairs for ddid labels {list(onp.flatnonzero(used))}: "
+                    "No pairs for ddid labels "
+                    f"{[self._ddid_labels()[i] for i in onp.flatnonzero(used)]}: "
                     "their errors keep scale 1.",
                     stacklevel=2,
                 )
@@ -745,7 +746,7 @@ class ComplexVisData(eqx.Module):
         if by == "obs":
             group, labels = obs, list(self.obs_ids)
         elif by == "ddid":
-            group, labels = ddid, list(self.ddid_ids)
+            group, labels = ddid, list(self._ddid_labels())
         else:
             group, labels = onp.zeros(len(self), dtype=onp.int32), [None]
         ng = len(labels)
@@ -1119,7 +1120,8 @@ class SigmaScale:
     """Result of [`ComplexVisData.sigma_scale`][virgil.radio.ComplexVisData.sigma_scale].
 
     Arrays have one entry per group, in the order of ``labels`` (the original
-    ``DATA_DESC_ID`` or observation ids, or ``None`` when pooled). ``s`` is
+    ``DATA_DESC_ID``, or ``(DATA_DESC_ID, OBSERVATION_ID)`` pairs when a ddid
+    spans observations; the observation ids; or ``None`` when pooled). ``s`` is
     the combined error scale and ``s_se`` its standard error; ``s_re`` and
     ``s_im`` are the real and imaginary estimates; ``n_pairs`` the pairs
     used; ``lag_ratio`` the far-pair to adjacent-pair mean-square difference.
@@ -1280,7 +1282,8 @@ class CalibrationNuisance:
         Which nuisances are fitted (gains and offsets need more than one
         observation); one not fitted takes the table's last column.
         ``sigmas="profile"`` sets the error scales at every evaluation (see
-        [`sigma_hat`][virgil.radio.ComplexVisData.sigma_hat]). A float
+        [`sigma_hat`][virgil.radio.ComplexVisData.sigma_hat]); refused with
+        ``antenna_gains``. A float
         ``alpha`` fixes the spectral index (a non-zero integer is refused).
     offset_beams : float, optional
         Default offset prior half-width in beams (3). Provisional, as the module.
@@ -1389,6 +1392,15 @@ class CalibrationNuisance:
         self.fit_flux = bool(fit_flux)
         self.antenna_gains = bool(antenna_gains)
         if self.antenna_gains:
+            if self.sigmas == "profile":
+                # The gain solution is not differentiated through ŝ, so the
+                # gradient of the combined likelihood would be wrong.
+                raise ValueError(
+                    "antenna_gains=True cannot be used with sigmas='profile'. "
+                    "Fit the error scales with sigmas=True, or fix them with "
+                    "sigmas=False on data.with_error_scale(...), or keep "
+                    "sigmas='profile' with antenna_gains=False."
+                )
             _antenna_gains.gain_intervals(data, solint)  # validates
             if not (gain_amp_width > 0 and gain_phase_width > 0):
                 raise ValueError("the gain widths must be positive.")
@@ -1931,28 +1943,14 @@ class _RadioTerm(_TermBase):
             a = self.arrays
             modelled = jax.lax.map(model, a)
 
-            def solve(sigma):
-                lam, phi, norm, sqrt_w, taus, _ = self._gain_solution(
-                    values, modelled, sigma
-                )
-                si, i, j = a["interval"], a["a1"], a["a2"]
-                gain = np.exp(
-                    lam[si, i] + lam[si, j] + 1j * (phi[si, i] - phi[si, j])
-                )
-                return (
-                    lam,
-                    phi,
-                    norm,
-                    taus,
-                    (a["vis"] - gain * modelled) * sqrt_w,
-                )
-
-            if self._profiled and self.sigma_fixed is None:
-                r = solve(sigma)[-1]
-                sigma = self._profile_sigma(np.real(r), np.imag(r))
-            elif self._profiled:
-                sigma = self.sigma_fixed
-            lam, phi, norm, (tau_a, tau_p), r = solve(sigma)
+            lam, phi, norm, sqrt_w, (tau_a, tau_p), _ = self._gain_solution(
+                values, modelled, sigma
+            )
+            si, i, j = a["interval"], a["a1"], a["a2"]
+            gain = np.exp(
+                lam[si, i] + lam[si, j] + 1j * (phi[si, i] - phi[si, j])
+            )
+            r = (a["vis"] - gain * modelled) * sqrt_w
             prior = np.concatenate(
                 [np.ravel(lam) / tau_a, np.ravel(phi) / tau_p]
             )

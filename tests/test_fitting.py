@@ -1502,6 +1502,39 @@ def test_lbfgs_restarts_reach_the_same_minimum(monkeypatch):
     assert last.info["steps"] == 7 and last.info["stop"] == "limit"
 
 
+def test_lbfgs_restart_threshold_is_per_data_point(monkeypatch):
+    """A round whose gain per data point is below ``_RESTART_GAIN`` ends the
+    restarts, however large its total gain."""
+    from virgil import fitting
+
+    rounds, real = [], fitting._lbfgs_round
+    losses = []
+    summary = fitting._forward_summary
+
+    def spy_round(*args):
+        rounds.append(args[3])  # the steps this round may take
+        return real(*args)
+
+    def spy_summary(problem, z):
+        out = summary(problem, z)
+        losses.append(float(out[0]))
+        return out
+
+    monkeypatch.setattr(fitting, "_lbfgs_round", spy_round)
+    monkeypatch.setattr(fitting, "_forward_summary", spy_summary)
+    monkeypatch.setattr(fitting, "_LBFGS_ROUND", 3)
+    with pytest.warns(RuntimeWarning, match="step limit"):
+        fit(START, PRIORS, DATA, method="lbfgs", max_steps=7)
+    gain = losses[0] - losses[1]  # the first round's total gain
+    assert gain > 0
+    # between the first round's gain per data point and its total gain
+    monkeypatch.setattr(fitting, "_RESTART_GAIN", gain / 2)
+    rounds.clear()
+    with pytest.warns(RuntimeWarning, match="step limit"):
+        fit(START, PRIORS, DATA, method="lbfgs", max_steps=7)
+    assert rounds == [3, 4]
+
+
 # --- The Gauss–Newton curvature (design/history/gauss_newton_plan.md, GN2) ---
 
 NOISY = oidata.with_model(TRUTH, key=jax.random.PRNGKey(3), noise_scale=1.7)

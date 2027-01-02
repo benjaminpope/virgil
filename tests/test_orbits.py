@@ -16,6 +16,7 @@ pytest.importorskip("jaxoplanet")
 from virgil.orbits import (  # noqa: E402
     KeplerOrbit,
     PositionData,
+    RVData,
     ThieleInnesOrbit,
     _phase_drift,
     period_grid,
@@ -2273,3 +2274,20 @@ def test_from_jaxoplanet_negative_inclination_matches_jaxoplanet():
             assert onp.allclose(
                 onp.array([dra, ddec, dz]), expected, atol=1e-8
             )
+
+
+def test_mjd_times_on_an_orbit_without_t_ref_warn():
+    mjd = onp.array([60000.0, 60010.0])
+    orbit = KeplerOrbit(100.0, 5.0, 0.1, 40.0, 30.0, 60.0, 10.0)
+    positions = PositionData(
+        mjd, onp.ones(2), onp.ones(2), onp.tile(onp.eye(2), (2, 1, 1))
+    )
+    rv = RVData(mjd, onp.zeros(2), onp.ones(2))
+    for call in (
+        lambda: orbit.relative_velocity(mjd),
+        lambda: orbit.to_thiele_innes().sky(mjd),
+        lambda: positions.model(orbit),
+        lambda: rv.model(orbit, 0.5, 0.0, 100.0),
+    ):
+        with pytest.warns(UserWarning, match="t_ref = 0"):
+            call()

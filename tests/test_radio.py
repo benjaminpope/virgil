@@ -23,6 +23,7 @@ from virgil import (
 )
 from virgil._geometry import _FT_DEFAULTS
 from virgil._utils import mas2rad, rad2mas
+from virgil.imaging import MaxEntropy, image_priors
 from virgil.radio import C_LIGHT, SigmaScale
 from tests._compiles import count_compiles
 from tests._shared import brute_dirty_image
@@ -1230,9 +1231,10 @@ def test_repeated_ddid_across_observations_gets_unique_labels():
     )
     groups = data.noise_groups()
     assert groups.labels == ((0, 20), (0, 21)) and groups.n == (4, 4)
-    # a result from this very data is accepted although its labels repeat
+    # a result from this very data carries the same unique names
     res = data.sigma_scale()
-    assert res.labels == (0, 0)
+    assert res.labels == groups.labels
+    assert len(dict(zip(res.labels, res.s, strict=True))) == 2
     assert data.with_error_scale(res).weight.shape == data.weight.shape
     out = data.with_error_scale({(0, 21): 2.0})
     onp.testing.assert_allclose(
@@ -1331,3 +1333,67 @@ def test_chi2_by_ddid_scales_as_one_over_s_squared():
     )
     onp.testing.assert_allclose(c1, c0 / s**2, rtol=1e-10)
     assert list(n0) == list(n1)
+
+
+def _strong_maxent_fit(max_steps, **kwargs):
+    """A radio fit under a strong entropy penalty, which plain L-BFGS leaves
+    uncertified at the step limit."""
+    n, pixel, sigma = 600, 2.0, 1e-3
+    with jax.enable_x64(True):
+        rng = onp.random.default_rng(0)
+        q = onp.sqrt(rng.uniform(0.05, 1.0, n)) * 0.4 / (2 * mas2rad * pixel)
+        angle = rng.uniform(0, 2 * onp.pi, n)
+        u, v = q * onp.cos(angle), q * onp.sin(angle)
+        yy, xx = onp.mgrid[:16, :16] - 7.5
+        blob = onp.exp(-((xx - 2) ** 2 + yy**2) / 6) + 0.4 * onp.exp(
+            -((xx + 3) ** 2 + (yy - 2) ** 2) / 3
+        )
+        weight, freq = onp.ones(n) / sigma**2, onp.full(n, 230e9)
+        obs = onp.zeros(n, int)
+        empty = ComplexVisData.from_arrays(
+            u, v, onp.ones(n) + 0j, weight, freq, obs=obs
+        )
+        off = dict(gains=False, offsets=False, alpha=False, sigmas=False)
+        nuis = CalibrationNuisance(empty, **off)
+        truth = Image(np.log(np.asarray(blob + 1e-6)), pixel)
+        model = onp.asarray(empty.model(truth, nuis.defaults(), nuis))
+        noise = sigma * (rng.normal(size=n) + 1j * rng.normal(size=n))
+        data = ComplexVisData.from_arrays(
+            u, v, model + noise, weight, freq, obs=obs
+        )
+        nuis = CalibrationNuisance(data, **off)
+
+        def scene(values):
+            return Image(values["log_brightness"], pixel)
+
+        flat = np.zeros((16, 16))
+        priors = image_priors(Image(flat, pixel))
+        return fit(
+            lambda **values: scene(values),
+            {**nuis.priors(), "log_brightness": priors["log_brightness"]},
+            data=(),
+            likelihoods=[data.term(scene, nuis)],
+            regularizers=[MaxEntropy(1e4)],
+            init={**nuis.defaults(), "log_brightness": flat},
+            method="lbfgs",
+            max_steps=max_steps,
+            **kwargs,
+        )
+
+
+def test_a_fit_uncertified_at_the_step_limit_is_continued_preconditioned():
+    info = _strong_maxent_fit(1000).info
+    assert info["converged"] and info["certificate"]["certified"]
+    assert 1000 < info["steps"] <= 2000
+    assert info["precondition"] == "diag" and info["precondition_rounds"]
+
+
+def test_a_continuation_that_does_not_certify_is_discarded():
+    with pytest.warns(RuntimeWarning, match="step limit"):
+        capped = _strong_maxent_fit(5)
+    with pytest.warns(RuntimeWarning, match="step limit"):
+        plain = _strong_maxent_fit(5, certify=False)
+    assert capped.info["steps"] == 5
+    assert capped.info["precondition"] is None
+    assert capped.info["precondition_rounds"] == []
+    assert capped.info["loss"] == plain.info["loss"]

@@ -103,8 +103,9 @@ def _days_since(mjd, t_ref):
 _MJD_LIKE_DAYS = 15000.0
 
 
-def _check_mjd_without_t_ref(orbit_t_ref, dt):
-    """Raise when an orbit with the default ``t_ref = 0`` is given MJDs."""
+def _check_mjd_without_t_ref(orbit_t_ref, dt, warn=False):
+    """Raise, or with ``warn`` warn, when an orbit with the default
+    ``t_ref = 0`` is given MJDs."""
     if orbit_t_ref != 0.0:
         return
     days = concrete(dt)
@@ -113,13 +114,16 @@ def _check_mjd_without_t_ref(orbit_t_ref, dt):
         and onp.size(days)
         and (onp.max(onp.abs(days)) > _MJD_LIKE_DAYS)
     ):
-        raise ValueError(
+        message = (
             "The orbit has t_ref = 0 but is evaluated at times that look "
             f"like MJDs (up to {onp.max(onp.abs(days)):.0f} d): its "
             "dt_peri is then counted from MJD 0. Set t_ref near the data "
             "and subtract it from dt_peri (e.g. KeplerOrbit(..., "
             "t_ref=60500.0, dt_peri=dt_peri - 60500.0))."
         )
+        if not warn:
+            raise ValueError(message)
+        warnings.warn(message, UserWarning, stacklevel=external_stacklevel())
 
 
 # IAU 2015 nominal values (SI): the solar mass parameter, the astronomical
@@ -338,6 +342,7 @@ class KeplerOrbit(zdx.Base):
     def relative_velocity(self, mjd):
         """``d(dra, ddec, dz)/dt`` (mas per day), exactly."""
         dt = _days_since(mjd, self.t_ref)
+        _check_mjd_without_t_ref(self.t_ref, dt, warn=True)
         return tuple(_velocity(self._relative, dt))
 
     def _frame(self, dt):  # deliberate: also called by models.py
@@ -536,6 +541,7 @@ class ThieleInnesOrbit(zdx.Base):
     def sky(self, mjd):
         """``(dra, ddec)`` of the secondary from the primary (mas)."""
         dt = _days_since(mjd, self.t_ref)
+        _check_mjd_without_t_ref(self.t_ref, dt, warn=True)
         x, y = _unit_orbit(dt, self.period, self.dt_peri, self.ecc)
         return self.B * x + self.G * y, self.A * x + self.F * y
 
@@ -656,6 +662,7 @@ class PositionData(zdx.Base):
         ``None`` (the default) leaves the positions untouched.
         """
         dt = self.dt + (self.t_ref - orbit.t_ref)
+        _check_mjd_without_t_ref(orbit.t_ref, dt, warn=True)
         dra, ddec, _ = orbit._relative(dt)
         if north_angle is not None:
             c = np.cos(np.deg2rad(north_angle))
@@ -1240,6 +1247,7 @@ class RVData(zdx.Base):
                 "or StateVectorOrbit with radial velocities."
             )
         dt = self.dt + (self.t_ref - orbit.t_ref)
+        _check_mjd_without_t_ref(orbit.t_ref, dt, warn=True)
         vz = _velocity(orbit._relative, dt)[2]  # mas/day, positive receding
         v_rel = vz * distance_pc * _KMS_PER_MAS_DAY_PC
         share = -q / (1.0 + q) if self.star == "primary" else 1.0 / (1.0 + q)
