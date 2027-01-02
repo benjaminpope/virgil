@@ -2006,9 +2006,10 @@ class LCurve:
             bool,
         )
 
-    def _converged_pair(self, usable, caller):
-        """Indices of the ``usable`` fits; ``ValueError`` if leaving the others
-        out leaves fewer than two."""
+    def _converged_pair(self, finite, caller):
+        """Indices of the converged fits that are ``finite``; ``ValueError`` if
+        leaving the others out leaves fewer than two."""
+        usable = finite & self._converged()
         kept = onp.flatnonzero(usable)
         if kept.size < min(2, len(usable)):
             raise ValueError(
@@ -2017,6 +2018,24 @@ class LCurve:
                 "again."
             )
         return kept
+
+    def _warn_left_out(self, kept, i, caller):
+        """Warn if unconverged fits lie beyond the last fit ``kept``, or between
+        ``kept[i]`` and ``kept[i + 1]``, where the crossing was found."""
+        dropped = onp.flatnonzero(~self._converged())
+        if not dropped.size or not kept.size:
+            return
+        beyond = (dropped < kept[0]) | (dropped > kept[-1])
+        across = False
+        if i is not None:
+            across = (dropped > kept[i]) & (dropped < kept[i + 1])
+        if onp.any(beyond | across):
+            warnings.warn(
+                f"{caller}: left out unconverged fits beyond the ones used or "
+                "next to the crossing, which may hide or move it. Raise "
+                "max_steps and sweep again.",
+                stacklevel=external_stacklevel(),
+            )
 
     def corner(self):
         """The weight at the L-curve's corner, where it turns most sharply.
@@ -2119,15 +2138,15 @@ class LCurve:
         binding = onp.max(
             onp.reshape(self.chi2_red, (len(self.weights), -1)), axis=1
         )
-        kept = self._converged_pair(
-            self._converged() & onp.isfinite(binding), "discrepancy"
-        )
+        kept = self._converged_pair(onp.isfinite(binding), "discrepancy")
         binding, weights = binding[kept], onp.asarray(self.weights)[kept]
         above = binding > target
         crossings = np.nonzero(above[:-1] & ~above[1:])[0]
         if crossings.size == 0:
+            self._warn_left_out(kept, None, "discrepancy")
             return None
         i = int(crossings[0])
+        self._warn_left_out(kept, i, "discrepancy")
         t = onp.log(weights[i : i + 2])
         c = binding[i : i + 2]
         fraction = (c[0] - target) / (c[0] - c[1])
@@ -2236,8 +2255,7 @@ class LCurve:
             )
 
         kept = self._converged_pair(
-            self._converged() & onp.isfinite(onp.asarray(self.chi2, float)),
-            "dof_discrepancy",
+            onp.isfinite(onp.asarray(self.chi2, float)), "dof_discrepancy"
         )
         weights = onp.asarray(self.weights, dtype=float)[kept]
         points = [
@@ -2345,7 +2363,10 @@ class LCurve:
         sweep and the crossing is interpolated linearly in ``log w``; ``None`` if
         the sweep does not bracket it. Like [`log_evidence`][virgil.imaging.log_evidence]
         it uses the quoted errors, and rejects a sweep fitted with ``noise=`` terms
-        or one model per dataset.
+        or one model per dataset. Fits that did not converge are left out, as by
+        [`corner`][virgil.imaging.LCurve.corner] (``ValueError`` if fewer than
+        two are left), with a warning if the crossing is interpolated over one
+        or one lies beyond the last fit kept.
 
         Parameters
         ----------
@@ -2355,8 +2376,8 @@ class LCurve:
             Path of the regularized Image in the model (default ``"env"``).
         """
         gap = []
-        for weight, penalty, result in zip(
-            self.weights, self.penalty, self.results
+        for weight, penalty, result, converged in zip(
+            self.weights, self.penalty, self.results, self._converged()
         ):
             model = _single_model(result, "classic_maxent")
             image = model.get(path)
@@ -2367,6 +2388,9 @@ class LCurve:
                     "classic_maxent does not support a smoothed Image: its "
                     "entropy metric uses the raw pixels."
                 )
+            if not converged:
+                gap.append(onp.nan)
+                continue
             _, jac = _residual_jacobian(
                 model, data, path + ".log_brightness", on_device=True
             )
@@ -2385,13 +2409,15 @@ class LCurve:
             gap.append(2.0 * weight * penalty - n_good)
         gap = onp.asarray(gap)
         # Skip non-finite sweep points (NaN compares unequal, so would fake a crossing).
-        finite = onp.isfinite(gap)
-        gap = gap[finite]
-        weights = onp.asarray(self.weights, dtype=float)[finite]
+        kept = self._converged_pair(onp.isfinite(gap), "classic_maxent")
+        gap = gap[kept]
+        weights = onp.asarray(self.weights, dtype=float)[kept]
         crossings = onp.nonzero(onp.sign(gap[:-1]) != onp.sign(gap[1:]))[0]
         if crossings.size == 0:
+            self._warn_left_out(kept, None, "classic_maxent")
             return None
         i = int(crossings[0])
+        self._warn_left_out(kept, i, "classic_maxent")
         t = onp.log(weights[i : i + 2])
         fraction = gap[i] / (gap[i] - gap[i + 1])
         return float(onp.exp(t[0] + fraction * (t[1] - t[0])))
@@ -3177,6 +3203,10 @@ def _warn_misfit(chi2, chi2_map, expected, n_data):
         )
 
 
+# deliberate: 1 draw in 1000 inside the supports, a budget cap.
+_DRAW_ROUNDS = 1000
+
+
 def laplace_samples(
     model,
     data,
@@ -3194,18 +3224,20 @@ def laplace_samples(
     The whitened latents ``z`` are drawn from ``N(z₀, (I + JᵀJ)⁻¹)`` about the
     MAP ``z₀``, the approximation of [`log_evidence`][virgil.imaging.log_evidence].
     With ``priors``, the latents' covariance is the marginal one of the full
-    Hessian, with the other parameters' columns in ``J``. Those with a prior
-    distribution are drawn in the unconstrained coordinates ``fit`` works in,
-    with that prior's curvature there (and the coordinate's Jacobian, as for
-    [`gauss_newton_mass`][virgil.fitting.gauss_newton_mass]), so they stay
-    within its support; a Gaussian is a poor guide to one at a bound.
-    Exact only for a linear model, assumes correct error bars, uses the quoted
+    Hessian, with the other parameters' columns in ``J``. They are drawn in
+    their own units, each prior adding minus the Hessian of its log density at
+    the MAP (a Normal ``1/σ²``, a uniform nothing, and nothing where that would
+    be negative, as for a log-uniform), and a draw outside a prior's support is
+    drawn again, so a parameter at a bound has a Gaussian truncated there;
+    ``ValueError`` if hardly any draws are inside. A log-uniform parameter's
+    posterior is narrower towards zero than this. Exact only for a linear model, assumes correct error bars, uses the quoted
     errors and is conditional on the hyperparameters held in ``model`` (or sample
     them, as for [`log_evidence`][virgil.imaging.log_evidence]).
 
-    Each draw's raw χ² on the quoted errors is returned. The Gaussian predicts
-    its mean to be the MAP's plus ``γ = Σ s²/(1 + s²)`` over the singular
-    values ``s`` of ``J`` (the effective number of fitted parameters), so this
+    Each draw's raw χ² on the quoted errors is returned. The Gaussian, before
+    any truncation, predicts its mean to be the MAP's plus
+    ``γ = Σ s²/(1 + s²)`` over the singular values ``s`` of ``J`` (the effective
+    number of fitted parameters; the extra parameters add theirs), so this
     warns when the median draw exceeds that by more than ``3 sqrt(2 N)``, ``N``
     the number of residuals, after allowing the median three of its standard
     errors (so a few draws, or a poor MAP fit, do not warn), or when any χ² is
@@ -3237,9 +3269,8 @@ def laplace_samples(
         [`SourceModel.render`][virgil.models.SourceModel.render]); one alone
         raises ``ValueError``.
     priors : dict or sequence of str, optional
-        Free parameters besides the latents: a dict of their priors
-        (elementwise, else ``NoLeastSquaresForm``), or bare paths, which are
-        drawn in their own units as if flat. Angle vectors count as flat.
+        Free parameters besides the latents: a dict of their priors, or bare
+        paths, which are taken as flat and unbounded, as angle vectors are.
     regularizers : sequence, optional
         Fit regularizers; probabilistic ones (``Centroid``) enter ``J``.
 
@@ -3299,30 +3330,29 @@ def _laplace_draws(
     draws += e2 - (e2 @ vt.T) @ vt
     gamma = float(onp.sum(singular**2 / (1.0 + singular**2)))
     if extra_paths:
-        # In each prior's unconstrained coordinate y: J_y = J_x dx/dy.
-        extra_sizes = [x.size for x in zs[len(fields) :]]
-        y, slope, precision, to_values = _prior_coordinates(
-            model, priors, extra_paths, extra_sizes
+        precision, inside = _prior_terms(
+            priors, extra_paths, zs[len(fields) :]
         )
-        jac_extra = onp.asarray(jac[:, n_z:], dtype=float) * slope
+        jac_extra = onp.asarray(jac[:, n_z:], dtype=float)
         c = vt @ (onp.asarray(jac_z, dtype=float).T @ jac_extra)
         a_inv_b = vt.T @ (c / (1.0 + singular[:, None] ** 2))
         schur = jac_extra.T @ jac_extra - (c.T / (1.0 + singular**2)) @ c
-        schur += onp.diag(precision)
-        _, third = jax.random.split(second)
-        e3 = onp.asarray(
-            jax.random.normal(third, (n, jac_extra.shape[1])), float
+        schur += precision
+        # The latents' draw given the others is Gaussian and unbounded, so
+        # redrawing the others alone truncates the joint Gaussian exactly.
+        draws_extra = _truncated_normal(
+            jax.random.split(second)[1],
+            onp.linalg.inv(schur),
+            z[n_z:],
+            inside,
+            n,
         )
-        chol = onp.linalg.cholesky(onp.linalg.inv(schur))
-        draws_extra = e3 @ chol.T
         # The draw's residual change is J_z u + (J_e - J_z A⁻¹B) δ_e, with u and
         # δ_e ~ N(0, S⁻¹) independent: the second term's mean square adds.
         shift = jac_extra - onp.asarray(jac_z, dtype=float) @ a_inv_b
         gamma += float(onp.trace(onp.linalg.solve(schur, shift.T @ shift)))
         draws = onp.hstack([draws - draws_extra @ a_inv_b.T, draws_extra])
     flat = z + draws
-    if extra_paths:
-        flat[:, n_z:] = to_values(y + draws[:, n_z:])
     edges = onp.cumsum([0] + [x.size for x in zs])
     pieces = [
         flat[:, edges[i] : edges[i + 1]].reshape((n,) + x.shape)
@@ -3358,51 +3388,61 @@ def _laplace_draws(
     return out, chi2_map + gamma, int(r.size)
 
 
-def _prior_coordinates(model, priors, paths, sizes):
-    """``fit``'s coordinates ``y`` of the parameters at ``paths``, flattened:
-    ``(y, dx/dy, prior precision, y_draws -> x_draws)``. Without a prior
-    distribution (or for an angle vector), ``y`` is the value ``x`` itself."""
+def _prior_terms(priors, paths, values):
+    """``(precision, inside)`` of the parameters at ``paths``, flattened:
+    minus the Hessian of each prior's log density at ``values``, and the rows
+    of an array of draws that lie in every support. Bare paths and angle
+    vectors are flat."""
     given = priors if isinstance(priors, dict) else {}
-    own = {
-        p: given[p]
-        for p in paths
-        if p in given and not is_angle_vector(given[p])
-    }
-    y = onp.concatenate(
-        [onp.ravel(onp.asarray(model.get(p), float)) for p in paths]
-    )
-    slope, precision = onp.ones_like(y), onp.zeros_like(y)
-    if not own:
-        return y, slope, precision, lambda draws: draws
-    ends = onp.cumsum([0] + sizes)
-    where = {p: slice(a, b) for p, a, b in zip(paths, ends, ends[1:])}
+    ends = onp.cumsum([0] + [v.size for v in values])
+    precision = onp.zeros((ends[-1], ends[-1]))
+    supports = []
     with run_in("float64"):
-        problem = _Objective(cast_tree(model, "float64"), own, ())
-        start = problem.init()
-        curvature = onp.asarray(problem.curvature_diag(start, True))
-        maps, used = {}, 0
-        for p in problem.coordinate_keys:
-            maps[p] = problem.bijection(problem.priors[p])
-            one = np.ones_like(start[p])
-            slope[where[p]] = onp.ravel(
-                jax.jvp(maps[p], (start[p],), (one,))[1]
+        for p, v, start, stop in zip(paths, values, ends, ends[1:]):
+            if p not in given or is_angle_vector(given[p]):
+                continue
+            log_prob = lambda x, prior=given[p]: np.sum(prior.log_prob(x))  # noqa: E731
+            curvature = -jax.hessian(log_prob)(np.asarray(v, float))
+            w, vec = onp.linalg.eigh(
+                onp.nan_to_num(onp.reshape(curvature, (v.size, v.size)))
             )
-            y[where[p]] = onp.ravel(start[p])
-            precision[where[p]] = curvature[used : used + start[p].size]
-            used += start[p].size
+            # A log density that curves upwards (log-uniform) is left out, so
+            # that the Gaussian's covariance stays positive definite.
+            block = (vec * onp.maximum(w, 0.0)) @ vec.T
+            precision[start:stop, start:stop] = block
+            supports.append((start, stop, v.shape, given[p].support))
 
-    def to_values(draws):
-        out = draws.copy()
+    def inside(draws):
+        keep = onp.ones(len(draws), bool)
         with run_in("float64"):
-            for p, bijection in maps.items():
-                shape = (len(draws), *onp.shape(start[p]))
-                values = bijection(
-                    np.asarray(draws[:, where[p]]).reshape(shape)
-                )
-                out[:, where[p]] = onp.reshape(values, (len(draws), -1))
-        return out
+            for start, stop, shape, support in supports:
+                x = draws[:, start:stop].reshape((len(draws), *shape))
+                ok = onp.asarray(support(np.asarray(x)))
+                keep &= ok.reshape(len(draws), -1).all(axis=1)
+        return keep
 
-    return y, slope, precision, to_values
+    return precision, inside
+
+
+def _truncated_normal(key, covariance, centre, inside, n):
+    """``n`` deviations from ``N(0, covariance)`` whose ``centre`` plus
+    deviation is ``inside``, by drawing again."""
+    chol = onp.linalg.cholesky(covariance)
+    kept, total = [], 0
+    for i in range(_DRAW_ROUNDS):
+        batch = jax.random.fold_in(key, i) if i else key
+        e = onp.asarray(jax.random.normal(batch, (n, len(centre))), float)
+        draws = e @ chol.T
+        kept.append(draws[inside(centre + draws)])
+        total += len(kept[-1])
+        if total >= n:
+            return onp.concatenate(kept)[:n]
+    raise ValueError(
+        f"laplace_samples: only {total} of {_DRAW_ROUNDS * n} Gaussian draws "
+        "lie inside the priors' supports, so the Gaussian is no guide to this "
+        "posterior (parameters at bounds, or barely constrained). Fix them, "
+        "or sample with NUTS (virgil.fitting.numpyro_model)."
+    )
 
 
 @eqx.filter_jit

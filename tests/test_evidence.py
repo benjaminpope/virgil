@@ -1,3 +1,4 @@
+import dataclasses
 import warnings
 
 import equinox as eqx
@@ -95,6 +96,33 @@ def test_classic_maxent_lies_inside_the_sweep_and_is_bracketed():
         [3e4, 1e5],
     )
     assert strong.classic_maxent(data) is None
+
+    # A fit that did not converge is left out, as if never swept.
+    def keep(which, results):
+        return dataclasses.replace(
+            curve,
+            weights=curve.weights[which],
+            chi2=curve.chi2[which],
+            penalty=curve.penalty[which],
+            results=results,
+        )
+
+    i = int(onp.sum(onp.asarray(curve.weights) > weight))  # beside the root
+    capped = list(curve.results)
+    capped[i] = dataclasses.replace(
+        capped[i], info=capped[i].info | {"converged": False}
+    )
+    others = onp.arange(len(capped)) != i
+    without = keep(others, [r for r, k in zip(capped, others) if k])
+    with pytest.warns(UserWarning, match="left out unconverged"):
+        left_out = keep(onp.arange(len(capped)), capped).classic_maxent(data)
+    assert left_out == pytest.approx(without.classic_maxent(data), rel=1e-6)
+    unconverged = [
+        dataclasses.replace(r, info=r.info | {"converged": False})
+        for r in curve.results
+    ]
+    with pytest.raises(ValueError, match="two converged fits"):
+        keep(onp.arange(len(capped)), unconverged).classic_maxent(data)
 
 
 def test_classic_maxent_matches_an_independent_calculation():
@@ -1760,3 +1788,42 @@ def test_laplace_draws_use_the_priors_of_the_other_parameters(monkeypatch):
     # limit: statistical: 400 draws give sd to 3.5%, so 0.8 and 1.2 are 5.7
     # of those, p = 1e-8
     assert 0.8 * 0.05 < dra.std() < 1.2 * 0.05
+
+
+@pytest.mark.parametrize(
+    "prior", [dist.Uniform(0.0, 1.0), dist.HalfNormal(0.1)]
+)
+def test_laplace_draws_of_a_flux_at_its_bound_are_a_truncated_gaussian(
+    monkeypatch, prior
+):
+    # A companion fainter than its flux error: the Gaussian is cut at zero,
+    # and no wider than the data allow (the flux sd is about 2e-3).
+    n = 8
+    field = GaussianField(
+        onp.zeros((n, n)),
+        1.0,
+        2.0,
+        mean=onp.asarray(GaussianDisk(3.0).render(n, n * H)),
+    )
+    truth = System(
+        star=PointSource(),
+        companion=PointSource(flux=1e-3, dra=5.0, ddec=0.0),
+        env=Image(field, H, flux=0.1),
+    )
+    data = DATA.with_model(truth, key=jax.random.PRNGKey(0))
+    priors = {"companion.flux": prior, "companion.dra": dist.Normal(5.0, 0.05)}
+    result = fit(truth, {**image_priors(truth), **priors}, data)
+    seen = {}
+    chi2 = imaging._draw_chi2
+
+    def spy(model, data, regularizers, paths, pieces):
+        seen.update(zip(paths, (onp.asarray(x) for x in pieces)))
+        return chi2(model, data, regularizers, paths, pieces)
+
+    monkeypatch.setattr(imaging, "_draw_chi2", spy)
+    laplace_samples(result, data, 400, jax.random.PRNGKey(1), priors=priors)
+    flux = seen["companion.flux"]
+    assert onp.all(flux >= 0.0)
+    # limit: science: flux draws of order the bound (1) or the prior (0.1)
+    # would be wrong by far more than this
+    assert onp.quantile(flux, 0.99) < 0.03

@@ -3125,6 +3125,26 @@ def test_a_float32_fit_from_a_far_start_reaches_the_float64_answer(method):
     assert abs(float(one.values["flux"] - two.values["flux"])) < 1.4e-5
 
 
+def test_a_float32_restart_that_runs_out_of_steps_is_not_the_last(monkeypatch):
+    # The first restart gains nothing but used all its steps, so one more
+    # is tried; it gains, and two idle ones then end the fit.
+    from virgil import fitting
+
+    monkeypatch.setattr(
+        fitting, "_forward_summary", lambda problem, z: (10.0 - z,)
+    )
+    rounds = iter([0.0, 1.0, 1.0, 1.0])
+
+    def solve(z, room):
+        return next(rounds), room, False, "limit", 0.0
+
+    z, steps, converged, stop, _ = fitting._refit(
+        None, solve, (0.0, 2, True, None, 0.0), 1000
+    )
+    assert (z, converged, stop) == (1.0, True, None)
+    assert steps == 2 + 2 + 2 + 4 + 4
+
+
 def test_a_function_model_returning_a_list_keeps_the_pixel_bound():
     def model(**p):
         return [LinearImage(p["pixels"], 0.8, reference_flux=1.0)] * 2

@@ -860,9 +860,9 @@ def fit(
     dtype : {"float64", "float32"}, optional
         Precision; see [common arguments](../common_arguments.md#dtype).
         A converged ``float32`` LM or L-BFGS fit is restarted from its end point
-        until the loss falls by no more than its ``float32`` rounding, since one
-        round can stop far short; ``steps`` counts every round, and ``converged``
-        is False if the loss still falls after eight restarts.
+        until the loss stops falling (eight rounds at most, all in ``steps``).
+        ``float32`` can still report ``converged`` a few nats short in a narrow
+        valley, LM more than L-BFGS: ``float64`` is the check.
     likelihoods : sequence, optional
         Further terms, e.g. [`PositionData.term`][virgil.orbits.PositionData.term].
     time_limit : float, optional
@@ -986,12 +986,13 @@ def fit(
             if max_steps is not None
             else {"lm": 1000, "adam": 2000}.get(method, 20_000)
         )
-        parts = {"extra": {}, "rounds": []}  # what the last round reported
+        # what the last round reported, and the steps of all rounds so far
+        parts = {"extra": {}, "rounds": [], "steps": 0}
 
-        def solve(start, room, done=None):
+        def solve(start, room):
             """One round from ``start``: ``(z, steps, converged, stop, grad_norm)``."""
             budget.start(limit)
-            budget.offset = limit - room if done is None else done
+            budget.offset = parts["steps"]
             if method == "lbfgsb":
                 *out, extra = _lbfgsb(
                     problem,
@@ -1061,6 +1062,7 @@ def fit(
                     history = onp.concatenate([parts["history"], history])
                 parts["history"] = history
                 out.append(None)
+            parts["steps"] += out[1]
             return tuple(out)
 
         z, steps, converged, stop, grad_norm = solve(z0, limit)
@@ -1084,7 +1086,7 @@ def fit(
                 problem,
                 solve,
                 (z, steps, converged, stop, grad_norm),
-                (limit, scale),
+                limit,
             )
         budget.close()  # before any warning, which would print through the bar
         z = _recentre(problem, z)
@@ -1454,34 +1456,33 @@ def _certified(problems, solve, first, limits):
             return z, steps, False, stop, grad_norm, verdict
 
 
-def _refit(problem, solve, first, limits):
+def _refit(problem, solve, first, limit):
     """Restart a converged ``float32`` fit from its end while the loss still
     falls: ``(z, steps, converged, stop, grad_norm)``."""
     z, steps, converged, stop, grad_norm = first
     if not converged:
         return first
-    limit, ndata = limits
     loss = float(_forward_summary(problem, z)[0])
-    # The roundings of a float32 sum of ``ndata`` terms add as a random walk,
-    # to about sqrt(ndata) u: a smaller gain cannot be told from none.
-    rounding = float(onp.finfo(onp.float32).eps) * math.sqrt(ndata)
-    again = max(steps, 1)
+    again, idle = max(steps, 1), False
     for _ in range(_REFIT_MAX):
         # the first run's steps, doubled after each gain: a round that cannot
         # meet float32's tolerance spends all it is given
         room = min(limit - steps, again)
         if room <= 0:
             return z, steps, False, "limit", grad_norm
-        new, more, _, ended, norm = solve(z, room, steps)
+        new, more, _, ended, norm = solve(z, room)
         steps += more
         gain = loss - float(_forward_summary(problem, new)[0])
+        # a smaller gain is the last bit of the loss, not progress
+        gained = gain > float(onp.finfo(onp.float32).eps) * abs(loss)
         if gain > 0:  # never true of a NaN
             z, grad_norm, loss = new, norm, loss - gain
         if ended == "time":
             return z, steps, False, ended, grad_norm
-        if not gain > rounding * abs(loss):
+        # a round that used all its steps may only have been short of them
+        if not gained and (idle or ended != "limit"):
             return z, steps, True, None, grad_norm
-        again *= 2
+        idle, again = not gained, 2 * again if gained else again
     return z, steps, False, "stalled", grad_norm
 
 

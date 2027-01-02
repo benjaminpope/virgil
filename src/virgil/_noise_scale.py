@@ -198,8 +198,10 @@ def group_scales(problem, groups=None, dense=None, flat=None, prior=None):
         s/√(2(N−γ))`` ignores the β-dependence of γ and the coupling between
         groups, so it is too small when nuisances or flat columns take much
         of a group (0.8-1.0 of the exact value).
-        A group with ``n_minus_gamma`` under 1 is held at ``s = 1`` (``s_se``
-        NaN), with a warning.
+        A group whose ``n_minus_gamma`` falls under 1 during the solve is held
+        at ``s = 1`` (``s_se`` NaN), with a warning giving that value; its
+        reported ``gamma`` and ``n_minus_gamma`` are those at ``s = 1``, which
+        can be well over 1.
     """
     groups = (problem.groups if groups is None else groups).check()
     with run_in("float64"):
