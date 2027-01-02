@@ -1,0 +1,1 @@
+`read_oifits` no longer refuses a file because a fully flagged closure-phase triangle, with zero or NaN coordinates, matches no baseline (some calibrated GRAVITY files). Unflagged triangles that cannot be placed still raise.

@@ -298,6 +298,8 @@ class OIData(zdx.Base):  # type: ignore[reportGeneralTypeIssues]
             keep = _good_samples(
                 phi, d_phi, phi_flag, n_phi, "phi", phi_mat is not None
             )
+            if cp_flag and phi_mat is None and phi.size == 0:
+                keep = onp.zeros(0, bool)  # no triangle read: same fallback
         if not no_phases and keep is not None:
             if phi_mat is not None:
                 raise ValueError(

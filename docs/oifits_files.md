@@ -46,6 +46,8 @@ A leg with no such visibility row it may use, or stored only reversed as $(b, a)
 
 For a triangle with a leg that has no visibility row, the reader raises unless those coordinates are finite and non-zero (older AMI and legacy writers leave them NaN or 0). Whenever they are finite and non-zero they must agree within 10% with the triangle's legs that do have a visibility row, since a table written with the opposite baseline direction would fit a mirrored closure phase; NaN or zero coordinates on a fully matched triangle are ignored.
 
+A triangle with no unflagged closure phase or `T3AMP` that cannot be placed (a leg with no visibility row, and NaN or zero coordinates for it) is left out instead, as some calibrated GRAVITY files need. No sample is made up for it.
+
 ## Frames and times {#frames}
 
 A frame is one exposure of one instrument: the baselines that closure phases tie together, plus any rows of the same `INSNAME` at the same `MJD` and `TIME` (each within about 9 seconds). Both times are compared because some OIFITS v1 writers (e.g. OYSTER) give a whole night one `MJD` and put each snapshot in `TIME`, and closure phases are correlated only within a snapshot.
