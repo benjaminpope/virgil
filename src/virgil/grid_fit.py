@@ -591,7 +591,8 @@ def linear_flux_grid(
         Gauss-Newton relinearization steps after the first at ``f = 0``.
         A position where they diverge is NaN in every field: the final
         model is worse than no companion, or the flux error has grown more
-        than 1000-fold.
+        than 1000-fold. One step can overshoot for a strong negative flux
+        (f = -0.3) and give NaN; ``n_iter=2`` recovers it.
     prior : numpyro LogUniform or Normal, optional
         Prior on ``f``, filling the posterior and Bayes-factor fields. It must
         be a scalar distribution with both bounds (``LogUniform``) or both

@@ -1077,7 +1077,7 @@ def fit(
                 (z0, z, steps, converged, stop, grad_norm),
                 (limit, traced_scale),
             )
-            if method == "lbfgs" and not precondition:
+            if method == "lbfgs" and not (precondition or budget.expired()):
                 outcome, precondition = _preconditioned_continuation(
                     (problem, asked, hook),
                     partial(solve, diag=True, before=steps),
@@ -1086,6 +1086,8 @@ def fit(
                     parts["rounds"],
                 )
                 z, steps, converged, stop, grad_norm, certificate = outcome
+            if certificate is not None:
+                certificate.pop("final", None)
             decided = None if certificate is None else certificate["certified"]
         budget.close()  # before any warning, which would print through the bar
         z = _recentre(problem, z)
@@ -1245,6 +1247,12 @@ class _Budget:
                 time.monotonic()
             )  # a fit under a second has one report
 
+    def expired(self):
+        """Whether the time limit, if there is one, has passed."""
+        if self.time_limit is None:
+            return False
+        return time.monotonic() - self.began >= self.time_limit
+
     def close(self):
         """Close the bar; safe to repeat."""
         if self._bar is not None:
@@ -1390,16 +1398,23 @@ def _preconditioned_continuation(problems, solve, first, limits, rounds):
     z, steps, _, stop, _, verdict = first
     if stop != "limit" or not verdict or verdict["certified"] is not False:
         return first, False
+    if verdict.get("final"):
+        return first, False
     kept = len(rounds)
     # a run that is thrown away must not warn about an option nobody asked for
     with warnings.catch_warnings(record=True) as heard:
-        again = _certified(problems, solve, (z, *solve(z, limits[0])), limits)
-    z, more, converged, stop, grad_norm, new = again
+        try:
+            start = (z, *solve(z, limits[0]))
+            again = _certified(problems, solve, start, limits)
+        except NoLeastSquaresForm:  # a prior the preconditioner cannot take
+            again = None
+    new = None if again is None else again[5]
     if not (new and new["certified"]):
         del rounds[kept:]
         return first, False
     for w in heard:
         warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+    z, more, converged, stop, grad_norm, _ = again
     new["rounds"] += verdict["rounds"]
     new["lifts"] += verdict["lifts"]
     return (z, steps + more, converged, stop, grad_norm, new), True
@@ -1432,7 +1447,8 @@ def _certified(problems, solve, first, limits):
             "certified"
         ]:  # even where a cap or a stall ended the solver
             return z, steps, True, None, grad_norm, verdict
-        if verdict.pop("final", False):  # no lift or restart mends this
+        # kept in the verdict, so that no continuation is tried either
+        if verdict.get("final"):  # no lift or restart mends this
             if stop not in ("time", "non-finite", "failed"):
                 stop = "limit" if steps >= limit else "stalled"
             return z, steps, False, stop, grad_norm, verdict

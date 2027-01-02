@@ -14,7 +14,12 @@ import pytest
 
 from virgil._precision import cast_tree, run_in
 from virgil.coverage import ami_grid_record, nrm_oidata
-from virgil.fitting import _Objective, fit, gauss_newton_diag
+from virgil.fitting import (
+    _Objective,
+    _preconditioned_continuation,
+    fit,
+    gauss_newton_diag,
+)
 from virgil.imaging import MaxEntropy, TSV, image_priors
 from virgil.models import BinaryModelCartesian, Image, PointSource, System
 from virgil.oidata import OIData
@@ -663,3 +668,40 @@ def test_non_finite_diagonal_entries_are_imputed_with_a_warning():
         _impute("x", np.asarray([onp.nan, onp.nan]))
     clean = np.asarray([1.0, 2.0])
     onp.testing.assert_array_equal(_impute("x", clean), clean)
+
+
+def test_a_continuation_the_prior_cannot_take_returns_the_first_fit():
+    """The preconditioner refuses a correlated prior: an uncertified fit at
+    the step limit must still return with its warning, not raise."""
+
+    def model(log_brightness, xy):
+        return Image(log_brightness, 0.5, dra=xy[0], ddec=xy[1])
+
+    priors = {
+        "log_brightness": image_priors(Image(np.zeros((16, 16)), 0.5))[
+            "log_brightness"
+        ],
+        "xy": dist.MultivariateNormal(np.zeros(2), 4.0 * np.eye(2)),
+    }
+    init = {"log_brightness": np.zeros((16, 16)), "xy": np.array([0.1, 0.1])}
+    with pytest.warns(RuntimeWarning, match="step limit"):
+        info = fit(
+            model,
+            priors,
+            DATA,
+            [TSV(100.0, beam_mas=3.0)],
+            init=init,
+            method="lbfgs",
+            max_steps=30,
+        ).info
+    assert info["steps"] == 30 and info["precondition"] is None
+
+
+def test_a_final_refusal_is_not_continued():
+    def solve(*_):
+        raise AssertionError("no further run is allowed")
+
+    verdict = {"certified": False, "final": True}
+    first = (None, 30, False, "limit", 1.0, verdict)
+    out = _preconditioned_continuation(None, solve, first, (30, 1.0), [])
+    assert out == (first, False)

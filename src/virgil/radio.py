@@ -1120,7 +1120,8 @@ class SigmaScale:
     """Result of [`ComplexVisData.sigma_scale`][virgil.radio.ComplexVisData.sigma_scale].
 
     Arrays have one entry per group, in the order of ``labels`` (the original
-    ``DATA_DESC_ID`` or observation ids, or ``None`` when pooled). ``s`` is
+    ``DATA_DESC_ID``, or ``(DATA_DESC_ID, OBSERVATION_ID)`` pairs when a ddid
+    spans observations; the observation ids; or ``None`` when pooled). ``s`` is
     the combined error scale and ``s_se`` its standard error; ``s_re`` and
     ``s_im`` are the real and imaginary estimates; ``n_pairs`` the pairs
     used; ``lag_ratio`` the far-pair to adjacent-pair mean-square difference.
@@ -1937,23 +1938,14 @@ class _RadioTerm(_TermBase):
             a = self.arrays
             modelled = jax.lax.map(model, a)
 
-            def solve(sigma):
-                lam, phi, norm, sqrt_w, taus, _ = self._gain_solution(
-                    values, modelled, sigma
-                )
-                si, i, j = a["interval"], a["a1"], a["a2"]
-                gain = np.exp(
-                    lam[si, i] + lam[si, j] + 1j * (phi[si, i] - phi[si, j])
-                )
-                return (
-                    lam,
-                    phi,
-                    norm,
-                    taus,
-                    (a["vis"] - gain * modelled) * sqrt_w,
-                )
-
-            lam, phi, norm, (tau_a, tau_p), r = solve(sigma)
+            lam, phi, norm, sqrt_w, (tau_a, tau_p), _ = self._gain_solution(
+                values, modelled, sigma
+            )
+            si, i, j = a["interval"], a["a1"], a["a2"]
+            gain = np.exp(
+                lam[si, i] + lam[si, j] + 1j * (phi[si, i] - phi[si, j])
+            )
+            r = (a["vis"] - gain * modelled) * sqrt_w
             prior = np.concatenate(
                 [np.ravel(lam) / tau_a, np.ravel(phi) / tau_p]
             )

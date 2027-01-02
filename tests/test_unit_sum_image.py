@@ -316,3 +316,22 @@ def test_a_point_off_in_total_flux_beside_a_disc_is_not_certified():
     assert x.sum() > 1.05 * x0.sum() and rise > 1.0
     assert report["z_max"] <= Z_TOL and report["guard"] == "fired"
     assert not report["certified"] and not report["guard_convex"]
+
+
+def test_a_unit_sum_fit_that_runs_out_of_precision_stops_as_stalled():
+    """An unreachable ``gtol``: the line search runs out, and the fit says so
+    after few restarts instead of restarting to the step limit."""
+    start = LinearImage(
+        np.full((4, 4), 1.0 / 16), 4 * SCALE, regularize_unit_sum=True
+    )
+    with pytest.warns(RuntimeWarning, match="did not converge"):
+        info = fit(
+            start,
+            image_priors(start),
+            _data(),
+            [TSV(100.0, beam_mas=BEAM)],
+            method="lbfgsb",
+            certify=False,
+            gtol=1e-13,
+        ).info
+    assert info["stop"] == "stalled" and info["nit"] < 500, info
