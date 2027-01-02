@@ -1744,6 +1744,11 @@ class _TermBase(eqx.Module):
         return -0.5 * chi2 - log_norm - self._log_2pi_w
 
 
+# ln L short of the converged antenna gains at which a fit warns. A best fit
+# and its 1σ limits differ by 0.5, so an error well below that changes nothing.
+_GAIN_NATS = 0.1
+
+
 class _RadioTerm(_TermBase):
     """Whitened residuals of a `ComplexVisData` with calibration nuisances."""
 
@@ -1972,7 +1977,7 @@ class _RadioTerm(_TermBase):
         tau_a, tau_p = self.nuisance._widths(values)
         sqrt_w = a["sqrt_w"] / sigma[a["ddid"]]
         flat = lambda x: np.reshape(x, -1)  # noqa: E731
-        lam, phi, norm, step = _antenna_gains.marginal(
+        lam, phi, norm, step, left = _antenna_gains.marginal(
             flat(model),
             flat(a["vis"]),
             flat(sqrt_w) ** 2,
@@ -1985,7 +1990,7 @@ class _RadioTerm(_TermBase):
             tau_p,
             self.nuisance.gain_steps,
         )
-        return lam, phi, norm, sqrt_w, (tau_a, tau_p), step
+        return lam, phi, norm, sqrt_w, (tau_a, tau_p), (step, left)
 
     def gains(self, values):
         """Solved antenna gains ``exp(λ̂ + iφ̂)``, shape ``(n_interval, n_ant)``,
@@ -2016,16 +2021,32 @@ class _RadioTerm(_TermBase):
 
     def derived(self, values):
         """Quantities of the fit that are not sites: the profiled ``ŝ`` and,
-        with antenna gains, the last Gauss–Newton step."""
+        with antenna gains, the last Gauss–Newton step. Warns if the gain
+        solution has not converged."""
         out = super().derived(values)
         if self.gain_index is not None:
-            out[self.nuisance._site("gain_step")] = self.gain_step(values)
+            step, left = self._gain_convergence(values)
+            out[self.nuisance._site("gain_step")] = step
+            if left > _GAIN_NATS:
+                warnings.warn(
+                    "The antenna gain solution has not converged: finishing "
+                    f"it would change ln L by about {float(left):.2g}, so "
+                    "the fit may be wrong. Raise gain_steps (now "
+                    f"{self.nuisance.gain_steps}) or calibrate the phases "
+                    "first, or use a longer solint or narrower gain priors.",
+                    UserWarning,
+                    stacklevel=external_stacklevel(),
+                )
         return out
 
     def gain_step(self, values):
         """The largest change of ``(λ, φ)`` in the last Gauss–Newton step: the
         gain solution has converged where it is small (raise ``gain_steps``
         otherwise)."""
+        return self._gain_convergence(values)[0]
+
+    def _gain_convergence(self, values):
+        """The last step and the nats of ln L still to be had from the gains."""
         a = self.arrays
         nuis = self.nuisance
         unpacked, scene = nuis._unpack(values), self.scene(values)

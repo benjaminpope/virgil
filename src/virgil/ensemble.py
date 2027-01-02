@@ -1081,7 +1081,9 @@ def combine(data, groups, *, spec=None, star=True):
     common grid, and add each to a running mean, in order of χ², only if the
     mean still fits every dataset as well as the best member, up to
     ``spec.mean_rtol``. See [Imaging, part 7](../imaging_ensemble.md#selection-and-the-mean).
-    With a star, the mean is of the whole normalized sky, star included.
+    With a star, the mean is of the whole normalized sky, star included, and
+    squared visibilities alone leave each image's 180° orientation about it
+    undetermined (a warning says so).
 
     Parameters
     ----------
@@ -1193,11 +1195,19 @@ def combine(data, groups, *, spec=None, star=True):
         fractions.append(fraction)
     shifts = [(0.0, 0.0)] * len(live)
     flips = [False] * len(live)
-    if not star:
-        v2_only = not any(
-            d.has_phases or any(b.kind == "visphi" for b in d.extras)
-            for d in datasets
+    v2_only = not any(
+        d.has_phases or any(b.kind == "visphi" for b in d.extras)
+        for d in datasets
+    )
+    if v2_only and star:
+        warnings.warn(
+            "Squared visibilities alone cannot tell an image from its 180° "
+            "rotation about the star, so the mean may be a blur of both. Add "
+            "phase data, or treat the orientation as undetermined.",
+            UserWarning,
+            stacklevel=external_stacklevel(),
         )
+    if not star:
         shift = (
             beam(data).major_mas
             if spec.max_shift_mas is None

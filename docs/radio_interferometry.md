@@ -286,8 +286,14 @@ term = data.term(scene, nuis)  # then fit(..., likelihoods=[term], method="lbfgs
     - `data.model` and `dirty_image(scene=...)` apply no gains and raise with
       antenna gains; `term.gains(values)` returns the solved gains, and
       `chi2_by_ddid` is taken at the solution. `fit(...).info["derived"]` holds
-      `cal.gain_step`, the size of the last Gauss–Newton step: if it is not small,
-      raise `gain_steps`.
+      `cal.gain_step`, the size of the last Gauss–Newton step. The fit warns if
+      finishing the gain solution would change ln L by more than 0.1: then
+      raise `gain_steps` or calibrate the phases first; at very low
+      signal-to-noise more steps do not help, so use a longer `solint` or
+      narrower gain priors. The shortfall is an estimate, which can be several
+      times too small where the gains are poorly measured (signal-to-noise of
+      about 3 or less per antenna gain). A gain solution in a local minimum is
+      not detected.
     - `sigmas="profile"` is refused with antenna gains. Fit the error scales
       with `sigmas=True`, or fix them with `sigmas=False` on
       `data.with_error_scale(...)`.

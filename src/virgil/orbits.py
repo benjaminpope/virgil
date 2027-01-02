@@ -1982,6 +1982,8 @@ class AxialVonMises(dist.Distribution):
     def sample(self, key, sample_shape=()):
         shape = sample_shape + self.batch_shape
         key_vm, key_flip = jax.random.split(key)
-        doubled = dist.VonMises(0.0, self.kappa).sample(key_vm, sample_shape)
+        # one deviate for each element of a batch of means
+        kappa = np.broadcast_to(self.kappa, self.batch_shape)
+        doubled = dist.VonMises(0.0, kappa).sample(key_vm, sample_shape)
         flip = 180.0 * jax.random.bernoulli(key_flip, 0.5, shape)
         return np.mod(self.mean_deg + np.rad2deg(doubled) / 2.0 + flip, 360.0)
