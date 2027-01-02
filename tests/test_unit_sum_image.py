@@ -183,6 +183,39 @@ def test_the_total_stays_at_its_start_and_the_fit_does_not_stop_early():
     assert float(result.info["loss"] - again.info["loss"]) < 0.01
 
 
+def test_a_stalled_round_that_kept_its_total_still_needs_to_gain(monkeypatch):
+    """A creeping solver that never moves the total: the restart floor stops
+    it, rather than restarting it to the step limit."""
+    import scipy.optimize
+
+    def creeping(fun, x0, **_):
+        _, grad = fun(x0)
+        step = grad - grad.mean()  # keeps the total
+        return scipy.optimize.OptimizeResult(
+            x=x0 - 1e-10 * step / abs(step).max(),
+            nit=1,
+            nfev=1,
+            message="creeping",
+        )
+
+    monkeypatch.setattr(scipy.optimize, "minimize", creeping)
+    data = _data()
+    start = LinearImage(
+        np.full((N, N), 1.0 / N**2), SCALE, regularize_unit_sum=True
+    )
+    with pytest.warns(RuntimeWarning, match="did not converge"):
+        info = fit(
+            start,
+            image_priors(start),
+            data,
+            [TSV(1.0, beam_mas=BEAM)],
+            method="lbfgsb",
+            certify=False,
+            max_steps=20,
+        ).info
+    assert info["stop"] == "stalled" and not info.get("restarts"), info
+
+
 def test_a_round_cut_short_by_a_held_total_restarts_whatever_it_gains(
     monkeypatch,
 ):

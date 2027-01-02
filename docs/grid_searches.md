@@ -45,10 +45,13 @@ $f$ times the $|V|$ change for amplitudes), so for a bright companion
 unreliable. Each of `n_iter` Gauss–Newton steps relinearizes at the current
 $\hat f$ per pixel, $\hat f \leftarrow \hat f - g\cdot r(\hat f)/(g\cdot g)$,
 and $\sigma_f$ comes from the final $g$. A few steps (3 at $f \sim 0.3$) reach
-the optimizer's $\hat f$ and the Laplace $\sigma_f$, at `n_iter + 1` model
-evaluations per pixel. The steps are not safeguarded, so they can fail for
-companions far brighter than the primary or strongly non-linear residuals:
-refine candidates with `optimized_flux_grid`. Phase wrapping is not linear
+the optimizer's $\hat f$ and the Laplace $\sigma_f$, at `n_iter + 2` model
+evaluations per pixel. The steps are not damped, so they can diverge for
+companions far brighter than the primary or strongly non-linear residuals.
+A position where they do (worse than no companion by more than $\Delta\chi^2 = 1$,
+or a flux error grown more than 1000-fold) is NaN in every field, so search
+the maps with `nanargmax` or `nanmax`, and refine candidates with
+`optimized_flux_grid`. Phase wrapping is not linear
 either where the phase residuals approach 1 rad. At a position where $g$ is
 nearly zero (a null of the baselines), $\sigma_f$ is large and the SNR small.
 

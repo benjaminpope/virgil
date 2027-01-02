@@ -987,10 +987,11 @@ def fit(
         )
         parts = {"extra": {}, "rounds": []}  # what the last round reported
 
-        def solve(start, room, diag=precondition):
-            """One round from ``start``: ``(z, steps, converged, stop, grad_norm)``."""
-            budget.start(limit)
-            budget.offset = limit - room
+        def solve(start, room, diag=precondition, before=0):
+            """One round from ``start``: ``(z, steps, converged, stop, grad_norm)``.
+            ``before`` counts the steps of a run this one continues."""
+            budget.start(before + limit)
+            budget.offset = before + limit - room
             if method == "lbfgsb":
                 *out, extra = _lbfgsb(
                     problem,
@@ -1079,7 +1080,7 @@ def fit(
             if method == "lbfgs" and not precondition:
                 outcome, precondition = _preconditioned_continuation(
                     (problem, asked, hook),
-                    partial(solve, diag=True),
+                    partial(solve, diag=True, before=steps),
                     (z, steps, converged, stop, grad_norm, certificate),
                     (limit, traced_scale),
                     parts["rounds"],
@@ -1234,8 +1235,11 @@ class _Budget:
         return _Pace(cap, self.wants_bar, ignore)
 
     def start(self, total):
-        """Open the bar for ``total`` steps, if there is one."""
-        if self.wants_bar and self._bar is None:
+        """Open the bar for ``total`` steps, if there is one, or a new one
+        if ``total`` has grown."""
+        if self.wants_bar and (self._bar is None or total > self._total):
+            self.close()
+            self._total = total
             self._bar = bar(total, "fit")
             self._valued = (
                 time.monotonic()
@@ -1387,11 +1391,15 @@ def _preconditioned_continuation(problems, solve, first, limits, rounds):
     if stop != "limit" or not verdict or verdict["certified"] is not False:
         return first, False
     kept = len(rounds)
-    again = _certified(problems, solve, (z, *solve(z, limits[0])), limits)
+    # a run that is thrown away must not warn about an option nobody asked for
+    with warnings.catch_warnings(record=True) as heard:
+        again = _certified(problems, solve, (z, *solve(z, limits[0])), limits)
     z, more, converged, stop, grad_norm, new = again
     if not (new and new["certified"]):
         del rounds[kept:]
         return first, False
+    for w in heard:
+        warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
     new["rounds"] += verdict["rounds"]
     new["lifts"] += verdict["lifts"]
     return (z, steps + more, converged, stop, grad_norm, new), True
@@ -3242,8 +3250,11 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
             first_message = res.message
         x = onp.clip(unit * res.x, lower, upper)
         value, grad = evaluate(x)
-        held = False
+        held = moved = False
         if slices:  # judge the round at the starting total
+            now = sum(x[s].sum() for s in slices)
+            # beyond round-off: the rescale, not a stall, cut the round short
+            moved = abs(now - total) > 4096 * onp.finfo(float).eps * total
             x, value, grad, held = _hold_total(
                 x, value, grad, total, slices, evaluate, (lower, upper)
             )
@@ -3256,8 +3267,9 @@ def _lbfgsb(problem, z0, scale, max_steps, gtol, memory, budget):
         # mechanism is argued for optax (design D-I, 1.7).
         gain = start_value - value
         reason = "non-finite" if undefined else "stalled"
-        # a held total cuts the round short, so its gain may be tiny
-        floor = 0.0 if undefined or held else _RESTART_GAIN
+        # a total that had to be put back cuts the round short, so its gain
+        # may be tiny
+        floor = 0.0 if undefined or (held and moved) else _RESTART_GAIN
         if (
             out_of_time
             or not gain > floor  # also true of a NaN
