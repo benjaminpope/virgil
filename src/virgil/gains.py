@@ -58,7 +58,7 @@ import numpy as onp
 
 from ._closure import ClosureNoise
 from ._linear import arrow_problem, whiten_blocks
-from ._utils import group_indices
+from ._utils import concrete, group_indices
 
 __all__ = [
     "GainModes",
@@ -208,6 +208,13 @@ class GainModes(eqx.Module):
             return gains
         z = jax.random.normal(span_key, self.spanning_group.shape)
         return gains + self.spanning @ (z * widths[self.spanning_group])
+
+    @property
+    def has_modes(self):
+        """Whether any mode touches an observable (``True`` if traced)."""
+        parts = (self.shapes, self.spanning)
+        found = [concrete(np.any(p != 0)) for p in parts if p is not None]
+        return any(f is None or bool(f) for f in found)
 
     def subset(self, keep):
         """The modes on the amplitude observables where ``keep`` is True.

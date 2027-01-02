@@ -2197,7 +2197,7 @@ def _disk_tracks(disk, latents, mmax):
         d = _disk_with(disk, z)
         out = [np.log(d.profile.intensity(r, 1.0)) - d.profile.mu]
         if d.harmonics is not None and d.harmonics.degree:
-            c, _ = d.harmonics.coefficients(r)
+            c, _ = d._ranged(d.harmonics).coefficients(r)
             out += list(c[: int(mmax)])
         return np.stack(out)
 
