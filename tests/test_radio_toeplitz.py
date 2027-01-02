@@ -1145,8 +1145,9 @@ def _eta_scene(values):
     return Image(values["eta"], PIXEL, ft="dft")
 
 
-def test_toeplitz_never_carries_antenna_gains():
-    data, nuis, _, template = _ddid_setup("profile", antennas=True)
+@pytest.mark.parametrize("sigmas", [True, False])
+def test_toeplitz_never_carries_antenna_gains(sigmas):
+    data, nuis, _, template = _ddid_setup(sigmas, antennas=True)
     with pytest.raises(ValueError, match="antenna gains"):
         data.toeplitz(template, nuis)
 

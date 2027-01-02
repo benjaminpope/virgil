@@ -967,27 +967,6 @@ def test_sigma_scale_recovers_known_scales():
     assert sub.n_pairs[1] == res.n_pairs[1] and sub.n_pairs[0] == 0
 
 
-def test_sigma_scale_labels_are_unique_when_a_ddid_spans_observations():
-    _, d = _sigma_data()
-    data = ComplexVisData.from_arrays(
-        d.u,
-        d.v,
-        d.vis,
-        d.weight,
-        d.freq,
-        ddid=d.ddid,
-        obs=onp.asarray(d.scan) - 1,  # each ddid in both observations
-        time=d.time,
-        ant1=d.ant1,
-        ant2=d.ant2,
-        scan=d.scan,
-    )
-    res = data.sigma_scale()
-    assert res.labels == data.noise_groups().labels
-    assert len(set(res.labels)) == 6
-    data.with_error_scale(res)  # its own labels are accepted
-
-
 def test_sigma_scale_detects_scrambled_time():
     # a steeply varying sky makes adjacency matter; with the time column
     # scrambled the pairs are not adjacent, the estimate is far off and the
@@ -1252,9 +1231,10 @@ def test_repeated_ddid_across_observations_gets_unique_labels():
     )
     groups = data.noise_groups()
     assert groups.labels == ((0, 20), (0, 21)) and groups.n == (4, 4)
-    # a result from this very data is accepted although its labels repeat
+    # a result from this very data carries the same unique names
     res = data.sigma_scale()
-    assert res.labels == (0, 0)
+    assert res.labels == groups.labels
+    assert len(dict(zip(res.labels, res.s, strict=True))) == 2
     assert data.with_error_scale(res).weight.shape == data.weight.shape
     out = data.with_error_scale({(0, 21): 2.0})
     onp.testing.assert_allclose(
