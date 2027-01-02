@@ -288,8 +288,12 @@ term = data.term(scene, nuis)  # then fit(..., likelihoods=[term], method="lbfgs
       `chi2_by_ddid` is taken at the solution. `fit(...).info["derived"]` holds
       `cal.gain_step`, the size of the last Gauss–Newton step. The fit warns if
       finishing the gain solution would change ln L by more than 0.1: then
-      raise `gain_steps` or calibrate the phases first. A gain solution in a
-      local minimum is not detected.
+      raise `gain_steps` or calibrate the phases first; at very low
+      signal-to-noise more steps do not help, so use a longer `solint` or
+      narrower gain priors. The shortfall is an estimate, which can be several
+      times too small where the gains are poorly measured (signal-to-noise of
+      about 3 or less per antenna gain). A gain solution in a local minimum is
+      not detected.
     - `sigmas="profile"` takes `ŝ` at the gain solution and holds it fixed.
     - Memory is `n_interval × n_ant²` floats per Hessian block; independent
       intervals only (gains correlated in time are a later stage).

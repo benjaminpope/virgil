@@ -101,12 +101,12 @@ def marginal(model, vis, w, interval, a1, a2, n_s, n_a, tau_a, tau_p, steps):
     """Gain solution and Laplace terms of the flat arrays.
 
     ``K = steps`` Gauss–Newton steps from g = 1, then the Hessian blocks at
-    the solution. Returns ``(lam, phi, norm, step)``, ``lam`` and ``phi`` of shape
-    ``(S, N)`` and ``norm`` the ``½ log det H`` terms plus the prior
-    normalization (without the ½ Σ prior χ², which the residuals carry);
-    ``step`` is the size of the last step (small once converged) and ``left``
-    the Newton decrement ``½ gᵀH⁻¹g`` at the solution: about how many nats
-    ln L is short of the converged gains.
+    the solution. Returns ``(lam, phi, norm, step, left)``: ``lam`` and
+    ``phi`` of shape ``(S, N)``; ``norm``, the ``½ log det H`` terms plus the
+    prior normalization (without the ½ Σ prior χ², which the residuals
+    carry); ``step``, the size of the last step (small once converged); and
+    ``left``, the Newton decrement ``½ gᵀH⁻¹g`` at the solution: about how
+    many nats ln L is short of the converged gains.
     """
     k1 = interval * n_a + a1
     k2 = interval * n_a + a2

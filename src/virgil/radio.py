@@ -2035,7 +2035,7 @@ class _RadioTerm(_TermBase):
                     f"it would change ln L by about {float(left):.2g}, so "
                     "the fit may be wrong. Raise gain_steps (now "
                     f"{self.nuisance.gain_steps}) or calibrate the phases "
-                    "first.",
+                    "first, or use a longer solint or narrower gain priors.",
                     UserWarning,
                     stacklevel=external_stacklevel(),
                 )

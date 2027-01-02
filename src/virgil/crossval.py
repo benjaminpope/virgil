@@ -399,7 +399,8 @@ def aggregate(records, larger_is_simpler=True):
         ``one_se`` (index of the most regularized setting whose fold-by-fold
         score differences from the best have a mean within one standard error
         of zero; folds of different sizes cancel in the differences, not in
-        ``se``) and ``edge``, true if either is the first or
+        ``se``; a setting that fails badly in one fold has a large standard
+        error and so can pass) and ``edge``, true if either is the first or
         last of a numeric grid; and, with groups, ``groups`` (labels) and
         ``group_score``, ``group_chi2`` and ``group_n`` of shape
         ``(n_settings, n_groups)`` summed over folds, with ``group_best``,
