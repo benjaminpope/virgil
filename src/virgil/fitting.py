@@ -861,8 +861,9 @@ def fit(
         Precision; see [common arguments](../common_arguments.md#dtype).
         A converged ``float32`` LM or L-BFGS fit is restarted from its end point
         until the loss stops falling (eight rounds at most, all in ``steps``).
-        ``float32`` can still report ``converged`` a few nats short in a narrow
-        valley, LM more than L-BFGS: ``float64`` is the check.
+        ``float32`` can still report ``converged`` several nats (about 4σ in one
+        test) short in a narrow valley, LM more than L-BFGS: ``float64`` is the
+        check.
     likelihoods : sequence, optional
         Further terms, e.g. [`PositionData.term`][virgil.orbits.PositionData.term].
     time_limit : float, optional

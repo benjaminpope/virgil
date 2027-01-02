@@ -97,32 +97,24 @@ def test_classic_maxent_lies_inside_the_sweep_and_is_bracketed():
     )
     assert strong.classic_maxent(data) is None
 
-    # A fit that did not converge is left out, as if never swept.
-    def keep(which, results):
-        return dataclasses.replace(
-            curve,
-            weights=curve.weights[which],
-            chi2=curve.chi2[which],
-            penalty=curve.penalty[which],
-            results=results,
+    # A fit that did not converge is used, with a warning if it brackets the
+    # crossing, or if there is none.
+    def capped(curve, i):
+        results = list(curve.results)
+        results[i] = dataclasses.replace(
+            results[i], info=results[i].info | {"converged": False}
         )
+        return dataclasses.replace(curve, results=results)
 
-    i = int(onp.sum(onp.asarray(curve.weights) > weight))  # beside the root
-    capped = list(curve.results)
-    capped[i] = dataclasses.replace(
-        capped[i], info=capped[i].info | {"converged": False}
-    )
-    others = onp.arange(len(capped)) != i
-    without = keep(others, [r for r, k in zip(capped, others) if k])
-    with pytest.warns(UserWarning, match="left out unconverged"):
-        left_out = keep(onp.arange(len(capped)), capped).classic_maxent(data)
-    assert left_out == pytest.approx(without.classic_maxent(data), rel=1e-6)
-    unconverged = [
-        dataclasses.replace(r, info=r.info | {"converged": False})
-        for r in curve.results
-    ]
-    with pytest.raises(ValueError, match="two converged fits"):
-        keep(onp.arange(len(capped)), unconverged).classic_maxent(data)
+    distance = onp.abs(onp.log(onp.asarray(curve.weights) / weight))
+    i, far = int(distance.argmin()), int(distance.argmax())  # beside, far
+    with pytest.warns(UserWarning, match="bracketing the crossing"):
+        assert capped(curve, i).classic_maxent(data) == weight
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert capped(curve, far).classic_maxent(data) == weight
+    with pytest.warns(UserWarning, match="no crossing"):
+        assert capped(strong, 0).classic_maxent(data) is None
 
 
 def test_classic_maxent_matches_an_independent_calculation():

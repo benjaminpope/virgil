@@ -2363,10 +2363,10 @@ class LCurve:
         sweep and the crossing is interpolated linearly in ``log w``; ``None`` if
         the sweep does not bracket it. Like [`log_evidence`][virgil.imaging.log_evidence]
         it uses the quoted errors, and rejects a sweep fitted with ``noise=`` terms
-        or one model per dataset. Fits that did not converge are left out, as by
-        [`corner`][virgil.imaging.LCurve.corner] (``ValueError`` if fewer than
-        two are left), with a warning if the crossing is interpolated over one
-        or one lies beyond the last fit kept.
+        or one model per dataset. Fits that did not converge are used, with a
+        warning if one brackets the crossing, or if there is no crossing: a fit
+        stopped short usually still places the weight better than its
+        neighbours do.
 
         Parameters
         ----------
@@ -2376,8 +2376,8 @@ class LCurve:
             Path of the regularized Image in the model (default ``"env"``).
         """
         gap = []
-        for weight, penalty, result, converged in zip(
-            self.weights, self.penalty, self.results, self._converged()
+        for weight, penalty, result in zip(
+            self.weights, self.penalty, self.results
         ):
             model = _single_model(result, "classic_maxent")
             image = model.get(path)
@@ -2388,9 +2388,6 @@ class LCurve:
                     "classic_maxent does not support a smoothed Image: its "
                     "entropy metric uses the raw pixels."
                 )
-            if not converged:
-                gap.append(onp.nan)
-                continue
             _, jac = _residual_jacobian(
                 model, data, path + ".log_brightness", on_device=True
             )
@@ -2409,15 +2406,27 @@ class LCurve:
             gap.append(2.0 * weight * penalty - n_good)
         gap = onp.asarray(gap)
         # Skip non-finite sweep points (NaN compares unequal, so would fake a crossing).
-        kept = self._converged_pair(onp.isfinite(gap), "classic_maxent")
-        gap = gap[kept]
-        weights = onp.asarray(self.weights, dtype=float)[kept]
+        finite = onp.isfinite(gap)
+        gap = gap[finite]
+        weights = onp.asarray(self.weights, dtype=float)[finite]
+        converged = self._converged()
         crossings = onp.nonzero(onp.sign(gap[:-1]) != onp.sign(gap[1:]))[0]
+        if crossings.size:
+            converged = converged[finite][crossings[0] : crossings[0] + 2]
+        if not converged.all():
+            warnings.warn(
+                "classic_maxent: "
+                + (
+                    "a fit bracketing the crossing did not converge"
+                    if crossings.size
+                    else "no crossing, and some fits did not converge"
+                )
+                + ". Raise max_steps and sweep again.",
+                stacklevel=external_stacklevel(),
+            )
         if crossings.size == 0:
-            self._warn_left_out(kept, None, "classic_maxent")
             return None
         i = int(crossings[0])
-        self._warn_left_out(kept, i, "classic_maxent")
         t = onp.log(weights[i : i + 2])
         fraction = gap[i] / (gap[i] - gap[i + 1])
         return float(onp.exp(t[0] + fraction * (t[1] - t[0])))
